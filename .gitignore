@@ -1,0 +1,28 @@
+# Local OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies and generated outputs
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+target/
+coverage/
+*.log
+
+# Local media, caches, and exports
+media/
+cache/
+exports/
