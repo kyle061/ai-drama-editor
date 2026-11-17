@@ -17,6 +17,9 @@ let bytes: Buffer;
 let submitted = 0;
 let queries = 0;
 let remoteState = "completed";
+let responseMode: "json" | "html" | "invalid" | "restricted" = "json";
+let responseStatus = 200;
+let malformedRequests = 0;
 async function stopped(p: Project) {
   for (let i = 0; i < 150; i++) {
     if (!["running", "previewing", "pausing"].includes(p.execution.phase))
@@ -50,6 +53,22 @@ beforeAll(async () => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString();
+    if (responseMode !== "json") {
+      malformedRequests++;
+      res.statusCode = responseStatus;
+      res.setHeader(
+        "Content-Type",
+        responseMode === "html" ? "text/html" : "application/json",
+      );
+      res.end(
+        responseMode === "html"
+          ? "<!doctype html><html>private-upstream-details</html>"
+          : responseMode === "restricted"
+            ? '{"error":{"message":"This account only allows Codex official clients","type":"forbidden_error"}}\nevent: error\ndata: {"error":{"message":"Upstream request failed","type":"upstream_error"}}\n\n'
+            : "{invalid-json",
+      );
+      return;
+    }
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/v1/videos" && req.method === "POST") {
       submitted++;
@@ -156,6 +175,79 @@ describe("模拟供应商协议与远程任务一致性", () => {
     expect(p.generationTasks[0].remoteId).toBe("remote-1");
     expect(p.assets.some((a) => a.origin === "generated")).toBe(true);
   });
+  it("模型、聊天和视频接口返回 HTML 时提示 API 地址且不自动重发", async () => {
+    const project = await store.create("HTML 响应", "generate", "16:9");
+    await engine.storyboard(project, "分镜", false);
+    const previousProvider = store.settings.assignments.translate;
+    store.settings.assignments.translate = "openai";
+    responseMode = "html";
+    const before = malformedRequests;
+    const signal = new AbortController().signal;
+    try {
+      for (const request of [
+        () => ai.models("openai"),
+        () => ai.translate("原文", "zh", "en"),
+        () => ai.submitVideo(project.shots[0], "画面", "html-test", signal),
+        () => ai.queryVideo("video", "remote-html", signal),
+      ]) {
+        await expect(request()).rejects.toMatchObject({
+          code: "provider_response",
+          message: expect.stringMatching(/HTML.*API 地址.*\/v1/),
+        });
+      }
+      expect(malformedRequests - before).toBe(4);
+    } finally {
+      responseMode = "json";
+      store.settings.assignments.translate = previousProvider;
+    }
+  });
+  it.each([
+    ["html", 502, /502.*HTML.*API 地址/],
+    ["invalid", 200, /无效 JSON/],
+  ] as const)(
+    "异常响应 %s / %i 有可读错误且不泄露响应正文",
+    async (mode, status, message) => {
+      responseMode = mode;
+      responseStatus = status;
+      try {
+        const error = await ai.models("openai").catch((error: Error) => error);
+        expect(error).toBeInstanceOf(Error);
+        expect((error as Error).message).toMatch(message);
+        expect((error as Error).message).not.toMatch(
+          /private-upstream-details|doctype|invalid-json/,
+        );
+      } finally {
+        responseMode = "json";
+        responseStatus = 200;
+      }
+    },
+  );
+  it.each([403, 200])(
+    "官方客户端限制返回 %i 时显示账号策略提示且不重试",
+    async (status) => {
+      responseMode = "restricted";
+      responseStatus = status;
+      const before = malformedRequests;
+      try {
+        const error = await ai
+          .chat("script", "system", "input")
+          .catch((error: Error) => error);
+        expect(error).toMatchObject({
+          code: "provider_client_restricted",
+          message: expect.stringMatching(
+            /仅允许 Codex 官方客户端.*服务管理员.*账号、分组或服务/,
+          ),
+        });
+        expect((error as Error).message).not.toMatch(
+          /event:|data:|forbidden_error|upstream_error/,
+        );
+        expect(malformedRequests - before).toBe(1);
+      } finally {
+        responseMode = "json";
+        responseStatus = 200;
+      }
+    },
+  );
   it("明确失败任务继续执行时不自动再次付费提交", async () => {
     remoteState = "failed";
     const p = await store.create("失败恢复", "generate", "16:9");

@@ -66,6 +66,15 @@ export class AI {
     if (!p) throw new AppError("provider", "请先配置 AI 服务");
     return p;
   }
+  private clientRestriction(p: ProviderConfig, body: string) {
+    if (!body.includes("This account only allows Codex official clients"))
+      return;
+    return new AppError(
+      "provider_client_restricted",
+      p.name +
+        " 服务拒绝调用：上游账号仅允许 Codex 官方客户端。请让服务管理员关闭该账号的「仅允许 Codex 官方客户端」，或改用允许第三方 API 的账号、分组或服务。",
+    );
+  }
   async request(
     p: ProviderConfig,
     route: string,
@@ -103,15 +112,53 @@ export class AI {
     });
     if (!response.ok) {
       const text = (await response.text()).slice(0, 500);
+      const restriction = this.clientRestriction(p, text);
+      if (restriction) throw restriction;
       throw new AppError(
         "provider_error",
         "服务返回 " +
           response.status +
-          "：" +
-          redactText(text, Object.values(this.keys)),
+          "（" +
+          route +
+          "）：" +
+          (response.headers.get("content-type")?.includes("text/html") ||
+          /^\s*</.test(text)
+            ? "收到 HTML 网页，请检查 API 地址（OpenAI 兼容服务通常以 /v1 结尾）和接口协议"
+            : redactText(text, Object.values(this.keys))),
       );
     }
     return response;
+  }
+  async requestJson<T>(
+    p: ProviderConfig,
+    route: string,
+    init: RequestInit = {},
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", "application/json");
+    const response = await this.request(p, route, { ...init, headers }, signal);
+    const body = await response.text();
+    try {
+      return JSON.parse(body) as T;
+    } catch {
+      const restriction = this.clientRestriction(p, body);
+      if (restriction) throw restriction;
+      const html =
+        response.headers.get("content-type")?.includes("text/html") ||
+        /^\s*</.test(body);
+      throw new AppError(
+        "provider_response",
+        p.name +
+          "（" +
+          route +
+          "，HTTP " +
+          response.status +
+          "）返回了" +
+          (html ? "HTML 网页" : "无效 JSON") +
+          "，请检查 AI 设置中的 API 地址（OpenAI 兼容服务通常以 /v1 结尾）和接口协议",
+      );
+    }
   }
   authorize(p: ProviderConfig, kind: "text" | "audio" | "video") {
     const scope = this.store.settings.dataScope;
@@ -130,10 +177,10 @@ export class AI {
   }
   async models(id: string) {
     const p = this.getProvider(id);
-    const data = (await (await this.request(p, "models")).json()) as {
+    const data = await this.requestJson<{
       data?: { id: string }[];
       models?: { name: string }[];
-    };
+    }>(p, "models");
     return (
       data.data?.map((m) => m.id) ||
       data.models?.map((m) => m.name.replace(/^models\//, "")) ||
@@ -173,13 +220,11 @@ export class AI {
         ],
         temperature: 0.3,
       };
-    const data = (await (
-      await this.request(p, route, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })
-    ).json()) as Record<string, any>;
+    const data = await this.requestJson<Record<string, any>>(p, route, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
     const text =
       p.kind === "anthropic"
         ? data.content
@@ -234,7 +279,7 @@ export class AI {
     form.set("prompt", prompt);
     form.set("seconds", String(Math.round(shot.targetDurationMs / 1000)));
     form.set("size", shot.aspect === "9:16" ? "720x1280" : "1280x720");
-    const r = await this.request(
+    return this.requestJson<{ id: string; status: string }>(
       p,
       "videos",
       {
@@ -244,18 +289,14 @@ export class AI {
       },
       signal,
     );
-    return (await r.json()) as { id: string; status: string };
   }
   async queryVideo(providerId: string, remoteId: string, signal: AbortSignal) {
     const p = this.getProvider(providerId);
-    return (await (
-      await this.request(
-        p,
-        "videos/" + encodeURIComponent(remoteId),
-        {},
-        signal,
-      )
-    ).json()) as { id: string; status: string; error?: { message?: string } };
+    return this.requestJson<{
+      id: string;
+      status: string;
+      error?: { message?: string };
+    }>(p, "videos/" + encodeURIComponent(remoteId), {}, signal);
   }
   async videoContent(
     providerId: string,
