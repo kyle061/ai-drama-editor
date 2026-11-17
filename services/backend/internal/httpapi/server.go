@@ -16,6 +16,7 @@ import (
 type Options struct {
 	Settings *settings.Store
 	Editor   *editor.Store
+	Renderer *editor.Renderer
 	Token    string
 }
 
@@ -42,6 +43,9 @@ func New(options ...Options) http.Handler {
 		}
 		if config.Editor != nil {
 			registerEditor(mux, config.Editor, protect)
+		}
+		if config.Renderer != nil {
+			registerRenderer(mux, config.Renderer, protect)
 		}
 		mux.HandleFunc("GET /api/v1/settings", protect(func(w http.ResponseWriter, r *http.Request) { write(w, 200, config.Settings.Snapshot()) }))
 		mux.HandleFunc("POST /api/v1/settings", protect(func(w http.ResponseWriter, r *http.Request) {

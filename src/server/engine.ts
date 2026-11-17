@@ -7,7 +7,7 @@ import { contentSnapshot, restoreContent } from "../core/content.js";
 import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
 import { toProtocolEdl } from "../core/protocol.js";
-import { renderEdl } from "./renderEdl.js";
+import type { EdlRenderer } from "./renderEdl.js";
 import {
   buildEditPlan,
   buildGeneratePlan,
@@ -56,6 +56,7 @@ export class Engine {
   constructor(
     public store: Store,
     public ai: ModelGateway,
+    private renderer?: EdlRenderer,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -723,15 +724,16 @@ export class Engine {
   }
   async export(p: Project) {
     this.assertIdle(p);
+    if (!this.renderer) throw new AppError("renderer", "缺少 Go 导出服务");
     const edl = toProtocolEdl(p);
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");
     const snapshot = structuredClone(p);
-    void renderEdl(
+    void this.renderer(
+      job.id,
       edl,
       snapshot.assets,
-      snapshot.directory,
       control.signal,
       (n, phase) => {
         job.progress = n;
@@ -751,7 +753,11 @@ export class Engine {
         });
       })
       .catch((e) => {
-        job.state = control.signal.aborted ? "cancelled" : "failed";
+        job.state =
+          (e instanceof AppError && e.code === "render_cancelled") ||
+          (e instanceof Error && e.name === "AbortError")
+            ? "cancelled"
+            : "failed";
         job.error = this.ai.safeError(e);
       })
       .finally(async () => {

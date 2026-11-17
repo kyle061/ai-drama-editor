@@ -1,6 +1,7 @@
 package editor
 
 import (
+	"auto-studio/backend/internal/edl"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -306,6 +307,10 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 	if err != nil {
 		return "", err
 	}
+	return renderDocument(ctx, p, doc, progress)
+}
+
+func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string)) (string, error) {
 	assets := map[string]Asset{}
 	for _, a := range p.Assets {
 		assets[a.ID] = a
@@ -324,6 +329,9 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 		}
 	}
 	sort.Slice(clips, func(i, j int) bool { return clips[i].TimelineInMS < clips[j].TimelineInMS })
+	if len(clips) == 0 {
+		return "", errors.New("时间线上没有视频或图片")
+	}
 	temp, err := os.MkdirTemp(p.Directory, ".render-native-")
 	if err != nil {
 		return "", err
@@ -333,6 +341,16 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 	if err = os.MkdirAll(outDir, 0700); err != nil {
 		return "", err
 	}
+	absoluteOutDir, err := filepath.Abs(outDir)
+	if err != nil {
+		return "", err
+	}
+	realOutDir, err := filepath.EvalSymlinks(absoluteOutDir)
+	realProjectDir, projectErr := filepath.EvalSymlinks(p.Directory)
+	if err != nil || projectErr != nil || !within(realProjectDir, realOutDir) {
+		return "", errors.New("导出目录不属于当前工程")
+	}
+	outDir = realOutDir
 	output := filepath.Join(outDir, "成片-"+id("export")+".mp4")
 	completed := false
 	defer func() {
@@ -443,6 +461,9 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 	}
 	if err = os.WriteFile(strings.TrimSuffix(output, ".mp4")+".srt", []byte(SRT(p)), 0600); err != nil {
 		return "", err
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	progress(100, "完成实际媒体封装")
 	completed = true

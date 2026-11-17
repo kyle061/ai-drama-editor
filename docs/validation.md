@@ -1,5 +1,18 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：App 的 Go 成片渲染接管
+
+- 基线 `8f5ed8c`，工作区干净。复用现有 Go `projectFromEDL` / `renderDocument`，App 将不可变 EDL 2.0 与本地登记提交给独立任务执行器；不打开第二个工程 Store。旧 Node 成片渲染实现已移除。
+- `npm run test`：7 文件 / 77 项通过。实际 HTTP/FFmpeg 工作流验证相对工作区、MP4/SRT、1920×1080/音频/2 秒输出；App 取消实际 Go 渲染后清理临时目录和半成品，缺失素材不发布交付记录。传输测试覆盖响应丢失不重发、取消/完成竞争、无法核实状态明确失败。
+- `npm run test:go`：4 个测试包通过；`go test -race ./internal/editor ./internal/httpapi` 通过。新增真实媒体用例覆盖分数帧率输入、间隙、画面淡入/裁切、替换音频/背景混音、Unicode SRT、快照独立、工程文件不读写、ID 幂等/冲突、先取消后提交、取消/关闭等待、损坏媒体清理、外部素材/输出符号链接拒绝及终态回执上限。
+- `npm run test:python`：43 项通过，保留原有 Go 独立编辑与 Python Gateway 进程工作流。首次沙箱内运行不能监听本机端口；按本机服务所需权限重跑后通过，不将环境限制当作业务测试通过。
+- `npm run build` 通过：共享协议、TypeScript strict、Vite、服务端和 Go；UI JS 452.82kB、CSS 79.20kB。Schema 未变更，`git diff --check` 通过。
+- `npx electron-builder --dir --mac --config.mac.identity=null --config.directories.output=release/go-render-verified`：macOS arm64 未签名目录包成功。使用独立 userData 启动新包，不影响原有实例；包内 Go 可执行文件与最终构建 SHA256 相同，FFmpeg 使用包内 unpacked 资源路径。最后补齐终态回执上限后重新打包，再次实际启动并通过同一本机 API 完成无 Token 导出，随后只关闭本轮独立实例。
+- 浏览器连接新包实际内置页面服务：创建工程，导入明确标注的 4 秒彩条/正弦音测试视频及 SRT，手动导入直接保存；未配置任何 AI Token，从导出对话框启动任务，页面显示“导出完成/已导出成片”及 MP4/SRT 链接。截图 `screenshots/go-render-export.jpg`。
+- FFprobe 实际成片：1080×1920、H.264、30 fps、AAC、4.022 秒；实际 SRT 时间 00:00:00,500～00:00:03,500、文本“Go 导出实测字幕”；源媒体与工程副本 SHA256 一致，无 `.render-native-*` 残留。截图和短夹具不代表 AI 内容理解或长视频质量验收。
+- 本轮完成 Go 导出执行子项；工程/上传/原子编辑/预览/方案与统一任务协调仍待迁移，ASR/场景分析仍未实现。当前任务回执仅内存保留最近 128 个终态及所有活跃任务，工程历史仍由原 Store 保存；崩溃恢复/持久队列未交付。
+- 未完成：原生窗口内点击验收、Windows/Intel Mac 实机、签名公证、真实供应商和长素材性能。本轮不把浏览器验收记作原生交互通过。
+
 ## 2026-11-17：Electron 与 Go / Python 服务集成
 
 - 基线 e10d828，最终桌面使用 Electron / React；临时 Qt 源码未纳入交付。Go 已接管设置/授权，Python 已接管供应商协议；桌面编辑协调仍有存量 TypeScript，完整差距见 REQUIREMENTS_MATRIX.md。

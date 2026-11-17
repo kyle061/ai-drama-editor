@@ -11,6 +11,7 @@
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 原子命令继续使用 `src/core/edit.ts`，不要创建第二套剪辑引擎。实际执行时生成受影响前后状态的 AtomicOperationRecord，随确认批次保存；撤销仍复用既有内容快照。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
+- App 的成片导出已迁至 Go `editor.Renderer`：仅接收已校验 EDL 2.0 与本地素材登记的不可变快照，复用既有 FFmpeg 渲染器，不打开/保存第二个 Project Store。Go 负责真实进度、任务 ID 幂等、取消等待与半成品清理；TypeScript 仅传输和把结果记入原工程，禁止回退 Node 渲染。导出目录由 Go 推导，拒绝外部素材/输出路径。桌面仍关闭实验 Go 编辑标志。
 - `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
 - `services/backend/internal/settings` 是服务配置、细分授权合并与 settings.json 的唯一写入权威；迁移适配层只在 Go 保存成功后更新内存镜像，不再自行写设置。Go 本机 API 需要独立随机服务会话并拒绝浏览器来源请求。
 - `services/backend/internal/editor` 是存量编辑引擎的 Go 迁移实现，沿用 Project formatVersion 1、旧快照、原子预览/确认和 EDL 2.0，保留未知工程字段。仅在独立工作区开启 AUTO_STUDIO_GO_EDITOR=1 验证；桌面全路由切换前不能与现有编辑器共同管理同一工程，不把独立 API 测试记为 App 已切换。

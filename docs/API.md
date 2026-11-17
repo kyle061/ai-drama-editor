@@ -24,7 +24,17 @@
 - GET /api/v1/settings、POST /api/v1/settings：设置唯一读写权威，校验、兼容授权合并、原子落盘后发布；桌面设置路由已接入。
 - POST /api/v1/permissions/check：`{providerId,kind}`，kind 为 text/audio/frames/video；核对已保存且启用服务的授权，未授权返回 403，成功 `{allowed:true}`。内容发送前实际调用，不以客户端勾选状态代替服务端检查。
 
-设置、授权及实验编辑路由均要求 `Authorization: Bearer <独立服务会话>`，限制本机 Host，拒绝带 Origin 或跨站来源的请求。没有远程用户登录、账户或云端工程 API。
+设置、授权、导出及实验编辑路由均要求 `Authorization: Bearer <独立服务会话>`，限制本机 Host，拒绝带 Origin 或跨站来源的请求。没有远程用户登录、账户或云端工程 API。
+
+### App 已接入：Go 快照导出任务
+
+这些内部路由由桌面适配层调用，Go 编辑标志关闭时也可用，不打开第二个工程 Store。App 原有 `/api/projects/:id/export`、`/cancel-export` 和下载入口保持兼容。
+
+- POST /api/v1/render-jobs：`{id,edl,assets}`，2MB 上限；edl 必须为有效 2.0 core profile，assets 为本机工程素材登记。客户端不能提供输出目录。返回 `{id,projectId,state,progress,phase,outputPath?,error?}`，状态为 running/completed/failed/cancelled。
+- GET /api/v1/render-jobs/:id：查询当前进程中的真实执行回执；不存在返回 404。
+- POST /api/v1/render-jobs/:id/cancel：等待取消与清理后返回终态；完成先于取消则返回 completed 并保留成片；未到达的 ID 预先记录 cancelled，阻止迟到提交。
+
+同 ID 同快照幂等，不同快照拒绝；每工程一次仅一个任务，终态回执限最近 128 条（活跃任务不淘汰），不替代工程历史。非法快照/不支持能力/素材越界返回 422，请求过大 413；所有路由先验证本机 Host/来源和独立 Bearer 会话。异步 FFmpeg 错误记录 failed，不生成交付文件；本机服务不可用不回退 Node 或自动重发。
 
 ### Go 编辑迁移接口（默认关闭）
 

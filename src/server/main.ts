@@ -64,7 +64,7 @@ export async function startServer(
   store.settings = await backend.settings();
   const ai = new ModelGateway(store, options.cipher, backend);
   await ai.init();
-  const engine = new Engine(store, ai);
+  const engine = new Engine(store, ai, backend.renderEdl);
   const operations = new OperationService(store, engine);
   const token = randomBytes(32).toString("hex");
   const uiDir =

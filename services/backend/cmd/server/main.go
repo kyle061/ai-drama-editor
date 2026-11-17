@@ -42,6 +42,13 @@ func main() {
 		}
 		defer projects.Close()
 	}
+	// Detached EDL rendering does not open a second writable project engine.
+	renderer, err := editor.NewRenderer(directory)
+	if err != nil {
+		slog.Error("renderer unavailable", "error", err)
+		os.Exit(1)
+	}
+	defer renderer.Close()
 	token := os.Getenv("AUTO_STUDIO_BACKEND_TOKEN")
 	if token == "" {
 		var secret [32]byte
@@ -56,7 +63,7 @@ func main() {
 		slog.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

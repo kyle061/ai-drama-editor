@@ -2,7 +2,7 @@
 
 基准为 PRODUCT_SPEC_V1.md，最终使用 Electron 桌面界面、Go 业务后端、Python/FastAPI AI 层与 FFmpeg。目标是完整桌面 App；接口、演示页面或已确认规则不能单独视为交付。此表记录当前状态，不缩减完整文档的需求。
 
-本次逐章核对：2026-11-17，代码基线 `5df22c0`，核对前工作区干净。依据实际页面、路由、命令、协议、渲染与服务实现检查；本次只更新对照文档，没有修改业务代码或重新运行测试。已有测试和包验收见 [validation.md](validation.md)。状态“部分”表示有真实基础能力，但尚未完成对应完整需求；“未实现”和“未验收”分别列明。
+全量审计基线：2026-11-17，`5df22c0`；2026-11-17 在审计提交 `8f5ed8c` 后落实 App 的 Go 导出接管，以下状态同步到本轮实际代码。验收见 [validation.md](validation.md)。状态“部分”表示有真实基础能力，但尚未完成对应完整需求；“未实现”和“未验收”分别列明。
 
 **结论：当前是本地剪辑与模型接入的开发预览版，尚未达到文档第 27 章的 AI 自动剪辑 MVP 验收标准。主要阻塞是音频/关键帧分析、场景与语音识别、精彩片段识别，以及自动字幕和包装。**
 
@@ -25,11 +25,11 @@
 
 ## 当前架构迁移验收边界
 
-- 已接入 App：Go 设置/授权保存和执行前授权检查；Python Model Gateway 供应商调用。设置先落盘再生效，撤销后阻止后续发送。
+- 已接入 App：Go 设置/授权保存、执行前授权检查及 EDL 快照成片渲染；Python Model Gateway 供应商调用。设置先落盘再生效，撤销后阻止后续发送。
 - Go 编辑执行器：独立工作区已经通过原子准备/确认/取消、保存失败、冲突、幂等、旧内容快照、字幕分割、EDL 与真实媒体导出测试。桌面全路由切换前只用于迁移验证，不能与旧执行器共同编辑同一工程。
-- 尚未完成：App 的项目/编辑/方案/渲染协调全部由 Go 接管，AI 工作流全部由 Python 编排。现有 TypeScript 兼容层仍需逐项替换，不能把 Electron 内置 Node 与已完成业务迁移混为一谈。
+- 尚未完成：App 的项目/编辑/方案协调全部由 Go 接管，导出结果仍由原工程记录，AI 工作流全部由 Python 编排。现有 TypeScript 兼容层仍需逐项替换，不能把 Electron 内置 Node 与已完成业务迁移混为一谈。
 
-下一项优先级：将桌面项目/上传/原子编辑/预览/导出路由切到 Go，补齐旧 API 兼容与 App 交互验收后再移除存量 TypeScript 执行路径；随后交付真实转写到可校对字幕的闭环。
+下一项优先级：将桌面项目/上传/原子编辑/预览/方案与统一任务协调切到 Go（成片渲染已接入），补齐旧 API 兼容与 App 交互验收后移除对应 TypeScript 执行路径；随后交付真实转写到可校对字幕的闭环。
 
 ## 逐项缺口：产品功能
 
@@ -64,9 +64,9 @@
 
 - [App.tsx](../src/ui/App.tsx)：Page 仅有项目/编辑/热点/字幕/任务/设置；导入 accept、逐文件上传、字幕表单、任务页与模型设置均在此；任务每 1200ms 轮询。
 - [main.ts](../src/server/main.ts)：桌面实际 HTTP 路由、上传白名单与 1GB 限制；尚无分段上传、分析/批量/发布助手路由。
-- [engine.ts](../src/server/engine.ts)：localAnalysis 只有静音和已有字幕；在线 plan 仅传文字/元信息；generation/export 实际路径仍在 TypeScript。
+- [engine.ts](../src/server/engine.ts)：localAnalysis 只有静音和已有字幕；在线 plan 仅传文字/元信息；generation 和编辑协调仍在 TypeScript；export 将 EDL 快照交 Go 执行。
 - [planner.ts](../src/core/planner.ts)：规则粗剪、锁定/必留约束、有限 AI 操作映射；不能据此声称视频内容理解已完成。
-- [media.ts](../src/server/media.ts)：真实探测/缩略图/波形/静音/裁切/混音；MP4 和独立 SRT 输出，未烧录字幕。
+- [media.ts](../src/server/media.ts) 保留真实探测/缩略图/波形/静音和静帧；[Go media.go](../services/backend/internal/editor/media.go) 执行 App 裁切/混音、MP4 和独立 SRT 输出，未烧录字幕。
 - [Player.tsx](../src/ui/Player.tsx)、[Inspector.tsx](../src/ui/Inspector.tsx)、[Timeline.tsx](../src/ui/Timeline.tsx)：固定轨道、静态焦点、画面淡入、预览倍速；字幕覆盖层只展示文本。
 - [protocol.ts](../src/core/protocol.ts)、[EDL.md](EDL.md)：schema core profile 与桌面执行能力不同；当前恢复明确拒绝额外音视频轨和未支持画幅。
 - [gateway.py](../services/ai-service/app/gateway.py)、[AI main.py](../services/ai-service/app/main.py)：Gateway action 只有 models/text/submit-video/query-video/video-content；health 明确标示 aiWorkflows/videoAnalysis 尚未实现。
@@ -78,7 +78,7 @@
 | Electron / React / TypeScript | 已接入 | 托盘、系统通知、自动更新未实现；Windows 10/11 和 Intel Mac 未验收；macOS 签名/公证未完成 |
 | HeroUI + Tailwind | 部分 | Tailwind 已接入；package.json 没有 HeroUI，目前是自有组件/CSS，仍与指定组件栈有差距 |
 | Zustand / TanStack Query | 部分 | 已在局部编辑状态/操作预览使用；其余页面仍有本地 React 状态和手动请求，不属于全量迁移 |
-| Go 核心业务 | 部分 | 仅设置/授权正式接入 App；实验 Go 编辑 API 默认关闭。项目、上传、编辑、方案、预览、渲染、任务等桌面路由待切换 |
+| Go 核心业务 | 部分 | 设置/授权及成片渲染正式接入 App；实验 Go 编辑 API 默认关闭。项目、上传、编辑、方案、预览、统一任务协调等桌面路由待切换 |
 | Python AI 工作流 | 部分 | 供应商协议已接入；视频分析/转写/评分/结构化缓存等工作流未实现，现有方案协调仍在 TypeScript |
 | PostgreSQL / SQLite | 基础文件 | 只有可选 project_index SQL；没有实际业务连接和完整核心表，不是已交付数据库存储 |
 | Redis / S3 / WebSocket | 未接入 | Compose 有 Redis 定义；任务未接队列、素材未接对象存储、页面用 HTTP 轮询，无 WebSocket 推送/鉴权 |
@@ -118,3 +118,7 @@
 - **先完成架构边界**：桌面全编辑路由切到 Go，保证已实现功能不回退。
 - **随后完成首个内容闭环**：Python Gateway 的真实 ASR → 可校对字幕 → EDL/导出，再补场景/关键帧与精彩候选；用三类真实长素材建立验收基准。
 - **再补成片包装和生产出口**：字幕烧录/样式、音频、主体构图、专业多轨、批量生产、发布资料包和费用账本，按闭环逐项验收。
+
+## 本轮清单进展：Go 成片渲染
+
+App 已实际使用 Go 快照导出服务，旧 Node 成片渲染实现已移除。保持 EDL 2.0、单一可编辑工程、原有导出/取消/下载交互和无 Token 能力，覆盖画幅/分数帧率、黑场间隙、裁切淡入、原声/替换音频、背景混音和独立 SRT。任务 ID 幂等、取消清理、路径边界和提交响应丢失的回归已加入；这只完成架构迁移中的导出执行子项，全编辑接管和 AI 内容闭环仍未完成。

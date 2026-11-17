@@ -111,12 +111,22 @@ func (s *Store) RestoreEDL(projectID string, data []byte) (Preview, error) {
 	if doc.Project.Id != p.ID {
 		return Preview{}, errors.New("仅支持同一工程的 EDL 恢复")
 	}
+	next, err := projectFromEDL(p, doc)
+	if err != nil {
+		return Preview{}, err
+	}
+	return s.prepare(p, next, "restore-edl", "恢复 EDL", []AtomicRecord{}, nil)
+}
+
+// projectFromEDL is shared by restoration and detached export snapshots. It
+// resolves only registered assets and never opens or saves a project Store.
+func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 	if doc.Project.Timebase.TicksPerSecond != ticksPerSecond {
-		return Preview{}, errors.New("不支持此 EDL 时基")
+		return Project{}, errors.New("不支持此 EDL 时基")
 	}
 	next, err := clone(p)
 	if err != nil {
-		return Preview{}, err
+		return Project{}, err
 	}
 	assets := map[string]Asset{}
 	for _, a := range p.Assets {
@@ -124,7 +134,7 @@ func (s *Store) RestoreEDL(projectID string, data []byte) (Preview, error) {
 	}
 	for _, a := range doc.Assets {
 		if current, ok := assets[a.Id]; !ok || current.Kind != a.Type || ticks(current.DurationMS) != a.DurationTicks {
-			return Preview{}, errors.New("素材登记不匹配，不能仅凭 EDL 导入媒体")
+			return Project{}, errors.New("素材登记不匹配，不能仅凭 EDL 导入媒体")
 		}
 	}
 	next.Name = doc.Project.Name
@@ -138,18 +148,18 @@ func (s *Store) RestoreEDL(projectID string, data []byte) (Preview, error) {
 	case w == 1080 && h == 1080:
 		next.Aspect = "1:1"
 	default:
-		return Preview{}, errors.New("不支持此输出分辨率")
+		return Project{}, errors.New("不支持此输出分辨率")
 	}
 	next.Clips = []Clip{}
 	seen := map[string]bool{}
 	for _, track := range doc.Tracks {
 		if seen[track.Type] || track.Muted || track.Locked {
-			return Preview{}, errors.New("原生迁移版暂不支持额外通道或轨道级状态")
+			return Project{}, errors.New("当前编辑器暂不支持额外通道或轨道级状态")
 		}
 		seen[track.Type] = true
 		for _, c := range track.Clips {
 			if c.Speed != 1 {
-				return Preview{}, errors.New("暂不支持速度映射")
+				return Project{}, errors.New("暂不支持速度映射")
 			}
 			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
 			if c.ImportedAudioAssetId != nil {
@@ -177,10 +187,10 @@ func (s *Store) RestoreEDL(projectID string, data []byte) (Preview, error) {
 		if c.Style != nil {
 			cue.Style, err = json.Marshal(c.Style)
 			if err != nil {
-				return Preview{}, err
+				return Project{}, err
 			}
 		}
 		next.Cues = append(next.Cues, cue)
 	}
-	return s.prepare(p, next, "restore-edl", "恢复 EDL", []AtomicRecord{}, nil)
+	return next, nil
 }

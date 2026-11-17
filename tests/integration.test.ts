@@ -140,7 +140,9 @@ describe("真实本地媒体工作流", () => {
       await fs.rename(settingsFile, backup);
       await fs.mkdir(settingsFile);
       try {
-        await expect(call("/settings", unsaved)).rejects.toThrow(/保存服务设置失败/);
+        await expect(call("/settings", unsaved)).rejects.toThrow(
+          /保存服务设置失败/,
+        );
       } finally {
         await fs.rmdir(settingsFile);
         await fs.rename(backup, settingsFile);
@@ -359,11 +361,14 @@ describe("真实本地媒体工作流", () => {
     );
     expect(saved.execution.phase).toBe("completed");
   });
-  it("相对工作目录实际 FFmpeg 导出 MP4 和 SRT，探测画幅音频与时长", async () => {
+  it("相对工作目录经 Go FFmpeg 导出 MP4 和 SRT，探测画幅音频与时长", async () => {
     await call("/projects/" + p.id + "/export", {});
     p = await waitForDone(p.id);
     expect(p.jobs.at(-1)?.error).toBeUndefined();
     expect(p.deliverables).toHaveLength(1);
+    expect(path.basename(p.deliverables[0].path)).toMatch(
+      /^成片-export_[a-f0-9]{20}\.mp4$/,
+    );
     const out = await probe(p.deliverables[0].path, "output.mp4");
     expect(out.hasAudio).toBe(true);
     expect(out.width).toBe(1920);
@@ -375,6 +380,58 @@ describe("真实本地媒体工作流", () => {
         "utf8",
       ),
     ).toContain("这是真实导入的字幕");
+  });
+  it("App 取消 Go 渲染后清理临时文件；缺失素材失败不发布成片或损坏源文件", async () => {
+    let q: Project = await call("/projects", {
+      name: "Go 导出取消验证",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const uploaded = await fetch(
+      service.url + "/api/projects/" + q.id + "/upload?name=cancel-export.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    q = await confirmPreview(await uploaded.json());
+    await call("/projects/" + q.id + "/export", {});
+    // Wait for the Go-owned temporary directory: this cancels actual media
+    // execution rather than merely testing an abort before submission.
+    for (let i = 0; i < 200; i++) {
+      if (
+        (await fs.readdir(q.directory)).some((f) =>
+          f.startsWith(".render-native-"),
+        )
+      )
+        break;
+      if (i === 199) throw new Error("Go render never started");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await call("/projects/" + q.id + "/cancel-export", {});
+    q = await waitForDone(q.id);
+    expect(q.jobs.at(-1)?.state).toBe("cancelled");
+    expect(q.deliverables).toHaveLength(0);
+    expect(
+      (await fs.readdir(q.directory)).filter((f) =>
+        f.startsWith(".render-native-"),
+      ),
+    ).toEqual([]);
+    expect(await fs.readdir(path.join(q.directory, "exports"))).toEqual([]);
+    const source = q.assets[0].path;
+    expect(await fs.readFile(source)).toEqual(fixture);
+    await fs.rename(source, source + ".test-backup");
+    try {
+      await call("/projects/" + q.id + "/export", {});
+      q = await waitForDone(q.id);
+      expect(q.jobs.at(-1)?.state).toBe("failed");
+      expect(q.jobs.at(-1)?.error).toMatch(/素材缺失/);
+      expect(q.deliverables).toHaveLength(0);
+    } finally {
+      await fs.rename(source + ".test-backup", source);
+    }
+    expect(await fs.readFile(path.join(root, "source.mp4"))).toEqual(fixture);
   });
   it("重开工程仍保留剪辑结果及导出，错误素材不留下半成品", async () => {
     const { Store } = await import("../src/server/store.js");

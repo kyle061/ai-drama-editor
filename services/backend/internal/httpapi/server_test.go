@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/settings"
 	"bytes"
 	"encoding/json"
@@ -8,6 +9,49 @@ import (
 	"os"
 	"testing"
 )
+
+func TestDetachedRenderRoutesRequireServiceSession(t *testing.T) {
+	root := t.TempDir()
+	store, err := settings.Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderer, err := editor.NewRenderer(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer renderer.Close()
+	h := New(Options{Settings: store, Renderer: renderer, Token: "render-test-session"})
+	for _, item := range []struct {
+		method, path, body, host, token, origin string
+		status                                  int
+	}{
+		{"POST", "/render-jobs", "not-json", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/render-jobs", "not-json", "127.0.0.1:3792", "render-test-session", "https://invalid.example", 403},
+		{"POST", "/render-jobs", "{}", "attacker.invalid:3792", "render-test-session", "", 403},
+		{"POST", "/render-jobs", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/render-jobs", `{"id":"x","edl":{},"assets":[],"directory":"/tmp"}`, "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/render-jobs", string(bytes.Repeat([]byte(" "), 2<<20+1)), "127.0.0.1:3792", "render-test-session", "", 413},
+		{"GET", "/render-jobs/missing", "", "127.0.0.1:3792", "", "", 401},
+		{"GET", "/render-jobs/missing", "", "127.0.0.1:3792", "render-test-session", "", 404},
+		{"POST", "/render-jobs/missing/cancel", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/render-jobs/missing/cancel", "{}", "127.0.0.1:3792", "render-test-session", "", 200},
+		{"GET", "/render-jobs/missing", "", "127.0.0.1:3792", "render-test-session", "", 200},
+		// Desktop rendering must work with the Go project Store disabled.
+		{"GET", "/projects", "", "127.0.0.1:3792", "render-test-session", "", 404},
+	} {
+		r := httptest.NewRequest(item.method, "http://"+item.host+"/api/v1"+item.path, bytes.NewBufferString(item.body))
+		if item.token != "" {
+			r.Header.Set("Authorization", "Bearer "+item.token)
+		}
+		r.Header.Set("Origin", item.origin)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != item.status {
+			t.Fatalf("%s %s expected %d got %d: %s", item.method, item.path, item.status, w.Code, w.Body.String())
+		}
+	}
+}
 
 func TestEndpoints(t *testing.T) {
 	h := New()

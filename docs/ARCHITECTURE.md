@@ -10,8 +10,8 @@
 | packages/editing-engine | 既有 core Command 引擎的导出边界，不是第二个引擎 |
 | packages/shared / packages/ui | 现有公共类型和组件的兼容导出边界 |
 | src/core | 当前 Project 模型、原子命令、撤销快照、旧 EDL 与 2.0 适配迁移 |
-| src/server | 迁移中的本机项目/素材/预览/渲染协调；设置仅转发 Go，模型仅转发 Python，不新增业务规则 |
-| services/backend | Go REST、EDL 校验、服务设置与授权；编辑执行器在独立工作区进行迁移验证，桌面尚未切换 |
+| src/server | 迁移中的本机项目/素材/预览协调；设置与成片渲染转发 Go，模型转发 Python，不新增业务规则 |
+| services/backend | Go REST、EDL 校验、服务设置与授权、App 成片渲染；全编辑执行器仍在独立工作区迁移验证 |
 | services/ai-service | FastAPI、唯一 ModelGateway 供应商适配、EDL 验证；视频分析工作流未实现，不直接管理项目数据库 |
 | infra | 可选开发 Compose、PostgreSQL / SQLite 版本化索引基础 SQL；尚未接管项目存储 |
 
@@ -24,6 +24,14 @@
 旧 @1 API 与新 `/api/v1` 过渡路由并存。设置的 `settings.json` 改由 Go 单独负责校验、合并、原子保存与发布，TypeScript 仅保留已保存镜像。模型列表、文字和视频供应商 HTTP 请求已移至 Python；桌面 UI 仍调用兼容 API。工程编辑协调仍有存量 TypeScript，尚未完成整体 Go 切换。
 
 Go 编辑迁移读取同一 formatVersion 1，在保存时保留旧工程的剧本、角色、方案等未知字段；通过旧格式内容快照支持撤销重做，导出先派生并校验 EDL 2.0，再通过独立素材登记解析路径。`AUTO_STUDIO_GO_EDITOR=1` 只允许在独立验证工作区开启，避免形成两个同时可编辑的工程权威。桌面侧的素材上传、所有编辑路由、AI 方案执行、前后画面及兼容验收尚未全部切换，不能把 Go API 成功视作已完成 App 迁移。
+
+## App 的 Go 导出边界
+
+App 保持原有导出入口。现有工程派生 EDL 2.0 后，将任务 ID、EDL 和素材登记提交给 Go `editor.Renderer`；后者复用 `projectFromEDL` 与 `renderDocument`，不打开项目 Store、不读取或写入 project.json，也不保存另一条可编辑时间线。成片和独立 SRT 完成后，由原工程权威记录任务与交付文件。原子编辑、AI 整体批准及无 Token 本地编辑规则保持不变。
+
+任务使用稳定 ID；同 ID 同快照返回原回执，不重新渲染，不同快照拒绝。提交响应丢失只核实/取消该 ID，不自动重放。取消先到时保留取消回执，迟到提交不能开始；已完成先到时保留真实成片。终态回执在当前进程内保留最近 128 条（活跃任务不淘汰），不是持久队列；App 原工程 jobs 仍保存历史。取消与关闭等待 FFmpeg 退出和临时输出清理，无法核实时明确失败。
+
+Go 从工作区推导输出目录，核对 EDL 与登记的素材身份/类型/时长/音频/状态，拒绝外部路径或越界符号链接。不复制源文件去执行编辑，也不改源媒体。Electron 适配层传入包内 FFmpeg/FFprobe 的真实路径。旧 Node `renderProject` 已移除，静帧/探测/波形等存量迁移工作仍在 TypeScript；全编辑路由切换仍未完成。
 
 ## 目标技术栈的落地顺序
 
