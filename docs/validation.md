@@ -10,6 +10,9 @@
 - 最终补齐持久记录状态校验和公共接口 409 传输后，重跑两项 App 工作流集成及 workflow/httpapi race 通过。macOS arm64 未签名目录包 `release/production-a-verified/mac-arm64/AI Auto Studio.app` 生成；独立 userData 实际启动 PID 89350、端口 54345，UI `index-DNKX06pq.js` 200。包内 Go SHA-256 `9771ef34b619b28cd1203b48de324c11b547a3b68c9980deee861d25caf603d3` 与最终构建一致，包内 API 实测真实媒体、DAG、暂停恢复、批准和报告，工程字节保持一致，无 Token；仅关闭本轮独立实例。未把包内 API 当作原生窗口点击。
 - 发布前复核修正生产页 Tailwind 字号：根字号 13px 时原 text-xs 实际仅 9.75px，现限定生产页 text-xs 为 12px、text-sm 为 13px。生产构建页面实际检查 693px 窄窗口与 1600px 桌面：可见叶子文字最小 12px、无横向溢出，桌面双栏；控制台无 warn/error，更新同名截图。未修改全局字号或工程编辑规则。
 - 字号修正后重跑 TypeScript 87 项、Python 55 项、Go 6 包及 workflow/httpapi/editor race、生产构建全部通过。受限沙箱首次阻止本机子服务监听，进程集成测试在获准环境重跑成功，未通过跳过测试规避问题。最终 UI 为 `index-Bes9SgfZ.js` / `index-CHGV-2Tp.css`。
+- 最终运行代码为已推送的 `d984cc6`（主功能 `57f3311`）。macOS arm64 未签名目录包在同一 `release/production-a-verified` 路径重建，包内 UI 与构建输入完全一致，Go SHA-256 `4f813f462edd82a546d2e9b6ab9ec8711e5f54d479b98b389f63308d3e710d17` 与当前构建一致。独立 userData 启动 PID 32568，包内 API 真实导入测试视频、5 节点 DAG、暂停恢复、审核与持久报告通过，工程字节未变；仅关闭本次进程组。替代上文旧 UI 包的最终产物，不计作原生点击或 Windows 验收。
+- 服务器 `177.0.143.62` 已由 `bd41146` 更新至 `d984cc6`，原账号/证书/工程目录沿用。发布包 SHA-256 `71105ad9c9765b62054d1fb4958586985abea4bedfbfa5a2023c593ef6dbabd2`；发布前无运行中任务，旧工程/成片 4 个文件摘要发布后完全一致，两个 systemd 服务 active。服务器 smoke 实测无 Token 编辑、VTT 原子映射、真实 1920×1080 H.264/AAC 烧录和 SRT、生产 DAG、审核与持久报告均 PASS。
+- 本机经公网 HTTPS、使用此前取得的服务器证书验证 TLS：未登录会话 401；登录、bootstrap 媒体 Cookie、最终 JS/CSS、12px 字号规则、真实任务 succeeded 与 1 条审核记录均通过。下载 MP4 为 1,283,224 字节，FFprobe 为 1920×1080 H.264/AAC、3.034 秒。首次公网下载脚本漏 bootstrap 得到 401，补齐真实页面会话流程后通过，未放宽服务端鉴权。IP 自签名证书、真实供应商质量、原生窗口点击、Windows 与签名分发仍未完成。
 
 ## 2026-11-17：Go 导入准备与 WebVTT
 
