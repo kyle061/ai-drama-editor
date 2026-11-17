@@ -2277,6 +2277,17 @@ kbd {
 .settings-main .section-heading {
   margin-bottom: 23px;
 }
+.ai-model-status {
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+}
+.ai-model-status p {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+}
 .settings-form {
   gap: 21px;
 }

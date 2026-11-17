@@ -11,6 +11,10 @@ import { cueRange } from "../src/core/subtitles.js";
 import { toEdl } from "../src/core/edl.js";
 import type { Project } from "../src/core/types.js";
 import * as previewFrames from "../src/server/previewFrame.js";
+import {
+  needsOperationReview,
+  resolveOperationResult,
+} from "../src/ui/operationFlow.js";
 let root: string,
   store: Store,
   gateway: ModelGateway,
@@ -70,6 +74,81 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("EDL 与原子操作预览", () => {
+  it("手动分割直接保存原暂存 ID，撤销重做无需打开确认界面", async () => {
+    const confirm = vi.fn(
+      (preview: import("../src/core/edl.js").OperationPreview) =>
+        operations.confirm(store.get(p.id), preview.id),
+    );
+    const frames = vi.spyOn(operations, "previewFrames");
+    const preview = await operations.prepare(p, "edit", split);
+    const next = await resolveOperationResult(preview, { confirm });
+    expect(next?.clips).toHaveLength(2);
+    expect(JSON.parse(await readSaved()).history[0].id).toBe(preview.id);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const undo = await operations.prepare(store.get(p.id), "undo", {});
+    const undone = await resolveOperationResult(undo, { confirm });
+    expect(undone?.clips).toHaveLength(1);
+    const redo = await operations.prepare(store.get(p.id), "redo", {});
+    const redone = await resolveOperationResult(redo, { confirm });
+    expect(redone?.clips).toHaveLength(2);
+    expect(JSON.parse(await readSaved()).clips).toHaveLength(2);
+    expect(frames).not.toHaveBeenCalled();
+  });
+  it("保存失败不返回成功工程，不重新准备命令；同一 ID 仍可安全重试", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    const disk = await readSaved();
+    const save = vi
+      .spyOn(store, "save")
+      .mockRejectedValueOnce(new Error("disk full"));
+    const confirm = vi.fn(() =>
+      operations.confirm(store.get(p.id), preview.id),
+    );
+    await expect(resolveOperationResult(preview, { confirm })).rejects.toThrow(
+      "disk full",
+    );
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(store.get(p.id).clips).toHaveLength(1);
+    expect(await readSaved()).toBe(disk);
+    save.mockRestore();
+    expect(
+      (await resolveOperationResult(preview, { confirm }))?.clips,
+    ).toHaveLength(2);
+    expect(store.get(p.id).history).toHaveLength(1);
+  });
+  it("需要整体审阅时等待用户决定，取消不自动保存", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    const confirm = vi.fn(() =>
+      operations.confirm(store.get(p.id), preview.id),
+    );
+    let decide!: (result: Project | undefined) => void;
+    const review = vi.fn(
+      () =>
+        new Promise<Project | undefined>((resolve) => {
+          decide = resolve;
+        }),
+    );
+    const result = resolveOperationResult(preview, { confirm, review });
+    expect(review).toHaveBeenCalledWith(preview);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(store.get(p.id).clips).toHaveLength(1);
+    await operations.discard(p.id, preview.id);
+    decide(undefined);
+    expect(await result).toBeUndefined();
+    expect(store.get(p.id).history).toHaveLength(0);
+    expect(needsOperationReview("restore-edl", {})).toBe(true);
+    expect(needsOperationReview("translate", {})).toBe(true);
+    expect(needsOperationReview("storyboard", { useAI: true })).toBe(true);
+    expect(needsOperationReview("storyboard", { useAI: false })).toBe(false);
+    expect(needsOperationReview("edit", split)).toBe(false);
+  });
+  it("非编辑响应直接返回，不重复提交确认", async () => {
+    const confirm = vi.fn();
+    expect(await resolveOperationResult(p, { confirm })).toBe(p);
+    expect(
+      await resolveOperationResult(undefined, { confirm }),
+    ).toBeUndefined();
+    expect(confirm).not.toHaveBeenCalled();
+  });
   it("一侧预览失败时等待另一侧写完再清理，避免残留临时画面", async () => {
     const preview = await operations.prepare(p, "edit", split);
     const files: string[] = [];

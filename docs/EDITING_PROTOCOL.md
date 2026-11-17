@@ -15,8 +15,8 @@
 1. 已有 POST `/edit`、`append`、`duplicate`、`update`、`undo`、`redo`、`storyboard`、`shot`、`characters`、`add-cue`、`translate`、`cite` 和 `/upload` 返回 `OperationPreview`，不返回已变更 Project。**这是 HTTP 客户端需要适配的响应变更**；本仓库界面已同步适配。
 2. OperationService 克隆工程，在 PreviewStore 上复用既有 Engine 和 applyCommands，PreviewStore.save 不写磁盘。原子命令全部成功后才产生预览。
 3. 预览包含 kind、protocolVersion、id、projectId、action、label、baseRevision（完整工程 SHA256）、createdAt、expiresAt、before/after EDL、真实 changes 和 warnings；新增 projectRevision、pending 状态、steps 与 operations。每个实际命令生成受影响前后片段/字幕的记录，确认后随工程历史持久化。客户端修改返回对象不会影响服务端暂存结果。
-4. 客户端展示变化，等待用户选择。`POST /confirm-operation` 仅接受 `{ "previewId": "op_..." }`，多余字段拒绝。服务端验证所属工程、有效期与完整工程指纹；随后先保存 draft，再发布到 Store.projects。
-5. 一个确认批次增加一次 revision、一次确认日志和一个已有 undo 快照。undo / redo 同样先预览、再确认；工程设置也进入可恢复快照。旧快照没有 profile 时仍兼容。
+4. 日常手动编辑（含导入、属性、字幕校对、撤销重做）由用户操作直接授权；客户端收到预览后自动提交确认，不展示浮层、不请求对比帧。AI 翻译、AI 分镜结果及 EDL 恢复展示变化并等待整体确认；本地段落拆分直接保存。`POST /confirm-operation` 仅接受 `{ "previewId": "op_..." }`，多余字段拒绝。服务端验证所属工程、有效期与完整工程指纹；随后先保存 draft，再发布到 Store.projects。
+5. 一个确认批次增加一次 revision、一次确认日志和一个已有 undo 快照。undo / redo 同样经过服务端暂存和原子确认，客户端自动提交；工程设置也进入可恢复快照。旧快照没有 profile 时仍兼容。
 6. 重复确认根据已持久化的 history ID 幂等返回，避免网络重试或应用重开后重复分割。客户端重试必须保留原 previewId。
 7. `POST /discard-operation` 接受同样的 ID，不修改工程。取消时页面恢复字幕、名称和属性草稿。
 8. `POST /restore-edl` 接受 `{edl}`，通过同一准备/确认流程恢复内容、工程名、画幅和帧率；保留当前真实素材登记，revision 继续递增，允许撤销。拒绝其他工程、缺失登记和未实现的通道状态。
@@ -30,7 +30,7 @@
 ## 冲突、失败和文件
 
 - 默认预览 10 分钟有效。同工程准备新操作会作废旧预览；最多同时保留 20 个工程的预览。
-- `preview_missing`、`preview_expired`、`preview_stale` 返回 HTTP 409。客户端停止确认，取消并重新准备，不能自动把新结果当成用户已批准。
+- `preview_missing`、`preview_expired`、`preview_stale` 返回 HTTP 409。客户端停止确认并重读已保存工程、恢复输入，不自动重新准备或重放命令；需审阅的结果仍须重新取得用户批准。
 - 磁盘保存失败时 live Project 与已有磁盘文件保持不变；有效期内可重试同一 ID。确认进行中锁定暂存结果，避免到期清理上传文件；并发确认共用一次保存。
 - HTTP mutation 锁维持同工程请求互斥；Engine 保持原有运行任务互斥。异步任务改变工程也会导致旧预览失效。
 - 真实媒体先写入工程 imports、经 FFprobe 探测，可生成缩略图，但未确认前不加入素材库或时间线。正常取消、过期、服务关闭清理暂存副本与缩略图；原文件不改变。

@@ -6,4 +6,4 @@
 
 详细范围和后续验收标准在 docs/ai-drama-editor-prd-v0.2.md；当前功能和未完成事项以 README.md 为准。
 
-本轮以“重要编辑预览 → 确认 → 原子保存”为统一入口，保留既有自动方案批准。Project 为权威模型，EDL 派生；AI 统一经 ModelGateway，无 Token 仍可完成本地编辑与导出。见 docs/EDITING_PROTOCOL.md 和 docs/DEVELOPMENT_PLAN.md。
+编辑经服务端暂存与原子提交；日常手动操作直接保存，无逐次确认弹窗，保留撤销重做。AI 结果和 EDL 恢复保留整体审阅，保留既有自动方案批准。Project 为权威模型，EDL 派生；AI 统一经 ModelGateway，无 Token 仍可完成本地编辑与导出。见 docs/EDITING_PROTOCOL.md 和 docs/DEVELOPMENT_PLAN.md。

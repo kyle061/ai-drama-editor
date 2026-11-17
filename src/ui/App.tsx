@@ -76,6 +76,7 @@ import { Modal } from "./Modal";
 import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
 import type { OperationPreview } from "../core/edl";
+import { needsOperationReview, resolveOperationResult } from "./operationFlow";
 
 type Page =
   "projects" | "editor" | "trends" | "captions" | "settings" | "tasks";
@@ -145,6 +146,9 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<Project | null>(null);
   const [page, setPage] = useState<Page>("projects");
+  const [settingsProvider, setSettingsProvider] = useState<
+    string | undefined
+  >();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
@@ -164,6 +168,7 @@ export default function App() {
   const [operationBusy, setOperationBusy] = useState(false);
   const [operationError, setOperationError] = useState("");
   const [operationInvalid, setOperationInvalid] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [inputEpoch, setInputEpoch] = useState(0);
   const requesting = useRef(false);
   const pending = useRef<{
@@ -196,6 +201,7 @@ export default function App() {
   const activeAsset = project?.assets.find((a) => a.id === activeClip?.assetId);
   const selectedClip = project?.clips.find((c) => c.id === selected);
   const plan = project?.plans.find((p) => p.id === project.activePlanId);
+  const planModel = boot?.aiTextTasks.plan;
   const remoteBusy =
     project &&
     ["running", "previewing", "pausing"].includes(project.execution.phase);
@@ -368,19 +374,38 @@ export default function App() {
   }, [project?.execution.phase, project?.execution.previewStepIds.join(",")]);
   async function receive(
     result: Project | OperationPreview | undefined,
+    review: boolean,
   ): Promise<Project | undefined> {
-    if (!result) return;
-    if (!("kind" in result) || result.kind !== "operation-preview") {
-      setProject(result as Project);
-      return result as Project;
-    }
-    setPlaying(false);
-    setOperationError("");
-    setOperationInvalid(false);
-    return new Promise((resolve) => {
-      pending.current = { preview: result, resolve };
-      setOperation(result);
+    const next = await resolveOperationResult(result, {
+      confirm: async (preview) => {
+        setPlaying(false);
+        setSavingEdit(true);
+        try {
+          return await api<Project>(
+            "/projects/" + preview.projectId + "/confirm-operation",
+            { previewId: preview.id },
+          );
+        } finally {
+          setSavingEdit(false);
+        }
+      },
+      review: review
+        ? (preview) => {
+            setPlaying(false);
+            setOperationError("");
+            setOperationInvalid(false);
+            const result = new Promise<Project | undefined>((resolve) => {
+              pending.current = { preview, resolve };
+              setOperation(preview);
+            });
+            // The pending gate is installed before enabling the review buttons.
+            requesting.current = false;
+            return result;
+          }
+        : undefined,
     });
+    if (next) setProject(next);
+    return next;
   }
   async function finishOperation(confirm: boolean) {
     const value = pending.current;
@@ -420,23 +445,47 @@ export default function App() {
       setOperationBusy(false);
     }
   }
-  const action = async (
-    route: string,
-    body: unknown = {},
-    label = "准备操作预览",
-  ): Promise<Project | undefined> => {
+  async function performProjectAction(
+    label: string,
+    request: () => Promise<Project | OperationPreview>,
+    review = false,
+  ): Promise<Project | undefined> {
     if (!project || pending.current || requesting.current) return;
     requesting.current = true;
-    const result = await run(label, () =>
-      api<Project | OperationPreview>(
-        "/projects/" + project.id + "/" + route,
-        body,
-      ),
+    try {
+      return await run(label, async () => {
+        try {
+          return await receive(await request(), review);
+        } catch (cause) {
+          // A lost commit response may still have saved. Read the authority;
+          // never replay the edit or prepare a replacement on uncertainty.
+          setInputEpoch((n) => n + 1);
+          const message = cause instanceof Error ? cause.message : "操作失败";
+          try {
+            setProject(await api<Project>("/projects/" + project.id));
+          } catch {
+            throw new Error(message + "；无法读取保存状态，请重新打开工程。");
+          }
+          throw cause;
+        }
+      });
+    } finally {
+      requesting.current = false;
+    }
+  }
+  const action = (
+    route: string,
+    body: unknown = {},
+    label = "保存编辑",
+  ): Promise<Project | undefined> => {
+    if (!project) return Promise.resolve(undefined);
+    const id = project.id;
+    return performProjectAction(
+      label,
+      () =>
+        api<Project | OperationPreview>("/projects/" + id + "/" + route, body),
+      needsOperationReview(route, body),
     );
-    // Install the pending gate before releasing the request gate.
-    const received = receive(result);
-    requesting.current = false;
-    return received;
   };
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
@@ -485,8 +534,7 @@ export default function App() {
     )
       return;
     for (const [i, file] of files.entries()) {
-      requesting.current = true;
-      const result = await run(
+      const result = await performProjectAction(
         "探测素材 " + (i + 1) + "/" + files.length + " · " + file.name,
         () =>
           api<OperationPreview>(
@@ -498,9 +546,7 @@ export default function App() {
             file,
           ),
       );
-      const received = receive(result);
-      requesting.current = false;
-      if (!(await received)) break;
+      if (!result) break;
     }
   }
   function selectClip(id: string) {
@@ -644,11 +690,13 @@ export default function App() {
                 }
               />
               <span>
-                {project.saveState === "saved"
-                  ? "工程已保存"
-                  : project.saveState === "save_failed"
-                    ? "保存失败"
-                    : "等待保存"}
+                {savingEdit || operationBusy
+                  ? "正在保存…"
+                  : project.saveState === "saved"
+                    ? "工程已保存"
+                    : project.saveState === "save_failed"
+                      ? "保存失败"
+                      : "等待保存"}
               </span>
             </>
           )}
@@ -1454,6 +1502,9 @@ export default function App() {
                             className="grow"
                             disabled={
                               blocked ||
+                              (project.mode === "edit" &&
+                                useAI &&
+                                !planModel?.ready) ||
                               (project.mode === "edit"
                                 ? !project.clips.length
                                 : !project.shots.length)
@@ -1482,6 +1533,37 @@ export default function App() {
                             </Button>
                           )}
                         </div>
+                        {project.mode === "edit" && useAI && planModel && (
+                          <div className="ai-model-status" role="status">
+                            <p>
+                              {planModel.ready
+                                ? "剪辑规划：" +
+                                  planModel.providerName +
+                                  " · " +
+                                  planModel.model
+                                : "剪辑规划 · " + planModel.message}
+                            </p>
+                            <div className="row wrap">
+                              <Button
+                                disabled={blocked}
+                                onClick={() => {
+                                  setSettingsProvider(planModel.providerId);
+                                  setPage("settings");
+                                }}
+                              >
+                                配置剪辑规划
+                              </Button>
+                              {!planModel.ready && (
+                                <Button
+                                  disabled={blocked}
+                                  onClick={() => setUseAI(false)}
+                                >
+                                  使用本地规则
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <p className="hint">
                           {project.mode === "generate"
                             ? "确认分镜、模型与预算后，连续生成视频。"
@@ -1491,6 +1573,7 @@ export default function App() {
                         </p>
                         {plan && (
                           <div className="plan-summary">
+                            <strong>已保存方案</strong>
                             <p>{plan.summary}</p>
                             {plan.invalidated && (
                               <p className="warning">
@@ -1652,6 +1735,7 @@ export default function App() {
           {page === "settings" && boot && (
             <SettingsPage
               boot={boot}
+              initialProviderId={settingsProvider}
               onRefresh={refresh}
               run={run}
               busy={!!busy}
@@ -2279,11 +2363,13 @@ function CaptionsPage({
 }
 function SettingsPage({
   boot,
+  initialProviderId,
   run,
   onRefresh,
   busy,
 }: {
   boot: Bootstrap;
+  initialProviderId?: string;
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
   onRefresh: () => Promise<Bootstrap>;
   busy: boolean;
@@ -2291,7 +2377,16 @@ function SettingsPage({
   const [settings, setSettings] = useState<AppSettings>(() =>
     structuredClone(boot.settings),
   );
-  const [selected, setSelected] = useState("openai");
+  const [selected, setSelected] = useState(
+    () =>
+      (
+        boot.settings.providers.find((p) => p.id === initialProviderId) ||
+        boot.settings.providers.find(
+          (p) => p.id === boot.settings.assignments.plan,
+        ) ||
+        boot.settings.providers[0]
+      )?.id || "openai",
+  );
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
   const [models, setModels] = useState<string[]>([]);
@@ -2303,15 +2398,15 @@ function SettingsPage({
         x.id === p.id ? { ...x, ...update } : x,
       ),
     });
-  const save = async () => {
-    const result = await api<AppSettings>("/settings", settings);
+  const save = async (next = settings) => {
+    await api<AppSettings>("/settings", next);
     if (key.trim()) {
       await api("/providers/" + p.id + "/key", { key: key.trim() });
       setKey("");
     }
-    await onRefresh();
+    const latest = await onRefresh();
     setMessage("设置已保存。");
-    return result;
+    return latest;
   };
   const authorize = (allowed: boolean) =>
     setSettings({
@@ -2371,6 +2466,14 @@ function SettingsPage({
             </span>
           </div>
           <div className="settings-form">
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={p.enabled}
+                onChange={(e) => patch({ enabled: e.target.checked })}
+              />
+              启用此服务
+            </label>
             <label>
               API 地址
               <input
@@ -2413,6 +2516,30 @@ function SettingsPage({
                 ))}
               </datalist>
             </label>
+            {models.length > 0 && (
+              <label>
+                从服务返回的模型中选择
+                <select
+                  aria-label="可用模型"
+                  value={models.includes(p.model) ? p.model : ""}
+                  onChange={(e) => {
+                    patch({ model: e.target.value });
+                    setMessage(
+                      "已选择模型，请保存设置；如用于剪辑，请同时检查下方任务分配。",
+                    );
+                  }}
+                >
+                  <option value="" disabled>
+                    选择此账号实际可用的模型
+                  </option>
+                  {models.map((model) => (
+                    <option key={model} value={model}>
+                      {model}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div className="row wrap">
               <Button
                 disabled={busy || !p.baseUrl}
@@ -2426,7 +2553,7 @@ function SettingsPage({
                     setMessage(
                       "获得 " +
                         data.models.length +
-                        " 个模型，请在模型输入框中选择。",
+                        " 个模型，请从下拉列表选择后保存。",
                     );
                   })
                 }
@@ -2521,6 +2648,41 @@ function SettingsPage({
                 {message}
               </p>
             )}
+            {p.kind !== "video" && (
+              <div className="ai-model-status">
+                <p>
+                  剪辑规划当前使用：
+                  {settings.providers.find(
+                    (item) => item.id === settings.assignments.plan,
+                  )?.name || "未分配"}
+                  。在其他服务中填写模型不会自动更换任务分配。
+                </p>
+                <Button
+                  disabled={busy || !p.model.trim() || !p.enabled}
+                  onClick={() =>
+                    void run("保存剪辑规划设置", async () => {
+                      const next = {
+                        ...settings,
+                        assignments: { ...settings.assignments, plan: p.id },
+                      };
+                      setSettings(next);
+                      const latest = await save(next);
+                      setMessage(
+                        "剪辑规划已分配给 " +
+                          p.name +
+                          " · " +
+                          p.model +
+                          (latest.aiTextTasks.plan.ready
+                            ? "。可返回剪辑页生成在线方案。"
+                            : "。" + latest.aiTextTasks.plan.message),
+                      );
+                    })
+                  }
+                >
+                  保存并用于剪辑规划
+                </Button>
+              </div>
+            )}
           </div>
           <div className="divider" />
           <h2>任务分配与执行</h2>
@@ -2554,6 +2716,7 @@ function SettingsPage({
                     .map((p) => (
                       <option value={p.id} key={p.id}>
                         {p.name}
+                        {p.model ? " · " + p.model : "（未选择模型）"}
                       </option>
                     ))}
                 </select>

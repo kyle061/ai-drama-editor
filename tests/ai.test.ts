@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { Store } from "../src/server/store.js";
 import { AI } from "../src/server/ai.js";
-import { Engine } from "../src/server/engine.js";
+import { Engine, newClip } from "../src/server/engine.js";
 import { OperationService } from "../src/server/operations.js";
 import { run, binaries } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
@@ -126,6 +126,71 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("模拟供应商协议与远程任务一致性", () => {
+  it("规划检查实际任务分配和模型，失败不请求供应商或伪造方案", async () => {
+    const previous = structuredClone(store.settings);
+    const calls = textRequests;
+    try {
+      const openai = store.settings.providers.find((p) => p.id === "openai")!;
+      const compatible = store.settings.providers.find(
+        (p) => p.id === "compatible",
+      )!;
+      openai.model = " ";
+      store.settings.assignments.plan = openai.id;
+      expect(ai.textTaskStatus("plan")).toMatchObject({
+        ready: false,
+        code: "model",
+        providerId: "openai",
+      });
+      compatible.model = "local-fixture-model";
+      expect(ai.textTaskStatus("plan").ready).toBe(false);
+      const p = await store.create("规划配置验证", "edit", "9:16");
+      const fixtureAsset = {
+        id: "fixture",
+        name: "mock-service-output.mp4",
+        path: path.join(root, "mock-service-output.mp4"),
+        kind: "video" as const,
+        durationMs: 2000,
+        hasAudio: false,
+        status: "ready" as const,
+        origin: "import" as const,
+        analysisStatus: "none" as const,
+        fingerprint: { size: bytes.length, mtimeMs: 0 },
+      };
+      p.assets.push(fixtureAsset);
+      p.clips.push(newClip(p, fixtureAsset));
+      await engine.plan(p, "本地测试", 3000, false);
+      const existing = p.activePlanId;
+      await expect(engine.plan(p, "在线测试", 3000, true)).rejects.toThrow(
+        /选择模型/,
+      );
+      expect(p.activePlanId).toBe(existing);
+      expect(p.plans).toHaveLength(1);
+      expect(textRequests).toBe(calls);
+      store.settings.assignments.plan = compatible.id;
+      expect(ai.textTaskStatus("plan")).toMatchObject({
+        ready: true,
+        providerId: compatible.id,
+        model: compatible.model,
+      });
+      compatible.enabled = false;
+      expect(ai.textTaskStatus("plan").code).toBe("provider");
+      compatible.enabled = true;
+      compatible.baseUrl = "invalid";
+      expect(ai.textTaskStatus("plan").code).toBe("base_url");
+      compatible.baseUrl = "https://example.com/v1";
+      expect(ai.textTaskStatus("plan").code).toBe("key");
+      await ai.setKey(compatible.id, "test-only-key");
+      expect(ai.textTaskStatus("plan").ready).toBe(true);
+      store.settings.dataScope.authorizedProviderIds = [];
+      expect(ai.textTaskStatus("plan").code).toBe("data_scope");
+      expect(JSON.stringify(ai.textTaskStatus("plan"))).not.toContain(
+        "test-only-key",
+      );
+    } finally {
+      store.settings = previous;
+      await ai.setKey("compatible", "");
+    }
+  });
   it("原生响应适配、模型列表和数据授权拦截", async () => {
     expect(await ai.models("openai")).toEqual(["local-fixture-model"]);
     for (const [id, expected] of [

@@ -548,6 +548,16 @@ export interface CapabilityReport {
   note: string;
 }
 
+export type AITextTask = "plan" | "script" | "translate";
+export interface AITextTaskStatus {
+  providerId: string;
+  providerName: string;
+  model: string;
+  ready: boolean;
+  code?: string;
+  message: string;
+}
+
 export interface TrendSourceConfig {
   id: string;
   type: "bilibili" | "rss" | "manual";

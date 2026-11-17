@@ -7,6 +7,7 @@ import type {
   Shot,
   Character,
   SceneProfile,
+  AITextTaskStatus,
 } from "../core/types.js";
 import type { Store } from "./store.js";
 import { readJson, writeJson } from "./store.js";
@@ -66,13 +67,13 @@ export class ModelGateway {
     if (!p) throw new AppError("provider", "请先配置 AI 服务");
     return p;
   }
-  async request(
-    p: ProviderConfig,
-    route: string,
-    init: RequestInit = {},
-    signal?: AbortSignal,
-  ): Promise<Response> {
-    const base = new URL(p.baseUrl.replace(/\/+$/, "") + "/");
+  private connection(p: ProviderConfig) {
+    let base: URL;
+    try {
+      base = new URL(p.baseUrl.replace(/\/+$/, "") + "/");
+    } catch {
+      throw new AppError("base_url", "请填写有效的 AI 服务地址");
+    }
     if (
       base.protocol !== "https:" &&
       !(
@@ -87,6 +88,53 @@ export class ModelGateway {
     const key = this.keys[p.id];
     if (!key && !["localhost", "127.0.0.1", "[::1]"].includes(base.hostname))
       throw new AppError("key", "请填写并保存 API Key");
+    return { base, key };
+  }
+  textTaskStatus(
+    task: keyof Store["settings"]["assignments"],
+  ): AITextTaskStatus {
+    const providerId = this.store.settings.assignments[task];
+    const configured = this.store.settings.providers.find(
+      (p) => p.id === providerId,
+    );
+    const status = {
+      providerId,
+      providerName: configured?.name || providerId || "未分配服务",
+      model: configured?.model || "",
+    };
+    try {
+      const p = this.getProvider(providerId);
+      if (p.kind === "video")
+        throw new AppError("provider", "文字任务需要选择文字模型服务");
+      if (!p.model.trim())
+        throw new AppError(
+          "model",
+          "尚未选择模型，请选择模型并保存，或更换任务分配",
+        );
+      this.authorize(p, "text");
+      this.connection(p);
+      return {
+        ...status,
+        ready: true,
+        message: "已配置；连接与模型能力以实际请求为准",
+      };
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return {
+        ...status,
+        ready: false,
+        code: error.code,
+        message: status.providerName + "：" + error.message,
+      };
+    }
+  }
+  async request(
+    p: ProviderConfig,
+    route: string,
+    init: RequestInit = {},
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    const { base, key } = this.connection(p);
     const headers = new Headers(init.headers);
     if (p.kind === "anthropic") {
       headers.set("x-api-key", key || "");
@@ -145,9 +193,10 @@ export class ModelGateway {
     system: string,
     input: string,
   ): Promise<string> {
-    const p = this.getProvider(this.store.settings.assignments[task]);
-    if (!p.model) throw new AppError("model", "请先选择或填写实际可用模型");
-    this.authorize(p, "text");
+    const status = this.textTaskStatus(task);
+    if (!status.ready)
+      throw new AppError(status.code || "provider", status.message);
+    const p = this.getProvider(status.providerId);
     let route = "chat/completions";
     let payload: unknown;
     if (p.kind === "anthropic") {

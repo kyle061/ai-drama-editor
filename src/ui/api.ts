@@ -1,4 +1,9 @@
-import type { AppSettings, Project } from "../core/types";
+import type {
+  AppSettings,
+  Project,
+  AITextTask,
+  AITextTaskStatus,
+} from "../core/types";
 let token = "";
 export interface ProjectSummary {
   id: string;
@@ -15,6 +20,7 @@ export interface Bootstrap {
   settings: AppSettings;
   hasKeys: Record<string, boolean>;
   encryptedStorage: boolean;
+  aiTextTasks: Record<AITextTask, AITextTaskStatus>;
 }
 export async function api<T>(
   route: string,

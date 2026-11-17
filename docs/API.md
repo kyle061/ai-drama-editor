@@ -3,7 +3,7 @@
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。
 
 - GET /api/session：既有 X-Jingxu-Client: desktop-v1 客户端头初始化本机会话。
-- GET /api/v1/bootstrap：工程列表与设置，建立媒体下载 cookie。
+- GET /api/v1/bootstrap：工程列表与设置，建立媒体下载 cookie；新增 aiTextTasks（plan/script/translate），含 providerId、providerName、model、ready、code、message，由 Gateway 使用与实际请求一致的配置检查生成，不含凭据，不进行在线请求，不宣称模型能力可用。
 - POST /api/v1/projects：创建工程。
 - GET /api/v1/projects/:id：已保存工程。
 - GET /api/v1/projects/:id/edl：校验后的 EDL 2.0。

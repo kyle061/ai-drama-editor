@@ -86,6 +86,17 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("启动信息包含 Gateway 的任务配置状态，不把缺失模型报告为可用", async () => {
+    const boot = await call("/bootstrap");
+    expect(boot.aiTextTasks.plan).toMatchObject({
+      providerId: "openai",
+      ready: false,
+      code: "model",
+    });
+    expect(boot.aiTextTasks.script.ready).toBe(false);
+    expect(boot.aiTextTasks.translate.ready).toBe(false);
+    expect(JSON.stringify(boot.aiTextTasks)).not.toMatch(/Bearer|api[_-]?key/i);
+  });
   it("拒绝无会话和跨站 API 请求", async () => {
     expect((await fetch(service.url + "/api/bootstrap")).status).toBe(401);
     expect(

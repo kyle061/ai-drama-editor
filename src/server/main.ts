@@ -140,6 +140,12 @@ export async function startServer(
               store.settings.providers.map((p) => [p.id, ai.hasKey(p.id)]),
             ),
             encryptedStorage: !!options.cipher,
+            aiTextTasks: Object.fromEntries(
+              (["plan", "script", "translate"] as const).map((task) => [
+                task,
+                ai.textTaskStatus(task),
+              ]),
+            ),
           });
         }
         if (url.pathname === "/api/settings" && req.method === "POST") {
