@@ -1,0 +1,64 @@
+export type WorkflowState =
+  | "pending"
+  | "queued"
+  | "running"
+  | "waiting_approval"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "paused";
+export interface WorkflowNode {
+  id: string;
+  label: string;
+  kind:
+    "project_summary" | "validate_edl" | "check_assets" | "approval" | "report";
+  needs: string[];
+  timeoutMs: number;
+}
+export interface WorkflowDefinition {
+  id: string;
+  version: number;
+  name: string;
+  description: string;
+  nodes: WorkflowNode[];
+}
+export interface WorkflowStep {
+  nodeId: string;
+  state: WorkflowState;
+  input: Record<string, unknown>;
+  output?: unknown;
+  attempts: {
+    number: number;
+    startedAt: string;
+    finishedAt?: string;
+    error?: string;
+  }[];
+  error?: string;
+}
+export interface ProductionTask {
+  formatVersion: 1;
+  id: string;
+  operatorId: string;
+  requestId: string;
+  projectId: string;
+  workflow: WorkflowDefinition;
+  input: { projectId: string; projectSha256: string; projectRevision: number };
+  state: WorkflowState;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+  steps: WorkflowStep[];
+  logs: { sequence: number; at: string; nodeId?: string; message: string }[];
+  approvals: {
+    nodeId: string;
+    decision: string;
+    at: string;
+    operatorId: string;
+  }[];
+  retryCount: number;
+  error?: string;
+}
+export interface ProductionOverview {
+  templates: WorkflowDefinition[];
+  tasks: ProductionTask[];
+}

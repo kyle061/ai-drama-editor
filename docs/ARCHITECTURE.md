@@ -23,6 +23,8 @@ systemd 以专用非登录账号运行程序，发布与数据目录分离。协
 
 ## 数据权威
 
+AI Auto Production Phase A 新增 Go `internal/workflow`，只拥有不可变版本模板、生产任务/步骤、输入输出、审批和日志，JSON 原子持久化于 workspace/production。它只读工程与素材并复用 editor.ProjectEDL，不打开第二个工程 Store，不执行内容编辑或供应商请求。新生产页经原会话/传输调用 Go；重启、并发和审核边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。SQL/Redis 等仍未接入实际工作流。
+
 当前 Project formatVersion 1 和工程目录仍为已保存数据权威。协议 2.0 是经过校验的标准编辑交换与渲染输入，通过单一 adapter 从 Project 派生、恢复；不能在数据库和 EDL 中分别修改出两套状态。
 
 恢复流程为 EDL 校验 → 当前素材登记匹配 → 在 detached Project 上恢复 → 真实差异与画面 → 用户确认 → 原子写盘 → 发布 live Project。原格式、数据目录、供应商凭据与生成任务保持兼容。

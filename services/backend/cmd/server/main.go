@@ -4,6 +4,7 @@ import (
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
 	"auto-studio/backend/internal/settings"
+	"auto-studio/backend/internal/workflow"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -49,6 +50,13 @@ func main() {
 		os.Exit(1)
 	}
 	defer renderer.Close()
+	workflows, workflowErr := workflow.Open(directory)
+	if workflowErr != nil {
+		// Damaged orchestration records must not disable the professional editor.
+		slog.Error("workflow storage unavailable", "error", workflowErr)
+	} else {
+		defer workflows.Close()
+	}
 	token := os.Getenv("AUTO_STUDIO_BACKEND_TOKEN")
 	if token == "" {
 		var secret [32]byte
@@ -63,7 +71,7 @@ func main() {
 		slog.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Workflows: workflows, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

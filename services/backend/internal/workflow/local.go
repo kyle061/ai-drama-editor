@@ -1,0 +1,103 @@
+package workflow
+
+import (
+	"auto-studio/backend/internal/editor"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Runner is an execution dependency, not a second provider/tool registry. Phase A
+// has only bounded, read-only local checks; future AI tools must use the Gateway.
+type Runner func(context.Context, Node, Input, map[string]json.RawMessage) (json.RawMessage, error)
+
+func readProject(directory, projectID string) (editor.Project, Input, error) {
+	var p editor.Project
+	if !identifier.MatchString(projectID) {
+		return p, Input{}, problem("workflow_input", "工程 ID 无效")
+	}
+	base := filepath.Join(directory, "projects", projectID)
+	real, err := filepath.EvalSymlinks(base)
+	if err != nil || real != base {
+		return p, Input{}, problem("workflow_project", "工程目录不可用")
+	}
+	file := filepath.Join(base, "project.json")
+	real, err = filepath.EvalSymlinks(file)
+	if err != nil || real != file {
+		return p, Input{}, problem("workflow_project", "工程文件不可用")
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return p, Input{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (16<<20)+1))
+	if err != nil || len(data) > 16<<20 {
+		return p, Input{}, errors.New("无法读取工程或工程超过 16MB")
+	}
+	if err = json.Unmarshal(data, &p); err != nil || p.ID != projectID || p.FormatVersion != 1 {
+		return p, Input{}, problem("workflow_project", "工程格式无效")
+	}
+	p.Directory = base
+	hash := sha256.Sum256(data)
+	return p, Input{projectID, hex.EncodeToString(hash[:]), p.Revision}, nil
+}
+func (e *Engine) checkInput(input Input) (editor.Project, error) {
+	p, current, err := readProject(e.directory, input.ProjectID)
+	if err != nil {
+		return p, err
+	}
+	if current.ProjectSHA256 != input.ProjectSHA256 {
+		return p, problem("workflow_stale", "工程已变化，请取消此任务并基于当前工程新建检查")
+	}
+	return p, nil
+}
+func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[string]json.RawMessage) (json.RawMessage, error) {
+	p, err := e.checkInput(input)
+	if err != nil {
+		return nil, err
+	}
+	if err = ctx.Err(); err != nil {
+		return nil, err
+	}
+	var output any
+	switch node.Kind {
+	case "project_summary":
+		output = map[string]any{"projectId": p.ID, "name": p.Name, "revision": p.Revision, "assetCount": len(p.Assets), "clipCount": len(p.Clips), "captionCount": len(p.Cues), "hasTimeline": len(p.Clips) > 0}
+	case "validate_edl":
+		doc, err := editor.ProjectEDL(p)
+		if err != nil {
+			return nil, err
+		}
+		output = map[string]any{"valid": true, "schemaVersion": doc.SchemaVersion, "trackCount": len(doc.Tracks), "captionCount": len(doc.Subtitles)}
+	case "check_assets":
+		issues := []map[string]string{}
+		for _, asset := range p.Assets {
+			if err = ctx.Err(); err != nil {
+				return nil, err
+			}
+			file, err := filepath.EvalSymlinks(asset.Path)
+			rel, relErr := filepath.Rel(p.Directory, file)
+			if err != nil || relErr != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				issues = append(issues, map[string]string{"assetId": asset.ID, "name": asset.Name, "issue": "素材缺失或不属于当前工程"})
+				continue
+			}
+			info, err := os.Stat(file)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				issues = append(issues, map[string]string{"assetId": asset.ID, "name": asset.Name, "issue": "素材为空、缺失或不可读"})
+			}
+		}
+		output = map[string]any{"checked": len(p.Assets), "issues": issues, "ready": len(issues) == 0}
+	case "report":
+		output = map[string]any{"type": "project-readiness", "projectId": p.ID, "projectRevision": input.ProjectRevision, "projectSha256": input.ProjectSHA256, "generatedAt": now(), "reviewedDependencies": deps, "scope": "工程、EDL 与素材就绪检查；不代表成片画质、音频或语义质量验收"}
+	default:
+		return nil, errors.New("当前工作流节点未开放")
+	}
+	return json.Marshal(output)
+}

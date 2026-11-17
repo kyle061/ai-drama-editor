@@ -122,10 +122,14 @@ export async function startBackend(directory: string) {
       throw new AppError(
         value.code || "backend",
         value.error || "Go 业务服务请求失败",
+        { status: response.status },
       );
     return value as T;
   };
   return {
+    // Only transport: task validation, scheduling and persistence belong to Go.
+    production: (route: string, data?: unknown) =>
+      request<unknown>("/production" + route, data, 120000),
     prepareImport: (project: Project, file: string, name: string) =>
       request<{
         project: Project;

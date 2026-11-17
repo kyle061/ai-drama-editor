@@ -90,6 +90,10 @@ func protocol(p Project) (edl.Edl, error) {
 	}
 	return edl.Validate(data)
 }
+
+// ProjectEDL validates a detached snapshot without opening another project Store.
+func ProjectEDL(p Project) (edl.Edl, error) { return protocol(p) }
+
 func (s *Store) EDL(projectID string) (edl.Edl, error) {
 	p, err := s.Get(projectID)
 	if err != nil {

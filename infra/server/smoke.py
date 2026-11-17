@@ -122,7 +122,34 @@ def main():
         subtitle_response = opener.open(base+root+'/srt')
         srt = subtitle_response.read().decode('utf-8-sig')
         assert 'Go VTT 导入验收' in srt and '00:00:00,500 --> 00:00:01,500' in srt and '00:00:01,500 --> 00:00:02,500' in srt
-        print(json.dumps({'result':'PASS','projectId':project_id,'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','invalid VTT atomic rejection','VTT discard cleanup','VTT cut mapping','confirm idempotence','subtitle undo/redo','EDL 2.0','burn-in preview','Go burn-in export','authenticated MP4/SRT download']}, ensure_ascii=False))
+        # Phase A is a real, persistent, read-only DAG. It must stop at review
+        # and leave the saved engineering timeline byte-for-byte unchanged.
+        project_file = Path(project['directory'])/'project.json'
+        before_workflow = project_file.read_bytes()
+        overview = call('/api/production?projectId='+project_id)
+        template = next(d for d in overview['templates'] if d['id']=='project-readiness' and d['version']==1)
+        task = call('/api/production/tasks', {'projectId':project_id,'workflowId':template['id'],'version':template['version'],'requestId':'deployment-readiness-'+project_id})
+        task_route = '/api/production/tasks/'+task['id']
+        task = call(task_route+'/control', {'action':'start','revision':task['revision']})
+        def wait_workflow(state):
+            deadline = time.monotonic()+20
+            while time.monotonic()<deadline:
+                current = call(task_route)
+                if current['state']==state:
+                    return current
+                assert current['state']!='failed', current.get('error')
+                time.sleep(0.1)
+            raise AssertionError('Workflow timed out: '+state)
+        task = wait_workflow('waiting_approval')
+        assert task['steps'][-1]['state']=='pending'
+        task = call(task_route+'/control', {'action':'approve','revision':task['revision'],'nodeId':'review'})
+        task = wait_workflow('succeeded')
+        assert task['steps'][-1]['output']['type']=='project-readiness'
+        assert len(task['approvals'])==1 and task['steps'][0]['attempts'][0]['number']==1
+        assert project_file.read_bytes()==before_workflow
+        task_file = Path('/var/lib/ai-auto-studio/production/tasks')/(task['id']+'.json')
+        assert json.loads(task_file.read_text())['state']=='succeeded'
+        print(json.dumps({'result':'PASS','projectId':project_id,'workflowTaskId':task['id'],'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','invalid VTT atomic rejection','VTT discard cleanup','VTT cut mapping','confirm idempotence','subtitle undo/redo','EDL 2.0','burn-in preview','Go burn-in export','authenticated MP4/SRT download','real readiness DAG','review gate','persisted report and approval','project bytes unchanged']}, ensure_ascii=False))
 
 
 if __name__ == '__main__':

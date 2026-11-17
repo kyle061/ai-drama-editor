@@ -62,6 +62,7 @@ import type {
 import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
+import { ProductionPage } from "./ProductionPage";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import {
@@ -87,7 +88,13 @@ import {
 import type { ProviderDataKind } from "../core/types";
 
 type Page =
-  "projects" | "editor" | "trends" | "captions" | "settings" | "tasks";
+  | "projects"
+  | "editor"
+  | "trends"
+  | "captions"
+  | "settings"
+  | "tasks"
+  | "production";
 const shortTime = (ms: number) =>
   formatTimecode(ms).replace(/^00:/, "").slice(0, -1);
 const phaseLabels: Record<string, string> = {
@@ -692,6 +699,7 @@ export default function App() {
     { id: "editor", title: "剪辑", icon: <PanelsTopLeft /> },
     { id: "trends", title: "热点", icon: <Flame /> },
     { id: "captions", title: "字幕", icon: <Captions /> },
+    { id: "production", title: "生产", icon: <WandSparkles /> },
     { id: "tasks", title: "任务", icon: <Clapperboard /> },
     { id: "settings", title: "AI 设置", icon: <SlidersHorizontal /> },
   ];
@@ -1797,6 +1805,7 @@ export default function App() {
               busy={blocked}
             />
           )}
+          {page === "production" && <ProductionPage project={project} />}
           {page === "tasks" && (
             <div className="content-page">
               <div className="page-heading">
@@ -2419,8 +2428,8 @@ function CaptionsPage({
         </div>
       ) : (
         <div className="quiet-empty">
-          导入
-          SRT / VTT 字幕、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
+          导入 SRT / VTT
+          字幕、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
         </div>
       )}
       {project && (

@@ -1,4 +1,21 @@
 /* Product surfaces inspired by the Raycast DESIGN.md reference. */
+.production-page { max-width: 1520px; margin-inline: auto; }
+.production-layout { display: grid; grid-template-columns: 290px minmax(0,1fr); gap: 20px; align-items: start; }
+.production-history { overflow: hidden; }
+.production-task { width: 100%; padding: 18px 16px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); text-align: left; background: transparent; }
+.production-task.selected { background: #b8efda09; box-shadow: inset 3px 0 var(--mint); }
+.production-task:hover { background: #ffffff06; }
+.production-tag { display: inline-flex; border: 1px solid var(--line); border-radius: 5px; padding: 4px 8px; font-size: 12px; color: var(--muted); }
+.production-state { white-space: nowrap; font-size: 12px; color: var(--muted); }
+.production-state.succeeded, .production-node.succeeded .production-node-icon { color: var(--mint); }
+.production-state.waiting_approval, .production-node.waiting_approval .production-node-icon { color: #e9c487; }
+.production-state.failed, .production-node.failed .production-node-icon { color: #ffb4b4; }
+.production-state.running, .production-node.running .production-node-icon { color: #8ac9ef; }
+.production-nodes { display: flex; flex-direction: column; gap: 12px; }
+.production-node { padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: #11121466; }
+.production-node-icon { display: grid; place-items: center; width: 28px; height: 28px; flex-shrink: 0; color: var(--muted); }
+.production-json { max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); font-size: 12px; line-height: 1.7; }
+@media (max-width: 1000px) { .production-layout { grid-template-columns: 1fr; } .production-history { max-height: 220px; overflow-y: auto; } }
 :root {
   --bg: #111214;
   --panel: #1b1d20;

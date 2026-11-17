@@ -4,6 +4,7 @@ import (
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/edl"
 	"auto-studio/backend/internal/settings"
+	"auto-studio/backend/internal/workflow"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -14,10 +15,11 @@ import (
 )
 
 type Options struct {
-	Settings *settings.Store
-	Editor   *editor.Store
-	Renderer *editor.Renderer
-	Token    string
+	Settings  *settings.Store
+	Editor    *editor.Store
+	Renderer  *editor.Renderer
+	Workflows *workflow.Engine
+	Token     string
 }
 
 func New(options ...Options) http.Handler {
@@ -41,6 +43,7 @@ func New(options ...Options) http.Handler {
 				fn(w, r)
 			}
 		}
+		registerWorkflows(mux, config.Workflows, protect)
 		if config.Editor != nil {
 			registerEditor(mux, config.Editor, protect)
 		}

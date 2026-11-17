@@ -1,0 +1,637 @@
+package workflow
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+)
+
+type execution struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+type Engine struct {
+	mu        sync.Mutex
+	directory string
+	templates map[string]Definition
+	tasks     map[string]Task
+	active    map[string]*execution
+	closed    bool
+	fault     error
+	runner    Runner
+	write     func(string, []byte) error
+}
+
+func atomicWrite(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(file), ".workflow-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), file)
+}
+func templateKey(id string, version int) string { return fmt.Sprintf("%s-v%d", id, version) }
+func Open(directory string) (*Engine, error) {
+	absolute, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, err
+	}
+	// Resolve the workspace root once, matching the existing detached renderer.
+	if err = os.MkdirAll(absolute, 0700); err != nil {
+		return nil, err
+	}
+	absolute, err = filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{directory: absolute, templates: map[string]Definition{}, tasks: map[string]Task{}, active: map[string]*execution{}, write: atomicWrite}
+	e.runner = e.local
+	for _, kind := range []string{"templates", "tasks"} {
+		dir := filepath.Join(absolute, "production", kind)
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+		real, err := filepath.EvalSymlinks(dir)
+		if err != nil || real != dir {
+			return nil, errors.New("工作流目录不能是符号链接")
+		}
+		files, err := filepath.Glob(filepath.Join(dir, "*.json"))
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			info, err := os.Lstat(file)
+			if err != nil || !info.Mode().IsRegular() || info.Size() > 16<<20 {
+				return nil, errors.New("工作流记录不可读或过大")
+			}
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return nil, err
+			}
+			if kind == "templates" {
+				var d Definition
+				if err = json.Unmarshal(data, &d); err != nil {
+					return nil, err
+				}
+				if err = validate(d); err != nil {
+					return nil, err
+				}
+				key := templateKey(d.ID, d.Version)
+				if filepath.Base(file) != key+".json" {
+					return nil, errors.New("工作流模板身份不一致")
+				}
+				e.templates[key] = d
+			} else {
+				var t Task
+				if err = json.Unmarshal(data, &t); err != nil {
+					return nil, err
+				}
+				if t.FormatVersion != 1 || !identifier.MatchString(t.ID) || !identifier.MatchString(t.ProjectID) || !identifier.MatchString(t.RequestID) || t.Revision < 1 || !validState(t.State) || t.RetryCount < 0 || t.RetryCount > 3 || filepath.Base(file) != t.ID+".json" || t.ProjectID != t.Input.ProjectID || t.OperatorID != "local-operator" || len(t.Steps) != len(t.Workflow.Nodes) || len(t.Input.ProjectSHA256) != 64 {
+					return nil, errors.New("工作流任务格式无效")
+				}
+				if err = validate(t.Workflow); err != nil {
+					return nil, err
+				}
+				for i, s := range t.Steps {
+					if s.NodeID != t.Workflow.Nodes[i].ID || !validState(s.State) || s.State == Queued || s.State == Succeeded && !json.Valid(s.Output) || s.State == Waiting && t.Workflow.Nodes[i].Kind != "approval" {
+						return nil, errors.New("工作流步骤身份不一致")
+					}
+				}
+				e.tasks[t.ID] = t
+				if t.State == Running || t.State == Queued {
+					t.State = Paused
+					t.Error = "应用曾中断，已保留完成节点；请检查后恢复"
+					for i := range t.Steps {
+						if t.Steps[i].State == Running {
+							interrupt(&t.Steps[i], Paused, t.Error)
+						}
+					}
+					logEvent(&t, "", t.Error)
+					if err = e.save(t); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	d := defaultDefinition()
+	if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
+		if _, err = e.SaveTemplate(d); err != nil {
+			return nil, err
+		}
+	}
+	return e, nil
+}
+func logEvent(t *Task, node, message string) {
+	sequence := 1
+	if len(t.Logs) > 0 {
+		sequence = t.Logs[len(t.Logs)-1].Sequence + 1
+	}
+	t.Logs = append(t.Logs, Event{sequence, now(), node, message})
+	if len(t.Logs) > 1000 {
+		t.Logs = t.Logs[len(t.Logs)-1000:]
+	}
+}
+func interrupt(s *Step, state State, message string) {
+	s.State = state
+	s.Error = message
+	if len(s.Attempts) > 0 {
+		a := &s.Attempts[len(s.Attempts)-1]
+		a.FinishedAt = now()
+		a.Error = message
+	}
+}
+
+// save publishes only after durable replacement; a write failure stops new
+// execution, and cannot leave an unrecorded side effect running in the queue.
+func (e *Engine) save(t Task) error {
+	t.Revision++
+	t.UpdatedAt = now()
+	data, err := json.Marshal(t)
+	if err != nil {
+		return err
+	}
+	if err = e.write(filepath.Join(e.directory, "production", "tasks", t.ID+".json"), data); err != nil {
+		e.fault = problem("workflow_storage", "工作流保存失败，执行已停止；请检查磁盘后重启应用")
+		return e.fault
+	}
+	e.tasks[t.ID] = copyValue(t)
+	return nil
+}
+func (e *Engine) available() error {
+	if e.closed {
+		return problem("workflow_closed", "工作流服务已关闭")
+	}
+	return e.fault
+}
+func (e *Engine) SaveTemplate(d Definition) (Definition, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.available(); err != nil {
+		return Definition{}, err
+	}
+	if d.ID == "" {
+		d.ID = newID("wf_")
+		d.Version = 1
+	}
+	if err := validate(d); err != nil {
+		return Definition{}, err
+	}
+	key := templateKey(d.ID, d.Version)
+	if existing, ok := e.templates[key]; ok {
+		a, _ := json.Marshal(existing)
+		b, _ := json.Marshal(d)
+		if string(a) == string(b) {
+			return copyValue(existing), nil
+		}
+		return Definition{}, problem("workflow_conflict", "模板版本已存在；请保存为新版本")
+	}
+	latest := 0
+	for _, v := range e.templates {
+		if v.ID == d.ID && v.Version > latest {
+			latest = v.Version
+		}
+	}
+	if d.Version != latest+1 {
+		return Definition{}, problem("workflow_conflict", "模板版本必须连续递增")
+	}
+	data, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return Definition{}, err
+	}
+	if err = e.write(filepath.Join(e.directory, "production", "templates", key+".json"), data); err != nil {
+		return Definition{}, problem("workflow_storage", "模板保存失败")
+	}
+	e.templates[key] = copyValue(d)
+	return copyValue(d), nil
+}
+func (e *Engine) Snapshot(projectID string) (Overview, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.available(); err != nil {
+		return Overview{}, err
+	}
+	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
+	for _, d := range e.templates {
+		result.Templates = append(result.Templates, copyValue(d))
+	}
+	for _, t := range e.tasks {
+		if projectID == "" || t.ProjectID == projectID {
+			result.Tasks = append(result.Tasks, copyValue(t))
+		}
+	}
+	sort.Slice(result.Templates, func(i, j int) bool {
+		a, b := result.Templates[i], result.Templates[j]
+		if a.ID == b.ID {
+			return a.Version > b.Version
+		}
+		return a.Name < b.Name
+	})
+	sort.Slice(result.Tasks, func(i, j int) bool { return result.Tasks[i].CreatedAt > result.Tasks[j].CreatedAt })
+	if len(result.Tasks) > 200 {
+		result.Tasks = result.Tasks[:200]
+	}
+	return result, nil
+}
+func (e *Engine) Get(id string) (Task, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.available(); err != nil {
+		return Task{}, err
+	}
+	t, ok := e.tasks[id]
+	if !ok {
+		return Task{}, problem("workflow_missing", "任务不存在")
+	}
+	return copyValue(t), nil
+}
+func (e *Engine) Create(req CreateRequest) (Task, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.available(); err != nil {
+		return Task{}, err
+	}
+	if !identifier.MatchString(req.RequestID) {
+		return Task{}, problem("workflow_input", "请求 ID 无效")
+	}
+	hash := sha256.Sum256([]byte(req.RequestID))
+	id := "task_" + hex.EncodeToString(hash[:16])
+	if t, ok := e.tasks[id]; ok {
+		if t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
+			return Task{}, problem("workflow_conflict", "同一请求 ID 不能用于不同任务")
+		}
+		return copyValue(t), nil
+	}
+	if len(e.tasks) >= 1000 {
+		return Task{}, problem("workflow_limit", "工作流任务已达 1000 条，请先归档工作区")
+	}
+	d, ok := e.templates[templateKey(req.WorkflowID, req.Version)]
+	if !ok {
+		return Task{}, problem("workflow_input", "模板版本不存在")
+	}
+	_, input, err := readProject(e.directory, req.ProjectID)
+	if err != nil {
+		return Task{}, err
+	}
+	t := Task{FormatVersion: 1, ID: id, OperatorID: "local-operator", RequestID: req.RequestID, ProjectID: req.ProjectID, Workflow: copyValue(d), Input: input, State: Pending, CreatedAt: now(), Steps: []Step{}, Logs: []Event{}, Approvals: []Approval{}}
+	for _, n := range d.Nodes {
+		t.Steps = append(t.Steps, Step{NodeID: n.ID, State: Pending, Input: map[string]json.RawMessage{}, Attempts: []Attempt{}})
+	}
+	logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
+	if err = e.save(t); err != nil {
+		return Task{}, err
+	}
+	return copyValue(e.tasks[id]), nil
+}
+func (e *Engine) Control(id string, control Control) (Task, error) {
+	e.mu.Lock()
+	if err := e.available(); err != nil {
+		e.mu.Unlock()
+		return Task{}, err
+	}
+	t, ok := e.tasks[id]
+	if !ok {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_missing", "任务不存在")
+	}
+	if t.Revision != control.Revision {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_conflict", "任务状态已变化，请刷新后再操作")
+	}
+	t = copyValue(t)
+	invalid := func() (Task, error) {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_state", "当前状态不允许此操作")
+	}
+	active := e.active[id]
+	switch control.Action {
+	case "start":
+		if t.State != Pending {
+			return invalid()
+		}
+		t.State = Queued
+	case "resume":
+		if t.State != Paused || active != nil {
+			return invalid()
+		}
+		t.State = Queued
+		t.Error = ""
+		for i := range t.Steps {
+			if t.Steps[i].State == Paused {
+				t.Steps[i].State = Pending
+				t.Steps[i].Error = ""
+			}
+		}
+	case "retry":
+		if t.State != Failed || active != nil || t.RetryCount >= 3 {
+			return invalid()
+		}
+		t.RetryCount++
+		t.State = Queued
+		t.Error = ""
+		for i := range t.Steps {
+			if t.Steps[i].State == Failed || t.Steps[i].State == Paused {
+				t.Steps[i].State = Pending
+				t.Steps[i].Error = ""
+			}
+		}
+	case "pause":
+		if t.State != Running && t.State != Queued && t.State != Waiting {
+			return invalid()
+		}
+		t.State = Paused
+	case "cancel":
+		if t.State == Succeeded || t.State == Cancelled {
+			return invalid()
+		}
+		t.State = Cancelled
+		for i := range t.Steps {
+			if t.Steps[i].State == Pending || t.Steps[i].State == Waiting || t.Steps[i].State == Paused {
+				t.Steps[i].State = Cancelled
+			}
+		}
+	case "approve", "reject":
+		if t.State != Waiting {
+			return invalid()
+		}
+		if _, err := e.checkInput(t.Input); err != nil {
+			e.mu.Unlock()
+			return Task{}, err
+		}
+		found := false
+		for i, n := range t.Workflow.Nodes {
+			if n.ID == control.NodeID && n.Kind == "approval" && t.Steps[i].State == Waiting {
+				found = true
+				if control.Action == "approve" {
+					t.Steps[i].State = Succeeded
+					t.Steps[i].Output, _ = json.Marshal(map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": t.Steps[i].Input})
+					t.State = Queued
+				} else {
+					t.Steps[i].State = Cancelled
+					t.State = Cancelled
+					for j := range t.Steps {
+						if t.Steps[j].State == Pending || t.Steps[j].State == Waiting {
+							t.Steps[j].State = Cancelled
+						}
+					}
+				}
+				t.Approvals = append(t.Approvals, Approval{control.NodeID, control.Action, now(), "local-operator"})
+				break
+			}
+		}
+		if !found {
+			return invalid()
+		}
+	default:
+		return invalid()
+	}
+	labels := map[string]string{"start": "已加入执行队列", "resume": "操作者恢复任务", "retry": "操作者重试失败节点，已完成结果保留", "pause": "操作者暂停任务", "cancel": "操作者取消任务", "approve": "操作者批准检查结果", "reject": "操作者拒绝检查结果"}
+	logEvent(&t, control.NodeID, labels[control.Action])
+	if err := e.save(t); err != nil {
+		e.mu.Unlock()
+		return Task{}, err
+	}
+	if (control.Action == "pause" || control.Action == "cancel") && active != nil {
+		active.cancel()
+		e.mu.Unlock()
+		<-active.done
+		return e.Get(id)
+	}
+	err := e.kick()
+	result := copyValue(e.tasks[id])
+	e.mu.Unlock()
+	return result, err
+}
+
+// kick runs only with mu held. Queue admission is saved before any execution.
+func (e *Engine) kick() error {
+	if e.closed || e.fault != nil {
+		return e.fault
+	}
+	queued := []Task{}
+	for _, t := range e.tasks {
+		if t.State == Queued && e.active[t.ID] == nil {
+			queued = append(queued, t)
+		}
+	}
+	sort.Slice(queued, func(i, j int) bool { return queued[i].CreatedAt < queued[j].CreatedAt })
+	for _, t := range queued {
+		if len(e.active) >= 2 {
+			break
+		}
+		t.State = Running
+		logEvent(&t, "", "开始执行工作流")
+		if err := e.save(t); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		x := &execution{cancel, make(chan struct{})}
+		e.active[t.ID] = x
+		go e.run(ctx, t.ID, x)
+	}
+	return nil
+}
+
+type nodeResult struct {
+	index  int
+	output json.RawMessage
+	err    error
+}
+
+func (e *Engine) run(ctx context.Context, id string, x *execution) {
+	defer func() {
+		e.mu.Lock()
+		delete(e.active, id)
+		close(x.done)
+		_ = e.kick()
+		e.mu.Unlock()
+		x.cancel()
+	}()
+	for {
+		e.mu.Lock()
+		t := copyValue(e.tasks[id])
+		if t.State != Running || e.closed || e.fault != nil {
+			e.mu.Unlock()
+			return
+		}
+		ready := []int{}
+		states := map[string]State{}
+		outputs := map[string]json.RawMessage{}
+		for _, s := range t.Steps {
+			states[s.NodeID] = s.State
+			outputs[s.NodeID] = s.Output
+		}
+		for i, n := range t.Workflow.Nodes {
+			if t.Steps[i].State != Pending {
+				continue
+			}
+			ok := true
+			for _, dep := range n.Needs {
+				if states[dep] != Succeeded {
+					ok = false
+				}
+			}
+			if !ok {
+				continue
+			}
+			step := &t.Steps[i]
+			step.Input = map[string]json.RawMessage{}
+			for _, dep := range n.Needs {
+				step.Input[dep] = outputs[dep]
+			}
+			inputBytes, _ := json.Marshal(step.Input)
+			if len(inputBytes) > 128<<10 {
+				step.State = Failed
+				step.Error = "依赖结果超过 128KB，请拆分工作流"
+				t.State = Failed
+				t.Error = step.Error
+				logEvent(&t, n.ID, step.Error)
+				_ = e.save(t)
+				e.mu.Unlock()
+				return
+			}
+			if n.Kind == "approval" {
+				step.State = Waiting
+				logEvent(&t, n.ID, "检查结果已保存，等待人工审核")
+				continue
+			}
+			if len(ready) < 2 {
+				ready = append(ready, i)
+			}
+		}
+		for _, i := range ready {
+			step := &t.Steps[i]
+			step.State = Running
+			step.Attempts = append(step.Attempts, Attempt{Number: len(step.Attempts) + 1, StartedAt: now()})
+			step.Error = ""
+			logEvent(&t, step.NodeID, "开始："+t.Workflow.Nodes[i].Label)
+		}
+		if len(ready) == 0 {
+			t.State = Succeeded
+			for _, s := range t.Steps {
+				if s.State == Waiting {
+					t.State = Waiting
+					break
+				}
+				if s.State != Succeeded {
+					t.State = Failed
+				}
+			}
+			if t.State == Succeeded {
+				logEvent(&t, "", "工作流完成，报告已保存")
+			}
+			_ = e.save(t)
+			e.mu.Unlock()
+			return
+		}
+		if err := e.save(t); err != nil {
+			e.mu.Unlock()
+			return
+		}
+		e.mu.Unlock()
+		wave, cancel := context.WithCancel(ctx)
+		results := make(chan nodeResult, len(ready))
+		for _, i := range ready {
+			node := t.Workflow.Nodes[i]
+			deps := copyValue(t.Steps[i].Input)
+			go func(i int) {
+				deadline, stop := context.WithTimeout(wave, time.Duration(node.TimeoutMS)*time.Millisecond)
+				defer stop()
+				out, err := e.runner(deadline, node, t.Input, deps)
+				if err == nil && deadline.Err() != nil {
+					err = deadline.Err()
+				}
+				if err == nil && (!json.Valid(out) || len(out) > 64<<10) {
+					err = errors.New("节点返回无效或过大的结果")
+				}
+				results <- nodeResult{i, out, err}
+			}(i)
+		}
+		failed := false
+		for range ready {
+			result := <-results
+			e.mu.Lock()
+			current := copyValue(e.tasks[id])
+			step := &current.Steps[result.index]
+			node := current.Workflow.Nodes[result.index]
+			if current.State == Paused || current.State == Cancelled || e.closed {
+				state := current.State
+				if e.closed {
+					state = Paused
+				}
+				interrupt(step, state, "执行中止，未发布此节点结果")
+			} else if result.err != nil {
+				if errors.Is(result.err, context.Canceled) && failed {
+					interrupt(step, Paused, "同批节点失败，已停止并保留已完成结果")
+				} else {
+					interrupt(step, Failed, result.err.Error())
+					current.State = Failed
+					current.Error = result.err.Error()
+					failed = true
+					cancel()
+				}
+				logEvent(&current, node.ID, step.Error)
+			} else {
+				step.State = Succeeded
+				step.Output = result.output
+				step.Attempts[len(step.Attempts)-1].FinishedAt = now()
+				logEvent(&current, node.ID, "完成："+node.Label)
+			}
+			if err := e.save(current); err != nil {
+				cancel()
+				failed = true
+			}
+			e.mu.Unlock()
+		}
+		cancel()
+		if failed {
+			return
+		}
+	}
+}
+func (e *Engine) Close() {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.closed = true
+	wait := []chan struct{}{}
+	for id, x := range e.active {
+		t := copyValue(e.tasks[id])
+		if t.State == Running {
+			t.State = Paused
+			t.Error = "服务已关闭，请检查后恢复"
+			logEvent(&t, "", t.Error)
+			_ = e.save(t)
+		}
+		x.cancel()
+		wait = append(wait, x.done)
+	}
+	e.mu.Unlock()
+	for _, done := range wait {
+		<-done
+	}
+}

@@ -1,0 +1,243 @@
+import { beforeAll, afterAll, describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { startServer } from "../src/server/main";
+import { binaries, run } from "../src/server/media";
+import type { Project } from "../src/core/types";
+import type { OperationPreview } from "../src/core/edl";
+import type {
+  ProductionOverview,
+  ProductionTask,
+  WorkflowDefinition,
+  WorkflowState,
+} from "../src/core/workflow";
+
+let service: Awaited<ReturnType<typeof startServer>>;
+let directory: string;
+let token: string;
+let project: Project;
+async function call<T>(
+  route: string,
+  body?: unknown,
+  raw?: BodyInit,
+): Promise<T> {
+  const response = await fetch(service.url + "/api" + route, {
+    method: body !== undefined || raw ? "POST" : "GET",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": raw ? "application/octet-stream" : "application/json",
+    },
+    body: raw || (body !== undefined ? JSON.stringify(body) : undefined),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error);
+  return value as T;
+}
+async function connect() {
+  service = await startServer({
+    port: 0,
+    directory: path.join(directory, "workspace"),
+  });
+  const response = await fetch(service.url + "/api/session", {
+    headers: { "X-Jingxu-Client": "desktop-v1" },
+  });
+  token = (await response.json()).token;
+}
+async function close() {
+  service.engine.shutdown();
+  await new Promise<void>((resolve) => service.server.close(() => resolve()));
+}
+async function wait(task: ProductionTask, state: WorkflowState) {
+  for (let i = 0; i < 200; i++) {
+    const current = await call<ProductionTask>("/production/tasks/" + task.id);
+    if (current.state === state) return current;
+    if (current.state === "failed") throw new Error(current.error);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("Workflow did not reach " + state);
+}
+beforeAll(async () => {
+  directory = await fs.mkdtemp(path.join(os.tmpdir(), "auto-production-"));
+  await connect();
+  project = await call<Project>("/projects", {
+    name: "生产工作流验收（真实测试夹具）",
+    mode: "edit",
+    aspect: "16:9",
+  });
+  const file = path.join(directory, "explicit-pattern.mp4");
+  await run(binaries.ffmpeg, [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=160x90:rate=30",
+    "-t",
+    "1",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    file,
+  ]);
+  const preview = await call<OperationPreview>(
+    "/projects/" + project.id + "/upload?name=explicit-pattern.mp4",
+    undefined,
+    await fs.readFile(file),
+  );
+  project = await call<Project>(
+    "/projects/" + project.id + "/confirm-operation",
+    { previewId: preview.id },
+  );
+});
+afterAll(async () => {
+  if (service) await close();
+  if (directory) await fs.rm(directory, { recursive: true, force: true });
+});
+
+describe("App 持久化生产工作流", () => {
+  it("真实工程/EDL/素材 DAG 到人工审核和报告，无 Token 且不修改工程", async () => {
+    const file = path.join(project.directory, "project.json");
+    const before = await fs.readFile(file);
+    const overview = await call<ProductionOverview>(
+      "/production?projectId=" + project.id,
+    );
+    const template = overview.templates.find(
+      (d) => d.id === "project-readiness",
+    )!;
+    const body = {
+      projectId: project.id,
+      workflowId: template.id,
+      version: template.version,
+      requestId: "app-production-integration",
+    };
+    let task = await call<ProductionTask>("/production/tasks", body);
+    expect((await call<ProductionTask>("/production/tasks", body)).id).toBe(
+      task.id,
+    );
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "start", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    expect(task.steps[1].output).toMatchObject({
+      valid: true,
+      schemaVersion: "2.0.0",
+    });
+    expect(task.steps[2].output).toMatchObject({
+      checked: 1,
+      ready: true,
+      issues: [],
+    });
+    expect(task.steps[4].state).toBe("pending");
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "approve", revision: task.revision, nodeId: "review" },
+    );
+    task = await wait(task, "succeeded");
+    expect(task.approvals).toHaveLength(1);
+    expect(task.steps[4].output).toMatchObject({
+      type: "project-readiness",
+      projectId: project.id,
+    });
+    expect(task.steps[0].attempts).toHaveLength(1);
+    expect(await fs.readFile(file)).toEqual(before);
+    const persisted = JSON.parse(
+      await fs.readFile(
+        path.join(directory, "workspace/production/tasks", task.id + ".json"),
+        "utf8",
+      ),
+    ) as ProductionTask;
+    expect(persisted.state).toBe("succeeded");
+    expect(persisted.logs.at(-1)?.message).toContain("完成");
+    const boot = await call<{ hasKeys: Record<string, boolean> }>("/bootstrap");
+    expect(Object.values(boot.hasKeys).some(Boolean)).toBe(false);
+  });
+  it("模板复制和版本、App 重启后的暂停恢复、工程变更阻止旧审核，专业编辑仍可用", async () => {
+    const overview = await call<ProductionOverview>("/production");
+    const builtIn = overview.templates.find(
+      (d) => d.id === "project-readiness",
+    )!;
+    const copied = await call<WorkflowDefinition>("/production/templates", {
+      ...builtIn,
+      id: "",
+      name: "测试自定义模板",
+    });
+    const updated = await call<WorkflowDefinition>("/production/templates", {
+      ...copied,
+      version: 2,
+      name: "测试自定义模板 v2",
+    });
+    let task = await call<ProductionTask>("/production/tasks", {
+      projectId: project.id,
+      workflowId: copied.id,
+      version: 1,
+      requestId: "app-restart",
+    });
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "start", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "pause", revision: task.revision },
+    );
+    expect(task.state).toBe("paused");
+    await close();
+    await connect();
+    task = await call<ProductionTask>("/production/tasks/" + task.id);
+    expect(task.state).toBe("paused");
+    expect(task.workflow.version).toBe(1);
+    expect(task.workflow.name).toBe(copied.name);
+    expect(updated.version).toBe(2);
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "resume", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    expect(task.steps[0].attempts).toHaveLength(1);
+    const preview = await call<OperationPreview>(
+      "/projects/" + project.id + "/edit",
+      {
+        label: "专业编辑仍正常",
+        commands: [
+          { type: "setVolume", clipId: project.clips[0].id, volume: 1.2 },
+        ],
+      },
+    );
+    project = await call<Project>(
+      "/projects/" + project.id + "/confirm-operation",
+      { previewId: preview.id },
+    );
+    expect(project.clips[0].volume).toBe(1.2);
+    const stale = await fetch(
+      service.url + "/api/production/tasks/" + task.id + "/control",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          action: "approve",
+          revision: task.revision,
+          nodeId: "review",
+        }),
+      },
+    );
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      code: "workflow_stale",
+      error: expect.stringContaining("工程已变化"),
+    });
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "cancel", revision: task.revision },
+    );
+    expect(task.state).toBe("cancelled");
+    expect(task.approvals).toHaveLength(0);
+  });
+});

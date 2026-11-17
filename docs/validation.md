@@ -1,5 +1,14 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：AI Auto Production Phase A
+
+- 以干净 `bd41146` 为基线，读取现有约定、PRD/架构/EDL/编辑引擎和真实实现。此前没有 AI_WORKFLOW.md / 持久 DAG，新增 Go 任务元数据模块，未重复创建项目引擎；工程字节仍由原 Store/OperationPreview 权威保存。
+- TypeScript 8 文件/87 项、Python 55 项、Go 6 包和 workflow/httpapi/editor race 全部通过；生产构建成功。新增 8 个工作流测试、HTTP 会话/Origin/无效图/越界/未知字段/2MB 边界与故障隔离，以及 2 个真实 App/Go/FFmpeg 集成测试。首次集成夹具使用了不存在的 volume 命令，改为既有 setVolume 后全量通过，未放宽生产校验。
+- 覆盖真实工程/EDL/素材、并行依赖和队列上限、不可变模板/幂等、审批/revision、失败不自动重试、最多三次人工重试、上下文超时、取消等待、暂停/重启/已完成节点不重放、存储失败不启动、工程变化拒绝旧审批。原工程 JSON 的前后字节保持一致，专业编辑 setVolume 在任务恢复后仍可用。
+- 浏览器使用明确标识的真实 3 秒 FFmpeg 测试文件，创建工作流，看到真实 running→waiting_approval，暂停/恢复后完成批准，节点 5/5，报告已保存；展开 EDL 结果有效，复制模板并保存 v1 成功，error/warn 为空。检查窄视口单列与 1440px 桌面双列，截图 production-workflow.jpg。所有费用为本地检查实际零调用，不是模拟模型账单。
+- 未将 Phase A 当作完整 Agent 或文章成片 MVP。Tool Registry/三种模式、TTS、语义画面分析、完整视频质量检查、条件分支、SQL/Redis、归档、多用户、真实在线账号、Windows 和原生窗口点击仍未验收。
+- 最终补齐持久记录状态校验和公共接口 409 传输后，重跑两项 App 工作流集成及 workflow/httpapi race 通过。macOS arm64 未签名目录包 `release/production-a-verified/mac-arm64/AI Auto Studio.app` 生成；独立 userData 实际启动 PID 89350、端口 54345，UI `index-DNKX06pq.js` 200。包内 Go SHA-256 `9771ef34b619b28cd1203b48de324c11b547a3b68c9980deee861d25caf603d3` 与最终构建一致，包内 API 实测真实媒体、DAG、暂停恢复、批准和报告，工程字节保持一致，无 Token；仅关闭本轮独立实例。未把包内 API 当作原生窗口点击。
+
 ## 2026-11-17：Go 导入准备与 WebVTT
 
 - 从干净且与远程/服务器一致的 `46f25b4` 继续；App 导入使用 Go PrepareImport，无第二个 Store。媒体复用探测/哈希/缩略图和原子命令，SRT / 纯文本 VTT 全文件校验、时间线片段映射、独立校对/翻译组、锁定整批失败，保留旧 SRT 小数秒归一化。

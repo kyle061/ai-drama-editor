@@ -1,5 +1,7 @@
 # 当前 REST API 边界
 
+AI Auto Production Phase A：新增 GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。它们只协调只读检查/审批/报告，不是直接工程修改入口。
+
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。
 
 - GET /api/session：既有 X-Jingxu-Client: desktop-v1 客户端头初始化本机会话。

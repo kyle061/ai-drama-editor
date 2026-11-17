@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"auto-studio/backend/internal/workflow"
+	"errors"
+	"net/http"
+)
+
+func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func(http.HandlerFunc) http.HandlerFunc) {
+	respond := func(w http.ResponseWriter, value any, err error) {
+		if err == nil {
+			write(w, 200, value)
+			return
+		}
+		code, status := "workflow_input", 422
+		var oversized *http.MaxBytesError
+		if errors.As(err, &oversized) {
+			status = 413
+		}
+		var detail *workflow.Error
+		if errors.As(err, &detail) {
+			code = detail.Code
+		}
+		switch code {
+		case "workflow_missing":
+			status = 404
+		case "workflow_conflict", "workflow_state", "workflow_stale":
+			status = 409
+		case "workflow_storage", "workflow_closed":
+			status = 503
+		}
+		write(w, status, map[string]string{"code": code, "error": err.Error()})
+	}
+	guard := func(fn http.HandlerFunc) http.HandlerFunc {
+		return protect(func(w http.ResponseWriter, r *http.Request) {
+			if engine == nil {
+				write(w, 503, map[string]string{"code": "workflow_unavailable", "error": "工作流存储不可用，专业编辑器仍可使用；请检查工作流文件后重启"})
+				return
+			}
+			fn(w, r)
+		})
+	}
+	mux.HandleFunc("GET /api/v1/production", guard(func(w http.ResponseWriter, r *http.Request) {
+		v, err := engine.Snapshot(r.URL.Query().Get("projectId"))
+		respond(w, v, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/templates", guard(func(w http.ResponseWriter, r *http.Request) {
+		var d workflow.Definition
+		if err := decode(w, r, &d); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		v, err := engine.SaveTemplate(d)
+		respond(w, v, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.CreateRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		v, err := engine.Create(body)
+		respond(w, v, err)
+	}))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}", guard(func(w http.ResponseWriter, r *http.Request) {
+		v, err := engine.Get(r.PathValue("id"))
+		respond(w, v, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/control", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.Control
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		v, err := engine.Control(r.PathValue("id"), body)
+		respond(w, v, err)
+	}))
+}

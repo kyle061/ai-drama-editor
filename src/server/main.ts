@@ -171,6 +171,25 @@ export async function startServer(
           store.settings = await backend.saveSettings(await jsonBody(req));
           return apiJson(res, store.settings);
         }
+        const productionRoute = url.pathname.match(
+          /^\/api\/production(\/(?:templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/control)?)?))?$/,
+        );
+        if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
+          const suffix = productionRoute[1] || "";
+          return apiJson(
+            res,
+            await backend.production(
+              suffix +
+                (req.method === "GET" &&
+                !suffix &&
+                url.searchParams.has("projectId")
+                  ? "?projectId=" +
+                    encodeURIComponent(url.searchParams.get("projectId")!)
+                  : ""),
+              req.method === "POST" ? await jsonBody(req) : undefined,
+            ),
+          );
+        }
         const providerRoute = url.pathname.match(
           /^\/api\/providers\/([a-z0-9_-]+)\/(key|models|test)$/,
         );
@@ -452,7 +471,9 @@ export async function startServer(
           ? 401
           : e instanceof AppError && e.code.startsWith("preview_")
             ? 409
-            : 400,
+            : e instanceof AppError && e.code.startsWith("workflow_")
+              ? (e.details as { status: number } | undefined)?.status || 400
+              : 400,
       );
     } finally {
       if (mutationId) mutations.delete(mutationId);

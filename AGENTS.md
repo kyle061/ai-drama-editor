@@ -21,6 +21,8 @@
 
 ## 编辑协议
 
+- `services/backend/internal/workflow` 是 AI Auto Production 任务/模板元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。Phase A 仅只读工程/EDL/素材检查、审批与报告；状态/日志/输入输出先落盘再推进 DAG，重启暂停待人工恢复。最多两任务×两节点并发；失败仅人工重试（最多三次），禁止自动付费重放。新工具/AI/编辑执行须后续接唯一 Gateway 与现有 OperationPreview，不能把只读恢复语义用于远程提交。工作流故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
+
 - 语音转写由 Python `transcription` 工作流经唯一 Gateway 执行：工程副本、真实 FFprobe/FFmpeg、300 秒音频分段、真实分段时间戳。每次分段前重查 Go 当前音频授权；失败停止，不自动重试/切换。缓存只存分析结果，不拥有时间线；以素材内容哈希/服务地址与模型/语言/算法版本隔离，操作者重试可复用。Go 将源时间映射到裁切/分割后片段，保留旧字幕与校对状态，结果必须审阅确认后入轨。
 - 导出 EDL 的可选 `render.subtitleMode` 为 sidecar（旧文档默认）或 burn-in；该选择是本次导出设置，不新增可编辑工程副本。Go 用同一 ASS 样式生成实际导出预览与烧录 MP4，同时保留 SRT。字体按系统解析；超出支持样式/最大行数明确拒绝，不静默截字。播放器 DOM 字幕为编辑预览，最终排版以 FFmpeg 导出预览为准。
 
