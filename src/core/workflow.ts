@@ -14,6 +14,7 @@ export interface WorkflowNode {
     | "project_summary"
     | "validate_edl"
     | "check_assets"
+    | "inspect_export"
     | "approval"
     | "report"
     | "tool";
@@ -53,6 +54,7 @@ export interface ProductionTask {
     projectId: string;
     projectSha256: string;
     projectRevision: number;
+    inspectExport?: boolean;
     agent?: {
       id: string;
       mode: "assistant" | "copilot" | "auto";

@@ -56,6 +56,14 @@ Python 校验结构化结果、唯一段落 ID，并以段落正文派生完整�
 
 Go 仍只读工程并校验创建时 SHA-256；任意工程修改会使旧审批/后续节点失败，不替换工程内容。后续编辑工具必须通过现有 OperationPreview 与原子执行，不能让 Agent 直接保存 EDL。
 
+## 本地成片检查模板
+
+`export-quality` v1：读取工程 → inspect_export → 人工复核 → 报告。该本地节点复用 `editor.InspectLatestExport`，仅从本工程已完成 export Job 选最近 MP4；拒绝缺失、损坏、越界/符号链接与超过32GB的文件。执行完整首个视频/音频轨解码，记录实际时长、尺寸、音轨和成片 SHA-256；检查前后哈希不同则失败。时长和画幅比对当前工程，若工程在导出后改过，差异只列为人工核对警告。
+
+FFmpeg blackdetect（黑像素阈值0.10、画面比例0.98、≥0.5秒）及 freezedetect（-50dB、≥1秒）输出真实候选范围。静态图片/有意黑场会触发，不能宣称为确定错误；最多保留100项并标记截断。120秒节点截止时间覆盖哈希、探测与解码；超时/取消/解码错误不发布成功结果。复核只记录已看过，不自动修复/渲染，也不代表所有质量通过。字幕安全区/语音同步、削波/响度和语义仍待开发，渲染后的自动编排未开放。
+
+报告持久化在原任务记录内，不另建质量数据库或工程副本。无 AI Key 可用；没有已完成 MP4 时给出先导出的错误，不造检测结果。
+
 ## 接口
 
 App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名私有端点仅独立本机服务会话可用，拒绝浏览器 Origin/跨站/外部 Host。
@@ -70,7 +78,7 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
 | POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
-kind 开放 project_summary / validate_edl / check_assets / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
+kind 开放 project_summary / validate_edl / check_assets / inspect_export / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
 
 ## 后续阶段
 

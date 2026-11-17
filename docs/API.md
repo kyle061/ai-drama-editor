@@ -4,6 +4,8 @@ AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templat
 
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。
 
+本地成片检查复用同一 tasks 接口，workflowId=`export-quality` / version=1。inspect_export 输出实际 MP4 的 jobId、相对文件名、SHA-256、durationMs/expectedDurationMs、width/height/hasAudio/decodable、findings（code/severity/message/startMs?/endMs?）、findingsTruncated 和 scope。任务 input.inspectExport 标识检查报告类别；没有 MP4、完整解码失败或超时进入 failed，不伪造成功测量。审批只保存复核记录，不修改工程。
+
 - GET /api/session：既有 X-Jingxu-Client: desktop-v1 客户端头初始化本机会话。
 - GET /api/v1/bootstrap：工程列表与设置，建立媒体下载 cookie；新增 aiTextTasks（plan/script/translate），含 providerId、providerName、model、ready、code、message，由 Gateway 使用与实际请求一致的配置检查生成，不含凭据，不进行在线请求，不宣称模型能力可用。
 - POST /api/v1/settings：保存服务配置、任务分配及数据发送授权。`dataScope.providerPermissions` 为可选的按服务 ID 映射，每个值必须完整包含 `text`、`audio`、`frames`、`video` 四个布尔字段，最多 20 个服务，仅接受本次 `providers` 已登记的 ID。存在该映射时，缺失服务默认无授权，旧 `allowText/allowAudio/allowFrames/allowVideo/authorizedProviderIds` 仅作为服务端归一化的兼容摘要；旧客户端漏传映射不得扩大已有细分权限，仍可撤销。旧磁盘配置没有映射时保留原全局开关与服务名单的交集。设置写盘成功后才替换 live 状态，失败不启用新授权。每次内容请求由 Gateway 检查目标服务的实际权限；保存本身不上传素材。

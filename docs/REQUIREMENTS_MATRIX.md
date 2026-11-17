@@ -1,5 +1,7 @@
 # V1.0 页面与能力落地清单
 
+2026-11-18 补充：真实 gpt-6.1-sol 文章策划/分镜已验收，托管 Key 加密重启恢复已验收。本地成片检查（完整解码、时长/画幅/音轨、黑场/冻结候选、人工复核与报告）已接入；完整字幕/音频/语义质量 Agent 和自动修复仍待办，不因此关闭全部质检需求。
+
 AI Auto Production：Phase A 工程检查→审核→报告可运行；已扩展持久 Agent Session、输入/输出 Schema Tool Registry、唯一 Gateway 的 generate_script / generate_storyboard、调用审计和失败人工恢复，以及文章策划界面。三种模式当前只执行策划，尚无生产中心编辑工具、配音、文章成片或完整成片质检；Phase B 部分交付、C～H 继续待办，边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。托管 Key 新增 Go 加密持久化；真实供应商验收单独记录。原完整 Go 工程协调迁移继续保留，不因新增任务元数据存储而另建 Project 权威。
 
 基准为 PRODUCT_SPEC_V1.md，最终使用 Electron 桌面界面、Go 业务后端、Python/FastAPI AI 层与 FFmpeg。目标是完整桌面 App；接口、演示页面或已确认规则不能单独视为交付。此表记录当前状态，不缩减完整文档的需求。

@@ -1,5 +1,15 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-18：真实模型与本地成片检查
+
+- `e2bdcb5` 已推送私有仓库并部署到177.0.143.62；HTTPS 回归真实编码/上传/分割/字幕映射/烧录预览/Go导出/MP4与SRT下载/工作流审核通过，成片1920×1080 H.264/AAC、3.033秒。发布前10个原工程/成片/任务文件哈希一致。
+- 用户在网页重新保存 Key 后，原 Gateway 实际返回8个授权文字模型，选择原配置 gpt-6.1-sol。真实公开测试文章“公共图书馆使用说明”生成5个脚本段落与5个一一对应的分镜，合计30000ms策划时长；输入1598/输出1557 Token、costUSD:null。测试 API 批准后报告 succeeded，工程文件字节未变。任务 `task_c196d7502bc760576026e34fd524f474`，未冒充已生成配音或MP4。
+- 确认无在途任务后实际重启 ai-auto-studio，hasKeys.openai与encryptedStorage仍为true；密文文件0600，未输出/提交真实Key。真实服务列表未提供TTS/图像/视频模型，不以文字模型替代其能力。
+- 首轮 macOS 最终包 `release/agent-verified/mac-arm64/AI Auto Studio.app` 已核对 Go/Python SHA-256并启动，PID56027、端口55565，实际包内Python接本机明确模拟供应商执行两次模型调用、审核/报告/工程不变；浏览器查看报告无error/warn、文字≥12px、无横向溢出。截图 agent-planning-report.jpg。此为包内API/浏览器证据，不冒充原生点击或真实供应商证据；测试实例已关闭。
+- 新增 Go InspectLatestExport：不拥有工程，复用媒体工具链完整解码最近登记MP4、前后SHA-256、实际时长/尺寸/音轨和blackdetect/freezedetect候选。测试真实编码黑场/静止/运动/无音轨，验证候选范围、不造检测、损坏拒绝、取消与外部符号链接拒绝；macOS系统临时路径别名规范化后回归通过。
+- 最终 TypeScript 9文件/90项、Python59项、Go7包及editor/workflow/httpapi race通过，构建成功。App实际FFmpeg导出→本地检查→审核→报告，工程/视频字节不变。UI `index-CMN39tB5.js` 484.30kB、CSS88.85kB；Schema未改。
+- 浏览器无Token：实际4秒“2秒黑场+2秒运动”成片，检测0.02～2.02秒黑场/冻结两项候选，人工复核后4/4节点完成、报告保存。1280px可见文字≥12px、无横向溢出、控制台无warn/error；截图 export-quality-report.jpg。候选不是确定错误，不会自动修改成片；音频削波、字幕安全区/同步和语义质量未验收。
+
 ## 2026-11-18：Agent 策划与托管凭据
 
 - `73ddcb8` 基线继续实现，复用既有工作流存储/Project/EDL/Gateway，无第二个工程权威。新工具当前只产出脚本与分镜；三模式完整编辑行为、TTS/文章成片不计作已交付。

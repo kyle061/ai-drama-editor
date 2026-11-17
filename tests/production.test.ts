@@ -98,6 +98,51 @@ afterAll(async () => {
 });
 
 describe("App 持久化生产工作流", () => {
+  it("真实 Go 导出后执行本地成片检查、复核和报告，工程及视频不变", async () => {
+    await call("/projects/" + project.id + "/export", {});
+    const projectFile = path.join(project.directory, "project.json");
+    let exported: Project = project;
+    for (let i = 0; i < 300; i++) {
+      exported = JSON.parse(await fs.readFile(projectFile, "utf8")) as Project;
+      if (exported.jobs.at(-1)?.state === "completed") break;
+      if (exported.jobs.at(-1)?.state === "failed")
+        throw new Error(exported.jobs.at(-1)?.error);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const job = exported.jobs.at(-1)!;
+    expect(job.state).toBe("completed");
+    const before = await fs.readFile(projectFile);
+    const videoBefore = await fs.readFile(job.outputPath!);
+    let task = await call<ProductionTask>("/production/tasks", {
+      projectId: project.id,
+      workflowId: "export-quality",
+      version: 1,
+      requestId: "real-export-quality-fixture",
+    });
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "start", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    expect(task.input.inspectExport).toBe(true);
+    expect(task.steps[1].output).toMatchObject({
+      type: "export-quality",
+      jobId: job.id,
+      decodable: true,
+      width: 1920,
+      height: 1080,
+      hasAudio: true,
+      findings: [],
+    });
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "approve", nodeId: "review", revision: task.revision },
+    );
+    task = await wait(task, "succeeded");
+    expect(task.steps[3].output).toMatchObject({ type: "export-quality" });
+    expect(await fs.readFile(projectFile)).toEqual(before);
+    expect(await fs.readFile(job.outputPath!)).toEqual(videoBefore);
+  });
   it("真实工程/EDL/素材 DAG 到人工审核和报告，无 Token 且不修改工程", async () => {
     const file = path.join(project.directory, "project.json");
     const before = await fs.readFile(file);

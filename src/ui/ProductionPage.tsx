@@ -80,6 +80,9 @@ export function ProductionPage({ project }: { project: Project | null }) {
     data?.templates[0];
   const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
   const usesModels = !!template?.nodes.some((n) => n.kind === "tool");
+  const checksExport = !!template?.nodes.some(
+    (n) => n.kind === "inspect_export",
+  );
   const selectedProvider =
     provider || bootstrap.data?.settings.assignments.script || "";
   const providerConfig = bootstrap.data?.settings.providers.find(
@@ -233,12 +236,18 @@ export function ProductionPage({ project }: { project: Project | null }) {
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="mb-1 text-base font-semibold">
-              {usesModels ? "把文章整理成可制作的脚本" : "从工程就绪检查开始"}
+              {usesModels
+                ? "把文章整理成可制作的脚本"
+                : checksExport
+                  ? "交付之前，再检查一遍成片"
+                  : "从工程就绪检查开始"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {usesModels
                 ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
-                : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
+                : checksExport
+                  ? "读取最近成片 → 完整解码与画面检查 → 人工复核 → 保存报告"
+                  : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
@@ -465,7 +474,7 @@ export function ProductionPage({ project }: { project: Project | null }) {
                 每一步都有记录
               </h2>
               <p className="max-w-md text-sm leading-7">
-                这里会显示真实节点、依赖、执行结果与日志。当前支持工程检查和文章策划，生成结果经审核后保存为报告。
+                这里会显示真实节点、依赖、执行结果与日志。可运行工程检查、文章策划或本地成片检查，结果经审核后保存为报告。
               </p>
             </div>
           ) : (
@@ -611,6 +620,10 @@ export function ProductionPage({ project }: { project: Project | null }) {
                       {s.output !== undefined && n.kind === "tool" && (
                         <PlanningResult output={s.output} />
                       )}
+                      {s.output !== undefined &&
+                        n.kind === "inspect_export" && (
+                          <QualityResult output={s.output} />
+                        )}
                       {(s.output !== undefined ||
                         s.error ||
                         s.attempts.length > 0) && (
@@ -639,7 +652,9 @@ export function ProductionPage({ project }: { project: Project | null }) {
                             <p className="mb-3 text-sm">
                               {task.input.agent
                                 ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
-                                : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
+                                : task.input.inspectExport
+                                  ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
+                                  : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -669,12 +684,18 @@ export function ProductionPage({ project }: { project: Project | null }) {
                 <div className="mx-5 mb-5 rounded-lg border border-[var(--mint)]/25 p-4">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--mint)]">
                     <CheckCircle2 size={17} />
-                    {task.input.agent ? "策划报告已保存" : "检查报告已保存"}
+                    {task.input.agent
+                      ? "策划报告已保存"
+                      : task.input.inspectExport
+                        ? "成片检查报告已保存"
+                        : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
                     {task.input.agent
                       ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
-                      : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
+                      : task.input.inspectExport
+                        ? "包含成片 SHA-256、实际测量、黑场与冻结候选及复核记录。没有自动修复视频，字幕、音频削波及内容准确性仍需另行检查。"
+                        : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}
@@ -701,6 +722,52 @@ export function ProductionPage({ project }: { project: Project | null }) {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function QualityResult({ output }: { output: unknown }) {
+  if (!output || typeof output !== "object") return null;
+  const report = output as Record<string, unknown>;
+  if (report.type !== "export-quality") return null;
+  const findings = Array.isArray(report.findings) ? report.findings : [];
+  const seconds = (value: unknown) =>
+    typeof value === "number" ? (value / 1000).toFixed(2) + " 秒" : "未知";
+  return (
+    <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-4 text-sm">
+      <p className="font-semibold">
+        完整解码完成 · {findings.length} 项待复核
+        {report.findingsTruncated === true ? "（仅保留前 100 项）" : ""}
+      </p>
+      <p className="text-xs text-[var(--muted)]">
+        {typeof report.file === "string" ? report.file : ""} ·{" "}
+        {seconds(report.durationMs)} ·{" "}
+        {typeof report.width === "number" ? report.width : "?"} ×{" "}
+        {typeof report.height === "number" ? report.height : "?"} ·{" "}
+        {report.hasAudio === true ? "含音轨" : "无音轨"}
+      </p>
+      {findings.length === 0 && (
+        <p>本轮检查未发现候选问题；请继续检查字幕、声音和内容。</p>
+      )}
+      <ol className="space-y-3">
+        {findings.map((value: unknown, index: number) => {
+          if (!value || typeof value !== "object") return null;
+          const finding = value as Record<string, unknown>;
+          return (
+            <li key={index} className="text-amber-200">
+              {typeof finding.startMs === "number" && (
+                <p className="mb-1 font-mono text-xs">
+                  {seconds(finding.startMs)} → {seconds(finding.endMs)}
+                </p>
+              )}
+              {typeof finding.message === "string" ? finding.message : ""}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs leading-6 text-[var(--muted)]">
+        {typeof report.scope === "string" ? report.scope : ""}
+      </p>
     </div>
   );
 }

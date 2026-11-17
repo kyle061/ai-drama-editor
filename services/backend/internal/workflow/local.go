@@ -13,8 +13,7 @@ import (
 	"strings"
 )
 
-// Runner is an execution dependency, not a second provider/tool registry. Phase A
-// has only bounded, read-only local checks; future AI tools must use the Gateway.
+// Runner reuses read-only media checks or registered tools through the Gateway.
 type Runner func(context.Context, Node, Input, map[string]json.RawMessage) (json.RawMessage, error)
 
 func readProject(directory, projectID string) (editor.Project, Input, error) {
@@ -79,6 +78,14 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 			return nil, err
 		}
 		output = map[string]any{"valid": true, "schemaVersion": doc.SchemaVersion, "trackCount": len(doc.Tracks), "captionCount": len(doc.Subtitles)}
+	case "inspect_export":
+		output, err = editor.InspectLatestExport(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = e.checkInput(input); err != nil {
+			return nil, err
+		}
 	case "check_assets":
 		issues := []map[string]string{}
 		for _, asset := range p.Assets {
@@ -101,6 +108,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		output = map[string]any{"type": "project-readiness", "projectId": p.ID, "projectRevision": input.ProjectRevision, "projectSha256": input.ProjectSHA256, "generatedAt": now(), "reviewedDependencies": deps, "scope": "工程、EDL 与素材就绪检查；不代表成片画质、音频或语义质量验收"}
 		if input.Agent != nil {
 			output = map[string]any{"type": "article-planning", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "文章策划、脚本与分镜；尚未生成配音或视频"}
+		}
+		if input.InspectExport {
+			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场及冻结候选；未覆盖字幕、音频削波或语义质量，不自动修复"}
 		}
 	default:
 		return nil, errors.New("当前工作流节点未开放")

@@ -43,6 +43,7 @@ type Input struct {
 	ProjectSHA256   string        `json:"projectSha256"`
 	ProjectRevision int64         `json:"projectRevision"`
 	Agent           *AgentSession `json:"agent,omitempty"`
+	InspectExport   bool          `json:"inspectExport,omitempty"`
 }
 type Attempt struct {
 	Number     int             `json:"number"`
@@ -116,7 +117,7 @@ func (e *Error) Error() string           { return e.Message }
 func problem(code, message string) error { return &Error{code, message} }
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
-var kinds = map[string]bool{"project_summary": true, "validate_edl": true, "check_assets": true, "approval": true, "report": true}
+var kinds = map[string]bool{"project_summary": true, "validate_edl": true, "check_assets": true, "inspect_export": true, "approval": true, "report": true}
 
 func validState(state State) bool {
 	switch state {
@@ -199,5 +200,14 @@ func defaultDefinition() Definition {
 		{ID: "assets", Label: "检查素材", Kind: "check_assets", Needs: []string{"project"}, TimeoutMS: 30000},
 		{ID: "review", Label: "人工审核", Kind: "approval", Needs: []string{"edl", "assets"}, TimeoutMS: 10000},
 		{ID: "report", Label: "保存检查报告", Kind: "report", Needs: []string{"review"}, TimeoutMS: 10000},
+	}}
+}
+
+func qualityDefinition() Definition {
+	return Definition{ID: "export-quality", Version: 1, Name: "本地成片检查", Description: "检查最近一份已完成 MP4 的完整解码、当前工程时长/画幅与黑场/冻结候选，人工复核后保存报告。不调用模型，不修改视频。", Nodes: []Node{
+		{ID: "project", Label: "读取工程", Kind: "project_summary", Needs: []string{}, TimeoutMS: 10000},
+		{ID: "inspect", Label: "解码与检查成片", Kind: "inspect_export", Needs: []string{"project"}, TimeoutMS: 120000},
+		{ID: "review", Label: "复核检查结果", Kind: "approval", Needs: []string{"inspect"}, TimeoutMS: 10000},
+		{ID: "report", Label: "保存成片检查报告", Kind: "report", Needs: []string{"review"}, TimeoutMS: 10000},
 	}}
 }

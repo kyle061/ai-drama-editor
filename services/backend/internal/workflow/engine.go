@@ -152,7 +152,7 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
-	for _, d := range []Definition{defaultDefinition(), articleDefinition()} {
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err
@@ -322,6 +322,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 	}
 	toolCount := 0
 	for _, n := range d.Nodes {
+		if n.Kind == "inspect_export" {
+			input.InspectExport = true
+		}
 		if n.Kind == "tool" {
 			toolCount++
 		}
