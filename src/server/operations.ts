@@ -455,7 +455,7 @@ export class OperationService {
         this.engine.ai,
         undefined,
         this.engine.commandExecutor,
-        this.engine.mediaInspector,
+        this.engine.importer,
         this.engine.captionMapper,
         this.engine.captionStyler,
         this.engine.recovery,

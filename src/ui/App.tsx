@@ -703,7 +703,7 @@ export default function App() {
         type="file"
         multiple
         hidden
-        accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp,.srt"
+        accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp,.srt,.vtt"
         onChange={importFiles}
       />
       <header className="titlebar">
@@ -797,7 +797,7 @@ export default function App() {
             <div className="file-drop-overlay">
               <Upload />
               <h2>松开，导入到当前项目</h2>
-              <p>视频、音频、图片和 SRT 字幕</p>
+              <p>视频、音频、图片和 SRT / VTT 字幕</p>
             </div>
           )}
           {page === "projects" && (
@@ -2206,7 +2206,7 @@ function CaptionsPage({
         <div className="row wrap">
           <Button disabled={busy || !project} onClick={importSrt}>
             <Upload />
-            导入 SRT
+            导入 SRT / VTT
           </Button>
           {project && (
             <a
@@ -2420,7 +2420,7 @@ function CaptionsPage({
       ) : (
         <div className="quiet-empty">
           导入
-          SRT、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
+          SRT / VTT 字幕、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
         </div>
       )}
       {project && (

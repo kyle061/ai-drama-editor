@@ -26,6 +26,9 @@ func TestDetachedRenderRoutesRequireServiceSession(t *testing.T) {
 		method, path, body, host, token, origin string
 		status                                  int
 	}{
+		{"POST", "/media/prepare-import", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/media/prepare-import", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/media/prepare-import", "{}", "127.0.0.1:3792", "render-test-session", "https://untrusted.example", 403},
 		{"POST", "/editor/history", "{}", "127.0.0.1:3792", "", "", 401},
 		{"POST", "/editor/history", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
 		{"POST", "/editor/restore-edl", "{}", "127.0.0.1:3792", "", "", 401},

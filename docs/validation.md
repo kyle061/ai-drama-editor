@@ -1,5 +1,15 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：Go 导入准备与 WebVTT
+
+- 从干净且与远程/服务器一致的 `46f25b4` 继续；App 导入使用 Go PrepareImport，无第二个 Store。媒体复用探测/哈希/缩略图和原子命令，SRT / 纯文本 VTT 全文件校验、时间线片段映射、独立校对/翻译组、锁定整批失败，保留旧 SRT 小数秒归一化。
+- TypeScript 7 文件 / 85 项、Python 55 项、Go 5 包及 editor/httpapi race 通过；最终 SRT 兼容性补充后重跑 editor/httpapi 与生产构建通过。Schema 未改，无生成文件变更。新增真实 App → Go 集成覆盖视频原子登记、VTT 取消清理/确认幂等/撤销重做/EDL、坏文件与锁定不部分写盘，以及真实 1920×1080 H.264/AAC 烧录与 SRT；测试样片明确标识为 FFmpeg 夹具。
+- 浏览器访问生产构建页面：导入 3 秒真实测试文件、1.5 秒处分割，从字幕页导入 500～2500ms VTT，得到 500～1500 与 1500～2500ms 两段；只校对第一段，第二段原文不变。无 AI Token，无逐次确认弹窗。截图 `screenshots/go-vtt-import.jpg`。
+- 最终 macOS arm64 未签名目录包生成于 `release/go-import-verified/mac-arm64/AI Auto Studio.app`；包内 Go SHA-256 与最终构建一致：`d2edfdc01c36a1c8436f99fc8862a0b932b785e21f6ad303101dfad54ecf4d42`。
+- 独立 userData 实际启动最终包（主进程 85347、包内 Go 85398），页面及最终 JS `index-Bk4jo98c.js` 均 200；通过包内本机 API 导入真实 3 秒测试媒体、1.5 秒分割、VTT 跨切点得到两个独立组，并验证撤销/重做，无 Token。受限沙箱中的首次原生启动退出，获准后正常启动；这是包内进程/API 验收，不是原生窗口点击验收。
+- 服务器既有 smoke.py 扩展 VTT 错误整批拒绝、取消清理、跨切点映射/独立组、确认幂等、字幕撤销重做、真实烧录预览及 MP4/SRT 下载；服务器执行结果单独随发布核对。
+- 完整 Go 项目/上传字节/暂存发布/保存/方案/任务协调、ASS 与高级 VTT 仍未完成；真实供应商、长视频、Windows、签名与原生窗口点击未计作通过。
+
 ## 2026-11-17：177.0.143.62 单操作者托管
 
 - 基线 `6afba24` 工作区干净且与远程一致。新增 Go HTTPS access gateway、服务器安装 / 构建 / 验收脚本与媒体路径环境配置，沿用原 Project / 预览确认 / Model Gateway，无第二个工程 Store。

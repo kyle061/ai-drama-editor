@@ -126,6 +126,12 @@ export async function startBackend(directory: string) {
     return value as T;
   };
   return {
+    prepareImport: (project: Project, file: string, name: string) =>
+      request<{
+        project: Project;
+        operations: AtomicOperationRecord[];
+        warnings: string[];
+      }>("/media/prepare-import", { project, path: file, name }, 120000),
     renderOperationFrame: async (
       project: Project,
       atMs: number,

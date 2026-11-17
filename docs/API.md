@@ -10,6 +10,7 @@
 - GET /api/v1/projects/:id/edl：校验后的 EDL 2.0。
 - POST /api/v1/projects/:id/restore-edl：EDL 恢复预览。
 - POST /api/v1/projects/:id/edit：原子命令预览。
+- POST /api/v1/projects/:id/upload?name=原文件名：原始文件字节（application/octet-stream），媒体白名单及 UTF-8 SRT / 纯文本 VTT；先写当前工程 imports 副本，再交 Go 准备，返回 OperationPreview。页面手动导入自动确认该 ID；解析或锁定失败不发布工程，并清理上传副本。
 - POST /api/v1/projects/:id/transcribe：`{assetId,language?}`，原声语言空值为自动；Python 获取真实结果后由 Go 映射，返回 OperationPreview。确认仅提交暂存 ID，取消不改工程，也不会撤回已发送的请求。
 - POST /api/v1/projects/:id/caption-style：`{style}`，统一已有字幕样式的原子预览；日常手势自动确认，可撤销，锁定片段使整批失败。
 - POST /api/v1/projects/:id/export-preview：`{atMs,subtitleMode}`，返回 `{image,atMs}`，image 为真实 PNG data URL，不修改工程；style/素材不支持时明确失败。
@@ -41,6 +42,8 @@
 同 ID 同快照幂等，不同快照拒绝；每工程一次仅一个任务，终态回执限最近 128 条（活跃任务不淘汰），不替代工程历史。非法快照/不支持能力/素材越界返回 422，请求过大 413；所有路由先验证本机 Host/来源和独立 Bearer 会话。异步 FFmpeg 错误记录 failed，不生成交付文件；本机服务不可用不回退 Node 或自动重发。
 
 ### Go 编辑迁移接口（默认关闭）
+
+`POST /api/v1/media/prepare-import` 已接入 App，不受实验标志控制。请求 `{project,path,name}`，project 为 formatVersion 1 不可变快照，path 必须是当前工程 imports 下的真实副本；返回 `{project,operations,warnings}`，不保存工程。媒体复用 Inspect 和 ApplyCommands，返回 registerAsset / addClip；字幕全文件解析后复用 addCue。SRT / 纯文本 VTT 限 UTF-8、8MB、映射后 5000 条，错误或锁定整批失败。VTT 支持头部、字幕标识、NOTE、实体与分钟/小时时间，拒绝 STYLE/REGION、位置、标签及时间映射。时间按现有剪切点分片绑定，各片使用独立校对/翻译组，空隙保留绝对时间。本机 Host/来源/Bearer 校验先于业务；原 App 暂存/确认/保存仍是唯一发布边界，没有新增直接提交内容的端点。
 
 App 已接入的 detached 路由不受实验编辑标志控制：`POST /editor/apply` 接收 `{project,commands}`；`POST /editor/captions` 接收 `{project,assetId,segments}`；`POST /editor/caption-style` 接收 `{project,style}`。返回 `{project,operations}`，只计算独立结果，由原 App 预览/确认权威保存；失败不返回部分结果。`POST /media/inspect` 接收 `{projectId,path,name}`，只接受工程内 ≤1GB 媒体副本，返回真实元数据/内容 SHA-256/缩略图及 warnings。`POST /render-preview` 接收 `{edl,assets,atMs}`，与烧录共用样式和素材检查，响应为真实 PNG data URL；本机会话/来源隔离均适用。
 

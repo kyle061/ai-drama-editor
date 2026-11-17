@@ -7,6 +7,19 @@ import (
 )
 
 func registerRenderer(mux *http.ServeMux, renderer *editor.Renderer, protect func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /api/v1/media/prepare-import", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body editor.ImportRequest
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "import_input", "error": "无效的导入快照"})
+			return
+		}
+		value, err := renderer.PrepareImport(r.Context(), body)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "import_input", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
 	mux.HandleFunc("POST /api/v1/render-preview", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body editor.RenderPreviewRequest
 		if err := decode(w, r, &body); err != nil {

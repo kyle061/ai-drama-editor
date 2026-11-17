@@ -77,6 +77,10 @@ func TranscriptCommands(p Project, assetID string, segments []TranscriptSegment)
 	if len(commands) == 0 {
 		return CommandResult{}, errors.New("没有可添加到当前时间线的新语音字幕")
 	}
+	return applyCommandBatches(p, commands)
+}
+
+func applyCommandBatches(p Project, commands []Command) (CommandResult, error) {
 	current := p
 	records := []AtomicRecord{}
 	for len(commands) > 0 {

@@ -16,8 +16,8 @@ systemd 以专用非登录账号运行程序，发布与数据目录分离。协
 | packages/editing-engine | 既有 core Command 引擎的导出边界，不是第二个引擎 |
 | packages/shared / packages/ui | 现有公共类型和组件的兼容导出边界 |
 | src/core | 当前 Project 模型、原子命令、撤销快照、旧 EDL 与 2.0 适配迁移 |
-| src/server | 迁移中的本机项目/素材/预览协调；设置、原子命令、媒体探测、字幕、恢复及静帧/成片渲染转发 Go，模型转发 Python，不新增业务规则 |
-| services/backend | Go REST、EDL 校验、设置授权、App detached 原子命令/媒体探测/字幕样式与时间映射/成片渲染；完整协调仍在迁移 |
+| src/server | 迁移中的本机项目/素材/预览协调；设置、原子命令、媒体/字幕导入准备、恢复及静帧/成片渲染转发 Go，模型转发 Python，不新增业务规则 |
+| services/backend | Go REST、EDL 校验、设置授权、App detached 原子命令/媒体探测与导入准备/字幕样式与时间映射/成片渲染；完整协调仍在迁移 |
 | services/ai-service | FastAPI、唯一 ModelGateway 供应商适配、带时间戳 ASR/分段缓存、EDL 验证；画面分析工作流未实现，不直接管理项目数据库 |
 | infra | 可选开发 Compose、PostgreSQL / SQLite 版本化索引基础 SQL；尚未接管项目存储 |
 
@@ -41,7 +41,7 @@ Go 从工作区推导输出目录，核对 EDL 与登记的素材身份/类型/�
 
 ## 目标技术栈的落地顺序
 
-媒体导入的 HTTP 副本上传和工程保存仍由原协调器管理，探测/哈希/缩略图已注入 Go Inspect。手动与已批准方案命令通过现有 Go ApplyCommands 返回独立结果/原子记录，字幕转写时间映射和统一样式也在 Go；不启用第二个可写项目 Store。Go 全路由接管仍未完成。
+媒体导入的 HTTP 字节上传和工程保存仍由原协调器管理；App 将 imports 副本与不可变工程快照交 Go PrepareImport，复用 Inspect / ApplyCommands 完成真实媒体登记、轨道末尾追加和 SRT / 纯文本 WebVTT 解析映射。原 TypeScript 导入业务回退已移除，独立 Go Store.Import 也复用该执行器；生成视频接入等其他路径尚待迁移。Go 只返回草稿/原子记录/警告，不打开第二个可写项目 Store；原 OperationService 暂存确认和 Store 发布仍是唯一写入边界。手动与已批准方案命令通过现有 Go ApplyCommands 返回独立结果/原子记录，字幕转写时间映射和统一样式也在 Go。项目/暂存/方案/任务完整协调尚未切换。
 
 Python ASR 工作流只存可复用分析缓存，不写 Project。唯一 ModelGateway 负责语音供应商协议；每段先核实 Go 当前音频授权，再发送必要 WAV。Go 把真实源时间映射到当前片段，App 继续通过原 OperationService 审阅/确认保存。没有 Token 时本地媒体和样式/烧录无需启动 Python。统一持久任务、逐段 UI 进度/取消/失败恢复面板仍待补齐。
 

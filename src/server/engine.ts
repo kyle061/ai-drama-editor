@@ -13,12 +13,7 @@ import {
   buildGeneratePlan,
   planFromAiOperations,
 } from "../core/planner.js";
-import {
-  cueRange,
-  ensureTranslations,
-  parseSrt,
-  timelineDurationMs,
-} from "../core/subtitles.js";
+import { ensureTranslations, timelineDurationMs } from "../core/subtitles.js";
 import type {
   Command,
   Project,
@@ -60,6 +55,15 @@ export interface RecoveryExecutor {
   history: (project: Project, redo: boolean) => Promise<Project>;
   restoreEdl: (project: Project, edl: unknown) => Promise<Project>;
 }
+export type ImportExecutor = (
+  project: Project,
+  file: string,
+  name: string,
+) => Promise<{
+  project: Project;
+  operations: AtomicOperationRecord[];
+  warnings: string[];
+}>;
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
@@ -68,11 +72,7 @@ export class Engine {
     public ai: ModelGateway,
     private renderer?: EdlRenderer,
     public commandExecutor?: CommandExecutor,
-    public mediaInspector?: (
-      projectId: string,
-      file: string,
-      name: string,
-    ) => Promise<{ asset: MediaAsset; warnings: string[] }>,
+    public importer?: ImportExecutor,
     public captionMapper?: (
       p: Project,
       assetId: string,
@@ -181,41 +181,23 @@ export class Engine {
   }
   async imported(p: Project, file: string, name: string) {
     this.assertIdle(p);
-    if (/\.srt$/i.test(name)) {
-      this.snapshot(p);
-      const cues = parseSrt(await fs.readFile(file, "utf8"), p.sourceLanguage);
-      for (const cue of cues) {
-        const range = cueRange(cue, p.clips)!;
-        const matching = p.clips.find(
-          (c) =>
-            c.track === "video" &&
-            range.inMs >= c.timelineInMs &&
-            range.outMs <= c.timelineInMs + c.sourceOutMs - c.sourceInMs,
-        );
-        if (matching) {
-          cue.clipId = matching.id;
-          cue.offsetInClipMs = range.inMs - matching.timelineInMs;
-          delete cue.absoluteInMs;
-        }
-      }
-      p.cues.push(...cues);
-      this.invalidate(p);
-    } else {
-      const inspected = this.mediaInspector
-        ? await this.mediaInspector(p.id, file, name)
-        : undefined;
-      const asset = inspected?.asset || (await probe(file, name));
-      if (!inspected)
-        await thumbnail(asset, path.join(p.directory, "thumbnails")).catch(
-          () => {},
-        );
-      this.snapshot(p);
-      p.assets.push(asset);
-      p.clips = (
-        await this.apply(p, [{ type: "addClip", clip: newClip(p, asset) }])
-      ).project.clips;
-      this.invalidate(p);
-    }
+    if (!this.importer)
+      throw new AppError("backend", "缺少 Go 导入服务，请重新启动应用");
+    const result = await this.importer(p, file, name);
+    this.snapshot(p);
+    p.assets = result.project.assets;
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: `导入 ${name}`,
+      impact: result.warnings.length
+        ? result.warnings.join("；")
+        : "导入结果已通过 Go 与 EDL 校验",
+      operations: result.operations,
+    });
     await this.store.save(p);
     return p;
   }

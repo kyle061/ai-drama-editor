@@ -131,7 +131,7 @@ func (s *Store) Import(projectID, file string) (Preview, error) {
 	if !stat.Mode().IsRegular() || stat.Size() > 1<<30 {
 		return Preview{}, errors.New("请选择不超过 1GB 的媒体文件")
 	}
-	directory := filepath.Join(p.Directory, "media")
+	directory := filepath.Join(p.Directory, "imports")
 	if err = os.MkdirAll(directory, 0700); err != nil {
 		return Preview{}, err
 	}
@@ -154,49 +154,29 @@ func (s *Store) Import(projectID, file string) (Preview, error) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	asset, err := probe(ctx, target, filepath.Base(file))
+	renderer, err := NewRenderer(s.directory)
 	if err != nil {
 		return Preview{}, err
 	}
-	next, err := clone(p)
+	defer renderer.Close()
+	result, err := renderer.PrepareImport(ctx, ImportRequest{Project: p, Path: target, Name: filepath.Base(file)})
 	if err != nil {
 		return Preview{}, err
 	}
-	next.Assets = append(next.Assets, asset)
-	track := "video"
-	volume := 1.0
-	if asset.Kind == "audio" {
-		track = "audio"
-		volume = 0.3
-	}
-	end := 0.0
-	for _, c := range p.Clips {
-		if c.Track == track {
-			end = math.Max(end, c.TimelineInMS+c.Duration())
+	copies := []string{target}
+	for _, asset := range result.Project.Assets[len(p.Assets):] {
+		if asset.Kind != "audio" {
+			copies = append(copies, filepath.Join(p.Directory, "thumbnails", asset.ID+".jpg"))
 		}
 	}
-	audio := "none"
-	if asset.HasAudio {
-		audio = "native"
-	}
-	clip := Clip{ID: id("clip"), AssetID: asset.ID, Track: track, TimelineInMS: end, SourceOutMS: asset.DurationMS, Volume: volume, CropX: 0.5, CropY: 0.5, AudioStatus: audio}
-	next.Clips = append(next.Clips, clip)
-	params, err := json.Marshal(Command{Type: "addClip", Clip: &clip})
+	preview, err := s.prepare(p, result.Project, "import", "导入素材或字幕", result.Operations, copies)
 	if err != nil {
-		return Preview{}, err
-	}
-	record := AtomicRecord{id("operation"), "addClip", p.ID, p.Revision, clip.ID, params, State{[]Clip{}, []Cue{}}, State{[]Clip{clip}, []Cue{}}}
-	preview, err := s.prepare(p, next, "import", "导入媒体", []AtomicRecord{record}, []string{target})
-	if err != nil {
+		for _, file := range copies[1:] {
+			_ = os.Remove(file)
+		}
 		return Preview{}, err
 	}
 	keep = true
-	if asset.Kind != "audio" {
-		thumbDir := filepath.Join(p.Directory, "thumbnails")
-		if err = os.MkdirAll(thumbDir, 0700); err == nil {
-			_, _ = run(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", target, "-frames:v", "1", "-vf", "scale=320:-2", filepath.Join(thumbDir, asset.ID+".jpg"))
-		}
-	}
 	return preview, nil
 }
 func f(value float64) string { return strconv.FormatFloat(value, 'f', 6, 64) }

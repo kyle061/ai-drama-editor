@@ -34,6 +34,8 @@
 - 磁盘保存失败时 live Project 与已有磁盘文件保持不变；有效期内可重试同一 ID。确认进行中锁定暂存结果，避免到期清理上传文件；并发确认共用一次保存。
 - HTTP mutation 锁维持同工程请求互斥；Engine 保持原有运行任务互斥。异步任务改变工程也会导致旧预览失效。
 - 真实媒体先写入工程 imports、经 FFprobe 探测，可生成缩略图，但未确认前不加入素材库或时间线。正常取消、过期、服务关闭清理暂存副本与缩略图；原文件不改变。
+- App 导入准备实际调用 Go `Renderer.PrepareImport`，仅接收当前工程 imports 副本与不可变快照；媒体复用 Inspect / ApplyCommands 返回真实 registerAsset / addClip 记录，字幕复用 addCue。Go 不另开 Store，不提交 project.json；原暂存 ID 的确认、冲突、幂等、历史和撤销边界不变。
+- SRT / 纯文本 WebVTT 必须全文件校验后整批应用，UTF-8 / 8MB / 映射后 5000 条上限；格式或锁定错误不部分导入。字幕文件时间是时间线时间：跨视频剪切点拆成独立 clipId/offset 绑定，间隙/片段外部分保留 absoluteInMs；每片独立 groupId，防止校对或翻译误改另一片。VTT 样式、位置、标签、说话人及时间映射明确拒绝，未宣称完整 WebVTT 排版或 ASS 导入。
 - 预览暂存在内存；进程重启后需要重新操作。崩溃或强制终止可能留下未确认上传的孤立副本，当前不做自动扫描删除，避免误删既有工程文件。工程本身不会应用未确认编辑。
 
 ## Model Gateway 与边界

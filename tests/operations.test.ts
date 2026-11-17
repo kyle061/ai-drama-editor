@@ -6,6 +6,7 @@ import { Store } from "../src/server/store.js";
 import { ModelGateway } from "../src/server/ai.js";
 import { Engine, newClip } from "../src/server/engine.js";
 import { OperationService } from "../src/server/operations.js";
+import { startBackend } from "../src/server/backend.js";
 import { contentSnapshot, restoreContent } from "../src/core/content.js";
 import { cueRange } from "../src/core/subtitles.js";
 import { toEdl } from "../src/core/edl.js";
@@ -21,6 +22,7 @@ let root: string,
   engine: Engine,
   operations: OperationService,
   p: Project;
+let backend: Awaited<ReturnType<typeof startBackend>>;
 const readSaved = () =>
   fs.readFile(path.join(p.directory, "project.json"), "utf8");
 const split = {
@@ -33,6 +35,8 @@ beforeEach(async () => {
   await store.init();
   gateway = new ModelGateway(store);
   engine = new Engine(store, gateway);
+  backend = await startBackend(root);
+  engine.importer = backend.prepareImport;
   operations = new OperationService(store, engine);
   p = await store.create("操作协议测试", "edit", "16:9");
   // Synthetic timeline fixture only; actual media probing/export lives in integration.test.ts.
@@ -70,6 +74,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await operations.dispose();
   engine.shutdown();
+  backend.stop();
   vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
@@ -269,7 +274,8 @@ describe("EDL 与原子操作预览", () => {
   it("并发确认只保存一次，保存过程中到期也不会删除待提交上传", async () => {
     await operations.dispose();
     operations = new OperationService(store, engine, 100);
-    const file = path.join(root, "import.srt");
+    await fs.mkdir(path.join(p.directory, "imports"), { recursive: true });
+    const file = path.join(p.directory, "imports", "import.srt");
     await fs.writeFile(file, "1\n00:00:00,100 --> 00:00:00,400\n暂存字幕\n");
     const preview = await operations.imported(p, file, "import.srt");
     let release!: () => void;
@@ -293,7 +299,8 @@ describe("EDL 与原子操作预览", () => {
     expect(await fs.stat(file)).toBeDefined();
   });
   it("取消上传删除工程内暂存副本，原字幕保持不变", async () => {
-    const file = path.join(root, "staged.srt");
+    await fs.mkdir(path.join(p.directory, "imports"), { recursive: true });
+    const file = path.join(p.directory, "imports", "staged.srt");
     await fs.writeFile(
       file,
       "1\n00:00:00,100 --> 00:00:00,400\n未确认的导入\n",

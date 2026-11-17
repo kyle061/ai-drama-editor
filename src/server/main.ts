@@ -69,7 +69,7 @@ export async function startServer(
     ai,
     backend.renderEdl,
     backend.applyCommands,
-    backend.inspectMedia,
+    backend.prepareImport,
     backend.captions,
     backend.captionStyler,
     backend.recovery,
@@ -347,7 +347,7 @@ export async function startServer(
             url.searchParams.get("name") || "media.mp4",
           );
           if (
-            !/\.(mp4|mov|mkv|webm|m4v|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|srt)$/i.test(
+            !/\.(mp4|mov|mkv|webm|m4v|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|srt|vtt)$/i.test(
               name,
             )
           )

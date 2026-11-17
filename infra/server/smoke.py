@@ -68,9 +68,38 @@ def main():
         assert len(project['clips']) == 1
         project = edit('redo', {})
         assert len(project['clips']) == 2
+        # Exercise the actual App -> Go subtitle importer across the cut. An
+        # unsupported VTT must not change the project or leave an owned upload.
+        before = call(root)
+        imports = Path(before['directory'])/'imports'
+        saved_files = set(imports.iterdir())
+        try:
+            call(root+'/upload?name=invalid-test.vtt', raw=b'WEBVTT\n\n00:00.500 --> 00:02.500 align:start\nUnsupported placement\n')
+            raise AssertionError('Unsupported VTT was accepted')
+        except urllib.error.HTTPError as err:
+            assert err.code in (400, 422)
+        assert call(root) == before and set(imports.iterdir()) == saved_files
+        subtitle = 'WEBVTT\n\nNOTE Explicit deployment test fixture\n\ncue-test\n00:00.500 --> 00:02.500\nGo VTT 导入验收\n'.encode()
+        preview = call(root+'/upload?name=deployment-test.vtt', raw=subtitle)
+        call(root+'/discard-operation', {'previewId':preview['id']})
+        assert call(root) == before and set(imports.iterdir()) == saved_files
+        preview = call(root+'/upload?name=deployment-test.vtt', raw=subtitle)
+        project = call(root+'/confirm-operation', {'previewId':preview['id']})
+        assert call(root+'/confirm-operation', {'previewId':preview['id']}) == project
+        assert len(project['cues']) == 2
+        ranges = sorted((cue['offsetInClipMs'], cue['durationMs']) for cue in project['cues'])
+        assert ranges == [(0, 1000), (500, 1000)]
+        assert len({cue['clipId'] for cue in project['cues']}) == 2
+        assert len({cue['groupId'] for cue in project['cues']}) == 2
+        project = edit('undo', {})
+        assert len(project['cues']) == 0
+        project = edit('redo', {})
+        assert len(project['cues']) == 2
         edl = call('/api/v1/projects/'+project_id+'/edl')
         assert edl['schemaVersion'] == '2.0.0'
-        call(root+'/export', {'subtitleMode':'sidecar'})
+        image = call(root+'/export-preview', {'atMs':1000, 'subtitleMode':'burn-in'})
+        assert image['image'].startswith('data:image/png;base64,')
+        call(root+'/export', {'subtitleMode':'burn-in'})
         deadline = time.monotonic()+120
         while time.monotonic() < deadline:
             project = call(root)
@@ -90,7 +119,10 @@ def main():
         audio = next(s for s in result['streams'] if s['codec_type']=='audio')
         assert (video['width'],video['height'],video['codec_name'],audio['codec_name']) == (1920,1080,'h264','aac')
         assert 2.9 < float(result['format']['duration']) < 3.2
-        print(json.dumps({'result':'PASS','projectId':project_id,'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','undo','redo','EDL 2.0','Go export','authenticated download']}, ensure_ascii=False))
+        subtitle_response = opener.open(base+root+'/srt')
+        srt = subtitle_response.read().decode('utf-8-sig')
+        assert 'Go VTT 导入验收' in srt and '00:00:00,500 --> 00:00:01,500' in srt and '00:00:01,500 --> 00:00:02,500' in srt
+        print(json.dumps({'result':'PASS','projectId':project_id,'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','invalid VTT atomic rejection','VTT discard cleanup','VTT cut mapping','confirm idempotence','subtitle undo/redo','EDL 2.0','burn-in preview','Go burn-in export','authenticated MP4/SRT download']}, ensure_ascii=False))
 
 
 if __name__ == '__main__':

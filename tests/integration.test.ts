@@ -93,6 +93,155 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("App 导入经真实 Go 执行，VTT 跨剪切点映射、取消、确认、撤销及烧录导出闭环", async () => {
+    expect(service.engine.importer).toBeDefined();
+    const original = service.engine.importer!;
+    const importer = vi.fn(original);
+    service.engine.importer = importer;
+    try {
+      let q: Project = await call("/projects", {
+        name: "Go / VTT 导入验证",
+        mode: "edit",
+        aspect: "16:9",
+      });
+      const rootRoute = "/projects/" + q.id;
+      const upload = (name: string, body: BodyInit) =>
+        fetch(
+          service.url +
+            "/api" +
+            rootRoute +
+            "/upload?name=" +
+            encodeURIComponent(name),
+          {
+            method: "POST",
+            headers: { Authorization: "Bearer " + token },
+            body,
+          },
+        );
+      q = await confirmPreview(
+        await (await upload("import.mp4", new Uint8Array(fixture))).json(),
+      );
+      expect(q.history[0].operations?.map((op) => op.operationType)).toEqual([
+        "registerAsset",
+        "addClip",
+      ]);
+      q = await call(rootRoute + "/edit", {
+        label: "分割",
+        commands: [
+          {
+            type: "split",
+            clipId: q.clips[0].id,
+            atMs: 1500,
+            rightId: "vtt-right",
+          },
+        ],
+      });
+      const vtt =
+        "\ufeffWEBVTT\n\nNOTE explicitly labelled test fixture\n\ncue-a\n00:00.500 --> 00:02.500\n跨片段字幕 &amp; VTT\n";
+      const preview = await (await upload("captions.vtt", vtt)).json();
+      expect(preview.kind).toBe("operation-preview");
+      expect(preview.after.cues).toHaveLength(2);
+      expect((await call(rootRoute)).cues).toHaveLength(0);
+      await call(rootRoute + "/discard-operation", { previewId: preview.id });
+      expect(await fs.readdir(path.join(q.directory, "imports"))).toHaveLength(
+        1,
+      );
+      const confirmed = await (await upload("captions.vtt", vtt)).json();
+      q = await call(rootRoute + "/confirm-operation", {
+        previewId: confirmed.id,
+      });
+      expect(
+        q.cues.map((cue) => [
+          cue.clipId,
+          cue.offsetInClipMs,
+          cue.durationMs,
+          cue.text,
+        ]),
+      ).toEqual([
+        [q.clips[0].id, 500, 1000, "跨片段字幕 & VTT"],
+        ["vtt-right", 0, 1000, "跨片段字幕 & VTT"],
+      ]);
+      expect(q.cues[0].groupId).not.toBe(q.cues[1].groupId);
+      expect(
+        q.history.at(-1)?.operations?.map((op) => op.operationType),
+      ).toEqual(["addCue", "addCue"]);
+      expect(
+        (
+          await call(rootRoute + "/confirm-operation", {
+            previewId: confirmed.id,
+          })
+        ).cues,
+      ).toHaveLength(2);
+      q = await call(rootRoute + "/undo", {});
+      expect(q.cues).toHaveLength(0);
+      q = await call(rootRoute + "/redo", {});
+      expect(q.cues).toHaveLength(2);
+      expect((await call("/v1" + rootRoute + "/edl")).subtitles).toHaveLength(
+        2,
+      );
+      await call(rootRoute + "/export", { subtitleMode: "burn-in" });
+      q = await waitForDone(q.id);
+      expect(q.jobs.at(-1)?.state).toBe("completed");
+      const rendered = await probe(q.deliverables[0].path, "vtt-output.mp4");
+      expect([
+        rendered.width,
+        rendered.height,
+        rendered.videoCodec,
+        rendered.audioCodec,
+      ]).toEqual([1920, 1080, "h264", "aac"]);
+      expect(
+        await fs.readFile(
+          q.deliverables[0].path.replace(/\.mp4$/, ".srt"),
+          "utf8",
+        ),
+      ).toContain("跨片段字幕 & VTT");
+      expect(importer).toHaveBeenCalledTimes(3);
+    } finally {
+      service.engine.importer = original;
+    }
+  });
+  it("错误 VTT 和含锁定片段的字幕整批失败，不写盘并清理上传副本", async () => {
+    let q: Project = await call("/projects", {
+      name: "导入错误保护",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + q.id;
+    const upload = (name: string, body: BodyInit) =>
+      fetch(service.url + "/api" + route + "/upload?name=" + name, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body,
+      });
+    q = await confirmPreview(
+      await (await upload("source.mp4", new Uint8Array(fixture))).json(),
+    );
+    q = await call(route + "/edit", {
+      label: "锁定",
+      commands: [{ type: "setLock", clipId: q.clips[0].id, locked: true }],
+    });
+    const before = await fs.readFile(
+      path.join(q.directory, "project.json"),
+      "utf8",
+    );
+    const files = await fs.readdir(path.join(q.directory, "imports"));
+    for (const [name, text] of [
+      ["invalid.vtt", "WEBVTT\n\n00:00.000 --> 00:01.000\nvalid\n\nbroken"],
+      ["locked.srt", "1\n00:00:00,500 --> 00:00:01,000\n锁定保护\n"],
+    ]) {
+      const response = await upload(name, text);
+      expect(response.ok).toBe(false);
+      const error = await response.json();
+      expect(error.error).toMatch(/字幕|锁定/);
+      expect(
+        await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+      ).toBe(before);
+      expect(await fs.readdir(path.join(q.directory, "imports"))).toEqual(
+        files,
+      );
+      expect((await call(route)).cues).toHaveLength(0);
+    }
+  });
   it("实际 App 经 Go 恢复 EDL 与撤销重做，审阅取消不写盘、确认幂等且兼容旧版", async () => {
     expect(service.engine.recovery).toBeDefined();
     const restore = vi.spyOn(service.engine.recovery!, "restoreEdl");
