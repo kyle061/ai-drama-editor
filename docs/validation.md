@@ -8,6 +8,8 @@
 - 浏览器使用明确标识的真实 3 秒 FFmpeg 测试文件，创建工作流，看到真实 running→waiting_approval，暂停/恢复后完成批准，节点 5/5，报告已保存；展开 EDL 结果有效，复制模板并保存 v1 成功，error/warn 为空。检查窄视口单列与 1440px 桌面双列，截图 production-workflow.jpg。所有费用为本地检查实际零调用，不是模拟模型账单。
 - 未将 Phase A 当作完整 Agent 或文章成片 MVP。Tool Registry/三种模式、TTS、语义画面分析、完整视频质量检查、条件分支、SQL/Redis、归档、多用户、真实在线账号、Windows 和原生窗口点击仍未验收。
 - 最终补齐持久记录状态校验和公共接口 409 传输后，重跑两项 App 工作流集成及 workflow/httpapi race 通过。macOS arm64 未签名目录包 `release/production-a-verified/mac-arm64/AI Auto Studio.app` 生成；独立 userData 实际启动 PID 89350、端口 54345，UI `index-DNKX06pq.js` 200。包内 Go SHA-256 `9771ef34b619b28cd1203b48de324c11b547a3b68c9980deee861d25caf603d3` 与最终构建一致，包内 API 实测真实媒体、DAG、暂停恢复、批准和报告，工程字节保持一致，无 Token；仅关闭本轮独立实例。未把包内 API 当作原生窗口点击。
+- 发布前复核修正生产页 Tailwind 字号：根字号 13px 时原 text-xs 实际仅 9.75px，现限定生产页 text-xs 为 12px、text-sm 为 13px。生产构建页面实际检查 693px 窄窗口与 1600px 桌面：可见叶子文字最小 12px、无横向溢出，桌面双栏；控制台无 warn/error，更新同名截图。未修改全局字号或工程编辑规则。
+- 字号修正后重跑 TypeScript 87 项、Python 55 项、Go 6 包及 workflow/httpapi/editor race、生产构建全部通过。受限沙箱首次阻止本机子服务监听，进程集成测试在获准环境重跑成功，未通过跳过测试规避问题。最终 UI 为 `index-Bes9SgfZ.js` / `index-CHGV-2Tp.css`。
 
 ## 2026-11-17：Go 导入准备与 WebVTT
 

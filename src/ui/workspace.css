@@ -1,5 +1,5 @@
 /* Product surfaces inspired by the Raycast DESIGN.md reference. */
-.production-page { max-width: 1520px; margin-inline: auto; }
+.production-page { --text-xs: 12px; --text-sm: 13px; max-width: 1520px; margin-inline: auto; }
 .production-layout { display: grid; grid-template-columns: 290px minmax(0,1fr); gap: 20px; align-items: start; }
 .production-history { overflow: hidden; }
 .production-task { width: 100%; padding: 18px 16px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); text-align: left; background: transparent; }

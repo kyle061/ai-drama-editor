@@ -12,6 +12,7 @@
 - [x] 真实工程/EDL/素材检查→审核→报告，只读工程、无 Token、不新增逐次手动确认；未把检查报告伪装成视频生成或成片质检。
 - [x] TypeScript 8 文件/87 项、Python 55 项、Go 6 包及 workflow/httpapi/editor race、生产构建通过；App 实际覆盖媒体检查、批准、模板版本、重启/暂停恢复、工程变更阻止旧审核及专业手动编辑。
 - [x] 浏览器真实素材→新建运行→审核→暂停/恢复→批准→5/5 完成/报告→模板复制保存；窄视口及桌面双栏检查，控制台无 error/warn，截图 production-workflow.jpg。
+- [x] 发布前修正生产页 Tailwind 相对字号，实际 693px / 1600px 视口可见文字均至少 12px，无横向溢出；重新运行三语言测试、race 与生产构建通过。
 - [x] macOS arm64 未签名目录包构建，包内 Go 哈希一致；独立 userData 实际启动，包内 API 验证真实媒体工程 DAG、暂停恢复、批准和持久报告，专业工程字节未变。原生窗口点击/Windows 不计作已验收。
 - [ ] Phase B：Agent Session / Tool Registry / 参数和结果 Schema / 权限及三种模式；模型经唯一 Gateway 接入，不把 Phase A 的只读执行依赖当作 Agent 工具已交付。
 - [ ] Phase C～H：文章成片、参考分析/长视频候选、完整质检、Remotion/HyperFrames 评估、连续剧集与批量生产。条件分支、数据库/分布式队列、自动归档、多用户均未开放。

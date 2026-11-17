@@ -60,6 +60,49 @@ Phase A kind 只开放 project_summary / validate_edl / check_assets / approval 
 
 ## 后续阶段
 
+### 自动化系统目标架构
+
+以下图示区分已交付的 Phase A 与后续模块。后续模块仍是开发目标，不能从图示推断已经接入供应商或可以生成视频。
+
+```mermaid
+flowchart TB
+  subgraph Current[已交付：Phase A 及复用能力]
+    Desktop[Electron / React 专业编辑器]
+    Production[AI Auto Production 生产中心]
+    HTTP[既有会话与 HTTP 传输]
+    DAG[Go Workflow Engine：DAG / 队列 / 超时 / 暂停恢复]
+    State[(production：版本 / 任务 / 节点 / 日志 / 审批)]
+    Checks[只读工程 / EDL / 素材检查]
+    Approval[人工审核与持久报告]
+    Preview[既有 OperationPreview / 整体确认]
+    Commands[Go 原子命令与 EDL 校验]
+    Project[(原有 Project Store：唯一工程内容权威)]
+    Gateway[Python Model Gateway：既有模型适配]
+    Render[Go Renderer / FFmpeg：既有媒体执行]
+    Desktop --> Preview --> Commands --> Project
+    Project --> Render
+    Production --> HTTP --> DAG
+    DAG <--> State
+    DAG --> Checks --> Approval
+    Checks -.只读.-> Project
+  end
+  subgraph Future[后续阶段：尚未交付]
+    Agent[Phase B：Agent Session / Tool Registry / 权限与 Schema]
+    Planning[Phase C：文章 / 脚本 / 分镜 / 配音 / 字幕]
+    Analysis[Phase D/E：Blueprint / 场景 / 高光 / 多版本]
+    Scenes[Phase F：Remotion / HyperFrames 评估与场景媒体]
+    Series[Phase G：人物与场景设定 / 连续剧集状态]
+    Batch[Phase H：批量生产 / 预算与用量账本]
+    Quality[成片质量检查 / 修复方案 / 发布资料包]
+  end
+  DAG -.后续接入.-> Agent
+  Agent -.模型统一调用.-> Gateway
+  Agent -.-> Planning & Analysis & Scenes & Series & Batch
+  Agent -.生成操作方案.-> Preview
+  Render -.后续自动编排.-> Quality
+  Quality -.修复需审阅.-> Preview
+```
+
 - B：Tool Registry 的参数/结果 JSON Schema、权限和能力、Agent Session、Assistant/Copilot/Auto、Gateway 任务接入；条件分支与恢复策略明确支持后才开放。
 - C：文章→脚本/分镜→TTS/ASR→EDL/OperationPreview→整体批准→原子执行→FFmpeg→质量检查→真实 MP4。
 - D/E：参考视频 Blueprint、场景/高光与长视频多版本、完整质检。
