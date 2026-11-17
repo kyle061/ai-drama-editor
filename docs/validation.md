@@ -1,5 +1,15 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-18：Agent 策划与托管凭据
+
+- `73ddcb8` 基线继续实现，复用既有工作流存储/Project/EDL/Gateway，无第二个工程权威。新工具当前只产出脚本与分镜；三模式完整编辑行为、TTS/文章成片不计作已交付。
+- TypeScript 9 文件/89 项、Python 59 项、Go 7 测试包通过；workflow/credentials/httpapi race 通过。App 集成启动真实 Go/Python，使用明确标识的本机模拟供应商验证脚本→分镜→审核→报告、实际 Token、429 暂停/不自动重发/人工重试、重开持久结果和工程字节不变。
+- 凭据测试覆盖 AES-GCM 密文不含测试 Key、重启恢复、删除后不复活、篡改拒绝、权限检查、并发保存及写盘失败保留旧值。私有 Agent callback 拒绝公开 App Token；撤销文字授权/未知工具不向测试供应商发送内容。模型输出校验失败仍保留用量，分镜不得改写已保存脚本。
+- 新增在途分镜请求中断/重开用例：脚本仅调用一次、任务 paused、requiresRetry、resume 拒绝，操作者 retry 后仅补分镜。测试 HTTP 夹具补齐请求体读取和有界清理后通过，无修改生产取消语义。
+- 浏览器在独立测试工程检查文章输入、模型/模式/时长、缺 Key 禁用开始和真实配置提示。1280px 与 700px 窗口无横向溢出、可见文字均至少 12px；截图 `screenshots/agent-article-planning.jpg`。Impeccable 源码检测返回 []；未用模拟输出截图冒充在线模型验收。
+- 生产构建通过，最终发行版本、桌面启动和服务器验收待下方发布记录补充。EDL Schema 未变更，部署脚本语法与 git diff --check 通过。
+- 发布前服务器检查：服务正常、无在途任务、全部 hasKeys=false；已保存 10 个现有工程/导出/工作流记录的 SHA-256 清单用于发布后比对。不能从已选择 gpt-6.1-sol 推断 Key 已持久保存。
+
 ## 2026-11-17：AI Auto Production Phase A
 
 - 以干净 `bd41146` 为基线，读取现有约定、PRD/架构/EDL/编辑引擎和真实实现。此前没有 AI_WORKFLOW.md / 持久 DAG，新增 Go 任务元数据模块，未重复创建项目引擎；工程字节仍由原 Store/OperationPreview 权威保存。

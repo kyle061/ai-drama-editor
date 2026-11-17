@@ -38,7 +38,10 @@ class Grant(BaseModel):
 
 class GatewayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["models", "text", "submit-video", "query-video", "video-content", "transcribe"]
+    action: Literal["models", "text", "submit-video", "query-video", "video-content", "transcribe", "production"]
+    # Tool names and schemas are checked by both Go registry and Python workflow.
+    toolId: str = Field(default="", max_length=100)
+    toolInput: dict[str, Any] = Field(default_factory=dict)
     provider: Provider
     permissions: Grant
     key: SecretStr = SecretStr("")
@@ -67,12 +70,12 @@ class ModelGateway:
             return
         base, token = os.environ.get("AUTO_STUDIO_PERMISSION_URL", ""), os.environ.get("AUTO_STUDIO_PERMISSION_TOKEN", "")
         if not base.startswith("http://127.0.0.1:") or not token:
-            raise GatewayError("data_scope", "缺少 Go 当前授权，已停止发送音频")
+            raise GatewayError("data_scope", "缺少 Go 当前授权，已停止发送内容")
         async with httpx.AsyncClient(timeout=5,follow_redirects=False,trust_env=False) as client:
             try:
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json={"providerId":request.provider.id,"kind":kind})
                 if response.status_code != 200:
-                    raise GatewayError("data_scope", "此服务的音频授权已撤销或不可用，转写已停止",403)
+                    raise GatewayError("data_scope", "此服务的内容授权已撤销或不可用，请检查 AI 设置",403)
             except httpx.HTTPError as error:
                 raise GatewayError("data_scope", "无法核实 Go 当前授权，转写已停止") from error
 
@@ -128,6 +131,9 @@ class ModelGateway:
             raise GatewayError("data_scope", "请在 AI 设置中允许此服务接收" + label, 403)
 
     async def execute(self, request: GatewayRequest) -> Any:
+        if request.action == "production":
+            from .production import execute
+            return await execute(self,request)
         base, headers = self.connection(request)
         provider = request.provider
         if request.action in {"text", "submit-video"}:
@@ -250,7 +256,7 @@ async def execute(request: GatewayRequest, connection: Request):
                 return Response(status_code=499)
         return await task
     except GatewayError as error:
-        return JSONResponse({"code": error.code, "error": error.message}, status_code=error.status)
+        return JSONResponse({"code": error.code, "error": error.message, **({"receipt":error.receipt} if hasattr(error,'receipt') else {})}, status_code=error.status)
     finally:
         if not task.done():
             task.cancel()

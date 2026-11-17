@@ -1,6 +1,7 @@
 package main
 
 import (
+	"auto-studio/backend/internal/credentials"
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
 	"auto-studio/backend/internal/settings"
@@ -58,6 +59,14 @@ func main() {
 		defer workflows.Close()
 	}
 	token := os.Getenv("AUTO_STUDIO_BACKEND_TOKEN")
+	var vault *credentials.Vault
+	masterKey := os.Getenv("AUTO_STUDIO_CREDENTIAL_KEY")
+	if masterKey != "" {
+		vault, err = credentials.Open(directory, masterKey)
+		if err != nil {
+			slog.Error("credential storage unavailable")
+		}
+	}
 	if token == "" {
 		var secret [32]byte
 		if _, err := rand.Read(secret[:]); err != nil {
@@ -71,7 +80,7 @@ func main() {
 		slog.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Workflows: workflows, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Workflows: workflows, Credentials: vault, CredentialStorage: masterKey != "", Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

@@ -1,6 +1,6 @@
 # V1.0 页面与能力落地清单
 
-新增用户指定 AI Auto Production Phase A：Go 持久 DAG/模板版本/队列/状态/节点输入输出和日志、暂停恢复/人工重试/取消及审批已接入真实生产页；工程/EDL/素材检查→审核→报告可运行。不是 Agent、文章成片或完整成片质检；后续 B～H 继续待办，边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。原完整 Go 工程协调迁移继续保留，不因新增任务元数据存储而另建 Project 权威。
+AI Auto Production：Phase A 工程检查→审核→报告可运行；已扩展持久 Agent Session、输入/输出 Schema Tool Registry、唯一 Gateway 的 generate_script / generate_storyboard、调用审计和失败人工恢复，以及文章策划界面。三种模式当前只执行策划，尚无生产中心编辑工具、配音、文章成片或完整成片质检；Phase B 部分交付、C～H 继续待办，边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。托管 Key 新增 Go 加密持久化；真实供应商验收单独记录。原完整 Go 工程协调迁移继续保留，不因新增任务元数据存储而另建 Project 权威。
 
 基准为 PRODUCT_SPEC_V1.md，最终使用 Electron 桌面界面、Go 业务后端、Python/FastAPI AI 层与 FFmpeg。目标是完整桌面 App；接口、演示页面或已确认规则不能单独视为交付。此表记录当前状态，不缩减完整文档的需求。
 

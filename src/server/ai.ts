@@ -23,16 +23,33 @@ export class ModelGateway {
   private keys: Record<string, string> = {};
   private service?: ReturnType<typeof startAIService>;
   private closed = false;
+  private hostedStorage = false;
+  private hostedStorageAvailable = false;
+  get encryptedStorage() {
+    return !!this.cipher || this.hostedStorageAvailable;
+  }
   constructor(
     public store: Store,
     private cipher?: Cipher,
     private permissionService?: {
       authorize(providerId: string, kind: ProviderDataKind): Promise<void>;
       pythonContext?: { permissionUrl: string; permissionToken: string };
+      loadCredentials?(): Promise<{
+        enabled: boolean;
+        available: boolean;
+        keys: Record<string, string>;
+      }>;
+      saveCredential?(id: string, key: string): Promise<unknown>;
     },
   ) {}
   async init() {
-    if (!this.cipher) return;
+    if (!this.cipher) {
+      const vault = await this.permissionService?.loadCredentials?.();
+      this.hostedStorage = !!vault?.enabled;
+      this.hostedStorageAvailable = !!vault?.available;
+      if (vault?.available) this.keys = vault.keys;
+      return;
+    }
     const saved = await readJson<Record<string, string>>(
       path.join(this.store.directory, "credentials.json"),
       {},
@@ -49,19 +66,23 @@ export class ModelGateway {
     return !!this.keys[id];
   }
   async setKey(id: string, key: string) {
-    if (key) this.keys[id] = key;
-    else delete this.keys[id];
+    if (this.hostedStorage)
+      await this.permissionService?.saveCredential?.(id, key);
+    const next = { ...this.keys };
+    if (key) next[id] = key;
+    else delete next[id];
     if (this.cipher) {
       await writeJson(
         path.join(this.store.directory, "credentials.json"),
         Object.fromEntries(
-          Object.entries(this.keys).map(([id, key]) => [
+          Object.entries(next).map(([id, key]) => [
             id,
             this.cipher!.encrypt(key),
           ]),
         ),
       );
     }
+    this.keys = next;
   }
   safeError(e: unknown) {
     return redactText(
@@ -145,7 +166,8 @@ export class ModelGateway {
       | "submit-video"
       | "query-video"
       | "video-content"
-      | "transcribe",
+      | "transcribe"
+      | "production",
     data: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<Response> {
@@ -191,6 +213,25 @@ export class ModelGateway {
       models: string[];
     };
     return data.models;
+  }
+  async production(
+    providerId: string,
+    toolId: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ) {
+    const provider = this.getProvider(providerId);
+    this.connection(provider);
+    this.authorize(provider, "text");
+    await this.permissionService?.authorize(provider.id, "text");
+    return (
+      await this.request(
+        provider,
+        "production",
+        { toolId, toolInput: input },
+        signal,
+      )
+    ).json();
   }
   async chat(
     task: keyof Store["settings"]["assignments"],

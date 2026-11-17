@@ -11,7 +11,13 @@ export interface WorkflowNode {
   id: string;
   label: string;
   kind:
-    "project_summary" | "validate_edl" | "check_assets" | "approval" | "report";
+    | "project_summary"
+    | "validate_edl"
+    | "check_assets"
+    | "approval"
+    | "report"
+    | "tool";
+  toolId?: string;
   needs: string[];
   timeoutMs: number;
 }
@@ -34,6 +40,7 @@ export interface WorkflowStep {
     error?: string;
   }[];
   error?: string;
+  requiresRetry?: boolean;
 }
 export interface ProductionTask {
   formatVersion: 1;
@@ -42,7 +49,19 @@ export interface ProductionTask {
   requestId: string;
   projectId: string;
   workflow: WorkflowDefinition;
-  input: { projectId: string; projectSha256: string; projectRevision: number };
+  input: {
+    projectId: string;
+    projectSha256: string;
+    projectRevision: number;
+    agent?: {
+      id: string;
+      mode: "assistant" | "copilot" | "auto";
+      goal: string;
+      article: string;
+      providerId: string;
+      targetSeconds: number;
+    };
+  };
   state: WorkflowState;
   revision: number;
   createdAt: string;

@@ -46,7 +46,7 @@ func readProject(directory, projectID string) (editor.Project, Input, error) {
 	}
 	p.Directory = base
 	hash := sha256.Sum256(data)
-	return p, Input{projectID, hex.EncodeToString(hash[:]), p.Revision}, nil
+	return p, Input{ProjectID: projectID, ProjectSHA256: hex.EncodeToString(hash[:]), ProjectRevision: p.Revision}, nil
 }
 func (e *Engine) checkInput(input Input) (editor.Project, error) {
 	p, current, err := readProject(e.directory, input.ProjectID)
@@ -59,6 +59,9 @@ func (e *Engine) checkInput(input Input) (editor.Project, error) {
 	return p, nil
 }
 func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[string]json.RawMessage) (json.RawMessage, error) {
+	if node.Kind == "tool" {
+		return e.executeTool(ctx, node, input, deps)
+	}
 	p, err := e.checkInput(input)
 	if err != nil {
 		return nil, err
@@ -96,6 +99,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		output = map[string]any{"checked": len(p.Assets), "issues": issues, "ready": len(issues) == 0}
 	case "report":
 		output = map[string]any{"type": "project-readiness", "projectId": p.ID, "projectRevision": input.ProjectRevision, "projectSha256": input.ProjectSHA256, "generatedAt": now(), "reviewedDependencies": deps, "scope": "工程、EDL 与素材就绪检查；不代表成片画质、音频或语义质量验收"}
+		if input.Agent != nil {
+			output = map[string]any{"type": "article-planning", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "文章策划、脚本与分镜；尚未生成配音或视频"}
+		}
 	default:
 		return nil, errors.New("当前工作流节点未开放")
 	}

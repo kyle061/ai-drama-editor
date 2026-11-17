@@ -81,6 +81,7 @@ export async function startServer(
     backend.renderOperationFrame,
   );
   const token = randomBytes(32).toString("hex");
+  const productionToken = randomBytes(32).toString("hex");
   const uiDir =
     options.uiDir ||
     (fs.existsSync(path.join(root, "ui"))
@@ -107,6 +108,33 @@ export async function startServer(
       if (!allowedHosts.has(req.headers.host || ""))
         throw new AppError("host", "无效的本地请求");
       const url = new URL(req.url || "/", "http://127.0.0.1:" + localPort);
+      if (url.pathname === "/internal/production-tool") {
+        if (
+          req.method !== "POST" ||
+          req.headers.origin ||
+          req.headers.authorization !== "Bearer " + productionToken
+        )
+          throw new AppError("auth", "需要独立 Agent 服务会话");
+        const body = z
+          .object({
+            providerId: z.string(),
+            toolId: z.string(),
+            input: z.record(z.string(), z.unknown()),
+          })
+          .strict()
+          .parse(await jsonBody(req));
+        const controller = new AbortController();
+        res.once("close", () => controller.abort());
+        return apiJson(
+          res,
+          await ai.production(
+            body.providerId,
+            body.toolId,
+            body.input,
+            controller.signal,
+          ),
+        );
+      }
       const versioned = url.pathname.startsWith("/api/v1/");
       if (versioned)
         url.pathname = url.pathname.replace(/^\/api\/v1\//, "/api/");
@@ -119,7 +147,7 @@ export async function startServer(
         if (url.pathname === "/api/session") {
           if (req.headers["x-jingxu-client"] !== "desktop-v1")
             throw new AppError("client", "需要应用客户端");
-          return apiJson(res, { token, encryptedStorage: !!options.cipher });
+          return apiJson(res, { token, encryptedStorage: ai.encryptedStorage });
         }
         const authenticated = req.headers.authorization === "Bearer " + token;
         if (!authenticated) {
@@ -156,7 +184,7 @@ export async function startServer(
             hasKeys: Object.fromEntries(
               store.settings.providers.map((p) => [p.id, ai.hasKey(p.id)]),
             ),
-            encryptedStorage: !!options.cipher,
+            encryptedStorage: ai.encryptedStorage,
             aiTextTasks: Object.fromEntries(
               (["plan", "script", "translate"] as const).map((task) => [
                 task,
@@ -172,7 +200,7 @@ export async function startServer(
           return apiJson(res, store.settings);
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/control)?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/control)?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";
@@ -459,6 +487,12 @@ export async function startServer(
         res,
         {
           code: e instanceof AppError ? e.code : "request_failed",
+          ...(req.url === "/internal/production-tool" && e instanceof AppError
+            ? {
+                receipt: (e.details as { receipt?: unknown } | undefined)
+                  ?.receipt,
+              }
+            : {}),
           error:
             e instanceof z.ZodError
               ? "输入不完整或数值无效：" +
@@ -493,6 +527,14 @@ export async function startServer(
     );
   });
   const port = (server.address() as { port: number }).port;
+  try {
+    await backend.configureProduction(
+      "http://127.0.0.1:" + port + "/internal/production-tool",
+      productionToken,
+    );
+  } catch {
+    console.warn("Agent 传输配置不可用，专业编辑器继续运行");
+  }
   return { server, url: "http://127.0.0.1:" + port, store, engine, operations };
 }
 

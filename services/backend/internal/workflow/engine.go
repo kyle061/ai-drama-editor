@@ -12,6 +12,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type execution struct {
@@ -28,6 +29,8 @@ type Engine struct {
 	fault     error
 	runner    Runner
 	write     func(string, []byte) error
+	tools     map[string]Tool
+	bridge    *bridge
 }
 
 func atomicWrite(file string, data []byte) error {
@@ -67,6 +70,10 @@ func Open(directory string) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{directory: absolute, templates: map[string]Definition{}, tasks: map[string]Task{}, active: map[string]*execution{}, write: atomicWrite}
+	e.tools, err = toolRegistry()
+	if err != nil {
+		return nil, err
+	}
 	e.runner = e.local
 	for _, kind := range []string{"templates", "tasks"} {
 		dir := filepath.Join(absolute, "production", kind)
@@ -114,7 +121,15 @@ func Open(directory string) (*Engine, error) {
 				if err = validate(t.Workflow); err != nil {
 					return nil, err
 				}
+				if s := t.Input.Agent; s != nil {
+					if !identifier.MatchString(s.ID) || !identifier.MatchString(s.ProviderID) || (s.Mode != "assistant" && s.Mode != "copilot" && s.Mode != "auto") || len(s.Article) == 0 || utf8.RuneCountInString(s.Article) > 50000 || utf8.RuneCountInString(s.Goal) > 2000 || s.TargetSeconds < 10 || s.TargetSeconds > 300 {
+						return nil, errors.New("Agent 会话格式无效")
+					}
+				}
 				for i, s := range t.Steps {
+					if t.Workflow.Nodes[i].Kind == "tool" && t.Input.Agent == nil {
+						return nil, errors.New("工具任务缺少 Agent 会话")
+					}
 					if s.NodeID != t.Workflow.Nodes[i].ID || !validState(s.State) || s.State == Queued || s.State == Succeeded && !json.Valid(s.Output) || s.State == Waiting && t.Workflow.Nodes[i].Kind != "approval" {
 						return nil, errors.New("工作流步骤身份不一致")
 					}
@@ -125,6 +140,7 @@ func Open(directory string) (*Engine, error) {
 					t.Error = "应用曾中断，已保留完成节点；请检查后恢复"
 					for i := range t.Steps {
 						if t.Steps[i].State == Running {
+							t.Steps[i].RequiresRetry = t.Workflow.Nodes[i].Kind == "tool"
 							interrupt(&t.Steps[i], Paused, t.Error)
 						}
 					}
@@ -136,10 +152,11 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
-	d := defaultDefinition()
-	if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
-		if _, err = e.SaveTemplate(d); err != nil {
-			return nil, err
+	for _, d := range []Definition{defaultDefinition(), articleDefinition()} {
+		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
+			if _, err = e.SaveTemplate(d); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return e, nil
@@ -268,6 +285,9 @@ func (e *Engine) Get(id string) (Task, error) {
 	return copyValue(t), nil
 }
 func (e *Engine) Create(req CreateRequest) (Task, error) {
+	return e.create(req, nil)
+}
+func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.available(); err != nil {
@@ -279,7 +299,12 @@ func (e *Engine) Create(req CreateRequest) (Task, error) {
 	hash := sha256.Sum256([]byte(req.RequestID))
 	id := "task_" + hex.EncodeToString(hash[:16])
 	if t, ok := e.tasks[id]; ok {
-		if t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
+		if session != nil && t.Input.Agent != nil {
+			session.ID = t.Input.Agent.ID
+		}
+		a, _ := json.Marshal(session)
+		b, _ := json.Marshal(t.Input.Agent)
+		if string(a) != string(b) || t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
 			return Task{}, problem("workflow_conflict", "同一请求 ID 不能用于不同任务")
 		}
 		return copyValue(t), nil
@@ -295,11 +320,31 @@ func (e *Engine) Create(req CreateRequest) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
+	toolCount := 0
+	for _, n := range d.Nodes {
+		if n.Kind == "tool" {
+			toolCount++
+		}
+		if n.Kind == "tool" && session == nil {
+			return Task{}, problem("workflow_input", "Agent 模板需要文章、目标与模型授权")
+		}
+	}
+	if session != nil && toolCount == 0 {
+		return Task{}, problem("workflow_input", "请选择包含 Agent 工具的工作流模板")
+	}
+	if session != nil {
+		session.ID = newID("agent_")
+		input.Agent = session
+	}
 	t := Task{FormatVersion: 1, ID: id, OperatorID: "local-operator", RequestID: req.RequestID, ProjectID: req.ProjectID, Workflow: copyValue(d), Input: input, State: Pending, CreatedAt: now(), Steps: []Step{}, Logs: []Event{}, Approvals: []Approval{}}
 	for _, n := range d.Nodes {
 		t.Steps = append(t.Steps, Step{NodeID: n.ID, State: Pending, Input: map[string]json.RawMessage{}, Attempts: []Attempt{}})
 	}
-	logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
+	if session == nil {
+		logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
+	} else {
+		logEvent(&t, "", "Agent 会话已保存，等待开始；模型请求只通过已授权 Gateway")
+	}
 	if err = e.save(t); err != nil {
 		return Task{}, err
 	}
@@ -336,6 +381,12 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 		if t.State != Paused || active != nil {
 			return invalid()
 		}
+		for _, s := range t.Steps {
+			if s.RequiresRetry {
+				e.mu.Unlock()
+				return Task{}, problem("workflow_state", "模型调用曾中断，请检查回执并明确选择重试或取消")
+			}
+		}
 		t.State = Queued
 		t.Error = ""
 		for i := range t.Steps {
@@ -345,8 +396,19 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			}
 		}
 	case "retry":
-		if t.State != Failed || active != nil || t.RetryCount >= 3 {
+		retryable := t.State == Failed
+		for _, s := range t.Steps {
+			retryable = retryable || t.State == Paused && s.RequiresRetry
+		}
+		if !retryable || active != nil || t.RetryCount >= 3 {
 			return invalid()
+		}
+		if control.ProviderID != "" {
+			if t.Input.Agent == nil || !identifier.MatchString(control.ProviderID) {
+				return invalid()
+			}
+			t.Input.Agent.ProviderID = control.ProviderID
+			logEvent(&t, "", "操作者选择模型服务："+control.ProviderID+"；已完成节点保留")
 		}
 		t.RetryCount++
 		t.State = Queued
@@ -355,6 +417,7 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			if t.Steps[i].State == Failed || t.Steps[i].State == Paused {
 				t.Steps[i].State = Pending
 				t.Steps[i].Error = ""
+				t.Steps[i].RequiresRetry = false
 			}
 		}
 	case "pause":
@@ -525,6 +588,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			step := &t.Steps[i]
 			step.State = Running
 			step.Attempts = append(step.Attempts, Attempt{Number: len(step.Attempts) + 1, StartedAt: now()})
+			if n := t.Workflow.Nodes[i]; n.Kind == "tool" {
+				step.Attempts[len(step.Attempts)-1].Tool = &ToolInvocation{newID("call_"), n.ToolID, e.tools[n.ToolID].Permission}
+			}
 			step.Error = ""
 			logEvent(&t, step.NodeID, "开始："+t.Workflow.Nodes[i].Label)
 		}
@@ -582,12 +648,18 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 					state = Paused
 				}
 				interrupt(step, state, "执行中止，未发布此节点结果")
+				step.RequiresRetry = node.Kind == "tool"
 			} else if result.err != nil {
 				if errors.Is(result.err, context.Canceled) && failed {
 					interrupt(step, Paused, "同批节点失败，已停止并保留已完成结果")
 				} else {
 					interrupt(step, Failed, result.err.Error())
 					current.State = Failed
+					if node.Kind == "tool" {
+						current.State = Paused
+						step.State = Paused
+						step.RequiresRetry = true
+					}
 					current.Error = result.err.Error()
 					failed = true
 					cancel()
@@ -598,6 +670,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				step.Output = result.output
 				step.Attempts[len(step.Attempts)-1].FinishedAt = now()
 				logEvent(&current, node.ID, "完成："+node.Label)
+			}
+			if node.Kind == "tool" && json.Valid(result.output) {
+				step.Attempts[len(step.Attempts)-1].Receipt = result.output
 			}
 			if err := e.save(current); err != nil {
 				cancel()

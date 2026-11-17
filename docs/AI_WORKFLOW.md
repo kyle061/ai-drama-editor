@@ -1,6 +1,6 @@
-# AI Auto Production：工作流基础
+# AI Auto Production：工作流与 Agent 策划
 
-2026-11-17，Phase A，基线 `bd41146`。用户提供的系统图是 Phase A～H 的目标参考，不代表图中所有能力已经交付。
+2026-11-18：Phase A 已交付；Phase B 与 C 的脚本/分镜子闭环已实现。用户提供的系统图是 Phase A～H 的目标参考，不代表图中所有能力已经交付。
 
 ## 依赖和数据权威
 
@@ -42,7 +42,19 @@ flowchart LR
 - 节点输出限 64KB、依赖输入限 128KB，日志保留最近 1000 条且序号递增，工作区最多 1000 任务，列表返回最近 200 条；自动归档/删除尚未实现。文件读取有大小边界。
 - 存储失败停止新执行，不发布未落盘状态；原工程和成片不由工作流模块删除或覆盖。
 
-审批节点 timeoutMs 不包含人的等待时间；实际 runner 使用上下文截止时间，必须遵守取消并完成清理。本轮没有任意脚本、网络或模型 runner。
+审批节点 timeoutMs 不包含人的等待时间；实际 runner 使用上下文截止时间，必须遵守取消并完成清理。不开放任意脚本/网络 runner；模型工具仅允许下述已登记工具经私有桥调用 Gateway。
+
+## Agent 策划子闭环（2026-11-18）
+
+生产页选择“文章策划与分镜”后，保存文章、制作要求、目标时长、服务 ID 和 assistant/copilot/auto 模式，生成持久 Agent Session。默认模板 `article-planning` v1：读取真实工程 → generate_script → generate_storyboard → 审核 → 策划报告。可以复制和修改不可变模板版本；上下游使用实际节点依赖，分镜读取已保存脚本，不再次生成脚本。所有工具当前只产出策划，三种模式均需最后审核；尚无时间线写工具、TTS 或成片生产，不能声称完整三模式 Agent 已验收。
+
+Go Tool Registry 对每个工具登记 ID/描述/JSON 输入与输出 Schema/`model_text` 权限/120 秒超时/人工重试策略，拒绝未知工具和额外字段。Go 保存 call ID、tool ID、权限和输入后调用随机 Token 保护的本机桥；桥只接受独立服务 Token，不接受页面会话或 Origin，不写入任务文件。桥将请求转交 Python `production`，供应商协议只使用原 `ModelGateway.execute(action=text)`，每次发送前复查 Go 当前文字授权。
+
+Python 校验结构化结果、唯一段落 ID，并以段落正文派生完整旁白。分镜必须逐一保持脚本 ID、顺序、正文和策划时长，不能偷偷改写。策划时长不是实际 TTS 测量。保存真实模型、服务、Token 用量及 `costUSD:null`（未知价格），校验失败也保留可用用量回执。当前没有模型单价或预算预估能力，不把 Token 换算成虚构费用。
+
+模型失败、暂停/关闭中断均标记 `requiresRetry` 并暂停，保留之前完成输出；普通 resume 明确拒绝重放。操作者可明确 retry 或 cancel；重试最多三次，可选择另一个已绑定服务，后续调用再次检查其授权。更换服务不改写已完成结果及其模型回执。HTTP 文字调用没有可查询的远程任务 ID，故中断视为结果未知，只能人工决定是否再次产生请求，不承诺取消能撤回已发送内容或费用。重启不自动调用模型。
+
+Go 仍只读工程并校验创建时 SHA-256；任意工程修改会使旧审批/后续节点失败，不替换工程内容。后续编辑工具必须通过现有 OperationPreview 与原子执行，不能让 Agent 直接保存 EDL。
 
 ## 接口
 
@@ -53,20 +65,22 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production?projectId=...` | 所有模板版本和该工程最近任务；省略工程返回最近全部任务 |
 | POST `/production/templates` | `{id,version,name,description,nodes:[{id,label,kind,needs,timeoutMs}]}`；id 为空复制/新建 v1，修改保存新版本 |
 | POST `/production/tasks` | `{projectId,workflowId,version,requestId}`，保存 pending，不直接开始 |
+| GET `/production/tools` | 两个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
+| POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode}`，保存 pending Agent 任务 |
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
-| POST `/production/tasks/:id/control` | `{action,revision,nodeId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId |
+| POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
-Phase A kind 只开放 project_summary / validate_edl / check_assets / approval / report。未知字段、任意路径、Shell/URL/模型/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。
+kind 开放 project_summary / validate_edl / check_assets / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
 
 ## 后续阶段
 
 ### 自动化系统目标架构
 
-以下图示区分已交付的 Phase A 与后续模块。后续模块仍是开发目标，不能从图示推断已经接入供应商或可以生成视频。
+以下图示区分现有能力与后续模块。后续模块仍是开发目标，不能从图示推断已经可以生成视频。
 
 ```mermaid
 flowchart TB
-  subgraph Current[已交付：Phase A 及复用能力]
+  subgraph Current[已交付：Phase A / Agent 策划子闭环及复用能力]
     Desktop[Electron / React 专业编辑器]
     Production[AI Auto Production 生产中心]
     HTTP[既有会话与 HTTP 传输]
@@ -78,33 +92,36 @@ flowchart TB
     Commands[Go 原子命令与 EDL 校验]
     Project[(原有 Project Store：唯一工程内容权威)]
     Gateway[Python Model Gateway：既有模型适配]
+    Agent[持久 Agent Session / Schema Tool Registry]
+    PlanTools[脚本与分镜工具 / 实际用量回执]
     Render[Go Renderer / FFmpeg：既有媒体执行]
     Desktop --> Preview --> Commands --> Project
     Project --> Render
     Production --> HTTP --> DAG
     DAG <--> State
     DAG --> Checks --> Approval
+    DAG --> Agent --> PlanTools --> Gateway
+    PlanTools --> Approval
     Checks -.只读.-> Project
   end
   subgraph Future[后续阶段：尚未交付]
-    Agent[Phase B：Agent Session / Tool Registry / 权限与 Schema]
-    Planning[Phase C：文章 / 脚本 / 分镜 / 配音 / 字幕]
+    EditingAgent[Phase B：编辑工具 / 完整三模式权限]
+    Planning[Phase C：配音 / 字幕 / 可编辑成片]
     Analysis[Phase D/E：Blueprint / 场景 / 高光 / 多版本]
     Scenes[Phase F：Remotion / HyperFrames 评估与场景媒体]
     Series[Phase G：人物与场景设定 / 连续剧集状态]
     Batch[Phase H：批量生产 / 预算与用量账本]
     Quality[成片质量检查 / 修复方案 / 发布资料包]
   end
-  DAG -.后续接入.-> Agent
-  Agent -.模型统一调用.-> Gateway
+  Agent -.后续接入.-> EditingAgent
   Agent -.-> Planning & Analysis & Scenes & Series & Batch
   Agent -.生成操作方案.-> Preview
   Render -.后续自动编排.-> Quality
   Quality -.修复需审阅.-> Preview
 ```
 
-- B：Tool Registry 的参数/结果 JSON Schema、权限和能力、Agent Session、Assistant/Copilot/Auto、Gateway 任务接入；条件分支与恢复策略明确支持后才开放。
-- C：文章→脚本/分镜→TTS/ASR→EDL/OperationPreview→整体批准→原子执行→FFmpeg→质量检查→真实 MP4。
+- B：补齐编辑工具权限、完整三模式执行边界与 OperationPreview；条件分支与恢复策略明确支持后才开放。
+- C：接续已有文章→脚本/分镜，增加 TTS/ASR→EDL/OperationPreview→整体批准→原子执行→FFmpeg→质量检查→真实 MP4。
 - D/E：参考视频 Blueprint、场景/高光与长视频多版本、完整质检。
 - F：评估 Remotion/HyperFrames 许可证、跨平台及资源隔离；先生成登记媒体后进入现有 EDL，不替换编辑器。
 - G/H：连续剧集设定/状态/一致性与批量生产、预算和用量账本。

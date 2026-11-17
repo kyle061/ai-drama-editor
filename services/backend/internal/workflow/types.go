@@ -29,6 +29,7 @@ type Node struct {
 	Kind      string   `json:"kind"`
 	Needs     []string `json:"needs"`
 	TimeoutMS int      `json:"timeoutMs"`
+	ToolID    string   `json:"toolId,omitempty"`
 }
 type Definition struct {
 	ID          string `json:"id"`
@@ -38,23 +39,27 @@ type Definition struct {
 	Nodes       []Node `json:"nodes"`
 }
 type Input struct {
-	ProjectID       string `json:"projectId"`
-	ProjectSHA256   string `json:"projectSha256"`
-	ProjectRevision int64  `json:"projectRevision"`
+	ProjectID       string        `json:"projectId"`
+	ProjectSHA256   string        `json:"projectSha256"`
+	ProjectRevision int64         `json:"projectRevision"`
+	Agent           *AgentSession `json:"agent,omitempty"`
 }
 type Attempt struct {
-	Number     int    `json:"number"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Number     int             `json:"number"`
+	StartedAt  string          `json:"startedAt"`
+	FinishedAt string          `json:"finishedAt,omitempty"`
+	Error      string          `json:"error,omitempty"`
+	Tool       *ToolInvocation `json:"tool,omitempty"`
+	Receipt    json.RawMessage `json:"receipt,omitempty"`
 }
 type Step struct {
-	NodeID   string                     `json:"nodeId"`
-	State    State                      `json:"state"`
-	Input    map[string]json.RawMessage `json:"input"`
-	Output   json.RawMessage            `json:"output,omitempty"`
-	Attempts []Attempt                  `json:"attempts"`
-	Error    string                     `json:"error,omitempty"`
+	NodeID        string                     `json:"nodeId"`
+	State         State                      `json:"state"`
+	Input         map[string]json.RawMessage `json:"input"`
+	Output        json.RawMessage            `json:"output,omitempty"`
+	Attempts      []Attempt                  `json:"attempts"`
+	Error         string                     `json:"error,omitempty"`
+	RequiresRetry bool                       `json:"requiresRetry,omitempty"`
 }
 type Event struct {
 	Sequence int    `json:"sequence"`
@@ -93,9 +98,10 @@ type CreateRequest struct {
 	RequestID  string `json:"requestId"`
 }
 type Control struct {
-	Action   string `json:"action"`
-	Revision int    `json:"revision"`
-	NodeID   string `json:"nodeId,omitempty"`
+	Action     string `json:"action"`
+	Revision   int    `json:"revision"`
+	NodeID     string `json:"nodeId,omitempty"`
+	ProviderID string `json:"providerId,omitempty"`
 }
 type Overview struct {
 	Templates []Definition `json:"templates"`
@@ -140,8 +146,11 @@ func validate(d Definition) error {
 	}
 	index := map[string]Node{}
 	for _, n := range d.Nodes {
-		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || !kinds[n.Kind] || n.TimeoutMS < 100 || n.TimeoutMS > 120000 {
+		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || (!kinds[n.Kind] && n.Kind != "tool") || n.TimeoutMS < 100 || n.TimeoutMS > 120000 {
 			return problem("workflow_input", "无效节点或未开放的执行能力")
+		}
+		if (n.Kind == "tool" && schemas[n.ToolID] == "") || (n.Kind != "tool" && n.ToolID != "") {
+			return problem("workflow_input", "工具未登记或节点配置无效")
 		}
 		if _, ok := index[n.ID]; ok {
 			return problem("workflow_input", "节点 ID 重复")

@@ -105,6 +105,7 @@ export async function startAIService(
           throw new AppError(
             error.code || "ai_service",
             error.error || "Python AI 服务请求失败",
+            { receipt: error.receipt },
           );
         }
         return response;

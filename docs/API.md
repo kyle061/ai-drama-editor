@@ -1,6 +1,6 @@
 # 当前 REST API 边界
 
-AI Auto Production Phase A：新增 GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。它们只协调只读检查/审批/报告，不是直接工程修改入口。
+AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。新增 GET `/production/tools` 及 POST `/production/agents`，接入文章→脚本→分镜→审核→策划报告。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。不是直接工程修改入口，配音/成片生产仍未接入。
 
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。
 
@@ -61,9 +61,9 @@ App 已接入的 detached 路由不受实验编辑标志控制：`POST /editor/a
 
 独立开发默认 127.0.0.1:3793；Electron 按需启动随机端口 worker。提供相同 health/EDL validate 路径与 FastAPI /docs、/openapi.json，health 列出 timestamped-transcription，videoAnalysis 仍为 not-implemented。
 
-POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content、transcribe。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，语音工作流已接入真实音频准备和分段时间戳，但真实供应商识别质量、画面理解仍须分别验收。
+POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content、transcribe、production。production 只接受 generate_script / generate_storyboard，结构化输入/输出及回执校验见 AI_WORKFLOW。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，语音工作流已接入真实音频准备和分段时间戳，但真实供应商识别质量、画面理解仍须分别验收。
 
-Go 设置不保存 API Key；系统密钥仍由 Electron safeStorage 保护，经过迁移适配层仅在实际调用时传给 Python。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。
+Go 设置不保存 API Key；桌面系统密钥由 Electron safeStorage 保护。托管模式配置主密钥后，Go 独立 credentials.Vault 加密保存，不混入 settings/project/task。内部 GET `/api/v1/credentials` 返回 enabled/available 及供可信传输层启动用的密钥；POST `/api/v1/credentials/:id` 接收 `{key}` 并加密保存。二者只允许 Go 独立本机会话，不向公网或页面代理；失败 503，不发布新凭据。内部 `/production/runtime` 同样不向页面代理，仅注入严格限定的本机 callback URL/随机 Token。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。
 
 `transcribe` 接收 projectId/assetId/mediaPath/language，经已分配服务的 audio 授权；仅 openai/compatible/local 的 `audio/transcriptions` multipart 协议。Python 使用 runtime 注入的工作区与 FFmpeg/FFprobe，拆成最长 300 秒的 16kHz 单声道 WAV；必须由服务返回 verbose_json segments，拒绝缺失/越界时间戳，不虚构句时长。每段（含缓存命中）前通过私有 Go 会话重查当前授权；父连接中断时取消工作流和本地进程。最多 60 段/5 小时；单段遵循服务 timeoutMs，无自动重试。结果缓存于工程 `.analysis/transcripts`，内容哈希、模型/服务/地址、语言与版本共同隔离，不含 API Key。
 

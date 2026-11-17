@@ -127,6 +127,16 @@ export async function startBackend(directory: string) {
     return value as T;
   };
   return {
+    configureProduction: (url: string, token: string) =>
+      request("/production/runtime", { url, token }),
+    loadCredentials: () =>
+      request<{
+        enabled: boolean;
+        available: boolean;
+        keys: Record<string, string>;
+      }>("/credentials"),
+    saveCredential: (id: string, key: string) =>
+      request("/credentials/" + encodeURIComponent(id), { key }),
     // Only transport: task validation, scheduling and persistence belong to Go.
     production: (route: string, data?: unknown) =>
       request<unknown>("/production" + route, data, 120000),

@@ -28,12 +28,18 @@ AUTO_STUDIO_BACKEND_BINARY=$release_dir/bin/auto-studio-backend
 AUTO_STUDIO_FFMPEG=/usr/bin/ffmpeg
 AUTO_STUDIO_FFPROBE=/usr/bin/ffprobe
 PYTHONDONTWRITEBYTECODE=1
+AUTO_STUDIO_CREDENTIAL_KEY=/etc/ai-auto-studio/credentials.key
 EOF
 python3 - <<'PY'
 import hashlib, os, pathlib, secrets
 ip = os.environ['AUTO_STUDIO_DEPLOY_IP']
 assert all(c in '0123456789.' for c in ip)
 root = pathlib.Path('/etc/ai-auto-studio')
+master = root / 'credentials.key'
+if not master.exists():
+    descriptor = os.open(master, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, 'wb') as output:
+        output.write(secrets.token_bytes(32))
 env = root / 'access.env'
 if env.exists():
     assert 'AUTO_STUDIO_PUBLIC_ORIGIN=https://' + ip + '\n' in env.read_text(), 'Existing origin differs; migrate explicitly'
@@ -53,8 +59,8 @@ if [ ! -f /etc/ai-auto-studio/tls.key ]; then
     -keyout /etc/ai-auto-studio/tls.key -out /etc/ai-auto-studio/tls.crt \
     -subj "/CN=$AUTO_STUDIO_DEPLOY_IP" -addext "subjectAltName=IP:$AUTO_STUDIO_DEPLOY_IP" 2>/dev/null
 fi
-chown root:auto-studio /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt
-chmod 0640 /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt
+chown root:auto-studio /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
+chmod 0640 /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
 install -m 0644 infra/server/ai-auto-studio.service infra/server/ai-auto-studio-access.service /etc/systemd/system/
 previous=$(readlink /opt/ai-auto-studio/current || true)
 select_release() {

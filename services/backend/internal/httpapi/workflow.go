@@ -44,6 +44,28 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		v, err := engine.Snapshot(r.URL.Query().Get("projectId"))
 		respond(w, v, err)
 	}))
+	mux.HandleFunc("GET /api/v1/production/tools", guard(func(w http.ResponseWriter, r *http.Request) { respond(w, engine.Tools(), nil) }))
+	mux.HandleFunc("POST /api/v1/production/agents", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.AgentRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		v, err := engine.CreateAgent(body)
+		respond(w, v, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/runtime", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			URL   string `json:"url"`
+			Token string `json:"token"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		err := engine.ConfigureBridge(body.URL, body.Token)
+		respond(w, map[string]bool{"ready": err == nil}, err)
+	}))
 	mux.HandleFunc("POST /api/v1/production/templates", guard(func(w http.ResponseWriter, r *http.Request) {
 		var d workflow.Definition
 		if err := decode(w, r, &d); err != nil {

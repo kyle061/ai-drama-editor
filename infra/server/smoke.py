@@ -41,7 +41,8 @@ def main():
         return json.load(response)
 
     boot = call('/api/bootstrap')
-    assert not any(boot['hasKeys'].values()), 'This smoke test expects a fresh, unbound workspace'
+    # A bound workspace is valid too: this flow never calls or changes a model.
+    assert isinstance(boot['hasKeys'], dict)
     project = call('/api/projects', {'name':'部署验收（自动生成测试样片）', 'mode':'edit', 'aspect':'16:9'})
     project_id = project['id']
     root = '/api/projects/'+project_id
@@ -149,7 +150,7 @@ def main():
         assert project_file.read_bytes()==before_workflow
         task_file = Path('/var/lib/ai-auto-studio/production/tasks')/(task['id']+'.json')
         assert json.loads(task_file.read_text())['state']=='succeeded'
-        print(json.dumps({'result':'PASS','projectId':project_id,'workflowTaskId':task['id'],'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','invalid VTT atomic rejection','VTT discard cleanup','VTT cut mapping','confirm idempotence','subtitle undo/redo','EDL 2.0','burn-in preview','Go burn-in export','authenticated MP4/SRT download','real readiness DAG','review gate','persisted report and approval','project bytes unchanged']}, ensure_ascii=False))
+        print(json.dumps({'result':'PASS','projectId':project_id,'workflowTaskId':task['id'],'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without invoking AI','real video upload','range playback','preview-confirm split','invalid VTT atomic rejection','VTT discard cleanup','VTT cut mapping','confirm idempotence','subtitle undo/redo','EDL 2.0','burn-in preview','Go burn-in export','authenticated MP4/SRT download','real readiness DAG','review gate','persisted report and approval','project bytes unchanged']}, ensure_ascii=False))
 
 
 if __name__ == '__main__':

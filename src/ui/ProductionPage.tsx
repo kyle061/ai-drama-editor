@@ -23,7 +23,8 @@ import type {
   WorkflowDefinition,
   WorkflowState,
 } from "../core/workflow";
-import { api } from "./api";
+import { api, type Bootstrap } from "./api";
+import { providerPermissions } from "../core/permissions";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -46,6 +47,18 @@ function StateIcon({ state }: { state: WorkflowState }) {
 }
 
 export function ProductionPage({ project }: { project: Project | null }) {
+  const [article, setArticle] = useState("");
+  const [goal, setGoal] = useState(
+    "准确保留核心信息，开头清晰有吸引力，表达自然",
+  );
+  const [mode, setMode] = useState("copilot");
+  const [provider, setProvider] = useState("");
+  const [seconds, setSeconds] = useState(60);
+  const bootstrap = useQuery({
+    queryKey: ["production-provider-status"],
+    queryFn: () => api<Bootstrap>("/bootstrap"),
+    refetchInterval: 5000,
+  });
   const [selected, setSelected] = useState("");
   const [templateKey, setTemplateKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,6 +79,24 @@ export function ProductionPage({ project }: { project: Project | null }) {
     data?.templates.find((d) => d.id + ":" + d.version === templateKey) ||
     data?.templates[0];
   const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
+  const usesModels = !!template?.nodes.some((n) => n.kind === "tool");
+  const selectedProvider =
+    provider || bootstrap.data?.settings.assignments.script || "";
+  const providerConfig = bootstrap.data?.settings.providers.find(
+    (p) => p.id === selectedProvider,
+  );
+  const modelReady = !!(
+    providerConfig?.enabled &&
+    providerConfig.model &&
+    bootstrap.data &&
+    (bootstrap.data.hasKeys[selectedProvider] ||
+      /^http:\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(
+        providerConfig.baseUrl,
+      )) &&
+    providerPermissions(bootstrap.data.settings.dataScope, selectedProvider)
+      .text
+  );
+  const requiresRetry = task?.steps.some((s) => s.requiresRetry);
   const perform = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -84,12 +115,24 @@ export function ProductionPage({ project }: { project: Project | null }) {
   const create = () =>
     perform(async () => {
       if (!project || !template) return;
-      const saved = await api<ProductionTask>("/production/tasks", {
-        projectId: project.id,
-        workflowId: template.id,
-        version: template.version,
-        requestId: crypto.randomUUID(),
-      });
+      const saved = await api<ProductionTask>(
+        usesModels ? "/production/agents" : "/production/tasks",
+        {
+          projectId: project.id,
+          workflowId: template.id,
+          version: template.version,
+          requestId: crypto.randomUUID(),
+          ...(usesModels
+            ? {
+                article,
+                goal,
+                mode,
+                providerId: selectedProvider,
+                targetSeconds: seconds,
+              }
+            : {}),
+        },
+      );
       setSelected(saved.id);
       await api("/production/tasks/" + saved.id + "/control", {
         action: "start",
@@ -103,6 +146,9 @@ export function ProductionPage({ project }: { project: Project | null }) {
         action,
         revision: task.revision,
         ...(nodeId ? { nodeId } : {}),
+        ...(action === "retry" && task.input.agent && provider
+          ? { providerId: provider }
+          : {}),
       });
     });
   const saveTemplate = () =>
@@ -158,10 +204,6 @@ export function ProductionPage({ project }: { project: Project | null }) {
     <div className="content-page production-page">
       <div className="page-heading">
         <div>
-          <div className="mb-2 flex items-center gap-2 text-xs text-[var(--muted)]">
-            <Workflow size={15} /> AI AUTO PRODUCTION{" "}
-            <span className="production-tag">PHASE A</span>
-          </div>
           <h1>自动化生产中心</h1>
           <p className="muted">
             把每一步保存下来，让任务可以审核、暂停和继续。
@@ -190,13 +232,19 @@ export function ProductionPage({ project }: { project: Project | null }) {
       <section className="mb-6 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="mb-1 text-base font-semibold">从工程就绪检查开始</h2>
+            <h2 className="mb-1 text-base font-semibold">
+              {usesModels ? "把文章整理成可制作的脚本" : "从工程就绪检查开始"}
+            </h2>
             <p className="text-sm text-[var(--muted)]">
-              读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告
+              {usesModels
+                ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
+                : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
-            本地执行 · 不调用模型 · 费用 ¥0
+            {usesModels
+              ? "使用已授权模型 · 记录实际 Token"
+              : "本地执行 · 不调用模型 · 费用 ¥0"}
           </span>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -226,12 +274,91 @@ export function ProductionPage({ project }: { project: Project | null }) {
           </div>
           <button
             className="button primary"
-            disabled={busy || !project || !template || !!query.error}
+            disabled={
+              busy ||
+              !project ||
+              !template ||
+              !!query.error ||
+              (usesModels && (!article.trim() || !modelReady))
+            }
             onClick={() => void create()}
           >
             {busy ? <Loader2 className="spin" /> : <Plus />}新建并运行
           </button>
         </div>
+        {usesModels && (
+          <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
+            <label className="grid gap-2 text-sm">
+              文章内容
+              <textarea
+                className="min-h-40 w-full"
+                maxLength={50000}
+                value={article}
+                onChange={(e) => setArticle(e.target.value)}
+                placeholder="粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
+                disabled={busy}
+              />
+            </label>
+            <label className="grid gap-2 text-sm">
+              制作要求
+              <input
+                value={goal}
+                maxLength={2000}
+                onChange={(e) => setGoal(e.target.value)}
+                disabled={busy}
+              />
+            </label>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="grid gap-2 text-xs">
+                模型服务
+                <select
+                  aria-label="生产模型服务"
+                  value={selectedProvider}
+                  onChange={(e) => setProvider(e.target.value)}
+                  disabled={busy}
+                >
+                  {bootstrap.data?.settings.providers
+                    .filter((p) => p.kind !== "video")
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.model || "未选择模型"}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label className="grid gap-2 text-xs">
+                执行模式
+                <select
+                  aria-label="执行模式"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value)}
+                  disabled={busy}
+                >
+                  <option value="assistant">Assistant · 只生成方案</option>
+                  <option value="copilot">Copilot · 关键步骤审核</option>
+                  <option value="auto">Auto · 授权内连续执行</option>
+                </select>
+              </label>
+              <label className="grid gap-2 text-xs">
+                目标时长（秒）
+                <input
+                  aria-label="生产目标时长"
+                  type="number"
+                  min={10}
+                  max={300}
+                  value={seconds}
+                  onChange={(e) => setSeconds(Number(e.target.value))}
+                  disabled={busy}
+                />
+              </label>
+            </div>
+            <p className="text-xs text-[var(--muted)]">
+              {modelReady
+                ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
+                : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
+            </p>
+          </div>
+        )}
         <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-[var(--muted)]">
           <p className="grow">
             {template?.description || "正在读取已保存模板…"}
@@ -338,7 +465,7 @@ export function ProductionPage({ project }: { project: Project | null }) {
                 每一步都有记录
               </h2>
               <p className="max-w-md text-sm leading-7">
-                这里会显示真实节点、依赖、执行结果与日志。当前阶段只检查工程，不生成视频或修改时间线。
+                这里会显示真实节点、依赖、执行结果与日志。当前支持工程检查和文章策划，生成结果经审核后保存为报告。
               </p>
             </div>
           ) : (
@@ -356,7 +483,8 @@ export function ProductionPage({ project }: { project: Project | null }) {
                   <p className="mt-2 text-xs text-[var(--muted)]">
                     工程版本 {task.input.projectRevision} · 已完成{" "}
                     {task.steps.filter((s) => s.state === "succeeded").length}/
-                    {task.steps.length} 步 · 本地检查 ¥0
+                    {task.steps.length} 步 ·{" "}
+                    {task.input.agent ? "模型用量见节点记录" : "本地检查 ¥0"}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -382,7 +510,7 @@ export function ProductionPage({ project }: { project: Project | null }) {
                       暂停
                     </button>
                   )}
-                  {task.state === "paused" && (
+                  {task.state === "paused" && !requiresRetry && (
                     <button
                       className="button primary"
                       disabled={busy}
@@ -392,16 +520,18 @@ export function ProductionPage({ project }: { project: Project | null }) {
                       恢复
                     </button>
                   )}
-                  {task.state === "failed" && task.retryCount < 3 && (
-                    <button
-                      className="button"
-                      disabled={busy}
-                      onClick={() => void control("retry")}
-                    >
-                      <RefreshCw />
-                      重试失败节点
-                    </button>
-                  )}
+                  {(task.state === "failed" ||
+                    (task.state === "paused" && requiresRetry)) &&
+                    task.retryCount < 3 && (
+                      <button
+                        className="button"
+                        disabled={busy}
+                        onClick={() => void control("retry")}
+                      >
+                        <RefreshCw />
+                        {requiresRetry ? "确认重试模型请求" : "重试失败节点"}
+                      </button>
+                    )}
                   {!["succeeded", "cancelled"].includes(task.state) && (
                     <button
                       className="button"
@@ -427,6 +557,20 @@ export function ProductionPage({ project }: { project: Project | null }) {
                 </div>
               )}
               <div className="production-nodes p-5" aria-label="工作流节点">
+                {task.input.agent && (
+                  <div className="text-xs text-[var(--muted)]">
+                    <p>
+                      任务目标：{task.input.agent.goal} ·{" "}
+                      {task.input.agent.targetSeconds} 秒 ·{" "}
+                      {task.input.agent.mode}
+                    </p>
+                    {task.state === "paused" && requiresRetry && (
+                      <p className="mt-2">
+                        模型调用已停止，已完成结果保留。重试可能再次产生费用；可在上方选择已绑定服务后明确重试，或取消任务。
+                      </p>
+                    )}
+                  </div>
+                )}
                 {task.workflow.nodes.map((n, i) => {
                   const s = task.steps[i];
                   return (
@@ -437,6 +581,11 @@ export function ProductionPage({ project }: { project: Project | null }) {
                         </span>
                         <div className="grow">
                           <h3 className="text-sm font-semibold">{n.label}</h3>
+                          {n.toolId && (
+                            <p className="mt-1 text-xs text-[var(--muted)]">
+                              工具：{n.toolId}
+                            </p>
+                          )}
                           <p className="mt-1 text-xs text-[var(--muted)]">
                             {n.needs.length
                               ? "依赖：" +
@@ -459,6 +608,9 @@ export function ProductionPage({ project }: { project: Project | null }) {
                           {labels[s.state]}
                         </span>
                       </div>
+                      {s.output !== undefined && n.kind === "tool" && (
+                        <PlanningResult output={s.output} />
+                      )}
                       {(s.output !== undefined ||
                         s.error ||
                         s.attempts.length > 0) && (
@@ -485,7 +637,9 @@ export function ProductionPage({ project }: { project: Project | null }) {
                         task.state === "waiting_approval" && (
                           <div className="mt-4 rounded-lg border border-[var(--mint)]/25 bg-[var(--mint)]/5 p-4">
                             <p className="mb-3 text-sm">
-                              请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。
+                              {task.input.agent
+                                ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
+                                : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -515,11 +669,12 @@ export function ProductionPage({ project }: { project: Project | null }) {
                 <div className="mx-5 mb-5 rounded-lg border border-[var(--mint)]/25 p-4">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--mint)]">
                     <CheckCircle2 size={17} />
-                    检查报告已保存
+                    {task.input.agent ? "策划报告已保存" : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
-                    包含当前工程版本、EDL
-                    校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。
+                    {task.input.agent
+                      ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
+                      : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}
@@ -546,6 +701,68 @@ export function ProductionPage({ project }: { project: Project | null }) {
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function PlanningResult({ output }: { output: unknown }) {
+  if (!output || typeof output !== "object") return null;
+  const receipt = output as Record<string, unknown>;
+  if (!receipt.result || typeof receipt.result !== "object") return null;
+  const result = receipt.result as Record<string, unknown>;
+  const rows = Array.isArray(result.shots)
+    ? result.shots
+    : Array.isArray(result.segments)
+      ? result.segments
+      : [];
+  const usage =
+    receipt.usage && typeof receipt.usage === "object"
+      ? (receipt.usage as Record<string, unknown>)
+      : {};
+  return (
+    <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-4 text-sm">
+      {typeof result.title === "string" && (
+        <h4 className="font-semibold">{result.title}</h4>
+      )}
+      {typeof result.summary === "string" && <p>{result.summary}</p>}
+      <ol className="space-y-4">
+        {rows.map((value: unknown, index: number) => {
+          if (!value || typeof value !== "object") return null;
+          const row = value as Record<string, unknown>;
+          return (
+            <li key={index}>
+              <p className="text-xs text-[var(--muted)]">
+                {index + 1} ·{" "}
+                {typeof row.durationMs === "number"
+                  ? row.durationMs / 1000 + " 秒策划时长"
+                  : ""}
+              </p>
+              <p className="mt-1 whitespace-pre-wrap">
+                {typeof row.text === "string"
+                  ? row.text
+                  : typeof row.narration === "string"
+                    ? row.narration
+                    : ""}
+              </p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                {typeof row.visual === "string"
+                  ? row.visual
+                  : typeof row.description === "string"
+                    ? row.description
+                    : ""}
+              </p>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="text-xs text-[var(--muted)]">
+        {typeof receipt.providerId === "string" ? receipt.providerId : ""} ·{" "}
+        {typeof receipt.model === "string" ? receipt.model : ""} · 输入{" "}
+        {typeof usage.inputTokens === "number" ? usage.inputTokens : "未知"} /
+        输出{" "}
+        {typeof usage.outputTokens === "number" ? usage.outputTokens : "未知"}{" "}
+        Token · 费用以服务商账单为准
+      </p>
     </div>
   );
 }

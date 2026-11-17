@@ -7,7 +7,7 @@
 - 最终桌面方案使用 Electron，现有 React 界面继续保留；产品需求以 PRODUCT_SPEC_V1.md 为全量验收基准，页面按钮必须接真实业务。Electron 的内置 Node 仅用于桌面生命周期、系统集成、安全凭据与迁移期传输适配；禁止继续增加 Node 业务规则或供应商适配。目标业务后端为 Go，AI 工作流/模型适配为 Python/FastAPI，FFmpeg 实际处理媒体。当前存量 TypeScript 编辑协调尚未迁完，不能声称已经完全移除 Node 后端。
 - React / TypeScript strict / Vite 界面在 `src/ui`，Electron 壳在 `electron`，本机 HTTP 服务在 `src/server/main.ts`，FFmpeg 负责真实探测、波形和渲染。新增 UI 使用 Tailwind，局部编辑状态由 Zustand 管理，预览请求使用 TanStack Query。
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
-- 服务器浏览器入口仅为单操作者托管现有协调器，须经独立 Go HTTPS access gateway 登录；不能把 `/api/session` 或本机 Go/Python 端口直接暴露公网。网关不拥有工程、不承载编辑业务或 AI 协议，保留内部 Host/Origin 校验、Bearer、媒体 Cookie 和 Range。系统 FFmpeg 路径通过环境配置，桌面默认不变；浏览器运行没有 Electron 钥匙串，API Key 仅进程内存，不宣称重启可恢复。运维见 `docs/SERVER_DEPLOYMENT.md`。
+- 服务器浏览器入口仅为单操作者托管现有协调器，须经独立 Go HTTPS access gateway 登录；不能把 `/api/session` 或本机 Go/Python 端口直接暴露公网。网关不拥有工程、不承载编辑业务或 AI 协议，保留内部 Host/Origin 校验、Bearer、媒体 Cookie 和 Range。托管凭据由 Go `credentials.Vault` 使用独立主密钥 AES-256-GCM 保存，成功落盘后才更新内存；不将明文或主密钥放入工程、任务、响应或发布包。未配置主密钥的开发模式仍仅内存，桌面继续使用 Electron safeStorage。系统 FFmpeg 路径通过环境配置，运维见 `docs/SERVER_DEPLOYMENT.md`。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；App 撤销/重做与 EDL 恢复通过 Go 无 Store 执行器复用既有内容快照。已提交生成任务、生成素材、导出记录与已发生预算不随撤销丢失。
@@ -21,7 +21,7 @@
 
 ## 编辑协议
 
-- `services/backend/internal/workflow` 是 AI Auto Production 任务/模板元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。Phase A 仅只读工程/EDL/素材检查、审批与报告；状态/日志/输入输出先落盘再推进 DAG，重启暂停待人工恢复。最多两任务×两节点并发；失败仅人工重试（最多三次），禁止自动付费重放。新工具/AI/编辑执行须后续接唯一 Gateway 与现有 OperationPreview，不能把只读恢复语义用于远程提交。工作流故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
+- `services/backend/internal/workflow` 是 AI Auto Production 任务/模板/Agent 会话元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。在本地检查之外，已登记 generate_script / generate_storyboard 两个只产出策划的模型工具，输入/输出均校验 Schema，经私有本机传输接 Python 唯一 Gateway，每次发送复核 Go 文字授权。三种模式目前均只策划并审核，不声称已交付编辑工具与自动成片。状态/调用 ID/权限/输入先落盘，再调用；实际回执/Token/未知价格及审批持久保存。最多两任务×两节点并发；模型失败或中断暂停且 requiresRetry，resume 不得重放，必须明确 retry（最多三次）或取消。新编辑工具仍须接现有 OperationPreview，禁止把只读恢复语义用于远程提交。工作流及凭据故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
 
 - 语音转写由 Python `transcription` 工作流经唯一 Gateway 执行：工程副本、真实 FFprobe/FFmpeg、300 秒音频分段、真实分段时间戳。每次分段前重查 Go 当前音频授权；失败停止，不自动重试/切换。缓存只存分析结果，不拥有时间线；以素材内容哈希/服务地址与模型/语言/算法版本隔离，操作者重试可复用。Go 将源时间映射到裁切/分割后片段，保留旧字幕与校对状态，结果必须审阅确认后入轨。
 - 导出 EDL 的可选 `render.subtitleMode` 为 sidecar（旧文档默认）或 burn-in；该选择是本次导出设置，不新增可编辑工程副本。Go 用同一 ASS 样式生成实际导出预览与烧录 MP4，同时保留 SRT。字体按系统解析；超出支持样式/最大行数明确拒绝，不静默截字。播放器 DOM 字幕为编辑预览，最终排版以 FFmpeg 导出预览为准。

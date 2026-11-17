@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"auto-studio/backend/internal/credentials"
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/edl"
 	"auto-studio/backend/internal/settings"
@@ -15,11 +16,13 @@ import (
 )
 
 type Options struct {
-	Settings  *settings.Store
-	Editor    *editor.Store
-	Renderer  *editor.Renderer
-	Workflows *workflow.Engine
-	Token     string
+	Settings          *settings.Store
+	Editor            *editor.Store
+	Renderer          *editor.Renderer
+	Workflows         *workflow.Engine
+	Credentials       *credentials.Vault
+	CredentialStorage bool
+	Token             string
 }
 
 func New(options ...Options) http.Handler {
@@ -44,6 +47,41 @@ func New(options ...Options) http.Handler {
 			}
 		}
 		registerWorkflows(mux, config.Workflows, protect)
+		mux.HandleFunc("GET /api/v1/credentials", protect(func(w http.ResponseWriter, r *http.Request) {
+			keys := map[string]string{}
+			if config.Credentials != nil {
+				keys = config.Credentials.Snapshot()
+			}
+			write(w, 200, map[string]any{"enabled": config.CredentialStorage, "available": config.Credentials != nil, "keys": keys})
+		}))
+		mux.HandleFunc("POST /api/v1/credentials/{id}", protect(func(w http.ResponseWriter, r *http.Request) {
+			if config.Credentials == nil {
+				write(w, 503, map[string]string{"code": "credentials_unavailable", "error": "加密凭据存储不可用，请检查服务器配置"})
+				return
+			}
+			var body struct {
+				Key string `json:"key"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "credentials_input", "error": "无效凭据"})
+				return
+			}
+			registered := false
+			for _, p := range config.Settings.Snapshot().Providers {
+				if p.ID == r.PathValue("id") {
+					registered = true
+				}
+			}
+			if !registered {
+				write(w, 422, map[string]string{"code": "credentials_input", "error": "服务未登记"})
+				return
+			}
+			if err := config.Credentials.Set(r.PathValue("id"), body.Key); err != nil {
+				write(w, 503, map[string]string{"code": "credentials_storage", "error": err.Error()})
+				return
+			}
+			write(w, 200, map[string]bool{"saved": true})
+		}))
 		if config.Editor != nil {
 			registerEditor(mux, config.Editor, protect)
 		}
