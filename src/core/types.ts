@@ -1,0 +1,600 @@
+export type Aspect = "9:16" | "16:9" | "1:1";
+export type ProjectMode = "edit" | "generate";
+export type SaveState = "saved" | "dirty" | "save_failed";
+export type AudioStatus = "native" | "imported" | "none";
+
+export type GenerationState =
+  | "submitting"
+  | "queued"
+  | "generating"
+  | "fetching"
+  | "probing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "unverified";
+
+export type StepStatus =
+  | "pending"
+  | "waiting"
+  | "running"
+  | "done"
+  | "failed"
+  | "skipped"
+  | "blocked"
+  | "invalidated";
+
+export interface MediaAsset {
+  id: string;
+  kind: "video" | "audio" | "image" | "subtitle";
+  path: string;
+  origin: "import" | "generated" | "candidate";
+  name: string;
+  durationMs: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  hasAudio: boolean;
+  status: "ready" | "missing" | "unsupported" | "damaged";
+  statusReason?: string;
+  language?: string;
+  analysisStatus: "none" | "partial" | "done";
+  fingerprint?: { size: number; mtimeMs: number };
+  shotId?: string;
+  heldReason?: string;
+}
+
+export interface Clip {
+  id: string;
+  assetId: string;
+  track: "video" | "audio";
+  timelineInMs: number;
+  sourceInMs: number;
+  sourceOutMs: number;
+  locked: boolean;
+  mustKeep: boolean;
+  volume: number;
+  transitionIn?: { type: "fade"; durationMs: number } | null;
+  cropX: number;
+  cropY: number;
+  shotId?: string;
+  audioStatus: AudioStatus;
+  importedAudioAssetId?: string;
+}
+
+export interface CueStyle {
+  fontFamily: string;
+  fontSize: number;
+  color: string;
+  background: string;
+  position: "bottom" | "top" | "center";
+  maxLines: number;
+}
+
+export interface Cue {
+  id: string;
+  groupId: string;
+  language: string;
+  role: "source" | "translation";
+  text: string;
+  clipId?: string;
+  offsetInClipMs: number;
+  durationMs: number;
+  absoluteInMs?: number;
+  manualProof: boolean;
+  stale: boolean;
+  uncertain: boolean;
+  origin: "auto" | "manual" | "import";
+  quality: "translated" | "pending" | "source";
+  style?: CueStyle;
+}
+
+export type Command =
+  | { type: "addClip"; clip: Clip; overrideLock?: boolean }
+  | {
+      type: "split";
+      clipId: string;
+      atMs?: number;
+      atSourceMs?: number;
+      rightId: string;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "trim";
+      clipId: string;
+      sourceInMs?: number;
+      sourceOutMs?: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "move";
+      clipId: string;
+      timelineInMs: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "delete";
+      clipId: string;
+      ripple?: boolean;
+      overrideLock?: boolean;
+      releaseMustKeep?: boolean;
+    }
+  | {
+      type: "setVolume";
+      clipId: string;
+      volume: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setTransition";
+      clipId: string;
+      transition: { type: "fade"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | { type: "setLock"; clipId: string; locked?: boolean; mustKeep?: boolean }
+  | {
+      type: "setCrop";
+      clipId: string;
+      cropX: number;
+      cropY: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "attachImportedAudio";
+      clipId: string;
+      assetId: string;
+      overrideLock?: boolean;
+    }
+  | { type: "clearAudio"; clipId: string; overrideLock?: boolean }
+  | { type: "addCue"; cue: Cue; overrideLock?: boolean }
+  | {
+      type: "updateCue";
+      cueId: string;
+      text?: string;
+      offsetInClipMs?: number;
+      durationMs?: number;
+      manualProof?: boolean;
+      style?: CueStyle;
+      overrideLock?: boolean;
+    }
+  | { type: "deleteCue"; cueId: string; overrideLock?: boolean };
+
+export interface Impact {
+  notes: string[];
+  removedCueIds: string[];
+  manualCueIds: string[];
+  createdIds: string[];
+}
+
+export interface Utterance {
+  id: string;
+  assetId: string;
+  sourceInMs: number;
+  sourceOutMs: number;
+  text: string;
+  language: string;
+  confidence: number;
+  uncertain: boolean;
+  mixed: boolean;
+}
+
+export interface Beat {
+  id: string;
+  kind: "pause" | "conflict" | "suspense" | "dialogue";
+  assetId: string;
+  sourceInMs: number;
+  sourceOutMs: number;
+  text?: string;
+  confidence: number;
+}
+
+export interface AnalysisShot {
+  id: string;
+  assetId: string;
+  sourceInMs: number;
+  sourceOutMs: number;
+  label: string;
+}
+
+export interface Analysis {
+  updatedAt: string;
+  method: string;
+  limitation: string;
+  language: string;
+  uncertain: boolean;
+  utterances: Utterance[];
+  shots: AnalysisShot[];
+  beats: Beat[];
+}
+
+export interface ScriptDoc {
+  title: string;
+  body: string;
+  style: string;
+  targetDurationMs: number;
+  aspect: Aspect;
+  source: "user" | "local-draft" | "provider";
+}
+
+export interface Character {
+  id: string;
+  name: string;
+  appearance: string;
+  costume: string;
+  notes: string;
+  referenceImages: string[];
+  revision: number;
+}
+
+export interface SceneProfile {
+  id: string;
+  name: string;
+  description: string;
+  referenceImages: string[];
+  revision: number;
+}
+
+export interface ShotVersion {
+  id: string;
+  taskId?: string;
+  providerId: string;
+  model: string;
+  prompt: string;
+  characterRevision: Record<string, number>;
+  sceneRevision?: number;
+  referenceApplied: boolean;
+  status: GenerationState | "candidate" | "accepted";
+  filePath?: string;
+  cost: number | null;
+  costBasis: string;
+  audioStatus: AudioStatus;
+  createdAt: string;
+}
+
+export interface Shot {
+  id: string;
+  order: number;
+  characterIds: string[];
+  sceneId?: string;
+  action: string;
+  shotSize: string;
+  cameraMove: string;
+  dialogue: string;
+  subtitle: string;
+  targetDurationMs: number;
+  aspect: Aspect;
+  serviceId: string;
+  model: string;
+  referenceImagePaths: string[];
+  stale: boolean;
+  staleReason?: string;
+  mediaAssetId?: string;
+  candidateAssetId?: string;
+  versions: ShotVersion[];
+  audioStatus: AudioStatus;
+  dubbingStatus: "none";
+}
+
+export interface PlanConflict {
+  code: "duration_must_keep";
+  message: string;
+  mustKeepMs: number;
+  targetMs: number;
+  clipIds: string[];
+  options: Array<"extend_duration" | "keep_reviewing">;
+}
+
+export interface PlanStep {
+  id: string;
+  index: number;
+  kind: "edit" | "subtitle" | "generate" | "place";
+  targetLabel: string;
+  action: string;
+  timeLabel: string;
+  purpose: string;
+  impact: string;
+  status: StepStatus;
+  dependsOn: string[];
+  touches: string[];
+  commands: Command[];
+  producesIds: string[];
+  highlightId?: string;
+  shotId?: string;
+  subtitleBind?: {
+    assetId: string;
+    sourceInMs: number;
+    sourceOutMs: number;
+    text: string;
+    language: string;
+    uncertain: boolean;
+    targetLanguage: string;
+    shotId?: string;
+  };
+  costEstimate: number | null;
+  costBasis: string;
+  error?: string;
+  failOnce?: boolean;
+}
+
+export interface Plan {
+  id: string;
+  version: number;
+  mode: ProjectMode;
+  goal: string;
+  targetDurationMs: number;
+  aspect: Aspect;
+  languages: string[];
+  approved: boolean;
+  approvedAt?: string;
+  budgetLimit: number | null;
+  budgetSpent: number;
+  currency: string;
+  conflict: PlanConflict | null;
+  conflictResolution?: "extend_duration" | "keep_reviewing";
+  steps: PlanStep[];
+  citedTrendIds: string[];
+  createdAt: string;
+  invalidated: boolean;
+  summary: string;
+}
+
+export interface ExecutionState {
+  phase:
+    | "idle"
+    | "ready"
+    | "previewing"
+    | "awaiting_confirm"
+    | "running"
+    | "pausing"
+    | "paused"
+    | "blocked"
+    | "failed"
+    | "completed"
+    | "cancelled";
+  mode: "continuous" | "step";
+  pauseRequested: boolean;
+  confirmedStepId?: string;
+  allowRemainingAfterTakeover: boolean;
+  previewStepIds: string[];
+  baselineCheckpointId?: string;
+  blockReason?: string;
+  lastError?: string;
+  note?: string;
+}
+
+export interface GenerationTask {
+  id: string;
+  shotId: string;
+  planId: string;
+  idempotencyKey: string;
+  remoteId?: string;
+  providerId: string;
+  state: GenerationState;
+  stateLog: GenerationState[];
+  costEstimate: number | null;
+  costBasis: string;
+  costCharged: number | null;
+  filePath?: string;
+  error?: string;
+  disposition: "pending" | "placed" | "held";
+  holdReason?: string;
+  invalidated: boolean;
+  pauseNote?: string;
+  createdAt: string;
+  updatedAt: string;
+  mutationGeneration: number;
+}
+
+export interface Term {
+  id: string;
+  source: string;
+  target: string;
+  language: string;
+}
+
+export interface TrendSnapshot {
+  trendId: string;
+  title: string;
+  summary: string;
+  url: string;
+  publishedAt: string | null;
+  citedAt: string;
+  use: "topic" | "title" | "narration" | "subtitle";
+}
+
+export interface Checkpoint {
+  id: string;
+  label: string;
+  at: string;
+  snapshot: DocSnapshot;
+  note: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  at: string;
+  label: string;
+  impact: string;
+}
+
+export interface Deliverable {
+  id: string;
+  kind: "mp4" | "srt" | "project";
+  path: string;
+  createdAt: string;
+  complete: true;
+}
+
+export interface Job {
+  id: string;
+  kind: "analyze" | "generate" | "translate" | "export" | "trend";
+  state: "queued" | "running" | "completed" | "failed" | "cancelled";
+  phase: string;
+  progress: number | null;
+  error?: string;
+  outputPath?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocSnapshot {
+  assets: MediaAsset[];
+  clips: Clip[];
+  cues: Cue[];
+  shots: Shot[];
+  characters: Character[];
+  scenes: SceneProfile[];
+  script?: ScriptDoc;
+  plans: Plan[];
+  activePlanId?: string;
+  execution: ExecutionState;
+  generationTasks: GenerationTask[];
+  glossary: Term[];
+  trendSnapshots: TrendSnapshot[];
+  deliverables: Deliverable[];
+  mutationGeneration: number;
+}
+
+export interface Project {
+  formatVersion: 1;
+  id: string;
+  name: string;
+  mode: ProjectMode;
+  aspect: Aspect;
+  fps: number;
+  style: string;
+  createdAt: string;
+  updatedAt: string;
+  saveState: SaveState;
+  saveError?: string;
+  directory: string;
+  sourceLanguage: string;
+  targetLanguages: string[];
+  assets: MediaAsset[];
+  clips: Clip[];
+  cues: Cue[];
+  analysis?: Analysis;
+  script?: ScriptDoc;
+  characters: Character[];
+  scenes: SceneProfile[];
+  shots: Shot[];
+  plans: Plan[];
+  activePlanId?: string;
+  execution: ExecutionState;
+  generationTasks: GenerationTask[];
+  glossary: Term[];
+  trendSnapshots: TrendSnapshot[];
+  checkpoints: Checkpoint[];
+  undoStack: DocSnapshot[];
+  redoStack: DocSnapshot[];
+  history: HistoryEntry[];
+  deliverables: Deliverable[];
+  warnings: string[];
+  mutationGeneration: number;
+  jobs: Job[];
+}
+
+export const VERIFIED_SUBTITLE_LANGS = ["zh", "en", "ja", "ko"] as const;
+
+export interface ProviderConfig {
+  id: string;
+  kind:
+    | "openai"
+    | "anthropic"
+    | "gemini"
+    | "deepseek"
+    | "compatible"
+    | "video"
+    | "local";
+  name: string;
+  baseUrl: string;
+  model: string;
+  timeoutMs: number;
+  concurrency: number;
+  enabled: boolean;
+  pricePerSecond?: number;
+}
+
+export interface CapabilityReport {
+  connected: boolean | "untested";
+  chat: boolean | "unverified";
+  translate: boolean | "unverified";
+  transcribe: boolean | "unverified";
+  video: boolean | "unverified";
+  vision: boolean | "unverified";
+  note: string;
+}
+
+export interface TrendSourceConfig {
+  id: string;
+  type: "bilibili" | "rss" | "manual";
+  name: string;
+  enabled: boolean;
+  url: string;
+}
+
+export interface AppSettings {
+  providers: ProviderConfig[];
+  assignments: {
+    plan: string;
+    script: string;
+    translate: string;
+    transcribe: string;
+    trendSummary: string;
+    video: string;
+  };
+  dataScope: {
+    allowText: boolean;
+    allowFrames: boolean;
+    allowAudio: boolean;
+    allowVideo: boolean;
+    authorizedProviderIds: string[];
+  };
+  budgetLimit: number | null;
+  budgetSpent: number;
+  animationMs: number;
+  executionMode: "continuous" | "step";
+  trendSources: TrendSourceConfig[];
+  verifiedCapabilities: Record<string, CapabilityReport>;
+}
+
+export interface TrendRecord {
+  id: string;
+  sourceId: string;
+  sourceItemId: string;
+  title: string;
+  keywords: string[];
+  summary: string;
+  summaryOrigin: "source" | "ai" | "manual";
+  sourceName: string;
+  url: string;
+  publishedAt: string | null;
+  collectedAt: string;
+  region: string | null;
+  category: string | null;
+  heat: { metric: string; value: number | null };
+  heatHistory: { at: string; value: number | null }[];
+  tags: string[];
+  favorite: boolean;
+  archived: boolean;
+  excluded: boolean;
+}
+
+export interface TrendSourceState {
+  id: string;
+  type: "bilibili" | "rss" | "manual";
+  name: string;
+  enabled: boolean;
+  url: string;
+  lastSuccessAt: string | null;
+  lastAttemptAt: string | null;
+  lastError: string | null;
+  status: "never" | "ok" | "failed";
+}
+
+export interface TrendLibrary {
+  sources: TrendSourceState[];
+  items: TrendRecord[];
+}

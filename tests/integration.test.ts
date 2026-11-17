@@ -1,0 +1,252 @@
+import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { startServer } from "../src/server/main.js";
+import { binaries, run, probe } from "../src/server/media.js";
+import type { Project } from "../src/core/types.js";
+let service: Awaited<ReturnType<typeof startServer>>;
+let root: string;
+let token: string;
+let fixture: Buffer;
+let p: Project;
+async function call(route: string, body?: unknown) {
+  const response = await fetch(service.url + "/api" + route, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const value = await response.json();
+  if (!response.ok) throw new Error(value.error);
+  return value;
+}
+async function waitForDone(id: string) {
+  for (let i = 0; i < 200; i++) {
+    const project: Project = await call("/projects/" + id);
+    if (
+      !project.jobs.some((j) => j.state === "running") &&
+      !["previewing", "running", "pausing"].includes(project.execution.phase)
+    )
+      return project;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("task timeout");
+}
+beforeAll(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "jingxu-integration-"));
+  const file = path.join(root, "source.mp4");
+  await run(binaries.ffmpeg, [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=320x180:rate=30",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=48000",
+    "-t",
+    "3",
+    "-c:v",
+    "libx264",
+    "-pix_fmt",
+    "yuv420p",
+    "-c:a",
+    "aac",
+    "-shortest",
+    file,
+  ]);
+  fixture = await fs.readFile(file);
+  service = await startServer({
+    port: 0,
+    directory: path.join(root, "workspace"),
+  });
+  const session = await fetch(service.url + "/api/session", {
+    headers: { "X-Jingxu-Client": "desktop-v1" },
+  });
+  token = (await session.json()).token;
+});
+afterAll(async () => {
+  if (service) {
+    service.engine.shutdown();
+    await new Promise<void>((r) => service.server.close(() => r()));
+  }
+  if (root) await fs.rm(root, { recursive: true, force: true });
+});
+describe("真实本地媒体工作流", () => {
+  it("拒绝无会话和跨站 API 请求", async () => {
+    expect((await fetch(service.url + "/api/bootstrap")).status).toBe(401);
+    expect(
+      (
+        await fetch(service.url + "/api/session", {
+          headers: {
+            "X-Jingxu-Client": "desktop-v1",
+            Origin: "https://untrusted.example",
+          },
+        })
+      ).status,
+    ).toBe(400);
+  });
+  it("创建工程并探测实际导入视频、读取范围", async () => {
+    p = await call("/projects", {
+      name: "真实导入测试",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const upload = await fetch(
+      service.url + "/api/projects/" + p.id + "/upload?name=source.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    expect(upload.ok).toBe(true);
+    p = await upload.json();
+    expect(p.assets[0].durationMs).toBeCloseTo(3000, -2);
+    expect(p.assets[0].hasAudio).toBe(true);
+    const range = await fetch(
+      service.url + "/api/projects/" + p.id + "/media?id=" + p.assets[0].id,
+      { headers: { Authorization: "Bearer " + token, Range: "bytes=0-99" } },
+    );
+    expect(range.status).toBe(206);
+    expect((await range.arrayBuffer()).byteLength).toBe(100);
+  });
+  it("真实 SRT 导入与分割、撤销、重做联动", async () => {
+    const upload = await fetch(
+      service.url + "/api/projects/" + p.id + "/upload?name=dialogue.srt",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: "1\n00:00:00,500 --> 00:00:02,500\n这是真实导入的字幕\n",
+      },
+    );
+    p = await upload.json();
+    expect(p.cues[0].clipId).toBe(p.clips[0].id);
+    p = await call("/projects/" + p.id + "/edit", {
+      commands: [
+        { type: "split", clipId: p.clips[0].id, atMs: 1500, rightId: "right" },
+      ],
+      label: "分割",
+    });
+    expect(p.cues).toHaveLength(2);
+    p = await call("/projects/" + p.id + "/undo", {});
+    expect(p.clips).toHaveLength(1);
+    expect(p.cues).toHaveLength(1);
+    p = await call("/projects/" + p.id + "/redo", {});
+    expect(p.clips).toHaveLength(2);
+  });
+  it("确认一次后连续执行规则剪辑方案并保存", async () => {
+    service.store.settings.animationMs = 0;
+    p = await call("/projects/" + p.id + "/plan", {
+      goal: "剪成2秒",
+      durationMs: 2000,
+      useAI: false,
+    });
+    expect(p.plans.at(-1)?.approved).toBe(false);
+    await call("/projects/" + p.id + "/start", {});
+    p = await waitForDone(p.id);
+    expect(p.execution.phase).toBe("completed");
+    expect(p.clips.reduce((s, c) => s + c.sourceOutMs - c.sourceInMs, 0)).toBe(
+      2000,
+    );
+    const saved = JSON.parse(
+      await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+    );
+    expect(saved.execution.phase).toBe("completed");
+  });
+  it("实际 FFmpeg 导出 MP4 和 SRT，探测画幅音频与时长", async () => {
+    await call("/projects/" + p.id + "/export", {});
+    p = await waitForDone(p.id);
+    expect(p.jobs.at(-1)?.error).toBeUndefined();
+    expect(p.deliverables).toHaveLength(1);
+    const out = await probe(p.deliverables[0].path, "output.mp4");
+    expect(out.hasAudio).toBe(true);
+    expect(out.width).toBe(1920);
+    expect(out.height).toBe(1080);
+    expect(Math.abs(out.durationMs - 2000)).toBeLessThan(180);
+    expect(
+      await fs.readFile(
+        p.deliverables[0].path.replace(/\.mp4$/, ".srt"),
+        "utf8",
+      ),
+    ).toContain("这是真实导入的字幕");
+  });
+  it("重开工程仍保留剪辑结果及导出，错误素材不留下半成品", async () => {
+    const { Store } = await import("../src/server/store.js");
+    const reopened = new Store(path.join(root, "workspace"));
+    await reopened.init();
+    expect(reopened.get(p.id).clips).toHaveLength(2);
+    expect(reopened.get(p.id).deliverables).toHaveLength(1);
+    const previous = await fs.readdir(path.join(p.directory, "imports"));
+    const failed = await fetch(
+      service.url + "/api/projects/" + p.id + "/upload?name=broken.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: "not a video",
+      },
+    );
+    expect(failed.ok).toBe(false);
+    expect(await fs.readdir(path.join(p.directory, "imports"))).toEqual(
+      previous,
+    );
+  });
+  it("素材复用、复制关联字幕、淡入和真实波形可用", async () => {
+    let q: Project = await call("/projects", {
+      name: "编辑交互验证",
+      mode: "edit",
+      aspect: "9:16",
+    });
+    const upload = await fetch(
+      service.url + "/api/projects/" + q.id + "/upload?name=interaction.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    q = await upload.json();
+    q = await call("/projects/" + q.id + "/add-cue", {
+      text: "复制时保留字幕",
+      startMs: 200,
+      durationMs: 1000,
+    });
+    q = await call("/projects/" + q.id + "/duplicate", {
+      clipId: q.clips[0].id,
+    });
+    expect(q.clips).toHaveLength(2);
+    expect(q.cues).toHaveLength(2);
+    expect(q.cues[0].groupId).not.toBe(q.cues[1].groupId);
+    expect(q.cues[1].clipId).toBe(q.clips[1].id);
+    q = await call("/projects/" + q.id + "/edit", {
+      commands: [
+        {
+          type: "setTransition",
+          clipId: q.clips[0].id,
+          transition: { type: "fade", durationMs: 500 },
+        },
+      ],
+      label: "淡入",
+    });
+    expect(q.clips[0].transitionIn?.durationMs).toBe(500);
+    q = await call("/projects/" + q.id + "/append", {
+      assetId: q.assets[0].id,
+    });
+    expect(q.clips).toHaveLength(3);
+    expect(q.clips[2].timelineInMs).toBe(6000);
+    const response = await fetch(
+      service.url + "/api/projects/" + q.id + "/waveform?id=" + q.assets[0].id,
+      { headers: { Authorization: "Bearer " + token } },
+    );
+    expect(response.ok).toBe(true);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(100);
+  });
+});

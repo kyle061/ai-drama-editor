@@ -1,28 +1,25 @@
-# Local OS and editor files
+node_modules/
+dist/
+release/
+*.log
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
-
-# Credentials and local configuration
+.venv/
+__pycache__/
+*.pyc
+build/
+target/
+coverage/
+media/
+cache/
+exports/
+workspace-data/
+test-results/
 .env
 .env.*
 !.env.example
 *.pem
 *.key
-
-# Dependencies and generated outputs
-node_modules/
-.venv/
-__pycache__/
-*.pyc
-dist/
-build/
-target/
-coverage/
-*.log
-
-# Local media, caches, and exports
-media/
-cache/
-exports/
+credentials.json

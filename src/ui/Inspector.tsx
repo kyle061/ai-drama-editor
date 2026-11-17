@@ -1,0 +1,358 @@
+import { useState, useEffect } from "react";
+import {
+  Film,
+  Music2,
+  LockKeyhole,
+  LockKeyholeOpen,
+  RotateCcw,
+  Volume2,
+  Focus,
+  Clock3,
+  ChevronDown,
+} from "lucide-react";
+import type { Clip, MediaAsset, Command } from "../core/types";
+export function Inspector({
+  clip,
+  asset,
+  disabled,
+  onSave,
+}: {
+  clip?: Clip;
+  asset?: MediaAsset;
+  disabled: boolean;
+  onSave: (commands: Command[], label: string) => unknown;
+}) {
+  const [start, setStart] = useState(0),
+    [end, setEnd] = useState(0),
+    [volume, setVolume] = useState(1),
+    [x, setX] = useState(0.5),
+    [y, setY] = useState(0.5),
+    [fade, setFade] = useState(0);
+  useEffect(() => {
+    if (clip) {
+      setStart(clip.sourceInMs / 1000);
+      setEnd(clip.sourceOutMs / 1000);
+      setVolume(clip.volume);
+      setX(clip.cropX);
+      setY(clip.cropY);
+      setFade((clip.transitionIn?.durationMs || 0) / 1000);
+    }
+  }, [
+    clip?.id,
+    clip?.sourceInMs,
+    clip?.sourceOutMs,
+    clip?.volume,
+    clip?.cropX,
+    clip?.cropY,
+    clip?.transitionIn?.durationMs,
+  ]);
+  if (!clip)
+    return (
+      <div className="inspector-empty">
+        <Focus />
+        <h3>让每一帧都恰到好处</h3>
+        <p>选中时间线上的片段，调整画面、声音与入出点。</p>
+        <div className="shortcut-pairs">
+          <span>
+            分割片段<kbd>S</kbd>
+          </span>
+          <span>
+            逐帧查看<kbd>← →</kbd>
+          </span>
+          <span>
+            播放 / 暂停<kbd>空格</kbd>
+          </span>
+        </div>
+      </div>
+    );
+  const locked = disabled || clip.locked;
+  return (
+    <div className="inspector-content">
+      <div className="inspector-file">
+        <span className="inspector-file-icon">
+          {clip.track === "video" ? <Film /> : <Music2 />}
+        </span>
+        <div>
+          <strong>{asset?.name || "素材缺失"}</strong>
+          <span>
+            {clip.track === "video" ? "视频片段" : "音频片段"} ·{" "}
+            {((clip.sourceOutMs - clip.sourceInMs) / 1000).toFixed(2)} 秒
+          </span>
+        </div>
+        <button
+          className={"icon-button " + (clip.locked ? "active" : "")}
+          aria-label={clip.locked ? "解锁片段" : "锁定片段"}
+          disabled={disabled}
+          onClick={() =>
+            onSave(
+              [{ type: "setLock", clipId: clip.id, locked: !clip.locked }],
+              "切换锁定",
+            )
+          }
+        >
+          {clip.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
+        </button>
+      </div>
+      <section className="property-group">
+        <h3>
+          <Clock3 />
+          片段范围
+        </h3>
+        <div className="property-grid">
+          <label>
+            入点 <span>秒</span>
+            <input
+              aria-label="片段入点"
+              type="number"
+              min={0}
+              step={0.1}
+              value={start}
+              onChange={(e) => setStart(+e.target.value)}
+              disabled={locked}
+            />
+          </label>
+          <label>
+            出点 <span>秒</span>
+            <input
+              aria-label="片段出点"
+              type="number"
+              min={0}
+              step={0.1}
+              value={end}
+              onChange={(e) => setEnd(+e.target.value)}
+              disabled={locked}
+            />
+          </label>
+        </div>
+        <button
+          className="button full"
+          disabled={
+            locked ||
+            end <= start ||
+            (start === clip.sourceInMs / 1000 &&
+              end === clip.sourceOutMs / 1000)
+          }
+          onClick={() =>
+            onSave(
+              [
+                {
+                  type: "trim",
+                  clipId: clip.id,
+                  sourceInMs: Math.round(start * 1000),
+                  sourceOutMs: Math.round(end * 1000),
+                },
+              ],
+              "裁切片段",
+            )
+          }
+        >
+          应用裁切
+        </button>
+        <label className="check-label keep-label">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={clip.mustKeep}
+            onChange={(e) =>
+              onSave(
+                [
+                  {
+                    type: "setLock",
+                    clipId: clip.id,
+                    mustKeep: e.target.checked,
+                  },
+                ],
+                "设置必留片段",
+              )
+            }
+          />
+          AI 剪辑时保留此片段
+        </label>
+      </section>
+      {clip.track === "video" && (
+        <section className="property-group">
+          <h3>
+            <Focus />
+            画面焦点
+            <button
+              className="icon-button"
+              title="焦点居中"
+              aria-label="重置画面焦点"
+              disabled={locked}
+              onClick={() =>
+                onSave(
+                  [
+                    {
+                      type: "setCrop",
+                      clipId: clip.id,
+                      cropX: 0.5,
+                      cropY: 0.5,
+                    },
+                  ],
+                  "居中画面",
+                )
+              }
+            >
+              <RotateCcw />
+            </button>
+          </h3>
+          <div className="crop-miniature">
+            <div style={{ left: `${x * 100}%`, top: `${y * 100}%` }} />
+            <i />
+          </div>
+          <label className="property-slider">
+            水平位置<output>{Math.round(x * 100)}%</output>
+            <input
+              aria-label="水平画面焦点"
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={x}
+              disabled={locked}
+              onChange={(e) => setX(+e.target.value)}
+              onPointerUp={() =>
+                onSave(
+                  [{ type: "setCrop", clipId: clip.id, cropX: x, cropY: y }],
+                  "调整画面焦点",
+                )
+              }
+              onKeyUp={() =>
+                onSave(
+                  [{ type: "setCrop", clipId: clip.id, cropX: x, cropY: y }],
+                  "调整画面焦点",
+                )
+              }
+            />
+          </label>
+          <label className="property-slider">
+            垂直位置<output>{Math.round(y * 100)}%</output>
+            <input
+              aria-label="垂直画面焦点"
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={y}
+              disabled={locked}
+              onChange={(e) => setY(+e.target.value)}
+              onPointerUp={() =>
+                onSave(
+                  [{ type: "setCrop", clipId: clip.id, cropX: x, cropY: y }],
+                  "调整画面焦点",
+                )
+              }
+              onKeyUp={() =>
+                onSave(
+                  [{ type: "setCrop", clipId: clip.id, cropX: x, cropY: y }],
+                  "调整画面焦点",
+                )
+              }
+            />
+          </label>
+          <p className="hint">切换画幅后，选择需要保留的画面区域。</p>
+        </section>
+      )}
+      <section className="property-group">
+        <h3>
+          <Volume2 />
+          声音
+        </h3>
+        <label className="property-slider">
+          片段音量<output>{Math.round(volume * 100)}%</output>
+          <input
+            aria-label="片段音量"
+            type="range"
+            min={0}
+            max={2}
+            step={0.05}
+            value={volume}
+            disabled={locked}
+            onChange={(e) => setVolume(+e.target.value)}
+            onPointerUp={() =>
+              onSave(
+                [{ type: "setVolume", clipId: clip.id, volume }],
+                "调整片段音量",
+              )
+            }
+            onKeyUp={() =>
+              onSave(
+                [{ type: "setVolume", clipId: clip.id, volume }],
+                "调整片段音量",
+              )
+            }
+          />
+        </label>
+        {volume > 1 && (
+          <p className="hint">
+            超过 100% 的音量增强将在导出时生效，预览最高为原始音量。
+          </p>
+        )}
+        <button
+          className="button full subtle"
+          disabled={locked}
+          onClick={() =>
+            onSave(
+              [
+                {
+                  type: "setVolume",
+                  clipId: clip.id,
+                  volume: clip.volume ? 0 : 1,
+                },
+              ],
+              clip.volume ? "片段静音" : "恢复音量",
+            )
+          }
+        >
+          {clip.volume ? "将片段静音" : "恢复片段声音"}
+        </button>
+      </section>
+      {clip.track === "video" && (
+        <section className="property-group">
+          <h3>画面淡入</h3>
+          <label className="property-slider">
+            淡入时长<output>{fade.toFixed(1)} 秒</output>
+            <input
+              aria-label="画面淡入时长"
+              type="range"
+              min={0}
+              max={Math.min(2, (clip.sourceOutMs - clip.sourceInMs) / 1000)}
+              step={0.1}
+              value={fade}
+              disabled={locked}
+              onChange={(e) => setFade(+e.target.value)}
+              onPointerUp={() =>
+                onSave(
+                  [
+                    {
+                      type: "setTransition",
+                      clipId: clip.id,
+                      transition: fade
+                        ? { type: "fade", durationMs: Math.round(fade * 1000) }
+                        : null,
+                    },
+                  ],
+                  "设置画面淡入",
+                )
+              }
+              onKeyUp={() =>
+                onSave(
+                  [
+                    {
+                      type: "setTransition",
+                      clipId: clip.id,
+                      transition: fade
+                        ? { type: "fade", durationMs: Math.round(fade * 1000) }
+                        : null,
+                    },
+                  ],
+                  "设置画面淡入",
+                )
+              }
+            />
+          </label>
+        </section>
+      )}
+    </div>
+  );
+}

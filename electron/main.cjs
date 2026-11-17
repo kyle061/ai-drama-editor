@@ -1,0 +1,98 @@
+const { app, BrowserWindow, safeStorage, shell, dialog } = require("electron");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+let service;
+let window;
+if (!app.requestSingleInstanceLock()) app.quit();
+app.on("second-instance", () => {
+  if (window) {
+    if (window.isMinimized()) window.restore();
+    window.focus();
+  }
+});
+async function openWindow() {
+  if (!service) {
+    const { startServer } = await import(
+      pathToFileURL(path.join(__dirname, "../dist/server/server/main.js")).href
+    );
+    const cipher = safeStorage.isEncryptionAvailable()
+      ? {
+          encrypt: (value) =>
+            safeStorage.encryptString(value).toString("base64"),
+          decrypt: (value) =>
+            safeStorage.decryptString(Buffer.from(value, "base64")),
+        }
+      : undefined;
+    service = await startServer({
+      port: 0,
+      directory: path.join(app.getPath("userData"), "workspace"),
+      uiDir: path.join(__dirname, "../dist/ui"),
+      cipher,
+    });
+  }
+  window = new BrowserWindow({
+    width: 1440,
+    height: 960,
+    minWidth: 900,
+    minHeight: 680,
+    title: "镜叙 · AI 短剧工作台",
+    backgroundColor: "#111214",
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  window.webContents.on("will-navigate", (event, url) => {
+    if (new URL(url).origin !== service.url) {
+      event.preventDefault();
+      if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    }
+  });
+  window.webContents.session.setPermissionRequestHandler(
+    (contents, permission, callback) =>
+      callback(
+        permission === "fullscreen" &&
+          contents === window?.webContents &&
+          new URL(contents.getURL()).origin === service.url,
+      ),
+  );
+  window.webContents.session.setPermissionCheckHandler(
+    (contents, permission, origin) =>
+      permission === "fullscreen" &&
+      contents === window?.webContents &&
+      origin.replace(/\/$/, "") === service.url,
+  );
+  window.webContents.session.on("will-download", (_event, item) => {
+    item.setSaveDialogOptions({ title: "保存镜叙导出文件" });
+  });
+  window.on("closed", () => {
+    window = undefined;
+  });
+  await window.loadURL(service.url);
+}
+app
+  .whenReady()
+  .then(openWindow)
+  .catch((error) => {
+    dialog.showErrorBox("镜叙启动失败", error.message);
+    app.quit();
+  });
+app.on("activate", () => {
+  if (BrowserWindow.getAllWindows().length === 0) void openWindow();
+});
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+app.on("before-quit", () => {
+  if (service) {
+    service.engine.shutdown();
+    service.server.close();
+  }
+});
