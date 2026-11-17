@@ -15,7 +15,7 @@
 - 当前截图：protocol-preview.jpg（分割与真实画面）、protocol-workspace.jpg（本轮工作区）、protocol-export.jpg（成功导出与保留的前次失败记录）。彩条/正弦音仅为明确标注的测试夹具。
 - `npx electron-builder --dir --mac --config.mac.identity=null` 成功，产物为 release/mac-arm64/AI Auto Studio.app。asar 检查包含 @auto-studio/edl/dist 与 Schema；实际启动的进程路径指向本轮产物，加载 app.asar，内置 HTTP 页面和当前构建资源返回 200。
 - 原生窗口自动检查持续超时，未能复验原生点击/撤销；不将上述浏览器业务验证记为原生 UI 通过。Windows、Intel Mac、签名公证、真实在线账号均未验收。
-- 新增 CI 配置但尚未取得远程运行结果；Docker 不可用，Compose/容器镜像和数据库/Redis 运行未验收。
+- [GitHub Actions 44058498183](https://github.com/kyle061/ai-drama-editor/actions/runs/44058498183)：代码提交 38eb3d7 在 Ubuntu / Node 22 / Go 1.23 / Python 3.12 下，生成漂移检查、三语言测试和生产构建步骤全部成功。Docker 不可用，Compose/容器镜像和数据库/Redis 运行未验收。
 
 ## 2026-11-17：确认编辑闭环
 
