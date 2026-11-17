@@ -15,7 +15,7 @@ export interface Cipher {
   encrypt(text: string): string;
   decrypt(text: string): string;
 }
-export class AI {
+export class ModelGateway {
   private keys: Record<string, string> = {};
   constructor(
     public store: Store,
@@ -202,7 +202,7 @@ export class AI {
   ) {
     const text = await this.chat(
       "script",
-      '你是短剧分镜师。把用户剧本改成可生成的分镜，角色与场景保持一致。只返回 JSON 对象 {"shots":[{"action":"画面与动作","shotSize":"景别","cameraMove":"运镜","dialogue":"原语台词","seconds":6}]}。镜头数最多20，每镜2至20秒；不宣称已经生成视频。',
+      '你是视频分镜师。把用户剧本改成可生成的分镜，角色与场景保持一致。只返回 JSON 对象 {"shots":[{"action":"画面与动作","shotSize":"景别","cameraMove":"运镜","dialogue":"原语台词","seconds":6}]}。镜头数最多20，每镜2至20秒；不宣称已经生成视频。',
       JSON.stringify({ script: body, characters, scenes }),
     );
     return parseJson(text);
@@ -270,6 +270,8 @@ export class AI {
     );
   }
 }
+// Compatibility export for existing engine clients; there is only one adapter implementation.
+export { ModelGateway as AI };
 export function parseJson(text: string): any {
   const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   try {

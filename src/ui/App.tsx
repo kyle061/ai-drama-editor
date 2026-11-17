@@ -73,6 +73,8 @@ import { Player } from "./Player";
 import { Timeline } from "./Timeline";
 import { Inspector } from "./Inspector";
 import { Modal } from "./Modal";
+import { OperationPreviewDialog } from "./OperationPreviewDialog";
+import type { OperationPreview } from "../core/edl";
 
 type Page =
   "projects" | "editor" | "trends" | "captions" | "settings" | "tasks";
@@ -158,14 +160,24 @@ export default function App() {
   const [previewRate, setPreviewRate] = useState(1);
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [operation, setOperation] = useState<OperationPreview | null>(null);
+  const [operationBusy, setOperationBusy] = useState(false);
+  const [operationError, setOperationError] = useState("");
+  const [operationInvalid, setOperationInvalid] = useState(false);
+  const [inputEpoch, setInputEpoch] = useState(0);
+  const requesting = useRef(false);
+  const pending = useRef<{
+    preview: OperationPreview;
+    resolve: (p: Project | undefined) => void;
+  } | null>(null);
   const [fileDrag, setFileDrag] = useState(false);
   const [goal, setGoal] = useState(
-    "剪成节奏紧凑的竖屏短剧预告，保留完整对白和结尾悬念",
+    "剪成节奏紧凑的竖屏视频预告，保留完整对白和结尾悬念",
   );
   const [duration, setDuration] = useState(90);
   const [useAI, setUseAI] = useState(false);
   const [script, setScript] = useState("");
-  const [name, setName] = useState("我的短剧");
+  const [name, setName] = useState("我的视频");
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
   const [newAspect, setNewAspect] = useState<Project["aspect"]>("9:16");
   const input = useRef<HTMLInputElement>(null);
@@ -189,7 +201,7 @@ export default function App() {
   const exporting = project?.jobs.some(
     (j) => j.kind === "export" && j.state === "running",
   );
-  const blocked = !!busy || !!remoteBusy || !!exporting;
+  const blocked = !!busy || !!remoteBusy || !!exporting || !!operation;
 
   const run = useCallback(
     async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
@@ -220,9 +232,21 @@ export default function App() {
     if (!project) return;
     const id = project.id;
     const interval = window.setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+      if (
+        document.visibilityState === "hidden" ||
+        pending.current ||
+        requesting.current
+      )
+        return;
       void api<Project>("/projects/" + id)
-        .then((p) => setProject((old) => (old?.id === id ? p : old)))
+        .then((p) => {
+          if (!pending.current && !requesting.current)
+            setProject((old) =>
+              old?.id === id && old.mutationGeneration <= p.mutationGeneration
+                ? p
+                : old,
+            );
+        })
         .catch(() => {});
     }, 1200);
     return () => clearInterval(interval);
@@ -341,20 +365,77 @@ export default function App() {
       if (clip) seek(clip.timelineInMs);
     }
   }, [project?.execution.phase, project?.execution.previewStepIds.join(",")]);
+  async function receive(
+    result: Project | OperationPreview | undefined,
+  ): Promise<Project | undefined> {
+    if (!result) return;
+    if (!("kind" in result) || result.kind !== "operation-preview") {
+      setProject(result as Project);
+      return result as Project;
+    }
+    setPlaying(false);
+    setOperationError("");
+    setOperationInvalid(false);
+    return new Promise((resolve) => {
+      pending.current = { preview: result, resolve };
+      setOperation(result);
+    });
+  }
+  async function finishOperation(confirm: boolean) {
+    const value = pending.current;
+    if (!value || requesting.current) return;
+    requesting.current = true;
+    setOperationBusy(true);
+    setOperationError("");
+    try {
+      let next: Project | undefined;
+      const route = "/projects/" + value.preview.projectId;
+      if (confirm) {
+        next = await api<Project>(route + "/confirm-operation", {
+          previewId: value.preview.id,
+        });
+        setProject(next);
+        setNotice(value.preview.label + "已应用并保存，可通过撤销恢复。");
+      } else {
+        await api(route + "/discard-operation", {
+          previewId: value.preview.id,
+        });
+        setInputEpoch((n) => n + 1);
+      }
+      pending.current = null;
+      setOperation(null);
+      value.resolve(next);
+    } catch (e) {
+      setOperationError(e instanceof Error ? e.message : "操作失败");
+      if (
+        typeof e === "object" &&
+        e &&
+        "code" in e &&
+        /^preview_(stale|expired|missing)$/.test(String(e.code))
+      )
+        setOperationInvalid(true);
+    } finally {
+      requesting.current = false;
+      setOperationBusy(false);
+    }
+  }
   const action = async (
     route: string,
     body: unknown = {},
-    label = "保存中",
-  ) => {
-    if (!project) return;
-    return run(label, async () => {
-      const p = await api<Project>(
+    label = "准备操作预览",
+  ): Promise<Project | undefined> => {
+    if (!project || pending.current || requesting.current) return;
+    requesting.current = true;
+    const result = await run(label, () =>
+      api<Project | OperationPreview>(
         "/projects/" + project.id + "/" + route,
         body,
-      );
-      setProject(p);
-      return p;
-    });
+      ),
+    );
+    // Install the pending gate before releasing the request gate.
+    const received = receive(result);
+    requesting.current = false;
+    return received;
   };
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
@@ -383,22 +464,32 @@ export default function App() {
     await importMedia(files);
   }
   async function importMedia(files: File[]) {
-    if (!project || !files.length) return;
-    await run("导入素材", async () => {
-      for (const [i, file] of files.entries()) {
-        setBusy("导入 " + (i + 1) + "/" + files.length + " · " + file.name);
-        const p = await api<Project>(
-          "/projects/" +
-            project.id +
-            "/upload?name=" +
-            encodeURIComponent(file.name),
-          undefined,
-          file,
-        );
-        setProject(p);
-      }
-      setNotice("素材已导入并保存，原文件保持不变。");
-    });
+    if (
+      !project ||
+      !files.length ||
+      pending.current ||
+      requesting.current ||
+      blocked
+    )
+      return;
+    for (const [i, file] of files.entries()) {
+      requesting.current = true;
+      const result = await run(
+        "探测素材 " + (i + 1) + "/" + files.length + " · " + file.name,
+        () =>
+          api<OperationPreview>(
+            "/projects/" +
+              project.id +
+              "/upload?name=" +
+              encodeURIComponent(file.name),
+            undefined,
+            file,
+          ),
+      );
+      const received = receive(result);
+      requesting.current = false;
+      if (!(await received)) break;
+    }
   }
   function selectClip(id: string) {
     setSelected(id);
@@ -514,13 +605,13 @@ export default function App() {
         <button
           className="brand"
           onClick={() => setPage("projects")}
-          aria-label="镜叙首页"
+          aria-label="AI Auto Studio首页"
         >
           <span className="brand-mark">
             <Clapperboard />
           </span>
-          <strong>镜叙</strong>
-          <span className="brand-en">JINGXU</span>
+          <strong>AI</strong>
+          <span className="brand-en">AUTO STUDIO</span>
         </button>
         <div className="workspace-breadcrumb">
           <span>创作空间</span>
@@ -771,7 +862,7 @@ export default function App() {
                     </button>
                     <div>
                       <input
-                        key={project.id}
+                        key={project.id + inputEpoch + project.name}
                         className="project-name"
                         aria-label="项目名称"
                         defaultValue={project.name}
@@ -780,8 +871,14 @@ export default function App() {
                           if (
                             e.target.value.trim() &&
                             e.target.value !== project.name
-                          )
-                            void action("update", { name: e.target.value });
+                          ) {
+                            const el = e.currentTarget;
+                            void action("update", { name: el.value }).then(
+                              (result) => {
+                                if (!result) el.value = project.name;
+                              },
+                            );
+                          }
                         }}
                       />
                       <div className="muted small">
@@ -1246,6 +1343,7 @@ export default function App() {
                     </div>
                     {rightTab === "properties" ? (
                       <Inspector
+                        key={selected + inputEpoch}
                         clip={selectedClip}
                         asset={project.assets.find(
                           (a) => a.id === selectedClip?.assetId,
@@ -1297,7 +1395,7 @@ export default function App() {
                           </button>
                           <button
                             onClick={() => {
-                              setGoal("保留所有关键对白，整理成 90 秒短剧");
+                              setGoal("保留所有关键对白，整理成 90 秒视频");
                               setDuration(90);
                             }}
                           >
@@ -1653,7 +1751,7 @@ export default function App() {
             {project.clips.length} 个片段 · {project.cues.length} 条字幕
           </span>
         )}
-        <span>镜叙 · 本地优先</span>
+        <span>AI Auto Studio · 本地优先</span>
       </footer>
       {error && (
         <div className="toast error-toast" role="alert">
@@ -1673,9 +1771,27 @@ export default function App() {
           </button>
         </div>
       )}
+      {operation && (
+        <OperationPreviewDialog
+          preview={operation}
+          busy={operationBusy}
+          error={operationError}
+          invalid={operationInvalid}
+          onCancel={() => void finishOperation(false)}
+          onConfirm={() => void finishOperation(true)}
+        />
+      )}
       {showExport && project && (
         <Modal title="导出你的作品" onClose={() => setShowExport(false)}>
           <p className="modal-description">最后一步，让故事被看见。</p>
+          <a
+            className="button"
+            href={"/api/projects/" + project.id + "/edl"}
+            download
+          >
+            <FileText size={15} />
+            下载时间线 EDL
+          </a>
           <div className="export-overview">
             <div className="export-art">
               <Film />
@@ -2016,7 +2132,8 @@ function CaptionsPage({
                     defaultValue={c.text}
                     disabled={busy}
                     onBlur={(e) => {
-                      if (e.target.value !== c.text)
+                      if (e.target.value !== c.text) {
+                        const el = e.currentTarget;
                         void onAction("edit", {
                           commands: [
                             {
@@ -2027,7 +2144,10 @@ function CaptionsPage({
                             },
                           ],
                           label: "校对原文",
+                        }).then((result) => {
+                          if (!result) el.value = c.text;
                         });
+                      }
                     }}
                   />
                   <span className="proof-label">
@@ -2043,7 +2163,8 @@ function CaptionsPage({
                         defaultValue={translated.text}
                         disabled={busy}
                         onBlur={(e) => {
-                          if (e.target.value !== translated.text)
+                          if (e.target.value !== translated.text) {
+                            const el = e.currentTarget;
                             void onAction("edit", {
                               commands: [
                                 {
@@ -2054,7 +2175,10 @@ function CaptionsPage({
                                 },
                               ],
                               label: "校对译文",
+                            }).then((result) => {
+                              if (!result) el.value = translated.text;
                             });
+                          }
                         }}
                       />
                       <span

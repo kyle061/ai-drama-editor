@@ -34,7 +34,7 @@ export function createProjectData(input: {
     mode: input.mode,
     aspect: input.aspect,
     fps: 30,
-    style: input.mode === "generate" ? "写实短剧" : "",
+    style: input.mode === "generate" ? "写实视频" : "",
     createdAt: input.now,
     updatedAt: input.now,
     saveState: "dirty",
@@ -65,6 +65,15 @@ export function createProjectData(input: {
 
 export function contentSnapshot(project: Project): DocSnapshot {
   return {
+    profile: {
+      name: project.name,
+      mode: project.mode,
+      aspect: project.aspect,
+      fps: project.fps,
+      style: project.style,
+      sourceLanguage: project.sourceLanguage,
+      targetLanguages: [...project.targetLanguages],
+    },
     assets: structuredClone(project.assets),
     clips: structuredClone(project.clips),
     cues: structuredClone(project.cues),
@@ -84,6 +93,8 @@ export function contentSnapshot(project: Project): DocSnapshot {
 }
 
 export function restoreContent(project: Project, snapshot: DocSnapshot): void {
+  if (snapshot.profile)
+    Object.assign(project, structuredClone(snapshot.profile));
   project.assets = structuredClone(snapshot.assets);
   project.clips = structuredClone(snapshot.clips);
   project.cues = structuredClone(snapshot.cues);

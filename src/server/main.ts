@@ -7,14 +7,16 @@ import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { Store } from "./store.js";
-import { AI, type Cipher } from "./ai.js";
-import { Engine, newClip } from "./engine.js";
+import { ModelGateway, type Cipher } from "./ai.js";
+import { Engine } from "./engine.js";
+import { OperationService, PREVIEW_ACTIONS } from "./operations.js";
+import { toEdl } from "../core/edl.js";
 import { waveform } from "./media.js";
 import { timelineDurationMs } from "../core/subtitles.js";
 import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
-import type { Command, Project, TrendRecord } from "../core/types.js";
+import type { TrendRecord } from "../core/types.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -40,64 +42,6 @@ const profile = z.object({
   mode: z.enum(["edit", "generate"]),
   aspect: z.enum(["9:16", "16:9", "1:1"]),
 });
-const cmdSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("split"),
-    clipId: text,
-    atMs: number.nonnegative(),
-    rightId: text,
-  }),
-  z.object({
-    type: z.literal("trim"),
-    clipId: text,
-    sourceInMs: number.nonnegative().optional(),
-    sourceOutMs: number.nonnegative().optional(),
-  }),
-  z.object({
-    type: z.literal("delete"),
-    clipId: text,
-    ripple: z.boolean().optional(),
-  }),
-  z.object({
-    type: z.literal("move"),
-    clipId: text,
-    timelineInMs: number.nonnegative(),
-  }),
-  z.object({
-    type: z.literal("setVolume"),
-    clipId: text,
-    volume: number.min(0).max(2),
-  }),
-  z.object({
-    type: z.literal("setLock"),
-    clipId: text,
-    locked: z.boolean().optional(),
-    mustKeep: z.boolean().optional(),
-  }),
-  z.object({
-    type: z.literal("setCrop"),
-    clipId: text,
-    cropX: number.min(0).max(1),
-    cropY: number.min(0).max(1),
-  }),
-  z.object({
-    type: z.literal("updateCue"),
-    cueId: text,
-    text: text.optional(),
-    manualProof: z.boolean().optional(),
-    offsetInClipMs: number.nonnegative().optional(),
-    durationMs: number.positive().optional(),
-  }),
-  z.object({ type: z.literal("deleteCue"), cueId: text }),
-  z.object({
-    type: z.literal("setTransition"),
-    clipId: text,
-    transition: z
-      .object({ type: z.literal("fade"), durationMs: number.min(40).max(2000) })
-      .nullable(),
-  }),
-  z.object({ type: z.literal("clearAudio"), clipId: text }),
-]);
 
 export async function startServer(
   options: {
@@ -113,9 +57,10 @@ export async function startServer(
     path.join(process.cwd(), "workspace-data");
   const store = new Store(directory);
   await store.init();
-  const ai = new AI(store, options.cipher);
+  const ai = new ModelGateway(store, options.cipher);
   await ai.init();
   const engine = new Engine(store, ai);
+  const operations = new OperationService(store, engine);
   const token = randomBytes(32).toString("hex");
   const uiDir =
     options.uiDir ||
@@ -163,7 +108,7 @@ export async function startServer(
             ?.slice(7);
           const mediaRequest =
             req.method === "GET" &&
-            /\/(media|thumbnail|waveform|download|srt|project-file)$/.test(
+            /\/(media|thumbnail|waveform|download|srt|project-file|edl)$/.test(
               url.pathname,
             );
           if (!mediaRequest || cookie !== token)
@@ -347,6 +292,14 @@ export async function startServer(
           res.end(toSrt(p, url.searchParams.get("language") || undefined));
           return;
         }
+        if (action === "edl" && req.method === "GET") {
+          res.writeHead(200, {
+            "Content-Type": "application/json",
+            "Content-Disposition": "attachment; filename=timeline.edl.json",
+          });
+          res.end(JSON.stringify(toEdl(p), null, 2));
+          return;
+        }
         if (action === "project-file") {
           res.writeHead(200, {
             "Content-Type": "application/json",
@@ -391,101 +344,25 @@ export async function startServer(
           });
           try {
             await pipeline(req, fs.createWriteStream(file));
-            return apiJson(res, await engine.imported(p, file, name));
+            return apiJson(res, await operations.imported(p, file, name));
           } catch (e) {
             await fsp.rm(file, { force: true });
             throw e;
           }
         }
         const body = await jsonBody(req);
+        if (PREVIEW_ACTIONS.has(action))
+          return apiJson(res, await operations.prepare(p, action, body));
+        if (action === "confirm-operation") {
+          const b = z.object({ previewId: z.string() }).strict().parse(body);
+          return apiJson(res, await operations.confirm(p, b.previewId));
+        }
+        if (action === "discard-operation") {
+          const b = z.object({ previewId: z.string() }).strict().parse(body);
+          await operations.discard(p.id, b.previewId);
+          return apiJson(res, { discarded: true });
+        }
         switch (action) {
-          case "append": {
-            engine.assertIdle(p);
-            const b = z.object({ assetId: z.string() }).parse(body);
-            const a = p.assets.find(
-              (a) => a.id === b.assetId && a.status === "ready",
-            );
-            if (!a) throw new AppError("asset", "素材不存在或不可用");
-            await engine.mutate(
-              p,
-              [{ type: "addClip", clip: newClip(p, a) }],
-              "添加素材到时间线",
-            );
-            break;
-          }
-          case "duplicate": {
-            engine.assertIdle(p);
-            const b = z.object({ clipId: z.string() }).parse(body);
-            const c = p.clips.find((c) => c.id === b.clipId);
-            if (!c || c.locked)
-              throw new AppError("clip", "请先选中可编辑片段");
-            const id = nid("clip");
-            const groups = new Map<string, string>();
-            const commands: Command[] = [
-              {
-                type: "addClip",
-                clip: {
-                  ...structuredClone(c),
-                  id,
-                  timelineInMs: c.timelineInMs + c.sourceOutMs - c.sourceInMs,
-                  shotId: undefined,
-                  mustKeep: false,
-                },
-              },
-            ];
-            for (const cue of p.cues.filter((cue) => cue.clipId === c.id)) {
-              if (!groups.has(cue.groupId))
-                groups.set(cue.groupId, nid("group"));
-              commands.push({
-                type: "addCue",
-                cue: {
-                  ...structuredClone(cue),
-                  id: nid("cue"),
-                  clipId: id,
-                  groupId: groups.get(cue.groupId)!,
-                },
-              });
-            }
-            await engine.mutate(p, commands, "复制片段与关联字幕");
-            break;
-          }
-          case "update": {
-            engine.assertIdle(p);
-            const b = z
-              .object({
-                name: z.string().min(1).max(100).optional(),
-                aspect: z.enum(["9:16", "16:9", "1:1"]).optional(),
-                mode: z.enum(["edit", "generate"]).optional(),
-                style: text.optional(),
-                targetLanguages: z
-                  .array(z.string().min(2).max(12))
-                  .min(1)
-                  .max(4)
-                  .optional(),
-              })
-              .parse(body);
-            engine.snapshot(p);
-            Object.assign(p, b);
-            engine.invalidate(p);
-            await store.save(p);
-            break;
-          }
-          case "edit": {
-            const b = z
-              .object({
-                commands: z.array(cmdSchema).min(1).max(100),
-                label: text,
-              })
-              .parse(body);
-            await engine.mutate(p, b.commands as Command[], b.label);
-            break;
-          }
-          case "undo":
-            await engine.history(p, false);
-            break;
-          case "redo":
-            await engine.history(p, true);
-            break;
           case "analyze":
             await engine.localAnalysis(p);
             break;
@@ -500,134 +377,12 @@ export async function startServer(
             await engine.plan(p, b.goal, b.durationMs, b.useAI);
             break;
           }
-          case "storyboard": {
-            const b = z
-              .object({
-                body: z.string().min(1).max(30000),
-                useAI: z.boolean(),
-              })
-              .parse(body);
-            await engine.storyboard(p, b.body, b.useAI);
-            break;
-          }
-          case "shot": {
-            engine.assertIdle(p);
-            const b = z
-              .object({
-                id: z.string(),
-                action: z.string().min(1).max(3000),
-                dialogue: z.string().max(2000),
-                seconds: number.min(2).max(20),
-              })
-              .parse(body);
-            const shot = p.shots.find((s) => s.id === b.id);
-            if (!shot) throw new AppError("shot", "分镜不存在");
-            engine.snapshot(p);
-            shot.action = b.action;
-            shot.dialogue = b.dialogue;
-            shot.targetDurationMs = b.seconds * 1000;
-            shot.stale = !!shot.mediaAssetId;
-            engine.invalidate(p);
-            await store.save(p);
-            break;
-          }
-          case "characters": {
-            engine.assertIdle(p);
-            const b = z
-              .object({
-                name: z.string().min(1).max(100),
-                appearance: text,
-                costume: text,
-              })
-              .parse(body);
-            engine.snapshot(p);
-            p.characters.push({
-              ...b,
-              id: nid("character"),
-              notes: "",
-              referenceImages: [],
-              revision: 1,
-            });
-            engine.invalidate(p);
-            await store.save(p);
-            break;
-          }
-          case "add-cue": {
-            engine.assertIdle(p);
-            const b = z
-              .object({
-                text: z.string().min(1).max(2000),
-                startMs: number.nonnegative(),
-                durationMs: number.min(100).max(600000),
-              })
-              .parse(body);
-            const cue = {
-              id: nid("cue"),
-              groupId: nid("group"),
-              language: p.sourceLanguage,
-              role: "source" as const,
-              text: b.text,
-              offsetInClipMs: 0,
-              durationMs: b.durationMs,
-              absoluteInMs: b.startMs,
-              manualProof: true,
-              stale: false,
-              uncertain: false,
-              origin: "manual" as const,
-              quality: "source" as const,
-            };
-            const clip = p.clips.find(
-              (c) =>
-                c.track === "video" &&
-                b.startMs >= c.timelineInMs &&
-                b.startMs + b.durationMs <=
-                  c.timelineInMs + c.sourceOutMs - c.sourceInMs,
-            );
-            const linked = clip
-              ? {
-                  ...cue,
-                  clipId: clip.id,
-                  offsetInClipMs: b.startMs - clip.timelineInMs,
-                  absoluteInMs: undefined,
-                }
-              : cue;
-            await engine.mutate(
-              p,
-              [{ type: "addCue", cue: linked }],
-              "添加字幕",
-            );
-            break;
-          }
-          case "translate": {
-            const b = z
-              .object({ language: z.string().min(2).max(12) })
-              .parse(body);
-            await engine.translate(p, b.language);
-            break;
-          }
           case "start":
             await engine.start(p);
             break;
           case "export":
             await engine.export(p);
             break;
-          case "cite": {
-            engine.assertIdle(p);
-            const trend = store.trends.items.find((t) => t.id === body.id);
-            if (!trend) throw new AppError("trend", "记录不存在");
-            if (!p.trendSnapshots.some((t) => t.trendId === trend.id))
-              p.trendSnapshots.push({
-                trendId: trend.id,
-                title: trend.title,
-                summary: trend.summary,
-                url: trend.url,
-                publishedAt: trend.publishedAt,
-                citedAt: new Date().toISOString(),
-                use: "topic",
-              });
-            await store.save(p);
-            break;
-          }
           default:
             throw new AppError("not_found", "操作不存在");
         }
@@ -653,6 +408,7 @@ export async function startServer(
       apiJson(
         res,
         {
+          code: e instanceof AppError ? e.code : "request_failed",
           error:
             e instanceof z.ZodError
               ? "输入不完整或数值无效：" +
@@ -661,11 +417,18 @@ export async function startServer(
                   .join("; ")
               : ai.safeError(e),
         },
-        (e as { code?: string }).code === "auth" ? 401 : 400,
+        (e as { code?: string }).code === "auth"
+          ? 401
+          : e instanceof AppError && e.code.startsWith("preview_")
+            ? 409
+            : 400,
       );
     } finally {
       if (mutationId) mutations.delete(mutationId);
     }
+  });
+  server.on("close", () => {
+    void operations.dispose();
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -676,7 +439,7 @@ export async function startServer(
     );
   });
   const port = (server.address() as { port: number }).port;
-  return { server, url: "http://127.0.0.1:" + port, store, engine };
+  return { server, url: "http://127.0.0.1:" + port, store, engine, operations };
 }
 
 async function sendFile(
@@ -739,7 +502,7 @@ if (
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 ) {
   startServer()
-    .then(({ url }) => console.log("镜叙本地服务：" + url))
+    .then(({ url }) => console.log("AI Auto Studio本地服务：" + url))
     .catch((e) => {
       console.error(e.message);
       process.exitCode = 1;

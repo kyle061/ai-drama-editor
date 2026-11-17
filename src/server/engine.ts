@@ -28,7 +28,7 @@ import type {
   MediaAsset,
 } from "../core/types.js";
 import type { Store } from "./store.js";
-import type { AI } from "./ai.js";
+import type { ModelGateway } from "./ai.js";
 import { parseJson } from "./ai.js";
 import { detectSilence, probe, renderProject, thumbnail } from "./media.js";
 
@@ -53,7 +53,7 @@ export class Engine {
   private busy = new Set<string>();
   constructor(
     public store: Store,
-    public ai: AI,
+    public ai: ModelGateway,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))

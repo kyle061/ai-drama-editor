@@ -1,0 +1,240 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Store } from "../src/server/store.js";
+import { ModelGateway } from "../src/server/ai.js";
+import { Engine, newClip } from "../src/server/engine.js";
+import { OperationService } from "../src/server/operations.js";
+import { contentSnapshot, restoreContent } from "../src/core/content.js";
+import { cueRange } from "../src/core/subtitles.js";
+import { toEdl } from "../src/core/edl.js";
+import type { Project } from "../src/core/types.js";
+let root: string,
+  store: Store,
+  gateway: ModelGateway,
+  engine: Engine,
+  operations: OperationService,
+  p: Project;
+const readSaved = () =>
+  fs.readFile(path.join(p.directory, "project.json"), "utf8");
+const split = {
+  commands: [{ type: "split", clipId: "clip", atMs: 1500, rightId: "right" }],
+  label: "分割片段",
+};
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "auto-studio-operations-"));
+  store = new Store(root);
+  await store.init();
+  gateway = new ModelGateway(store);
+  engine = new Engine(store, gateway);
+  operations = new OperationService(store, engine);
+  p = await store.create("操作协议测试", "edit", "16:9");
+  // Synthetic timeline fixture only; actual media probing/export lives in integration.test.ts.
+  const asset = {
+    id: "asset",
+    name: "fixture.mp4",
+    path: path.join(root, "fixture.mp4"),
+    kind: "video" as const,
+    durationMs: 3000,
+    hasAudio: true,
+    status: "ready" as const,
+    origin: "import" as const,
+    analysisStatus: "none" as const,
+    fingerprint: { size: 1, mtimeMs: 0 },
+  };
+  p.assets.push(asset);
+  p.clips.push({ ...newClip(p, asset), id: "clip" });
+  p.cues.push({
+    id: "cue",
+    groupId: "group",
+    clipId: "clip",
+    language: "zh",
+    role: "source",
+    text: "测试字幕",
+    offsetInClipMs: 500,
+    durationMs: 2000,
+    origin: "manual",
+    manualProof: true,
+    stale: false,
+    uncertain: false,
+    quality: "source",
+  });
+  await store.save(p);
+});
+afterEach(async () => {
+  await operations.dispose();
+  engine.shutdown();
+  vi.restoreAllMocks();
+  await fs.rm(root, { recursive: true, force: true });
+});
+describe("EDL 与原子操作预览", () => {
+  it("真实前后 EDL，不写入原工程；取消不修改磁盘或历史", async () => {
+    const original = structuredClone(p),
+      disk = await readSaved();
+    const preview = await operations.prepare(p, "edit", split);
+    expect(preview.before.clips).toHaveLength(1);
+    expect(preview.after.clips).toHaveLength(2);
+    expect(preview.after.cues).toHaveLength(2);
+    expect(preview.changes.some((c) => c.target.startsWith("字幕"))).toBe(true);
+    expect(p).toEqual(original);
+    expect(await readSaved()).toBe(disk);
+    await operations.discard(p.id, preview.id);
+    await expect(operations.confirm(p, preview.id)).rejects.toMatchObject({
+      code: "preview_missing",
+    });
+    expect(await readSaved()).toBe(disk);
+  });
+  it("确认只应用已预览内容；重复确认及重新打开后重试均幂等", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    preview.after.clips.length = 0; // Client data cannot alter server-staged commands.
+    const next = await operations.confirm(p, preview.id);
+    expect(next.clips).toHaveLength(2);
+    expect(next.cues.map((c) => cueRange(c, next.clips))).toEqual([
+      { inMs: 500, outMs: 1500 },
+      { inMs: 1500, outMs: 2500 },
+    ]);
+    expect(next.history.filter((h) => h.id === preview.id)).toHaveLength(1);
+    expect(next.history).toHaveLength(1);
+    expect(await operations.confirm(next, preview.id)).toEqual(next);
+    const reopened = new Store(root);
+    await reopened.init();
+    expect(await operations.confirm(reopened.get(p.id), preview.id)).toEqual(
+      reopened.get(p.id),
+    );
+  });
+  it("批内后续命令失败，前面的分割也不生效", async () => {
+    const before = await readSaved();
+    await expect(
+      operations.prepare(p, "edit", {
+        ...split,
+        commands: [
+          ...split.commands,
+          { type: "trim", clipId: "right", sourceOutMs: 9000 },
+        ],
+      }),
+    ).rejects.toThrow(/超出/);
+    expect(p.clips).toHaveLength(1);
+    expect(await readSaved()).toBe(before);
+  });
+  it("工程发生变化、预览被替换或跨工程确认都拒绝执行", async () => {
+    const first = await operations.prepare(p, "edit", split);
+    const second = await operations.prepare(p, "update", { aspect: "1:1" });
+    await expect(operations.confirm(p, first.id)).rejects.toMatchObject({
+      code: "preview_missing",
+    });
+    const other = await store.create("另一个工程", "edit", "16:9");
+    await expect(operations.confirm(other, second.id)).rejects.toMatchObject({
+      code: "preview_missing",
+    });
+    p.name = "外部修改";
+    await store.save(p);
+    await expect(operations.confirm(p, second.id)).rejects.toMatchObject({
+      code: "preview_stale",
+    });
+    expect(store.get(p.id).aspect).toBe("16:9");
+  });
+  it("超过有效期拒绝确认", async () => {
+    await operations.dispose();
+    operations = new OperationService(store, engine, 20);
+    const preview = await operations.prepare(p, "edit", split);
+    await new Promise((r) => setTimeout(r, 35));
+    await expect(operations.confirm(p, preview.id)).rejects.toMatchObject({
+      code: expect.stringMatching(/^preview_(expired|missing)$/),
+    });
+    expect(p.clips).toHaveLength(1);
+  });
+  it("保存失败不发布半成品，原预览可重试", async () => {
+    const before = await readSaved(),
+      preview = await operations.prepare(p, "edit", split);
+    vi.spyOn(store, "save").mockRejectedValueOnce(new Error("disk full"));
+    await expect(operations.confirm(p, preview.id)).rejects.toThrow(
+      "disk full",
+    );
+    expect(store.get(p.id)).toBe(p);
+    expect(await readSaved()).toBe(before);
+    expect((await operations.confirm(p, preview.id)).clips).toHaveLength(2);
+  });
+  it("并发确认只保存一次，保存过程中到期也不会删除待提交上传", async () => {
+    await operations.dispose();
+    operations = new OperationService(store, engine, 100);
+    const file = path.join(root, "import.srt");
+    await fs.writeFile(file, "1\n00:00:00,100 --> 00:00:00,400\n暂存字幕\n");
+    const preview = await operations.imported(p, file, "import.srt");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const save = store.save.bind(store),
+      spy = vi.spyOn(store, "save").mockImplementation(async (next) => {
+        await gate;
+        await save(next);
+      });
+    const a = operations.confirm(p, preview.id),
+      b = operations.confirm(p, preview.id);
+    await new Promise((r) => setTimeout(r, 130));
+    await operations.discard(p.id, preview.id);
+    expect(await fs.readFile(file, "utf8")).toContain("暂存字幕");
+    release();
+    expect(await a).toEqual(await b);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(store.get(p.id).cues).toHaveLength(2);
+    expect(await fs.stat(file)).toBeDefined();
+  });
+  it("取消上传删除工程内暂存副本，原字幕保持不变", async () => {
+    const file = path.join(root, "staged.srt");
+    await fs.writeFile(
+      file,
+      "1\n00:00:00,100 --> 00:00:00,400\n未确认的导入\n",
+    );
+    const preview = await operations.imported(p, file, "staged.srt");
+    expect(p.cues).toHaveLength(1);
+    expect(preview.after.cues).toHaveLength(2);
+    await operations.discard(p.id, preview.id);
+    await expect(fs.stat(file)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(p.cues).toHaveLength(1);
+  });
+  it("工程设置撤销重做也需确认，版本单调递增", async () => {
+    let preview = await operations.prepare(p, "update", {
+      name: "新名字",
+      aspect: "1:1",
+    });
+    p = await operations.confirm(p, preview.id);
+    const first = p.mutationGeneration;
+    preview = await operations.prepare(p, "undo", {});
+    expect(p.name).toBe("新名字");
+    p = await operations.confirm(p, preview.id);
+    expect(p.name).toBe("操作协议测试");
+    expect(p.aspect).toBe("16:9");
+    expect(p.mutationGeneration).toBeGreaterThan(first);
+    preview = await operations.prepare(p, "redo", {});
+    p = await operations.confirm(p, preview.id);
+    expect(p.name).toBe("新名字");
+    expect(p.mutationGeneration).toBeGreaterThan(first + 1);
+    const legacy = contentSnapshot(p);
+    delete legacy.profile;
+    p.name = "兼容旧快照";
+    restoreContent(p, legacy);
+    expect(p.name).toBe("兼容旧快照");
+  });
+  it("移动片段预览包含绑定字幕的实际时间变化", async () => {
+    const preview = await operations.prepare(p, "edit", {
+      commands: [{ type: "move", clipId: "clip", timelineInMs: 4000 }],
+      label: "移动",
+    });
+    const cue = preview.changes.find((c) => c.target.startsWith("字幕"));
+    expect(cue?.before).toContain("00:00:00.500");
+    expect(cue?.after).toContain("00:00:04.500");
+    expect(toEdl(p).assets[0]).not.toHaveProperty("path");
+  });
+  it("无 Token 时在线能力明确失败，工程和已校对字幕不变", async () => {
+    const before = await readSaved();
+    store.settings.dataScope.authorizedProviderIds = ["openai"];
+    store.settings.providers[0].model = "configured-test-model";
+    await expect(
+      operations.prepare(p, "translate", { language: "en" }),
+    ).rejects.toThrow(/API Key/);
+    expect(await readSaved()).toBe(before);
+    expect(p.cues).toHaveLength(1);
+  });
+});

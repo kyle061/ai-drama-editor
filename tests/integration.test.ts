@@ -21,7 +21,13 @@ async function call(route: string, body?: unknown) {
   });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error);
-  return value;
+  return confirmPreview(value);
+}
+async function confirmPreview(value: any): Promise<any> {
+  if (value.kind !== "operation-preview") return value;
+  return call("/projects/" + value.projectId + "/confirm-operation", {
+    previewId: value.id,
+  });
 }
 async function waitForDone(id: string) {
   for (let i = 0; i < 200; i++) {
@@ -108,7 +114,20 @@ describe("真实本地媒体工作流", () => {
       },
     );
     expect(upload.ok).toBe(true);
-    p = await upload.json();
+    const preview = await upload.json();
+    expect(preview.kind).toBe("operation-preview");
+    expect(preview.after.assets).toHaveLength(1);
+    expect((await call("/projects/" + p.id)).assets).toHaveLength(0);
+    expect(
+      JSON.parse(
+        await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+      ).clips,
+    ).toHaveLength(0);
+    p = await confirmPreview(preview);
+    const edl = await call("/projects/" + p.id + "/edl");
+    expect(edl.schema).toBe("ai-auto-studio/edl@1");
+    expect(edl.clips).toEqual(p.clips);
+    expect(edl.assets[0]).not.toHaveProperty("path");
     expect(p.assets[0].durationMs).toBeCloseTo(3000, -2);
     expect(p.assets[0].hasAudio).toBe(true);
     const range = await fetch(
@@ -117,6 +136,61 @@ describe("真实本地媒体工作流", () => {
     );
     expect(range.status).toBe(206);
     expect((await range.arrayBuffer()).byteLength).toBe(100);
+  });
+  it("取消真实视频导入清理副本；确认接口拒绝客户端篡改命令", async () => {
+    const q: Project = await call("/projects", {
+      name: "导入取消验证",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const upload = await fetch(
+      service.url + "/api/projects/" + q.id + "/upload?name=cancel.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    const preview = await upload.json();
+    expect(preview.after.clips).toHaveLength(1);
+    expect((await call("/projects/" + q.id)).clips).toHaveLength(0);
+    const bad = await fetch(
+      service.url + "/api/projects/" + q.id + "/confirm-operation",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          previewId: preview.id,
+          commands: [{ type: "delete", clipId: "anything" }],
+        }),
+      },
+    );
+    expect(bad.status).toBe(400);
+    await call("/projects/" + q.id + "/discard-operation", {
+      previewId: preview.id,
+    });
+    expect(await fs.readdir(path.join(q.directory, "imports"))).toHaveLength(0);
+    expect(await fs.readdir(path.join(q.directory, "thumbnails"))).toHaveLength(
+      0,
+    );
+    expect((await call("/projects/" + q.id)).assets).toHaveLength(0);
+    expect(await fs.readFile(path.join(root, "source.mp4"))).toEqual(fixture);
+    const missing = await fetch(
+      service.url + "/api/projects/" + q.id + "/confirm-operation",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ previewId: preview.id }),
+      },
+    );
+    expect(missing.status).toBe(409);
+    expect((await missing.json()).code).toBe("preview_missing");
   });
   it("真实 SRT 导入与分割、撤销、重做联动", async () => {
     const upload = await fetch(
@@ -127,7 +201,7 @@ describe("真实本地媒体工作流", () => {
         body: "1\n00:00:00,500 --> 00:00:02,500\n这是真实导入的字幕\n",
       },
     );
-    p = await upload.json();
+    p = await confirmPreview(await upload.json());
     expect(p.cues[0].clipId).toBe(p.clips[0].id);
     p = await call("/projects/" + p.id + "/edit", {
       commands: [
@@ -212,7 +286,7 @@ describe("真实本地媒体工作流", () => {
         body: new Uint8Array(fixture),
       },
     );
-    q = await upload.json();
+    q = await confirmPreview(await upload.json());
     q = await call("/projects/" + q.id + "/add-cue", {
       text: "复制时保留字幕",
       startMs: 200,

@@ -1,10 +1,10 @@
-# 镜叙 · AI 短剧工作台
+# AI Auto Studio · 视频剪辑工作台
 
 面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**：React + TypeScript + Electron + 本机 HTTP 服务 + FFmpeg。
 
-![macOS 桌面版剪辑工作台，空工程](docs/screenshots/workspace.jpg)
+![AI Auto Studio 浏览器工作台，空工程](docs/screenshots/workspace.jpg)
 
-界面采用素材库、播放器、AI／片段属性、三轨时间线布局。图为实际运行的 macOS 应用；验证范围见 [开发验收记录](docs/validation.md)。
+界面采用素材库、播放器、AI／片段属性、三轨时间线布局。图为本轮实际运行的浏览器界面；验证范围见 [开发验收记录](docs/validation.md)。
 
 ## 启动
 
@@ -29,6 +29,7 @@ Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。F
 
 ## 已实现
 
+- 重要编辑先展示真实前后变化，确认后原子保存；取消恢复输入、拒绝过期或冲突预览、重复确认不重复执行。支持下载已确认时间线 EDL。
 - 创建、自动保存、重开本地工程，横屏／竖屏／方形画幅。
 - 导入真实视频、音频、图片、SRT，读取媒体信息和缩略图；文件复制进工程，保留原文件。单文件上限 1GB。
 - 紧凑暗色剪辑工作台：素材库、居中播放器、AI 助手／片段属性、底部视频／音频／字幕时间线；首页显示真实工程缩略图。
@@ -40,7 +41,7 @@ Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。F
 - 中英默认字幕，支持选择其他目标语言、在线翻译和人工校对，保留已校对的译文；修改原文会提示译文过期。
 - FFmpeg 实际渲染 1080p H.264 / AAC MP4，混合背景音轨，另存 SRT；任务进度、取消、下载。
 - 热点链接手动记录、搜索、引用到工程。
-- OpenAI / Claude / Gemini / DeepSeek / 兼容服务配置、获取模型、连接测试、按任务分配服务。模型名由用户从服务实际可用列表选择或填写。
+- 经唯一 Model Gateway 接入 OpenAI / Claude / Gemini / DeepSeek / 兼容服务配置、获取模型、连接测试、按任务分配服务。模型名由用户从服务实际可用列表选择或填写。
 
 ## AI 配置
 
@@ -65,5 +66,7 @@ Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。F
 - 部分 MOV / MKV 编码无法直接在 Chromium 播放，但可由 FFmpeg 处理；不保证所有媒体格式。
 - 在线模型及视频供应商的真实账号调用、计费和生成质量尚未验收。协议测试使用本地模拟服务。
 - Windows 安装及运行尚未在真实 Windows 机器验收；未签名开发包不等于可正式发布的安装包。
+
+开发规则见 [AGENTS.md](AGENTS.md)，任务状态见 [开发计划](docs/DEVELOPMENT_PLAN.md)，接口变更见 [编辑协议](docs/EDITING_PROTOCOL.md)。
 
 需求依据见 [v0.2 产品需求](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。

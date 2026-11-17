@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "private": true,
   "type": "module",
-  "description": "镜叙：面向 macOS 与 Windows 的 AI 短剧剪辑桌面应用",
+  "description": "AI Auto Studio：面向 macOS 与 Windows 的 AI 视频剪辑桌面应用",
   "engines": {
     "node": ">=22.22"
   },

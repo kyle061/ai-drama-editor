@@ -41,7 +41,10 @@ export async function api<T>(
     body: raw || (data !== undefined ? JSON.stringify(data) : undefined),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "请求失败");
+  if (!response.ok)
+    throw Object.assign(new Error(result.error || "请求失败"), {
+      code: result.code,
+    });
   return result;
 }
 export const mediaUrl = (projectId: string, assetId: string) =>

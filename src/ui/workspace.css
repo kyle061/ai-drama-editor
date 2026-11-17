@@ -3816,3 +3816,120 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+.operation-intro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0 22px;
+}
+.operation-intro h3 {
+  margin: 0 0 6px;
+}
+.operation-intro p {
+  margin: 0;
+  line-height: 1.6;
+}
+.operation-check {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 10px;
+  color: var(--accent, #b8efda);
+  background: rgba(184, 239, 218, 0.08);
+}
+.operation-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 14px 0;
+  border-block: 1px solid #303237;
+  margin-bottom: 18px;
+}
+.operation-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px;
+}
+.operation-summary strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.operation-changes {
+  max-height: 42vh;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.operation-changes section {
+  border: 1px solid #303237;
+  border-radius: 8px;
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.operation-changes h4 {
+  margin: 0;
+  padding: 10px 12px;
+  background: #202226;
+  font-size: 12px;
+}
+.operation-comparison {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.operation-comparison > div {
+  padding: 12px;
+  min-width: 0;
+}
+.operation-comparison > div + div {
+  border-left: 1px solid #303237;
+  background: rgba(184, 239, 218, 0.025);
+}
+.operation-comparison > div + div > span {
+  color: #b8efda;
+}
+.operation-comparison p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.operation-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.operation-footer > span {
+  margin-right: auto;
+}
+.operation-error {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: #ffb0a8;
+  line-height: 1.6;
+}
+@media (max-width: 600px) {
+  .operation-comparison {
+    grid-template-columns: 1fr;
+  }
+  .operation-comparison > div + div {
+    border-left: 0;
+    border-top: 1px solid #303237;
+  }
+  .operation-footer {
+    flex-wrap: wrap;
+  }
+  .operation-footer > span {
+    width: 100%;
+  }
+  .operation-summary strong {
+    flex-wrap: wrap;
+  }
+}

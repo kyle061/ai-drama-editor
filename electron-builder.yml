@@ -1,5 +1,5 @@
 appId: com.jingxu.editor
-productName: 镜叙
+productName: AI Auto Studio
 directories:
   output: release
 files:

@@ -1,0 +1,525 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { Engine, newClip } from "./engine.js";
+import { Store } from "./store.js";
+import { AppError } from "../core/errors.js";
+import { nid } from "../core/ids.js";
+import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
+import type { Command, Project } from "../core/types.js";
+
+const text = z.string().max(30000);
+const number = z.number().finite();
+const cmdSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("split"),
+    clipId: text,
+    atMs: number.nonnegative(),
+    rightId: text,
+  }),
+  z.object({
+    type: z.literal("trim"),
+    clipId: text,
+    sourceInMs: number.nonnegative().optional(),
+    sourceOutMs: number.nonnegative().optional(),
+  }),
+  z.object({
+    type: z.literal("delete"),
+    clipId: text,
+    ripple: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("move"),
+    clipId: text,
+    timelineInMs: number.nonnegative(),
+  }),
+  z.object({
+    type: z.literal("setVolume"),
+    clipId: text,
+    volume: number.min(0).max(2),
+  }),
+  z.object({
+    type: z.literal("setLock"),
+    clipId: text,
+    locked: z.boolean().optional(),
+    mustKeep: z.boolean().optional(),
+  }),
+  z.object({
+    type: z.literal("setCrop"),
+    clipId: text,
+    cropX: number.min(0).max(1),
+    cropY: number.min(0).max(1),
+  }),
+  z.object({
+    type: z.literal("updateCue"),
+    cueId: text,
+    text: text.optional(),
+    manualProof: z.boolean().optional(),
+    offsetInClipMs: number.nonnegative().optional(),
+    durationMs: number.positive().optional(),
+  }),
+  z.object({ type: z.literal("deleteCue"), cueId: text }),
+  z.object({
+    type: z.literal("setTransition"),
+    clipId: text,
+    transition: z
+      .object({ type: z.literal("fade"), durationMs: number.min(40).max(2000) })
+      .nullable(),
+  }),
+  z.object({ type: z.literal("clearAudio"), clipId: text }),
+]);
+
+export const PREVIEW_ACTIONS = new Set([
+  "append",
+  "duplicate",
+  "update",
+  "edit",
+  "undo",
+  "redo",
+  "storyboard",
+  "shot",
+  "characters",
+  "add-cue",
+  "translate",
+  "cite",
+]);
+
+async function applyAction(
+  engine: Engine,
+  store: Store,
+  p: Project,
+  action: string,
+  body: any,
+) {
+  switch (action) {
+    case "append": {
+      engine.assertIdle(p);
+      const b = z.object({ assetId: z.string() }).parse(body);
+      const a = p.assets.find(
+        (a) => a.id === b.assetId && a.status === "ready",
+      );
+      if (!a) throw new AppError("asset", "素材不存在或不可用");
+      await engine.mutate(
+        p,
+        [{ type: "addClip", clip: newClip(p, a) }],
+        "添加素材到时间线",
+      );
+      break;
+    }
+
+    case "duplicate": {
+      engine.assertIdle(p);
+      const b = z.object({ clipId: z.string() }).parse(body);
+      const c = p.clips.find((c) => c.id === b.clipId);
+      if (!c || c.locked) throw new AppError("clip", "请先选中可编辑片段");
+      const id = nid("clip");
+      const groups = new Map<string, string>();
+      const commands: Command[] = [
+        {
+          type: "addClip",
+          clip: {
+            ...structuredClone(c),
+            id,
+            timelineInMs: c.timelineInMs + c.sourceOutMs - c.sourceInMs,
+            shotId: undefined,
+            mustKeep: false,
+          },
+        },
+      ];
+      for (const cue of p.cues.filter((cue) => cue.clipId === c.id)) {
+        if (!groups.has(cue.groupId)) groups.set(cue.groupId, nid("group"));
+        commands.push({
+          type: "addCue",
+          cue: {
+            ...structuredClone(cue),
+            id: nid("cue"),
+            clipId: id,
+            groupId: groups.get(cue.groupId)!,
+          },
+        });
+      }
+      await engine.mutate(p, commands, "复制片段与关联字幕");
+      break;
+    }
+
+    case "update": {
+      engine.assertIdle(p);
+      const b = z
+        .object({
+          name: z.string().min(1).max(100).optional(),
+          aspect: z.enum(["9:16", "16:9", "1:1"]).optional(),
+          mode: z.enum(["edit", "generate"]).optional(),
+          style: text.optional(),
+          targetLanguages: z
+            .array(z.string().min(2).max(12))
+            .min(1)
+            .max(4)
+            .optional(),
+        })
+        .parse(body);
+      engine.snapshot(p);
+      Object.assign(p, b);
+      engine.invalidate(p);
+      await store.save(p);
+      break;
+    }
+
+    case "edit": {
+      const b = z
+        .object({
+          commands: z.array(cmdSchema).min(1).max(100),
+          label: text,
+        })
+        .parse(body);
+      await engine.mutate(p, b.commands as Command[], b.label);
+      break;
+    }
+
+    case "undo":
+      await engine.history(p, false);
+      break;
+
+    case "redo":
+      await engine.history(p, true);
+      break;
+
+    case "storyboard": {
+      const b = z
+        .object({
+          body: z.string().min(1).max(30000),
+          useAI: z.boolean(),
+        })
+        .parse(body);
+      await engine.storyboard(p, b.body, b.useAI);
+      break;
+    }
+
+    case "shot": {
+      engine.assertIdle(p);
+      const b = z
+        .object({
+          id: z.string(),
+          action: z.string().min(1).max(3000),
+          dialogue: z.string().max(2000),
+          seconds: number.min(2).max(20),
+        })
+        .parse(body);
+      const shot = p.shots.find((s) => s.id === b.id);
+      if (!shot) throw new AppError("shot", "分镜不存在");
+      engine.snapshot(p);
+      shot.action = b.action;
+      shot.dialogue = b.dialogue;
+      shot.targetDurationMs = b.seconds * 1000;
+      shot.stale = !!shot.mediaAssetId;
+      engine.invalidate(p);
+      await store.save(p);
+      break;
+    }
+
+    case "characters": {
+      engine.assertIdle(p);
+      const b = z
+        .object({
+          name: z.string().min(1).max(100),
+          appearance: text,
+          costume: text,
+        })
+        .parse(body);
+      engine.snapshot(p);
+      p.characters.push({
+        ...b,
+        id: nid("character"),
+        notes: "",
+        referenceImages: [],
+        revision: 1,
+      });
+      engine.invalidate(p);
+      await store.save(p);
+      break;
+    }
+
+    case "add-cue": {
+      engine.assertIdle(p);
+      const b = z
+        .object({
+          text: z.string().min(1).max(2000),
+          startMs: number.nonnegative(),
+          durationMs: number.min(100).max(600000),
+        })
+        .parse(body);
+      const cue = {
+        id: nid("cue"),
+        groupId: nid("group"),
+        language: p.sourceLanguage,
+        role: "source" as const,
+        text: b.text,
+        offsetInClipMs: 0,
+        durationMs: b.durationMs,
+        absoluteInMs: b.startMs,
+        manualProof: true,
+        stale: false,
+        uncertain: false,
+        origin: "manual" as const,
+        quality: "source" as const,
+      };
+      const clip = p.clips.find(
+        (c) =>
+          c.track === "video" &&
+          b.startMs >= c.timelineInMs &&
+          b.startMs + b.durationMs <=
+            c.timelineInMs + c.sourceOutMs - c.sourceInMs,
+      );
+      const linked = clip
+        ? {
+            ...cue,
+            clipId: clip.id,
+            offsetInClipMs: b.startMs - clip.timelineInMs,
+            absoluteInMs: undefined,
+          }
+        : cue;
+      await engine.mutate(p, [{ type: "addCue", cue: linked }], "添加字幕");
+      break;
+    }
+
+    case "translate": {
+      const b = z.object({ language: z.string().min(2).max(12) }).parse(body);
+      await engine.translate(p, b.language);
+      break;
+    }
+
+    case "cite": {
+      engine.assertIdle(p);
+      const trend = store.trends.items.find((t) => t.id === body.id);
+      if (!trend) throw new AppError("trend", "记录不存在");
+      engine.snapshot(p);
+      if (!p.trendSnapshots.some((t) => t.trendId === trend.id))
+        p.trendSnapshots.push({
+          trendId: trend.id,
+          title: trend.title,
+          summary: trend.summary,
+          url: trend.url,
+          publishedAt: trend.publishedAt,
+          citedAt: new Date().toISOString(),
+          use: "topic",
+        });
+      await store.save(p);
+      break;
+    }
+
+    default:
+      throw new AppError("not_found", "操作不存在");
+  }
+  return p;
+}
+
+/** Reuse Engine transformations on a detached project. Preview saves never touch disk. */
+class PreviewStore extends Store {
+  constructor(live: Store) {
+    super(live.directory);
+    this.settings = structuredClone(live.settings);
+    this.trends = structuredClone(live.trends);
+  }
+  override async save(p: Project) {
+    p.saveState = "saved";
+  }
+}
+const labels: Record<string, string> = {
+  append: "添加素材到时间线",
+  duplicate: "复制片段与关联字幕",
+  update: "修改工程设置",
+  edit: "编辑片段",
+  undo: "撤销上一步",
+  redo: "重做上一步",
+  storyboard: "更新分镜",
+  shot: "修改分镜",
+  characters: "添加角色",
+  "add-cue": "添加字幕",
+  translate: "应用字幕译文",
+  cite: "引用参考信息",
+};
+const revision = (p: Project) =>
+  createHash("sha256").update(JSON.stringify(p)).digest("hex");
+type Staged = {
+  preview: OperationPreview;
+  project: Project;
+  files: string[];
+  committing?: Promise<Project>;
+};
+export class OperationService {
+  private staged = new Map<string, Staged>();
+  private timer: ReturnType<typeof setInterval>;
+  constructor(
+    private store: Store,
+    private engine: Engine,
+    private ttlMs = 10 * 60 * 1000,
+  ) {
+    this.timer = setInterval(
+      () => {
+        void this.prune();
+      },
+      Math.min(ttlMs, 60000),
+    );
+    this.timer.unref();
+  }
+  async prepare(
+    p: Project,
+    action: string,
+    body: unknown,
+  ): Promise<OperationPreview> {
+    if (!PREVIEW_ACTIONS.has(action))
+      throw new AppError("operation", "不支持的编辑操作");
+    return this.prepareDraft(
+      p,
+      action,
+      action === "edit" && typeof (body as any)?.label === "string"
+        ? (body as any).label
+        : labels[action],
+      (engine, store, draft) => applyAction(engine, store, draft, action, body),
+    );
+  }
+  async imported(
+    p: Project,
+    file: string,
+    name: string,
+  ): Promise<OperationPreview> {
+    return this.prepareDraft(
+      p,
+      "upload",
+      `导入 ${name}`,
+      (engine, _store, draft) => engine.imported(draft, file, name),
+      [file],
+    );
+  }
+  private async prepareDraft(
+    p: Project,
+    action: string,
+    label: string,
+    apply: (engine: Engine, store: Store, draft: Project) => Promise<unknown>,
+    files: string[] = [],
+  ) {
+    const baseRevision = revision(p);
+    const draft = structuredClone(p);
+    const store = new PreviewStore(this.store),
+      engine = new Engine(store, this.engine.ai);
+    try {
+      this.engine.assertIdle(p);
+      await this.prune();
+      for (const [id, value] of this.staged) {
+        if (value.preview.projectId !== p.id) continue;
+        if (value.committing)
+          throw new AppError("preview_busy", "操作正在保存，请稍后再试");
+        await this.discard(p.id, id);
+      }
+      if (this.staged.size >= 20)
+        throw new AppError(
+          "preview_limit",
+          "待确认操作过多，请先确认或取消其他工程的预览",
+        );
+      await apply(engine, store, draft);
+      for (const asset of draft.assets.filter(
+        (a) => !p.assets.some((old) => old.id === a.id),
+      )) {
+        if (action === "upload")
+          files.push(path.join(p.directory, "thumbnails", asset.id + ".jpg"));
+      }
+      const changes = operationChanges(p, draft);
+      if (!changes.length)
+        throw new AppError("no_changes", "没有需要应用的编辑变化");
+      engine.invalidate(draft);
+      draft.mutationGeneration = p.mutationGeneration + 1;
+      const createdAt = new Date().toISOString();
+      const preview: OperationPreview = {
+        kind: "operation-preview",
+        protocolVersion: 1,
+        id: nid("op"),
+        projectId: p.id,
+        action,
+        label,
+        baseRevision,
+        createdAt,
+        expiresAt: new Date(Date.now() + this.ttlMs).toISOString(),
+        before: toEdl(p),
+        after: toEdl(draft),
+        changes,
+        warnings: [
+          ...(p.activePlanId ? ["确认后，已有自动剪辑方案需要重新生成。"] : []),
+          ...(action === "translate" ||
+          (action === "storyboard" && draft.script?.source === "provider")
+            ? [
+                "在线模型已返回本次结果；取消只放弃工程修改，无法撤销已发生的模型请求。",
+              ]
+            : []),
+        ],
+      };
+      // One confirmed batch is one history event, even if Engine records draft steps.
+      draft.history = structuredClone(p.history);
+      draft.history.push({
+        id: preview.id,
+        at: createdAt,
+        label,
+        impact: `经操作预览确认，原子应用 ${changes.length} 项变化`,
+      });
+      this.staged.set(preview.id, { preview, project: draft, files });
+      return structuredClone(preview);
+    } catch (error) {
+      await this.removeFiles(files);
+      throw error;
+    }
+  }
+  async confirm(p: Project, id: string): Promise<Project> {
+    // A retried confirmation never replays edits, even after application restart.
+    if (p.history.some((h) => h.id === id)) return p;
+    this.engine.assertIdle(p);
+    const staged = this.staged.get(id);
+    if (!staged || staged.preview.projectId !== p.id)
+      throw new AppError("preview_missing", "找不到待确认操作，请重新预览");
+    if (staged.committing) return staged.committing;
+    if (Date.now() >= Date.parse(staged.preview.expiresAt)) {
+      await this.discard(p.id, id);
+      throw new AppError("preview_expired", "操作预览已过期，请重新预览");
+    }
+    if (revision(p) !== staged.preview.baseRevision) {
+      await this.discard(p.id, id);
+      throw new AppError(
+        "preview_stale",
+        "工程已变化，本次操作未执行，请重新预览",
+      );
+    }
+    const next = structuredClone(staged.project);
+    // Disk first. The live project remains unchanged if serialization or rename fails.
+    staged.committing = (async () => {
+      try {
+        await this.store.save(next);
+        this.store.projects.set(p.id, next);
+        this.staged.delete(id);
+        return next;
+      } finally {
+        staged.committing = undefined;
+      }
+    })();
+    return staged.committing;
+  }
+  async discard(projectId: string, id: string) {
+    const value = this.staged.get(id);
+    if (!value || value.preview.projectId !== projectId || value.committing)
+      return;
+    this.staged.delete(id);
+    await this.removeFiles(value.files);
+  }
+  private async removeFiles(files: string[]) {
+    await Promise.all(
+      files.map((file) => fs.rm(file, { force: true }).catch(() => {})),
+    );
+  }
+  private async prune() {
+    for (const [id, value] of this.staged)
+      if (Date.now() >= Date.parse(value.preview.expiresAt))
+        await this.discard(value.preview.projectId, id);
+  }
+  async dispose() {
+    clearInterval(this.timer);
+    for (const [id, value] of this.staged)
+      await this.discard(value.preview.projectId, id);
+  }
+}

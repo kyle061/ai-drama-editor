@@ -440,6 +440,16 @@ export interface Job {
 }
 
 export interface DocSnapshot {
+  profile?: Pick<
+    Project,
+    | "name"
+    | "mode"
+    | "aspect"
+    | "fps"
+    | "style"
+    | "sourceLanguage"
+    | "targetLanguages"
+  >;
   assets: MediaAsset[];
   clips: Clip[];
   cues: Cue[];

@@ -35,7 +35,7 @@ async function openWindow() {
     height: 960,
     minWidth: 900,
     minHeight: 680,
-    title: "镜叙 · AI 短剧工作台",
+    title: "AI Auto Studio · 视频剪辑工作台",
     backgroundColor: "#111214",
     autoHideMenuBar: true,
     webPreferences: {
@@ -70,7 +70,7 @@ async function openWindow() {
       origin.replace(/\/$/, "") === service.url,
   );
   window.webContents.session.on("will-download", (_event, item) => {
-    item.setSaveDialogOptions({ title: "保存镜叙导出文件" });
+    item.setSaveDialogOptions({ title: "保存AI Auto Studio导出文件" });
   });
   window.on("closed", () => {
     window = undefined;
@@ -81,7 +81,7 @@ app
   .whenReady()
   .then(openWindow)
   .catch((error) => {
-    dialog.showErrorBox("镜叙启动失败", error.message);
+    dialog.showErrorBox("AI Auto Studio启动失败", error.message);
     app.quit();
   });
 app.on("activate", () => {

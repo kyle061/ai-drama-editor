@@ -6,6 +6,7 @@ import os from "node:os";
 import { Store } from "../src/server/store.js";
 import { AI } from "../src/server/ai.js";
 import { Engine } from "../src/server/engine.js";
+import { OperationService } from "../src/server/operations.js";
 import { run, binaries } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
 let root: string;
@@ -16,6 +17,7 @@ let engine: Engine;
 let bytes: Buffer;
 let submitted = 0;
 let queries = 0;
+let textRequests = 0;
 let remoteState = "completed";
 async function stopped(p: Project) {
   for (let i = 0; i < 150; i++) {
@@ -72,6 +74,7 @@ beforeAll(async () => {
     } else if (req.url === "/v1/models")
       res.end(JSON.stringify({ data: [{ id: "local-fixture-model" }] }));
     else if (req.url === "/v1/chat/completions") {
+      textRequests++;
       const data = JSON.parse(body);
       expect(data.model).toBe("local-fixture-model");
       res.end(
@@ -180,6 +183,38 @@ describe("模拟供应商协议与远程任务一致性", () => {
       undefined;
     await engine.plan(p, "test", 6000, false);
     await expect(engine.start(p)).rejects.toThrow(/单价/);
+  });
+  it("翻译预览通过 Gateway 真实协议取结果，取消不落盘，确认不再次请求", async () => {
+    store.settings.assignments.translate = "openai";
+    const p = await store.create("翻译确认", "edit", "16:9");
+    const operations = new OperationService(store, engine);
+    try {
+      let preview = await operations.prepare(p, "add-cue", {
+        text: "测试原文",
+        startMs: 0,
+        durationMs: 1000,
+      });
+      const q = await operations.confirm(p, preview.id);
+      const before = textRequests;
+      preview = await operations.prepare(q, "translate", { language: "en" });
+      expect(textRequests).toBe(before + 1);
+      expect(
+        preview.after.cues.some((c) => c.text === "A translated line"),
+      ).toBe(true);
+      expect(q.cues).toHaveLength(1);
+      await operations.discard(q.id, preview.id);
+      expect(
+        JSON.parse(
+          await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+        ).cues,
+      ).toHaveLength(1);
+      preview = await operations.prepare(q, "translate", { language: "en" });
+      const next = await operations.confirm(q, preview.id);
+      expect(textRequests).toBe(before + 2);
+      expect(next.cues).toHaveLength(2);
+    } finally {
+      await operations.dispose();
+    }
   });
   it("请求错误中的密钥被脱敏", async () => {
     await ai.setKey("openai", "secret-fixture-key");
