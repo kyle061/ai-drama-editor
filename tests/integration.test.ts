@@ -71,7 +71,7 @@ beforeAll(async () => {
   fixture = await fs.readFile(file);
   service = await startServer({
     port: 0,
-    directory: path.join(root, "workspace"),
+    directory: path.relative(process.cwd(), path.join(root, "workspace")),
   });
   const session = await fetch(service.url + "/api/session", {
     headers: { "X-Jingxu-Client": "desktop-v1" },
@@ -192,6 +192,47 @@ describe("真实本地媒体工作流", () => {
     expect(missing.status).toBe(409);
     expect((await missing.json()).code).toBe("preview_missing");
   });
+  it("协议 v2 EDL 与真实预览画面来自暂存状态，确认前不写工程", async () => {
+    const edl = await call("/v1/projects/" + p.id + "/edl");
+    expect(edl.schemaVersion).toBe("2.0.0");
+    const response = await fetch(
+      service.url + "/api/projects/" + p.id + "/edit",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          commands: [
+            { type: "setCrop", clipId: p.clips[0].id, cropX: 0, cropY: 0 },
+          ],
+          label: "画面构图预览",
+        }),
+      },
+    );
+    const preview = await response.json();
+    expect(preview.status).toBe("pending");
+    expect(preview.steps.length).toBeGreaterThan(0);
+    const frames = await call("/projects/" + p.id + "/preview-frames", {
+      previewId: preview.id,
+    });
+    expect(frames.before.width).toBe(960);
+    for (const side of ["before", "after"]) {
+      const image = await fetch(service.url + frames[side].url, {
+        headers: { Authorization: "Bearer " + token },
+      });
+      expect(image.headers.get("content-type")).toBe("image/jpeg");
+      expect((await image.arrayBuffer()).byteLength).toBeGreaterThan(100);
+    }
+    expect((await call("/projects/" + p.id)).clips[0].cropX).toBe(0.5);
+    await call("/projects/" + p.id + "/discard-operation", {
+      previewId: preview.id,
+    });
+    expect(await fs.readdir(path.join(p.directory, "previews"))).toHaveLength(
+      0,
+    );
+  });
   it("真实 SRT 导入与分割、撤销、重做联动", async () => {
     const upload = await fetch(
       service.url + "/api/projects/" + p.id + "/upload?name=dialogue.srt",
@@ -235,7 +276,7 @@ describe("真实本地媒体工作流", () => {
     );
     expect(saved.execution.phase).toBe("completed");
   });
-  it("实际 FFmpeg 导出 MP4 和 SRT，探测画幅音频与时长", async () => {
+  it("相对工作目录实际 FFmpeg 导出 MP4 和 SRT，探测画幅音频与时长", async () => {
     await call("/projects/" + p.id + "/export", {});
     p = await waitForDone(p.id);
     expect(p.jobs.at(-1)?.error).toBeUndefined();

@@ -1,5 +1,22 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：共享协议基础轮
+
+- 起点 3ca9f3e，工作区干净，基线 TypeScript 34 项通过。本轮保留现有实现，增加协议包和 Go/FastAPI 边界。
+- 最终 `npm run test`：5 文件 / 61 项通过，包含同一组 22 个跨语言 EDL 正反例、NTSC 时间映射、@1 迁移、恢复确认与撤销、真实 HTTP/FFmpeg、原子记录一致性、画面失败等待写入结束再清理、相对工作目录渲染。
+- `npm run test:go`：edl/httpapi 2 包通过；含共同夹具、编解码、非法序列化、尾随 JSON、Schema 漂移、health 与 200/422/413 路由。
+- `npm run test:python`：23 项通过；使用 Python 3.9.6 的隔离环境。Go 使用本地官方工具链 1.27.4 darwin/arm64（go.mod 最低 1.23）。工具链/缓存未提交。
+- `npm run build` 通过：独立协议编译、TypeScript strict、Vite、服务端编译。最终 UI JS 448.50kB，CSS 78.85kB（未压缩）；生成脚本前后 SHA256 相同。
+- Go 3792、FastAPI 3793 均实际启动；health 200、有效共享 EDL 200/valid:true，无效版本 422。不代表业务数据库、队列或真实模型工作流已接入。
+- 独立测试工作区 + 127.0.0.1:3794：创建工程，真实 6 秒验证样片导入预览/确认；3 秒处分割展示 1→2、FFmpeg 原始/预计画面和虚线框，确认保存；撤销预览/确认后回到 1 段。
+- 从页面实际下载 2.0 EDL，检查 ticksPerSecond=35280000、2 个片段、没有本机路径。读取文件恢复：取消保持 1 段，确认恢复 2 段。工程 revision=4、4 条确认历史及对应原子记录均实际落盘。
+- 无任何 AI Token，从页面启动 EDL 驱动导出。发现相对目录 concat 清单重复拼接问题后修复并加入回归；重新导出成功。FFprobe 实际文件为 H.264、1080×1920、30 fps、AAC 48kHz、6.022 秒。原失败任务保留，不伪装成成功。
+- 浏览器计算样式检查：修复剩余 7/8px 标签后，650px 与实际 1000px 布局中可见叶子文字无小于 12px，页面 scrollWidth 等于 clientWidth。弹窗前后画面真实加载，固定确认区可见。
+- 当前截图：protocol-preview.jpg（分割与真实画面）、protocol-workspace.jpg（本轮工作区）、protocol-export.jpg（成功导出与保留的前次失败记录）。彩条/正弦音仅为明确标注的测试夹具。
+- `npx electron-builder --dir --mac --config.mac.identity=null` 成功，产物为 release/mac-arm64/AI Auto Studio.app。asar 检查包含 @auto-studio/edl/dist 与 Schema；实际启动的进程路径指向本轮产物，加载 app.asar，内置 HTTP 页面和当前构建资源返回 200。
+- 原生窗口自动检查持续超时，未能复验原生点击/撤销；不将上述浏览器业务验证记为原生 UI 通过。Windows、Intel Mac、签名公证、真实在线账号均未验收。
+- 新增 CI 配置但尚未取得远程运行结果；Docker 不可用，Compose/容器镜像和数据库/Redis 运行未验收。
+
 ## 2026-11-17：确认编辑闭环
 
 - 基线工作区干净（ad9a6c3），既有测试 3 文件 / 21 项通过；未找到旧 AGENTS.md 或 DEVELOPMENT_PLAN.md，本轮依据实际代码补齐。

@@ -167,6 +167,16 @@ export interface Impact {
   manualCueIds: string[];
   createdIds: string[];
 }
+export interface AtomicOperationRecord {
+  operationId: string;
+  operationType: string;
+  projectId: string;
+  baseRevision: number;
+  targetId: string;
+  parameters: unknown;
+  before: { clips: Clip[]; cues: Cue[] };
+  after: { clips: Clip[]; cues: Cue[] };
+}
 
 export interface Utterance {
   id: string;
@@ -417,6 +427,7 @@ export interface HistoryEntry {
   at: string;
   label: string;
   impact: string;
+  operations?: AtomicOperationRecord[];
 }
 
 export interface Deliverable {

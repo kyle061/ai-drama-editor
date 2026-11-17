@@ -73,6 +73,7 @@ import { Player } from "./Player";
 import { Timeline } from "./Timeline";
 import { Inspector } from "./Inspector";
 import { Modal } from "./Modal";
+import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
 import type { OperationPreview } from "../core/edl";
 
@@ -147,9 +148,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
-  const [selected, setSelected] = useState("");
-  const [playhead, setPlayhead] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const { selected, setSelected, playhead, setPlayhead, playing, setPlaying } =
+    useEditorState();
   const [rightTab, setRightTab] = useState<"ai" | "properties">("ai");
   const [mediaFilter, setMediaFilter] = useState("all");
   const [mediaQuery, setMediaQuery] = useState("");
@@ -181,6 +181,7 @@ export default function App() {
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
   const [newAspect, setNewAspect] = useState<Project["aspect"]>("9:16");
   const input = useRef<HTMLInputElement>(null);
+  const edlInput = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
   const pRef = useRef(project);
@@ -457,6 +458,17 @@ export default function App() {
       setPage("editor");
       await refresh();
     });
+  }
+  async function restoreEdlFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const content = await run("读取 EDL", async () => {
+      if (file.size > 2 * 1024 * 1024) throw new Error("EDL 文件超过 2MB");
+      return JSON.parse(await file.text()) as unknown;
+    });
+    if (content !== undefined)
+      await action("restore-edl", { edl: content }, "准备 EDL 恢复预览");
   }
   async function importFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.target.files || []);
@@ -918,6 +930,13 @@ export default function App() {
                       <option>16:9</option>
                       <option>1:1</option>
                     </select>
+                    <Button
+                      disabled={blocked}
+                      onClick={() => edlInput.current?.click()}
+                    >
+                      <FileText />
+                      恢复 EDL
+                    </Button>
                     <Button disabled={blocked} onClick={pickMedia}>
                       <Upload />
                       导入素材
@@ -1771,6 +1790,14 @@ export default function App() {
           </button>
         </div>
       )}
+      <input
+        ref={edlInput}
+        type="file"
+        accept=".json"
+        hidden
+        onChange={(e) => void restoreEdlFile(e)}
+        aria-label="恢复 EDL 文件"
+      />
       {operation && (
         <OperationPreviewDialog
           preview={operation}
@@ -1786,7 +1813,7 @@ export default function App() {
           <p className="modal-description">最后一步，让故事被看见。</p>
           <a
             className="button"
-            href={"/api/projects/" + project.id + "/edl"}
+            href={"/api/v1/projects/" + project.id + "/edl"}
             download
           >
             <FileText size={15} />

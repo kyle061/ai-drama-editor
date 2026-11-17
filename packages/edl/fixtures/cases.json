@@ -1,0 +1,1870 @@
+[
+  {
+    "name": "ntsc-and-subtitle",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "missing-media-is-representable",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "missing"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "multiple-tracks",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        },
+        {
+          "id": "track-2",
+          "type": "video",
+          "name": "V1",
+          "order": 1,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-2",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "unknown-version",
+    "valid": false,
+    "document": {
+      "schemaVersion": "99.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "fractional-ticks",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 1.5,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "unsafe-integer",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 9007199254740992,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "boolean-integer",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": true,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "unknown-field",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        },
+        "token": "never-accepted"
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "missing-asset",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "missing",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "source-outside-asset",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 317520000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "source-timeline-mapping",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 70560000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "unknown-speed",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 2,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "overlap",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            },
+            {
+              "id": "clip-2",
+              "assetId": "asset-1",
+              "timelineStart": 35280000,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "duplicate-id",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "clip-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "invalid-subtitle-binding",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "unknown",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "subtitle-outside-clip",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 105840000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "mixed-subtitle-binding",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source",
+          "absoluteStart": 0
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "absolute-subtitle",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source",
+          "absoluteStart": 176400000
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "missing-imported-audio",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "imported"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "uri-is-not-identity",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "file:///private/video.mp4",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "unsafe-range-sum",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 9007199254740990,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  },
+  {
+    "name": "invalid-frame-rate",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 0
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
+  }
+]

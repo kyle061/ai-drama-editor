@@ -23,3 +23,5 @@ test-results/
 *.pem
 *.key
 credentials.json
+.tools/
+.pytest_cache/

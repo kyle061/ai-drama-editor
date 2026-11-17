@@ -13,23 +13,35 @@
     "desktop": "npm run build && electron .",
     "build": "npm run typecheck && vite build && tsc -p tsconfig.server.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run protocol:build && tsc --noEmit",
     "preview": "node dist/server/server/main.js",
     "package:mac": "npm run build && electron-builder --mac",
     "package:win": "npm run build && electron-builder --win",
     "package:dir": "npm run build && electron-builder --dir",
-    "postinstall": "node node_modules/electron/install.js"
+    "postinstall": "node node_modules/electron/install.js",
+    "protocol:generate": "node scripts/generate-protocol.mjs",
+    "protocol:build": "npm run build --workspace @auto-studio/edl",
+    "pretest": "npm run protocol:build",
+    "test:go": "node scripts/go.mjs test ./...",
+    "test:python": ".venv/bin/python -m pytest -c services/ai-service/pytest.ini services/ai-service/tests",
+    "dev:backend": "node scripts/go.mjs run ./cmd/server",
+    "dev:ai": ".venv/bin/python -m uvicorn app.main:app --app-dir services/ai-service --host 127.0.0.1 --port 3793"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.107.1",
+    "ajv": "^8.20.0",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",
     "lucide-react": "^0.468.0",
     "media-chrome": "^4.19.5",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "zustand": "^5.1.0",
+    "@auto-studio/edl": "*"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^22.10.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
@@ -38,6 +50,7 @@
     "electron": "^45.3.3",
     "electron-builder": "^26.18.0",
     "prettier": "^3.10.1",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^8.3.8",
@@ -51,5 +64,9 @@
     "@electron/universal": {
       "minimatch": "^11.0.1"
     }
-  }
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ]
 }

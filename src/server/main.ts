@@ -11,6 +11,8 @@ import { ModelGateway, type Cipher } from "./ai.js";
 import { Engine } from "./engine.js";
 import { OperationService, PREVIEW_ACTIONS } from "./operations.js";
 import { toEdl } from "../core/edl.js";
+import { toProtocolEdl } from "../core/protocol.js";
+import { serializeEdl } from "@auto-studio/edl";
 import { waveform } from "./media.js";
 import { timelineDurationMs } from "../core/subtitles.js";
 import { nid } from "../core/ids.js";
@@ -88,6 +90,9 @@ export async function startServer(
       if (!allowedHosts.has(req.headers.host || ""))
         throw new AppError("host", "无效的本地请求");
       const url = new URL(req.url || "/", "http://127.0.0.1:" + localPort);
+      const versioned = url.pathname.startsWith("/api/v1/");
+      if (versioned)
+        url.pathname = url.pathname.replace(/^\/api\/v1\//, "/api/");
       if (url.pathname.startsWith("/api")) {
         const origin = req.headers.origin;
         if (origin && !allowedHosts.has(new URL(origin).host))
@@ -108,7 +113,7 @@ export async function startServer(
             ?.slice(7);
           const mediaRequest =
             req.method === "GET" &&
-            /\/(media|thumbnail|waveform|download|srt|project-file|edl)$/.test(
+            /\/(media|thumbnail|waveform|download|srt|project-file|edl|operation-frame)$/.test(
               url.pathname,
             );
           if (!mediaRequest || cookie !== token)
@@ -259,6 +264,24 @@ export async function startServer(
         const p = store.get(route[1]);
         const action = route[2];
         if (!action && req.method === "GET") return apiJson(res, p);
+        if (action === "preview-frames" && req.method === "POST") {
+          const b = z
+            .object({ previewId: z.string() })
+            .strict()
+            .parse(await jsonBody(req));
+          return apiJson(res, await operations.previewFrames(p, b.previewId));
+        }
+        if (action === "operation-frame" && req.method === "GET") {
+          const side = z
+            .enum(["before", "after"])
+            .parse(url.searchParams.get("side"));
+          const file = operations.frameFile(
+            p,
+            z.string().min(1).parse(url.searchParams.get("previewId")),
+            side,
+          );
+          return await sendFile(req, res, file, false);
+        }
         if (
           ["media", "thumbnail", "waveform", "download"].includes(action) &&
           req.method === "GET"
@@ -297,7 +320,11 @@ export async function startServer(
             "Content-Type": "application/json",
             "Content-Disposition": "attachment; filename=timeline.edl.json",
           });
-          res.end(JSON.stringify(toEdl(p), null, 2));
+          res.end(
+            versioned || url.searchParams.get("version") === "2"
+              ? serializeEdl(toProtocolEdl(p))
+              : JSON.stringify(toEdl(p), null, 2),
+          );
           return;
         }
         if (action === "project-file") {

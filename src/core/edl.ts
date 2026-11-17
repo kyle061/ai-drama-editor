@@ -1,4 +1,10 @@
-import type { Aspect, Clip, Cue, Project } from "./types.js";
+import type {
+  Aspect,
+  Clip,
+  Cue,
+  Project,
+  AtomicOperationRecord,
+} from "./types.js";
 import { cueRange, timelineDurationMs } from "./subtitles.js";
 import { formatTimecode } from "./time.js";
 
@@ -38,6 +44,28 @@ export interface OperationPreview {
   after: EditDecisionList;
   changes: OperationChange[];
   warnings: string[];
+  projectRevision: number;
+  status: "pending";
+  steps: Array<{ order: number; title: string; description: string }>;
+  operations: AtomicOperationRecord[];
+}
+export interface PreviewFrames {
+  before: {
+    url: string;
+    atMs: number;
+    width: number;
+    height: number;
+    empty: boolean;
+    captions: string[];
+  };
+  after: {
+    url: string;
+    atMs: number;
+    width: number;
+    height: number;
+    empty: boolean;
+    captions: string[];
+  };
 }
 export function toEdl(p: Project): EditDecisionList {
   return {
@@ -135,6 +163,7 @@ export function operationChanges(
   for (const [key, label] of [
     ["name", "工程名称"],
     ["aspect", "画幅"],
+    ["fps", "帧率"],
     ["mode", "创作模式"],
     ["style", "画面风格"],
     ["targetLanguages", "目标语言"],

@@ -1,0 +1,25 @@
+name: Verify foundation
+on: [push, pull_request]
+jobs:
+  protocol-and-editor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/backend/go.mod
+          cache-dependency-path: services/backend/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m venv .venv && .venv/bin/python -m pip install -r services/ai-service/requirements.txt
+      - run: npm run protocol:generate && git diff --exit-code -- packages/edl/src services/backend/internal/edl/types_generated.go services/backend/internal/edl/schema.json services/ai-service/app/edl_types.py
+      - run: npm run test
+      - run: npm run test:go
+      - run: npm run test:python
+      - run: npm run build

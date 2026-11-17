@@ -1,4 +1,4 @@
-# EDL 与确认编辑协议 v1
+# EDL 与确认编辑协议
 
 2026-11-17 引入。保留现有 Project、Command、Engine、Store 和 formatVersion 1；新增的是服务端暂存与确认边界。
 
@@ -6,17 +6,26 @@
 
 `Project` 是唯一权威。`toEdl(project)` 返回 `ai-auto-studio/edl@1`：工程 ID、单调递增 revision、画幅、fps、总时长、素材摘要、原始 Clip 与 Cue。单位全部为毫秒。clip 的源入出点和时间线起点保留，字幕继续通过 clipId / offsetInClipMs 或 absoluteInMs 绑定。素材摘要不暴露本机路径。
 
-EDL 是本产品的 JSON 时间线交换视图，不是 CMX3600，也尚未提供 EDL 导入或 Premiere 工程互通。`GET /api/projects/:id/edl` 下载当前已确认时间线；全工程下载仍使用既有 project-file。
+`GET /api/projects/:id/edl` 保持旧 @1 返回；`GET /api/v1/projects/:id/edl`（或旧路由带 `?version=2`）返回校验后的 2.0 协议。新协议使用 35280000 ticks/秒、分数帧率与稳定 asset:// 身份，通过 `src/core/protocol.ts` 在现有 Project 上适配，不引入第二份状态。详见 EDL.md。
+
+界面下载新 EDL，支持同工程与已登记素材的确认恢复。不是 CMX3600 或 Premiere 工程互通，不带媒体文件。当前多轨执行、高级速度及效果等能力边界详见 EDL.md，不能静默丢弃未实现字段。
 
 ## 操作生命周期
 
 1. 已有 POST `/edit`、`append`、`duplicate`、`update`、`undo`、`redo`、`storyboard`、`shot`、`characters`、`add-cue`、`translate`、`cite` 和 `/upload` 返回 `OperationPreview`，不返回已变更 Project。**这是 HTTP 客户端需要适配的响应变更**；本仓库界面已同步适配。
 2. OperationService 克隆工程，在 PreviewStore 上复用既有 Engine 和 applyCommands，PreviewStore.save 不写磁盘。原子命令全部成功后才产生预览。
-3. 预览包含 kind、protocolVersion、id、projectId、action、label、baseRevision（完整工程 SHA256）、createdAt、expiresAt、before/after EDL、真实 changes 和 warnings。客户端修改返回对象不会影响服务端暂存结果。
+3. 预览包含 kind、protocolVersion、id、projectId、action、label、baseRevision（完整工程 SHA256）、createdAt、expiresAt、before/after EDL、真实 changes 和 warnings；新增 projectRevision、pending 状态、steps 与 operations。每个实际命令生成受影响前后片段/字幕的记录，确认后随工程历史持久化。客户端修改返回对象不会影响服务端暂存结果。
 4. 客户端展示变化，等待用户选择。`POST /confirm-operation` 仅接受 `{ "previewId": "op_..." }`，多余字段拒绝。服务端验证所属工程、有效期与完整工程指纹；随后先保存 draft，再发布到 Store.projects。
 5. 一个确认批次增加一次 revision、一次确认日志和一个已有 undo 快照。undo / redo 同样先预览、再确认；工程设置也进入可恢复快照。旧快照没有 profile 时仍兼容。
 6. 重复确认根据已持久化的 history ID 幂等返回，避免网络重试或应用重开后重复分割。客户端重试必须保留原 previewId。
 7. `POST /discard-operation` 接受同样的 ID，不修改工程。取消时页面恢复字幕、名称和属性草稿。
+8. `POST /restore-edl` 接受 `{edl}`，通过同一准备/确认流程恢复内容、工程名、画幅和帧率；保留当前真实素材登记，revision 继续递增，允许撤销。拒绝其他工程、缺失登记和未实现的通道状态。
+
+## 真实画面预览
+
+`POST /preview-frames` 只接受 `{previewId}`，从暂存的前后工程生成实际 JPEG；`GET /operation-frame?previewId=...&side=before|after` 返回登记画面，沿用会话和媒体 cookie，并校验有效期/工程指纹。空白为 FFmpeg 黑场，素材缺失报错；焦点裁切/淡入与导出共享过滤器，字幕仍为预览叠加。
+
+取消、确认、过期、关闭时先终止并等待画面任务，再删除文件。任一画面失败也等待另一侧写入结束才清理，防止晚写残留。静帧不替代音频试听或完整动态渲染。
 
 ## 冲突、失败和文件
 

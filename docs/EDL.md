@@ -1,0 +1,29 @@
+# EDL 2.0.0 core profile
+
+唯一 Schema：`packages/edl/schema/edl.schema.json`。`npm run protocol:generate` 生成 TypeScript、Go、Python 类型及 Go 内嵌 Schema；不要手改生成文件。`cases.json` 由三种语言共同验证。
+
+## 时间与身份
+
+- `schemaVersion: 2.0.0`；所有编辑时间必须是非负安全整数 ticks，时长为正整数。
+- `ticksPerSecond: 35280000`。30k/1001 帧率每帧 1177176 ticks；48kHz 样本 735 ticks；44.1kHz 样本 800 ticks。帧位置从绝对帧数换算，避免逐帧累计舍入。
+- `frameRate` 使用 numerator/denominator，均为正整数。安全整数上限 9007199254740991；范围求和也必须安全。
+- timelineStart / timelineDuration 描述时间线；sourceStart / sourceDuration 描述素材。core profile 目前 speed=1，两种时长必须相同。
+- `asset://<id>` 是稳定身份，不能以本机绝对路径充当 ID。文件路径只在本地素材登记中解析；导出 EDL 不带路径或凭据。
+
+## 校验与兼容
+
+结构校验拒绝未知字段、版本、非法范围、非整数时间和未实现速度。语义校验拒绝重复实体 ID、缺失引用、同轨重叠、越界源范围、无效字幕绑定、无效音轨绑定和越界淡入。
+
+字幕可绑定片段偏移，或使用 absoluteStart；不能混用。缺失素材 status 可保存以便修复，但实际渲染要求真实文件可用。
+
+TypeScript `validateEdl / serializeEdl / deserializeEdl`、Go `Validate / Serialize / Deserialize`、Python 同名能力使用同一 Schema 和共同夹具。旧 `ai-auto-studio/edl@1` 通过 `src/core/protocol.ts:migrateEdl` 显式升级；未知版本拒绝。旧导出未保存名称/hasAudio 全部信息，迁移使用工程 ID 作缺省名称，并依据旧轨道音频状态推断；实际恢复仍以当前登记为准。
+
+## 桌面恢复与渲染
+
+新版下载：GET `/api/v1/projects/:id/edl`。旧 `/api/projects/:id/edl` 保持 @1；可带 `?version=2`。
+
+界面“恢复 EDL”只恢复同工程及已登记素材，首先进入操作预览；确认后增加当前 revision，不把旧 EDL 的 revision 覆盖到当前工程。恢复可撤销。
+
+`renderEdl` 从校验后的 EDL 和独立素材登记构造渲染状态，再复用现有 FFmpeg 渲染器。协议不应擅自解析外部 URI 或下载媒体。
+
+当前桌面执行器只接受已有横/竖/方形输出和一个视频、一个音频通道；额外轨道或轨道级状态明确拒绝。高级速度、变换、特效、关键帧、调色及独立 EDL 工程包迁移留待后续 schema/capability 演进；不能标记为已支持。

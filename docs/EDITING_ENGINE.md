@@ -1,0 +1,17 @@
+# 编辑引擎与原子记录
+
+单一实现为 src/core/edit.ts，packages/editing-engine 是兼容导出。已有 Project/Clip/Cue 保留，避免重复实现编辑语义。
+
+## 命令
+
+首组命令 AddClip、Split、Move、Trim、Delete 已存在并继续复用；声音、锁定、焦点、字幕等也进入同一 Command 系统。外部请求经 Zod 和引擎范围/锁定验证。
+
+applyCommands 克隆工程，逐命令验证并执行；任一步失败则不发布任何结果。每个实际执行命令在同一次执行中产生 AtomicOperationRecord：operationId、operationType、projectId、baseRevision、targetId、参数、受影响的 before/after clips/cues。不会另执行一次命令来伪造差异，分割生成的字幕 ID 与实际结果一致。
+
+Engine 仍通过已有内容快照维护撤销/重做。OperationService 将整批记录随确认日志保存，一次确认增加一次 revision；命令记录里的 baseRevision 是批次基线。保存工程后仍可恢复撤销快照与命令记录。历史撤销窗口仍为既有 30 个快照，连续操作合并尚未实现。
+
+## 边界
+
+所有重要手动编辑和 EDL 恢复必须通过 prepare/confirm。撤销、重做也先预览。AI 自动方案的命令复用同一引擎；远程生成任务保留原批准/预算/幂等机制，不可在 dry-run 阶段提交。
+
+本轮未把轨道模型、特效或速度系统伪装成完成；新能力需要同时扩展共享协议、引擎、预览、渲染和测试。

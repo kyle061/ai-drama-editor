@@ -1,12 +1,19 @@
 import { AppError } from "./errors.js";
 import { nid } from "./ids.js";
 import { clipDurationMs } from "./time.js";
-import type { Clip, Command, Cue, Impact, Project } from "./types.js";
+import type {
+  Clip,
+  Command,
+  Cue,
+  Impact,
+  Project,
+  AtomicOperationRecord,
+} from "./types.js";
 
 export function applyCommands(
   project: Project,
   commands: Command[],
-): { project: Project; impact: Impact } {
+): { project: Project; impact: Impact; operations: AtomicOperationRecord[] } {
   const next = structuredClone(project);
   const impact: Impact = {
     notes: [],
@@ -14,14 +21,51 @@ export function applyCommands(
     manualCueIds: [],
     createdIds: [],
   };
+  const operations: AtomicOperationRecord[] = [];
   for (const command of commands) {
     for (const value of Object.values(command)) {
       if (typeof value === "number" && !Number.isFinite(value))
         throw new AppError("bad_number", "时间和数值必须有效");
     }
+    const before = {
+      clips: structuredClone(next.clips),
+      cues: structuredClone(next.cues),
+    };
     applyOne(next, command, impact);
+    const affected = <T extends { id: string }>(old: T[], current: T[]) => {
+      const a = new Map(old.map((v) => [v.id, v])),
+        b = new Map(current.map((v) => [v.id, v]));
+      const ids = [...new Set([...a.keys(), ...b.keys()])].filter(
+        (id) => JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)),
+      );
+      return {
+        before: ids.flatMap((id) => (a.has(id) ? [a.get(id)!] : [])),
+        after: ids.flatMap((id) =>
+          b.has(id) ? [structuredClone(b.get(id)!)] : [],
+        ),
+      };
+    };
+    const clips = affected(before.clips, next.clips),
+      cues = affected(before.cues, next.cues);
+    operations.push({
+      operationId: nid("operation"),
+      operationType: command.type,
+      projectId: project.id,
+      baseRevision: project.mutationGeneration,
+      targetId:
+        "clipId" in command
+          ? command.clipId
+          : "cueId" in command
+            ? command.cueId
+            : command.type === "addClip"
+              ? command.clip.id
+              : command.cue.id,
+      parameters: structuredClone(command),
+      before: { clips: clips.before, cues: cues.before },
+      after: { clips: clips.after, cues: cues.after },
+    });
   }
-  return { project: next, impact };
+  return { project: next, impact, operations };
 }
 
 function applyOne(project: Project, command: Command, impact: Impact): void {

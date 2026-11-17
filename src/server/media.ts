@@ -6,7 +6,7 @@ import probeStatic from "ffprobe-static";
 import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
 import { frameSize } from "../core/time.js";
-import type { Beat, MediaAsset, Project } from "../core/types.js";
+import type { Beat, MediaAsset, Project, Clip } from "../core/types.js";
 import { toSrt } from "../core/subtitles.js";
 
 const unpack = (file: string) =>
@@ -189,6 +189,27 @@ export async function detectSilence(asset: MediaAsset): Promise<Beat[]> {
     }))
     .filter((b) => b.sourceOutMs - b.sourceInMs >= 300);
 }
+/** Shared composition for still previews and final FFmpeg output. */
+export function videoFilter(
+  c: Clip,
+  width: number,
+  height: number,
+  atLocalMs?: number,
+) {
+  let filter = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-ow)*${c.cropX}:(ih-oh)*${c.cropY},setsar=1`;
+  if (c.transitionIn) {
+    if (atLocalMs === undefined)
+      filter += `,fade=t=in:d=${c.transitionIn.durationMs / 1000}`;
+    else {
+      const gain = Math.min(
+        1,
+        Math.max(0, atLocalMs / c.transitionIn.durationMs),
+      );
+      filter += `,lutrgb=r=val*${gain}:g=val*${gain}:b=val*${gain}`;
+    }
+  }
+  return filter;
+}
 export async function renderProject(
   p: Project,
   signal: AbortSignal,
@@ -199,8 +220,10 @@ export async function renderProject(
     .sort((a, b) => a.timelineInMs - b.timelineInMs);
   if (!clips.length) throw new AppError("no_video", "时间线上没有视频或图片");
   const { width, height } = frameSize(p.aspect, "1080");
-  const temp = path.join(p.directory, "render", nid("job"));
-  const outDir = path.join(p.directory, "exports");
+  // Concat resolves entries relative to list.txt; use absolute paths even when
+  // the configured workspace directory is relative to the process cwd.
+  const temp = path.resolve(p.directory, "render", nid("job"));
+  const outDir = path.resolve(p.directory, "exports");
   await fs.mkdir(temp, { recursive: true });
   await fs.mkdir(outDir, { recursive: true });
   const parts: string[] = [];
@@ -275,22 +298,7 @@ export async function renderProject(
         args.push("-ss", String(c.sourceInMs / 1000), "-i", imported.path);
       else if (!native)
         args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo");
-      let vf =
-        "scale=" +
-        width +
-        ":" +
-        height +
-        ":force_original_aspect_ratio=increase,crop=" +
-        width +
-        ":" +
-        height +
-        ":(iw-ow)*" +
-        c.cropX +
-        ":(ih-oh)*" +
-        c.cropY +
-        ",setsar=1";
-      if (c.transitionIn)
-        vf += ",fade=t=in:d=" + c.transitionIn.durationMs / 1000;
+      const vf = videoFilter(c, width, height);
       args.push(
         "-t",
         String(duration),

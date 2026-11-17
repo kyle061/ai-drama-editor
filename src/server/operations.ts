@@ -8,6 +8,9 @@ import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
 import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
 import type { Command, Project } from "../core/types.js";
+import { restoreEdlContent } from "../core/protocol.js";
+import { renderPreviewFrame } from "./previewFrame.js";
+import type { PreviewFrames } from "../core/edl.js";
 
 const text = z.string().max(30000);
 const number = z.number().finite();
@@ -83,6 +86,7 @@ export const PREVIEW_ACTIONS = new Set([
   "add-cue",
   "translate",
   "cite",
+  "restore-edl",
 ]);
 
 async function applyAction(
@@ -93,6 +97,15 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "restore-edl": {
+      engine.assertIdle(p);
+      engine.snapshot(p);
+      const b = z.object({ edl: z.unknown() }).strict().parse(body);
+      restoreEdlContent(p, b.edl);
+      engine.invalidate(p);
+      await store.save(p);
+      break;
+    }
     case "append": {
       engine.assertIdle(p);
       const b = z.object({ assetId: z.string() }).parse(body);
@@ -337,6 +350,7 @@ const labels: Record<string, string> = {
   "add-cue": "添加字幕",
   translate: "应用字幕译文",
   cite: "引用参考信息",
+  "restore-edl": "恢复时间线 EDL",
 };
 const revision = (p: Project) =>
   createHash("sha256").update(JSON.stringify(p)).digest("hex");
@@ -345,6 +359,10 @@ type Staged = {
   project: Project;
   files: string[];
   committing?: Promise<Project>;
+  before: Project;
+  frameFiles: string[];
+  frameJob?: Promise<PreviewFrames>;
+  frameAbort?: AbortController;
 };
 export class OperationService {
   private staged = new Map<string, Staged>();
@@ -451,7 +469,34 @@ export class OperationService {
               ]
             : []),
         ],
+        projectRevision: p.mutationGeneration,
+        status: "pending",
+        steps: changes.map((c, i) => ({
+          order: i + 1,
+          title: c.target,
+          description: `${c.before} → ${c.after}`,
+        })),
+        operations: draft.history
+          .slice(p.history.length)
+          .flatMap((h) => h.operations || []),
       };
+      if (!preview.operations.length)
+        preview.operations.push({
+          operationId: preview.id,
+          operationType: action,
+          projectId: p.id,
+          baseRevision: p.mutationGeneration,
+          targetId: p.id,
+          parameters: { action },
+          before: {
+            clips: structuredClone(p.clips),
+            cues: structuredClone(p.cues),
+          },
+          after: {
+            clips: structuredClone(draft.clips),
+            cues: structuredClone(draft.cues),
+          },
+        });
       // One confirmed batch is one history event, even if Engine records draft steps.
       draft.history = structuredClone(p.history);
       draft.history.push({
@@ -459,8 +504,15 @@ export class OperationService {
         at: createdAt,
         label,
         impact: `经操作预览确认，原子应用 ${changes.length} 项变化`,
+        operations: structuredClone(preview.operations),
       });
-      this.staged.set(preview.id, { preview, project: draft, files });
+      this.staged.set(preview.id, {
+        preview,
+        project: draft,
+        files,
+        before: structuredClone(p),
+        frameFiles: [],
+      });
       return structuredClone(preview);
     } catch (error) {
       await this.removeFiles(files);
@@ -492,6 +544,9 @@ export class OperationService {
       try {
         await this.store.save(next);
         this.store.projects.set(p.id, next);
+        staged.frameAbort?.abort();
+        await staged.frameJob?.catch(() => {});
+        await this.removeFiles(staged.frameFiles);
         this.staged.delete(id);
         return next;
       } finally {
@@ -505,7 +560,78 @@ export class OperationService {
     if (!value || value.preview.projectId !== projectId || value.committing)
       return;
     this.staged.delete(id);
+    value.frameAbort?.abort();
+    await value.frameJob?.catch(() => {});
+    await this.removeFiles(value.frameFiles);
     await this.removeFiles(value.files);
+  }
+  async previewFrames(p: Project, id: string): Promise<PreviewFrames> {
+    const staged = this.requirePreview(p, id);
+    if (staged.frameJob) return staged.frameJob;
+    const changed =
+      staged.project.clips.find(
+        (c) =>
+          JSON.stringify(c) !==
+          JSON.stringify(staged.before.clips.find((b) => b.id === c.id)),
+      ) ||
+      staged.before.clips.find(
+        (c) => !staged.project.clips.some((b) => b.id === c.id),
+      );
+    const atMs = changed
+      ? changed.timelineInMs +
+        Math.min(500, (changed.sourceOutMs - changed.sourceInMs) / 2)
+      : 0;
+    const directory = path.join(p.directory, "previews");
+    staged.frameFiles = ["before", "after"].map((side) =>
+      path.join(directory, `${id}-${side}.jpg`),
+    );
+    staged.frameAbort = new AbortController();
+    const signal = AbortSignal.any([
+      staged.frameAbort.signal,
+      AbortSignal.timeout(30000),
+    ]);
+    staged.frameJob = (async () => {
+      await fs.mkdir(directory, { recursive: true });
+      // Wait for both writers before cleanup: a failed frame must not leave
+      // its sibling writing a file after the preview has been discarded.
+      const results = await Promise.allSettled([
+        renderPreviewFrame(staged.before, atMs, staged.frameFiles[0], signal),
+        renderPreviewFrame(staged.project, atMs, staged.frameFiles[1], signal),
+      ]);
+      const frames = results.map((result) => {
+        if (result.status === "rejected") throw result.reason;
+        return result.value;
+      });
+      const url = (side: string) =>
+        `/api/projects/${p.id}/operation-frame?previewId=${id}&side=${side}`;
+      return {
+        before: { ...frames[0], url: url("before") },
+        after: { ...frames[1], url: url("after") },
+      };
+    })();
+    try {
+      return await staged.frameJob;
+    } catch (error) {
+      await this.removeFiles(staged.frameFiles);
+      staged.frameJob = undefined;
+      throw error;
+    }
+  }
+  frameFile(p: Project, id: string, side: "before" | "after") {
+    const staged = this.requirePreview(p, id);
+    const file = staged.frameFiles[side === "before" ? 0 : 1];
+    if (!file) throw new AppError("preview_media", "请先生成预览画面");
+    return file;
+  }
+  private requirePreview(p: Project, id: string) {
+    const value = this.staged.get(id);
+    if (!value || value.preview.projectId !== p.id)
+      throw new AppError("preview_missing", "找不到待确认操作，请重新预览");
+    if (Date.now() >= Date.parse(value.preview.expiresAt))
+      throw new AppError("preview_expired", "操作预览已过期，请重新预览");
+    if (revision(p) !== value.preview.baseRevision)
+      throw new AppError("preview_stale", "工程已变化，请重新预览");
+    return value;
   }
   private async removeFiles(files: string[]) {
     await Promise.all(

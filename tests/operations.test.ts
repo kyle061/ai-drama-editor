@@ -10,6 +10,7 @@ import { contentSnapshot, restoreContent } from "../src/core/content.js";
 import { cueRange } from "../src/core/subtitles.js";
 import { toEdl } from "../src/core/edl.js";
 import type { Project } from "../src/core/types.js";
+import * as previewFrames from "../src/server/previewFrame.js";
 let root: string,
   store: Store,
   gateway: ModelGateway,
@@ -69,6 +70,24 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("EDL 与原子操作预览", () => {
+  it("一侧预览失败时等待另一侧写完再清理，避免残留临时画面", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    const files: string[] = [];
+    vi.spyOn(previewFrames, "renderPreviewFrame")
+      .mockRejectedValueOnce(new Error("source unavailable"))
+      .mockImplementationOnce(async (_project, atMs, file) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        files.push(file);
+        await fs.writeFile(file, "test frame writer");
+        return { atMs, width: 1, height: 1, empty: false, captions: [] };
+      });
+    await expect(operations.previewFrames(p, preview.id)).rejects.toThrow(
+      "source unavailable",
+    );
+    expect(files).toHaveLength(1);
+    await expect(fs.access(files[0])).rejects.toThrow();
+    expect(p.clips).toHaveLength(1);
+  });
   it("真实前后 EDL，不写入原工程；取消不修改磁盘或历史", async () => {
     const original = structuredClone(p),
       disk = await readSaved();
@@ -96,6 +115,14 @@ describe("EDL 与原子操作预览", () => {
     ]);
     expect(next.history.filter((h) => h.id === preview.id)).toHaveLength(1);
     expect(next.history).toHaveLength(1);
+    const record = next.history[0].operations![0];
+    expect(record.operationType).toBe("split");
+    expect(record.before.clips).toHaveLength(1);
+    expect(record.after.clips).toHaveLength(2);
+    expect(record.after.cues.map((c) => c.id)).toEqual(
+      next.cues.map((c) => c.id),
+    );
+    expect(record.baseRevision).toBe(p.mutationGeneration);
     expect(await operations.confirm(next, preview.id)).toEqual(next);
     const reopened = new Store(root);
     await reopened.init();

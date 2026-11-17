@@ -6,6 +6,8 @@ import { applyCommands } from "../core/edit.js";
 import { contentSnapshot, restoreContent } from "../core/content.js";
 import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
+import { toProtocolEdl } from "../core/protocol.js";
+import { renderEdl } from "./renderEdl.js";
 import {
   buildEditPlan,
   buildGeneratePlan,
@@ -30,7 +32,7 @@ import type {
 import type { Store } from "./store.js";
 import type { ModelGateway } from "./ai.js";
 import { parseJson } from "./ai.js";
-import { detectSilence, probe, renderProject, thumbnail } from "./media.js";
+import { detectSilence, probe, thumbnail } from "./media.js";
 
 export const newClip = (p: Project, a: MediaAsset): Clip => ({
   id: nid("clip"),
@@ -66,7 +68,7 @@ export class Engine {
   }
   async mutate(p: Project, commands: Command[], label: string) {
     this.assertIdle(p);
-    const next = applyCommands(p, commands).project;
+    const { project: next, operations } = applyCommands(p, commands);
     this.snapshot(p);
     p.clips = next.clips;
     p.cues = next.cues;
@@ -77,6 +79,7 @@ export class Engine {
       at: new Date().toISOString(),
       label,
       impact: "工程编辑已保存",
+      operations,
     });
     await this.store.save(p);
     return p;
@@ -720,14 +723,21 @@ export class Engine {
   }
   async export(p: Project) {
     this.assertIdle(p);
+    const edl = toProtocolEdl(p);
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");
     const snapshot = structuredClone(p);
-    void renderProject(snapshot, control.signal, (n, phase) => {
-      job.progress = n;
-      job.phase = phase;
-    })
+    void renderEdl(
+      edl,
+      snapshot.assets,
+      snapshot.directory,
+      control.signal,
+      (n, phase) => {
+        job.progress = n;
+        job.phase = phase;
+      },
+    )
       .then(async (file) => {
         job.state = "completed";
         job.outputPath = file;

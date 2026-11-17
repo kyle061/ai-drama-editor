@@ -1,10 +1,10 @@
 # AI Auto Studio · 视频剪辑工作台
 
-面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**：React + TypeScript + Electron + 本机 HTTP 服务 + FFmpeg。
+面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**：React strict + Electron + FFmpeg，逐步迁移至共享 EDL、Go 与 FastAPI 的模块化架构。
 
-![AI Auto Studio 浏览器工作台，空工程](docs/screenshots/workspace.jpg)
+![真实分割操作的画面与变化预览](docs/screenshots/protocol-preview.jpg)
 
-界面采用素材库、播放器、AI／片段属性、三轨时间线布局。图为本轮实际运行的浏览器界面；验证范围见 [开发验收记录](docs/validation.md)。
+界面采用素材库、播放器、AI／片段属性、视频／音频／字幕时间线布局。图为实际运行的确认浮层，彩条是明确的本地验证样片；验证范围见 [开发验收记录](docs/validation.md)。
 
 ## 启动
 
@@ -20,6 +20,8 @@ npm run desktop
 ```bash
 npm test             # 核心逻辑 + 真实本地媒体 + 模拟服务协议测试
 npm run build        # 类型检查、前端及服务端编译
+npm run test:go      # Go 协议与 HTTP 测试，需 Go 1.23+
+npm run test:python  # FastAPI/协议测试，先创建 .venv 并安装 requirements
 npm run package:dir  # 本机可运行的未签名应用目录
 npm run package:mac  # macOS DMG，需在对应平台验收与签名
 npm run package:win  # Windows NSIS，建议在 Windows 构建验收
@@ -27,9 +29,22 @@ npm run package:win  # Windows NSIS，建议在 Windows 构建验收
 
 Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
 
+Go/Python 服务可独立启动，当前提供实际健康检查和 EDL 校验，不是离线桌面编辑的启动前提：
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r services/ai-service/requirements.txt
+npm run dev:backend  # 127.0.0.1:3792，Go 工具链在 PATH 或 .tools/go
+npm run dev:ai       # 127.0.0.1:3793，另一个终端
+npm run protocol:generate  # Schema 修改后重新生成跨语言类型，需要 gofmt
+```
+
+目录与迁移边界见 [架构](docs/ARCHITECTURE.md)。`infra/compose.yml` 提供可选 PostgreSQL/Redis 与服务容器基础，需要 Docker 和本地 POSTGRES_PASSWORD；当前未验收容器运行，数据库和队列尚未接入业务。
+
 ## 已实现
 
-- 重要编辑先展示真实前后变化，确认后原子保存；取消恢复输入、拒绝过期或冲突预览、重复确认不重复执行。支持下载已确认时间线 EDL。
+- 重要编辑先展示真实前后变化与 FFmpeg 静帧，确认后原子保存；取消恢复输入、拒绝过期或冲突预览、重复确认不重复执行。真实原子操作记录随工程保存，撤销重做仍需确认。
+- EDL 2.0 共享 Schema、TS/Go/Python 校验和序列化、整数 ticks / 分数帧率、旧 @1 显式迁移。可下载 EDL，在同工程与已登记素材上预览恢复、确认和撤销；导出也从经校验 EDL 构造渲染状态。
 - 创建、自动保存、重开本地工程，横屏／竖屏／方形画幅。
 - 导入真实视频、音频、图片、SRT，读取媒体信息和缩略图；文件复制进工程，保留原文件。单文件上限 1GB。
 - 紧凑暗色剪辑工作台：素材库、居中播放器、AI 助手／片段属性、底部视频／音频／字幕时间线；首页显示真实工程缩略图。
@@ -56,6 +71,7 @@ Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。F
 - 浏览器开发／预览：项目根目录下 `workspace-data/`，可用 `JINGXU_DATA_DIR` 更改。
 - 桌面端：Electron `userData/workspace`（macOS 通常在 `~/Library/Application Support/jingxu/workspace`）。
 - 工程由 `project.json`、导入／生成媒体、缩略图及导出文件组成。工程记录下载只包含 JSON，迁移时应复制整个工程目录；暂不提供工程包导入和素材重定位。
+- EDL 只包含编辑决策与 asset:// 身份，不携带媒体或本机路径；不能用它单独搬迁工程。新版本和旧 @1 的兼容规则见 [EDL](docs/EDL.md)。
 - 桌面凭据经 Electron safeStorage 系统加密后保存；系统加密不可用或浏览器模式时仅留在本机服务内存中。工程和 Git 仓库不包含密钥。
 
 ## 当前边界
@@ -63,10 +79,11 @@ Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。F
 - 自动语音转写、画面理解、人物识别、剧情语义分析、自动抓取国内平台热榜、配音、角色参考图上传尚未接入。本地规则只根据静音和时长处理。
 - MP4 暂不烧录字幕，字幕以独立 SRT 输出；预览叠加字幕。
 - 暂不提供复杂转场库、专业音量包络、多机位、调色节点和特效插件。片段音量超过 100% 的增强在导出时生效，预览最高为原始音量。
+- 当前执行器为一个视频通道、一个音频通道与字幕集合。共享协议可表达多轨，桌面恢复额外通道会明确拒绝；可编辑多轨、速度/变换/关键帧等仍需后续闭环实现。
 - 部分 MOV / MKV 编码无法直接在 Chromium 播放，但可由 FFmpeg 处理；不保证所有媒体格式。
 - 在线模型及视频供应商的真实账号调用、计费和生成质量尚未验收。协议测试使用本地模拟服务。
 - Windows 安装及运行尚未在真实 Windows 机器验收；未签名开发包不等于可正式发布的安装包。
 
 开发规则见 [AGENTS.md](AGENTS.md)，任务状态见 [开发计划](docs/DEVELOPMENT_PLAN.md)，接口变更见 [编辑协议](docs/EDITING_PROTOCOL.md)。
 
-需求依据见 [v0.2 产品需求](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。
+当前阶段需求见 [PRD](docs/PRD.md)，早期依据保留在 [v0.2 需求归档](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。
