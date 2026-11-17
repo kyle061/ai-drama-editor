@@ -170,3 +170,37 @@ func TestEDLRestoreAndProfileUndo(t *testing.T) {
 		t.Fatal("cross-project EDL accepted")
 	}
 }
+
+func TestDetachedCommandsPreserveProjectAndRollbackBatch(t *testing.T) {
+	s, p := fixture(t)
+	defer s.Close()
+	before, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := ApplyCommands(p, []Command{{Type: "setVolume", ClipID: "clip", Volume: number(.25)}, {Type: "move", ClipID: "missing", TimelineInMS: number(0)}})
+	if err == nil || result.Project.ID != "" {
+		t.Fatal("invalid batch returned a partial result")
+	}
+	after, _ := json.Marshal(p)
+	if string(before) != string(after) {
+		t.Fatal("failed batch mutated caller")
+	}
+	saved, err := s.Get(p.ID)
+	if err != nil || saved.Clips[0].Volume != 1 {
+		t.Fatal("detached call wrote Store", err)
+	}
+	result, err = ApplyCommands(p, []Command{{Type: "setVolume", ClipID: "clip", Volume: number(.25)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Project.Clips[0].Volume != .25 || len(result.Operations) != 1 || result.Operations[0].Before.Clips[0].Volume != 1 {
+		t.Fatal("incorrect atomic records")
+	}
+	if string(result.Project.Extra["script"]) != string(p.Extra["script"]) {
+		t.Fatal("unknown project data lost")
+	}
+	if p.Clips[0].Volume != 1 {
+		t.Fatal("detached success mutated caller")
+	}
+}

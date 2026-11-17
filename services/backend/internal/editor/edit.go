@@ -400,26 +400,41 @@ func (s *Store) Edit(projectID, label string, commands []Command) (Preview, erro
 	if _, busy := s.running[projectID]; busy {
 		return Preview{}, errors.New("任务进行中，请等待或取消")
 	}
+	result, err := ApplyCommands(p, commands)
+	if err != nil {
+		return Preview{}, err
+	}
+	return s.prepare(p, result.Project, "edit", label, result.Operations, nil)
+}
+
+// CommandResult is detached: the caller must still stage, review and confirm
+// through the existing operation protocol before saving/publishing anything.
+type CommandResult struct {
+	Project    Project        `json:"project"`
+	Operations []AtomicRecord `json:"operations"`
+}
+
+func ApplyCommands(p Project, commands []Command) (CommandResult, error) {
 	if len(commands) == 0 || len(commands) > 200 {
-		return Preview{}, errors.New("编辑批次需为 1～200 个操作")
+		return CommandResult{}, errors.New("编辑批次需为 1～200 个操作")
 	}
 	next, err := clone(p)
 	if err != nil {
-		return Preview{}, err
+		return CommandResult{}, err
 	}
 	records := []AtomicRecord{}
 	for _, cmd := range commands {
 		old, err := clone(next)
 		if err != nil {
-			return Preview{}, err
+			return CommandResult{}, err
 		}
 		if err = apply(&next, cmd); err != nil {
-			return Preview{}, err
+			return CommandResult{}, err
 		}
 		before, after := affected(State{old.Clips, old.Cues}, State{next.Clips, next.Cues})
 		params, err := json.Marshal(cmd)
 		if err != nil {
-			return Preview{}, err
+			return CommandResult{}, err
 		}
 		target := cmd.ClipID
 		if target == "" {
@@ -433,7 +448,10 @@ func (s *Store) Edit(projectID, label string, commands []Command) (Preview, erro
 		}
 		records = append(records, AtomicRecord{id("operation"), cmd.Type, p.ID, p.Revision, target, params, before, after})
 	}
-	return s.prepare(p, next, "edit", label, records, nil)
+	if _, err := protocol(next); err != nil {
+		return CommandResult{}, err
+	}
+	return CommandResult{next, records}, nil
 }
 func (s *Store) UndoRedo(projectID string, redo bool) (Preview, error) {
 	s.mu.Lock()

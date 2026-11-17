@@ -84,6 +84,7 @@ export interface EdlSubtitle {
   style?: EdlCueStyle;
 }
 export interface EdlRender {
+  subtitleMode?: "sidecar" | "burn-in";
   format: "mp4";
   videoCodec: "h264";
   audioCodec: "aac";

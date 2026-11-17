@@ -16,7 +16,7 @@ def test_shared_fixtures(case):
             validate_edl(case['document'])
 def test_http_contract():
     with TestClient(app) as client:
-        assert client.get('/api/v1/health').json()['aiWorkflows'] == 'not-implemented'
+        assert client.get('/api/v1/health').json()['aiWorkflows'] == ['timestamped-transcription']
         assert client.post('/api/v1/edl/validate',json=CASES[0]['document']).json()['valid'] is True
         assert client.post('/api/v1/edl/validate',json={}).status_code == 422
         assert client.post('/api/v1/edl/validate',content=b'x'*(2*1024*1024+1)).status_code == 413

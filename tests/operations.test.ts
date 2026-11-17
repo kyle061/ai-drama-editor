@@ -137,6 +137,8 @@ describe("EDL 与原子操作预览", () => {
     expect(store.get(p.id).history).toHaveLength(0);
     expect(needsOperationReview("restore-edl", {})).toBe(true);
     expect(needsOperationReview("translate", {})).toBe(true);
+    expect(needsOperationReview("transcribe", {})).toBe(true);
+    expect(needsOperationReview("caption-style", {})).toBe(false);
     expect(needsOperationReview("storyboard", { useAI: true })).toBe(true);
     expect(needsOperationReview("storyboard", { useAI: false })).toBe(false);
     expect(needsOperationReview("edit", split)).toBe(false);

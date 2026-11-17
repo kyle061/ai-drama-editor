@@ -4,8 +4,10 @@ import (
 	"auto-studio/backend/internal/edl"
 	"context"
 	"crypto/sha256"
+	byteorder "encoding/binary"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,44 @@ import (
 	"testing"
 	"time"
 )
+
+func TestEnhancedVolumeIsMeasuredInDecodedOutput(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	doc, err := edl.Validate(request.EDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Tracks[0].Clips = doc.Tracks[0].Clips[:1]
+	doc.Tracks[0].Clips[0].TransitionIn = nil
+	doc.Tracks[1].Clips = []edl.EdlClip{}
+	doc.Subtitles = []edl.EdlSubtitle{}
+	levels := []float64{}
+	for i, volume := range []float64{1, 2} {
+		doc.Tracks[0].Clips[0].Volume = volume
+		request.ID = fmt.Sprintf("volume_%d", i)
+		request.EDL, _ = edl.Serialize(doc)
+		if _, err = renderer.Start(request); err != nil {
+			t.Fatal(err)
+		}
+		job := awaitRender(t, renderer, request.ID)
+		if job.State != "completed" {
+			t.Fatal(job.Error)
+		}
+		pcm, err := run(context.Background(), "ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", "0.2", "-i", job.OutputPath, "-t", "0.5", "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := 0.0
+		for n := 0; n+4 <= len(pcm); n += 4 {
+			value := float64(math.Float32frombits(byteorder.LittleEndian.Uint32(pcm[n : n+4])))
+			sum += value * value
+		}
+		levels = append(levels, math.Sqrt(sum/float64(len(pcm)/4)))
+	}
+	if ratio := levels[1] / levels[0]; ratio < 1.9 || ratio > 2.1 {
+		t.Fatal("200% gain not present in decoded audio", levels, ratio)
+	}
+}
 
 func renderFixture(t *testing.T) (*Renderer, RenderRequest, string) {
 	t.Helper()
@@ -32,6 +72,28 @@ func renderFixture(t *testing.T) (*Renderer, RenderRequest, string) {
 		}
 	}
 	t.Setenv("AUTO_STUDIO_FFMPEG", file)
+	platform, architecture := runtime.GOOS, runtime.GOARCH
+	if platform == "windows" {
+		platform = "win32"
+	}
+	if architecture == "amd64" {
+		architecture = "x64"
+	}
+	probeName := "ffprobe"
+	if runtime.GOOS == "windows" {
+		probeName += ".exe"
+	}
+	probeFile, err := filepath.Abs(filepath.Join("../../../../node_modules/ffprobe-static/bin", platform, architecture, probeName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(probeFile); err != nil {
+		probeFile, err = exec.LookPath(probeName)
+		if err != nil {
+			t.Fatal("real FFprobe is required for media tests")
+		}
+	}
+	t.Setenv("AUTO_STUDIO_FFPROBE", probeFile)
 	root := t.TempDir()
 	directory := filepath.Join(root, "projects", "project_fixture")
 	if err := os.MkdirAll(filepath.Join(directory, "imports"), 0700); err != nil {
@@ -270,5 +332,32 @@ func TestRenderReceiptsAreBoundedWithoutEvictingActiveJobs(t *testing.T) {
 	}
 	if receipt, err := renderer.Cancel(context.Background(), job.ID); err != nil || receipt.State != "cancelled" {
 		t.Fatal(receipt, err)
+	}
+}
+
+func TestInspectOwnedCopyHashesAndRejectsOutsidePath(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	asset := request.Assets[0]
+	original, err := os.ReadFile(asset.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspected, err := renderer.Inspect(context.Background(), InspectRequest{ProjectID: "project_fixture", Path: asset.Path, Name: asset.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := fmt.Sprintf("%x", sha256.Sum256(original))
+	if inspected.Asset.ContentSHA256 != expected || inspected.Asset.SampleRate != 48000 || inspected.Asset.Bitrate <= 0 {
+		t.Fatal(inspected.Asset)
+	}
+	if data, _ := os.ReadFile(asset.Path); string(data) != string(original) {
+		t.Fatal("inspection changed source")
+	}
+	outside := filepath.Join(t.TempDir(), "outside.mp4")
+	if err := os.WriteFile(outside, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := renderer.Inspect(context.Background(), InspectRequest{ProjectID: "project_fixture", Path: outside, Name: asset.Name}); err == nil {
+		t.Fatal("inspected external media")
 	}
 }

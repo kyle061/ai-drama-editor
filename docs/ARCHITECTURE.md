@@ -10,9 +10,9 @@
 | packages/editing-engine | 既有 core Command 引擎的导出边界，不是第二个引擎 |
 | packages/shared / packages/ui | 现有公共类型和组件的兼容导出边界 |
 | src/core | 当前 Project 模型、原子命令、撤销快照、旧 EDL 与 2.0 适配迁移 |
-| src/server | 迁移中的本机项目/素材/预览协调；设置与成片渲染转发 Go，模型转发 Python，不新增业务规则 |
-| services/backend | Go REST、EDL 校验、服务设置与授权、App 成片渲染；全编辑执行器仍在独立工作区迁移验证 |
-| services/ai-service | FastAPI、唯一 ModelGateway 供应商适配、EDL 验证；视频分析工作流未实现，不直接管理项目数据库 |
+| src/server | 迁移中的本机项目/素材/预览协调；设置、原子命令、媒体探测、字幕及成片渲染转发 Go，模型转发 Python，不新增业务规则 |
+| services/backend | Go REST、EDL 校验、设置授权、App detached 原子命令/媒体探测/字幕样式与时间映射/成片渲染；完整协调仍在迁移 |
+| services/ai-service | FastAPI、唯一 ModelGateway 供应商适配、带时间戳 ASR/分段缓存、EDL 验证；画面分析工作流未实现，不直接管理项目数据库 |
 | infra | 可选开发 Compose、PostgreSQL / SQLite 版本化索引基础 SQL；尚未接管项目存储 |
 
 ## 数据权威
@@ -31,9 +31,15 @@ App 保持原有导出入口。现有工程派生 EDL 2.0 后，将任务 ID、E
 
 任务使用稳定 ID；同 ID 同快照返回原回执，不重新渲染，不同快照拒绝。提交响应丢失只核实/取消该 ID，不自动重放。取消先到时保留取消回执，迟到提交不能开始；已完成先到时保留真实成片。终态回执在当前进程内保留最近 128 条（活跃任务不淘汰），不是持久队列；App 原工程 jobs 仍保存历史。取消与关闭等待 FFmpeg 退出和临时输出清理，无法核实时明确失败。
 
-Go 从工作区推导输出目录，核对 EDL 与登记的素材身份/类型/时长/音频/状态，拒绝外部路径或越界符号链接。不复制源文件去执行编辑，也不改源媒体。Electron 适配层传入包内 FFmpeg/FFprobe 的真实路径。旧 Node `renderProject` 已移除，静帧/探测/波形等存量迁移工作仍在 TypeScript；全编辑路由切换仍未完成。
+Go 从工作区推导输出目录，核对 EDL 与登记的素材身份/类型/时长/音频/状态，拒绝外部路径或越界符号链接。不复制源文件去执行编辑，也不改源媒体。Electron 适配层传入包内 FFmpeg/FFprobe 的真实路径。旧 Node `renderProject` 已移除，操作前后静帧/波形/静音等存量迁移工作仍在 TypeScript；全编辑路由切换仍未完成。
 
 ## 目标技术栈的落地顺序
+
+媒体导入的 HTTP 副本上传和工程保存仍由原协调器管理，探测/哈希/缩略图已注入 Go Inspect。手动与已批准方案命令通过现有 Go ApplyCommands 返回独立结果/原子记录，字幕转写时间映射和统一样式也在 Go；不启用第二个可写项目 Store。Go 全路由接管仍未完成。
+
+Python ASR 工作流只存可复用分析缓存，不写 Project。唯一 ModelGateway 负责语音供应商协议；每段先核实 Go 当前音频授权，再发送必要 WAV。Go 把真实源时间映射到当前片段，App 继续通过原 OperationService 审阅/确认保存。没有 Token 时本地媒体和样式/烧录无需启动 Python。统一持久任务、逐段 UI 进度/取消/失败恢复面板仍待补齐。
+
+编辑监听用 Web Audio GainNode 保留 0～200% 增益；替换音频与背景音频共用相同时间定位/增益，视频原声在使用替换音频时静音。监听音量/静音不修改 EDL。片段画面淡入仍是画面效果，不冒充音频淡入。实际导出预览和烧录共享 Go ASS 实现，普通 DOM 字幕受预览缩放与浏览器字体度量影响，最终排版以真实 FFmpeg 预览为准。
 
 最终选择 Electron，保留 React strict、Vite、Zustand、TanStack Query、Tailwind 界面。Electron 仅承担壳和系统集成；业务迁 Go，模型适配/工作流迁 Python/FastAPI，媒体执行 FFmpeg。迁移优先于继续扩展 Node 业务；下一优先级是完成桌面编辑协调的 Go 切换，并保持已有功能和数据兼容。
 

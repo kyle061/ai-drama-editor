@@ -86,9 +86,10 @@ type EdlSubtitle struct {
 	Style         *EdlCueStyle `json:"style,omitempty"`
 }
 type EdlRender struct {
-	Format     string `json:"format"`
-	VideoCodec string `json:"videoCodec"`
-	AudioCodec string `json:"audioCodec"`
+	SubtitleMode *string `json:"subtitleMode,omitempty"`
+	Format       string  `json:"format"`
+	VideoCodec   string  `json:"videoCodec"`
+	AudioCodec   string  `json:"audioCodec"`
 }
 type Edl struct {
 	SchemaVersion string        `json:"schemaVersion"`

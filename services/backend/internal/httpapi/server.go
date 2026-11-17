@@ -44,6 +44,55 @@ func New(options ...Options) http.Handler {
 		if config.Editor != nil {
 			registerEditor(mux, config.Editor, protect)
 		}
+		mux.HandleFunc("POST /api/v1/editor/caption-style", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project  `json:"project"`
+				Style   edl.EdlCueStyle `json:"style"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "style_input", "error": "无效的字幕样式"})
+				return
+			}
+			value, err := editor.ApplyCaptionStyle(body.Project, body.Style)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "style_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
+		mux.HandleFunc("POST /api/v1/editor/captions", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project  editor.Project             `json:"project"`
+				AssetID  string                     `json:"assetId"`
+				Segments []editor.TranscriptSegment `json:"segments"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "transcript_input", "error": "无效的字幕结果"})
+				return
+			}
+			value, err := editor.TranscriptCommands(body.Project, body.AssetID, body.Segments)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "transcript_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
+		mux.HandleFunc("POST /api/v1/editor/apply", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project  editor.Project   `json:"project"`
+				Commands []editor.Command `json:"commands"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "edit_input", "error": "无效的原子编辑快照"})
+				return
+			}
+			value, err := editor.ApplyCommands(body.Project, body.Commands)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "edit_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
 		if config.Renderer != nil {
 			registerRenderer(mux, config.Renderer, protect)
 		}

@@ -5,7 +5,16 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
-import type { AppSettings, ProviderDataKind } from "../core/types.js";
+import type {
+  AppSettings,
+  ProviderDataKind,
+  Project,
+  Command,
+  AtomicOperationRecord,
+  MediaAsset,
+  CueStyle,
+} from "../core/types.js";
+import type { Edl } from "@auto-studio/edl";
 import { AppError } from "../core/errors.js";
 import { binaries } from "./media.js";
 import { createEdlRenderer } from "./renderEdl.js";
@@ -79,7 +88,11 @@ export async function startBackend(directory: string) {
     child.kill();
   };
   process.once("exit", stop);
-  const request = async <T>(route: string, data?: unknown): Promise<T> => {
+  const request = async <T>(
+    route: string,
+    data?: unknown,
+    timeoutMs = 10000,
+  ): Promise<T> => {
     let response: Response;
     try {
       response = await fetch(url + "/api/v1" + route, {
@@ -89,7 +102,7 @@ export async function startBackend(directory: string) {
           ...(data === undefined ? {} : { "Content-Type": "application/json" }),
         },
         body: data === undefined ? undefined : JSON.stringify(data),
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
       });
     } catch {
@@ -107,11 +120,48 @@ export async function startBackend(directory: string) {
     return value as T;
   };
   return {
+    pythonContext: { permissionUrl: url, permissionToken: token },
+    renderPreview: (edl: Edl, assets: MediaAsset[], atMs: number) =>
+      request<{ image: string; atMs: number }>(
+        "/render-preview",
+        { edl, assets, atMs },
+        120000,
+      ),
+    captionStyler: (project: Project, style: CueStyle) =>
+      request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/editor/caption-style",
+        { project, style },
+      ),
+    captions: (
+      project: Project,
+      assetId: string,
+      segments: {
+        startMs: number;
+        endMs: number;
+        text: string;
+        language: string;
+      }[],
+    ) =>
+      request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/editor/captions",
+        { project, assetId, segments },
+      ),
     settings: () => request<AppSettings>("/settings"),
     saveSettings: (data: unknown) => request<AppSettings>("/settings", data),
     authorize: async (providerId: string, kind: ProviderDataKind) => {
       await request("/permissions/check", { providerId, kind });
     },
+    applyCommands: (project: Project, commands: Command[]) =>
+      request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/editor/apply",
+        { project, commands },
+      ),
+    inspectMedia: (projectId: string, file: string, name: string) =>
+      request<{ asset: MediaAsset; warnings: string[] }>(
+        "/media/inspect",
+        { projectId, path: file, name },
+        120000,
+      ),
     renderEdl: createEdlRenderer(request),
     stop: () => {
       process.removeListener("exit", stop);

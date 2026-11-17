@@ -1,5 +1,16 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：App 转写、字幕与媒体闭环
+
+- 基线 c80d7c9；App 原子命令和媒体探测注入现有 Go 服务，Python 唯一 Gateway 分段 ASR，Go 字幕映射/样式与共用 ASS 的 FFmpeg 预览/烧录；单一工程 Store 不变。
+- TypeScript：7 文件 / 82 项；Go：4 包及 editor/httpapi race；Python：55 项全部通过。生产构建通过，UI JS 463.77kB、CSS 83.28kB。新增真实 FFmpeg、301 秒分段、缓存/授权撤销/断连取消、时间映射/去重/锁定、样式/路径注入、预览像素/烧录像素、导出解码 PCM 两倍 RMS 回归。
+- EDL 新增可选 render.subtitleMode；共享正反例和三种语言类型已生成，旧文档默认 sidecar。
+- 最终 Python worker 重新构建后重新打包 release/captions-verified/mac-arm64/AI Auto Studio.app；包内 Go/Python 可执行文件 SHA-256 与最终构建一致。使用独立 userData 实际启动，本轮进程 92659，页面端口 51156。
+- 包内页面服务浏览器：从真实 4 秒合成媒体请求 ASR，明确标注的本机模拟供应商收到真实 WAV；取消不保存，重试复用缓存，再确认后保存两条字幕，供应商回执 requests=1。人工校对与统一 64px/顶部样式直接保存，无逐次浮层。
+- 最终包再次验证片段 200% 音量后播放；无浏览器 error/warn。独立 OfflineAudioContext 实测增益 [0,0.5,1,2] 对应样本 [0,0.0625,0.125,0.25]；Go 实际成片解码的两倍 RMS 回归通过。未据此声称人耳试听验收。
+- 导出对话框生成真实烧录预览，预览高度增加后底部“继续编辑/开始导出”仍可见；实际完成新 MP4 + SRT，FFprobe：1920×1080、H.264/AAC、48kHz、4.034 秒，无 .render-native-* 或 .preview-native-* 遗留。截图 caption-burn-preview.jpg、caption-export-complete.jpg。
+- 仅使用明确标识的合成音频/视频与模拟供应商；没有真实在线账号识别质量、三类 10～30 分钟视频、原生窗口点击、Windows、签名公证验收。场景/精彩片段与统一持久任务仍未完成，不计作完整 AI MVP。
+
 ## 2026-11-17：App 的 Go 成片渲染接管
 
 - 基线 `8f5ed8c`，工作区干净。复用现有 Go `projectFromEDL` / `renderDocument`，App 将不可变 EDL 2.0 与本地登记提交给独立任务执行器；不打开第二个工程 Store。旧 Node 成片渲染实现已移除。

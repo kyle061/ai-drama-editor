@@ -28,6 +28,7 @@ export class ModelGateway {
     private cipher?: Cipher,
     private permissionService?: {
       authorize(providerId: string, kind: ProviderDataKind): Promise<void>;
+      pythonContext?: { permissionUrl: string; permissionToken: string };
     },
   ) {}
   async init() {
@@ -138,22 +139,38 @@ export class ModelGateway {
   }
   private async request(
     p: ProviderConfig,
-    action: "models" | "text" | "submit-video" | "query-video" | "video-content",
+    action:
+      | "models"
+      | "text"
+      | "submit-video"
+      | "query-video"
+      | "video-content"
+      | "transcribe",
     data: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<Response> {
-    if (this.closed) throw new AppError("ai_service", "AI 服务已关闭，请重新打开应用");
-    this.service ||= startAIService().catch((error) => {
+    if (this.closed)
+      throw new AppError("ai_service", "AI 服务已关闭，请重新打开应用");
+    this.service ||= startAIService(
+      this.store.directory,
+      this.permissionService?.pythonContext,
+    ).catch((error) => {
       this.service = undefined;
       throw error;
     });
     const service = await this.service;
     if (signal?.aborted) throw signal.reason;
-    return service.request({
-      action, provider: p, key: this.keys[p.id] || "",
-      permissions: providerPermissions(this.store.settings.dataScope, p.id),
-      ...data,
-    }, p.timeoutMs, signal);
+    return service.request(
+      {
+        action,
+        provider: p,
+        key: this.keys[p.id] || "",
+        permissions: providerPermissions(this.store.settings.dataScope, p.id),
+        ...data,
+      },
+      action === "transcribe" ? 60 * p.timeoutMs + 120000 : p.timeoutMs,
+      signal,
+    );
   }
   authorize(p: ProviderConfig, kind: ProviderDataKind) {
     if (!providerPermissions(this.store.settings.dataScope, p.id)[kind])
@@ -170,7 +187,9 @@ export class ModelGateway {
   }
   async models(id: string) {
     const p = this.getProvider(id);
-    const data = await (await this.request(p, "models")).json() as { models: string[] };
+    const data = (await (await this.request(p, "models")).json()) as {
+      models: string[];
+    };
     return data.models;
   }
   async chat(
@@ -183,10 +202,42 @@ export class ModelGateway {
       throw new AppError(status.code || "provider", status.message);
     const p = this.getProvider(status.providerId);
     await this.permissionService?.authorize(p.id, "text");
-    const { text } = await (await this.request(p, "text", { system, input })).json() as { text: string };
+    const { text } = (await (
+      await this.request(p, "text", { system, input })
+    ).json()) as { text: string };
     if (typeof text !== "string" || !text.trim())
       throw new AppError("empty_response", "模型没有返回有效文字");
     return text;
+  }
+  async transcribe(
+    projectId: string,
+    assetId: string,
+    mediaPath: string,
+    language: string,
+  ) {
+    const provider = this.getProvider(
+      this.store.settings.assignments.transcribe,
+    );
+    this.authorize(provider, "audio");
+    this.connection(provider);
+    await this.permissionService?.authorize(provider.id, "audio");
+    return (await (
+      await this.request(provider, "transcribe", {
+        projectId,
+        assetId,
+        mediaPath,
+        language,
+      })
+    ).json()) as {
+      segments: {
+        startMs: number;
+        endMs: number;
+        text: string;
+        language: string;
+      }[];
+      chunks: number;
+      cachedChunks: number;
+    };
   }
   async storyboard(
     body: string,
@@ -228,7 +279,8 @@ export class ModelGateway {
       { ...p, model: shot.model || p.model },
       "submit-video",
       {
-        prompt, idempotencyKey,
+        prompt,
+        idempotencyKey,
         seconds: Math.round(shot.targetDurationMs / 1000),
         size: shot.aspect === "9:16" ? "720x1280" : "1280x720",
       },
@@ -239,12 +291,7 @@ export class ModelGateway {
   async queryVideo(providerId: string, remoteId: string, signal: AbortSignal) {
     const p = this.getProvider(providerId);
     return (await (
-      await this.request(
-        p,
-        "query-video",
-        { remoteId },
-        signal,
-      )
+      await this.request(p, "query-video", { remoteId }, signal)
     ).json()) as { id: string; status: string; error?: { message?: string } };
   }
   async videoContent(
@@ -261,7 +308,10 @@ export class ModelGateway {
   }
   shutdown() {
     this.closed = true;
-    void this.service?.then((service) => service.stop(), () => {});
+    void this.service?.then(
+      (service) => service.stop(),
+      () => {},
+    );
   }
 }
 // Compatibility export for existing engine clients; there is only one adapter implementation.

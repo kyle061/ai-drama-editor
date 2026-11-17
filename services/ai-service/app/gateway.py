@@ -4,9 +4,11 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 from urllib.parse import quote, urlsplit
 
+import os
+import asyncio
 import httpx
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, StreamingResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
 
 
@@ -36,7 +38,7 @@ class Grant(BaseModel):
 
 class GatewayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["models", "text", "submit-video", "query-video", "video-content"]
+    action: Literal["models", "text", "submit-video", "query-video", "video-content", "transcribe"]
     provider: Provider
     permissions: Grant
     key: SecretStr = SecretStr("")
@@ -45,13 +47,57 @@ class GatewayRequest(BaseModel):
     prompt: str = Field(default="", max_length=100000)
     seconds: int = Field(default=6, ge=1, le=120)
     size: Literal["720x1280", "1280x720"] = "720x1280"
+    mediaPath: str = Field(default="", max_length=10000)
+    projectId: str = Field(default="", max_length=128)
+    assetId: str = Field(default="", max_length=128)
+    language: str = Field(default="", max_length=12, pattern=r"^[a-z-]*$")
     remoteId: str = Field(default="", max_length=1000)
     idempotencyKey: str = Field(default="", max_length=200)
 
 
 class ModelGateway:
-    def __init__(self, transport: Optional[httpx.AsyncBaseTransport] = None):
+    def __init__(self, transport: Optional[httpx.AsyncBaseTransport] = None, authorizer=None):
         self.transport = transport
+        self.authorizer = authorizer
+
+    async def authorize_live(self, request: GatewayRequest, kind: str):
+        self.authorize(request, kind)
+        if self.authorizer:
+            await self.authorizer(request, kind)
+            return
+        base, token = os.environ.get("AUTO_STUDIO_PERMISSION_URL", ""), os.environ.get("AUTO_STUDIO_PERMISSION_TOKEN", "")
+        if not base.startswith("http://127.0.0.1:") or not token:
+            raise GatewayError("data_scope", "缺少 Go 当前授权，已停止发送音频")
+        async with httpx.AsyncClient(timeout=5,follow_redirects=False,trust_env=False) as client:
+            try:
+                response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json={"providerId":request.provider.id,"kind":kind})
+                if response.status_code != 200:
+                    raise GatewayError("data_scope", "此服务的音频授权已撤销或不可用，转写已停止",403)
+            except httpx.HTTPError as error:
+                raise GatewayError("data_scope", "无法核实 Go 当前授权，转写已停止") from error
+
+    async def speech_chunk(self, request: GatewayRequest, audio: bytes) -> dict:
+        base, headers = self.connection(request)
+        fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":"segment"}
+        if request.language:
+            fields["language"] = request.language
+        try:
+            async with httpx.AsyncClient(transport=self.transport,timeout=request.provider.timeoutMs/1000,follow_redirects=False,trust_env=False) as client:
+                response = await client.post(base+"audio/transcriptions",headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})
+                if not response.is_success:
+                    message=response.text[:500]
+                    secret=request.key.get_secret_value()
+                    if secret: message=message.replace(secret,"[redacted]")
+                    raise GatewayError("provider_error",f"服务返回 {response.status_code}：{message}")
+                value=response.json()
+                if not isinstance(value,dict): raise GatewayError("bad_response","转写服务未返回有效对象")
+                return value
+        except httpx.TimeoutException as error:
+            raise GatewayError("provider_timeout","转写请求超时，请核实服务状态后由操作者处理") from error
+        except httpx.HTTPError as error:
+            raise GatewayError("provider_network","无法连接转写服务，任务已停止") from error
+        except ValueError as error:
+            raise GatewayError("bad_response","转写服务返回无效 JSON") from error
 
     def connection(self, request: GatewayRequest) -> tuple[str, dict[str, str]]:
         provider = request.provider
@@ -90,6 +136,14 @@ class ModelGateway:
                 raise GatewayError("model", "尚未选择模型，请选择模型并保存")
         if request.action == "text" and provider.kind == "video":
             raise GatewayError("provider", "文字任务需要选择文字模型服务")
+        if request.action == "transcribe":
+            self.authorize(request, "audio")
+            if provider.kind not in {"openai", "compatible", "local"}:
+                raise GatewayError("speech_provider", "请选择支持 OpenAI 音频转写协议的服务")
+            if not provider.model.strip():
+                raise GatewayError("model", "请选择支持时间戳的语音转写模型")
+            from .transcription import transcribe
+            return await transcribe(self,request)
         route, method, payload, files = "models", "GET", None, None
         if request.action == "text":
             method = "POST"
@@ -185,9 +239,19 @@ gateway = ModelGateway()
 
 
 @router.post("/internal/gateway")
-async def execute(request: GatewayRequest):
+async def execute(request: GatewayRequest, connection: Request):
+    task = asyncio.create_task(gateway.execute(request))
     try:
-        result = await gateway.execute(request)
-        return result
+        while not task.done():
+            await asyncio.wait({task}, timeout=0.25)
+            if not task.done() and await connection.is_disconnected():
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
+                return Response(status_code=499)
+        return await task
     except GatewayError as error:
         return JSONResponse({"code": error.code, "error": error.message}, status_code=error.status)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)

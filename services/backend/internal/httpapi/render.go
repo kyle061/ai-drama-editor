@@ -7,6 +7,32 @@ import (
 )
 
 func registerRenderer(mux *http.ServeMux, renderer *editor.Renderer, protect func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /api/v1/render-preview", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body editor.RenderPreviewRequest
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "preview_input", "error": "无效的导出预览请求"})
+			return
+		}
+		value, err := renderer.Preview(r.Context(), body)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "preview_input", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
+	mux.HandleFunc("POST /api/v1/media/inspect", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body editor.InspectRequest
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "media_input", "error": "无效的媒体登记请求"})
+			return
+		}
+		value, err := renderer.Inspect(r.Context(), body)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "media_input", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
 	mux.HandleFunc("POST /api/v1/render-jobs", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body editor.RenderRequest
 		if err := decode(w, r, &body); err != nil {

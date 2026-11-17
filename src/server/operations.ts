@@ -87,6 +87,8 @@ export const PREVIEW_ACTIONS = new Set([
   "translate",
   "cite",
   "restore-edl",
+  "transcribe",
+  "caption-style",
 ]);
 
 async function applyAction(
@@ -97,6 +99,37 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "caption-style": {
+      const b = z
+        .object({
+          style: z.object({
+            fontFamily: z.string().min(1).max(100),
+            fontSize: z.number().min(12).max(200),
+            color: z.string(),
+            background: z.string(),
+            position: z.enum(["bottom", "top", "center"]),
+            maxLines: z.number().int().min(1).max(6),
+          }),
+        })
+        .strict()
+        .parse(body);
+      await engine.captionStyle(p, b.style);
+      break;
+    }
+    case "transcribe": {
+      const b = z
+        .object({
+          assetId: z.string(),
+          language: z
+            .string()
+            .max(12)
+            .regex(/^[a-z-]*$/)
+            .default(""),
+        })
+        .parse(body);
+      await engine.transcribe(p, b.assetId, b.language);
+      break;
+    }
     case "restore-edl": {
       engine.assertIdle(p);
       engine.snapshot(p);
@@ -349,6 +382,8 @@ const labels: Record<string, string> = {
   characters: "添加角色",
   "add-cue": "添加字幕",
   translate: "应用字幕译文",
+  transcribe: "应用语音转写字幕",
+  "caption-style": "统一字幕样式",
   cite: "引用参考信息",
   "restore-edl": "恢复时间线 EDL",
 };
@@ -419,7 +454,15 @@ export class OperationService {
     const baseRevision = revision(p);
     const draft = structuredClone(p);
     const store = new PreviewStore(this.store),
-      engine = new Engine(store, this.engine.ai);
+      engine = new Engine(
+        store,
+        this.engine.ai,
+        undefined,
+        this.engine.commandExecutor,
+        this.engine.mediaInspector,
+        this.engine.captionMapper,
+        this.engine.captionStyler,
+      );
     try {
       this.engine.assertIdle(p);
       await this.prune();
@@ -463,6 +506,7 @@ export class OperationService {
         warnings: [
           ...(p.activePlanId ? ["确认后，已有自动剪辑方案需要重新生成。"] : []),
           ...(action === "translate" ||
+          action === "transcribe" ||
           (action === "storyboard" && draft.script?.source === "provider")
             ? [
                 "在线模型已返回本次结果；取消只放弃工程修改，无法撤销已发生的模型请求。",
@@ -515,6 +559,11 @@ export class OperationService {
       });
       return structuredClone(preview);
     } catch (error) {
+      if (action === "upload")
+        for (const asset of draft.assets.filter(
+          (a) => !p.assets.some((old) => old.id === a.id),
+        ))
+          files.push(path.join(p.directory, "thumbnails", asset.id + ".jpg"));
       await this.removeFiles(files);
       throw error;
     }

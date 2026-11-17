@@ -10,6 +10,10 @@
 - GET /api/v1/projects/:id/edl：校验后的 EDL 2.0。
 - POST /api/v1/projects/:id/restore-edl：EDL 恢复预览。
 - POST /api/v1/projects/:id/edit：原子命令预览。
+- POST /api/v1/projects/:id/transcribe：`{assetId,language?}`，原声语言空值为自动；Python 获取真实结果后由 Go 映射，返回 OperationPreview。确认仅提交暂存 ID，取消不改工程，也不会撤回已发送的请求。
+- POST /api/v1/projects/:id/caption-style：`{style}`，统一已有字幕样式的原子预览；日常手势自动确认，可撤销，锁定片段使整批失败。
+- POST /api/v1/projects/:id/export-preview：`{atMs,subtitleMode}`，返回 `{image,atMs}`，image 为真实 PNG data URL，不修改工程；style/素材不支持时明确失败。
+- POST /api/v1/projects/:id/export：`{subtitleMode?:"sidecar"|"burn-in"}`，默认 sidecar，异步 Go 导出；两种模式均附带 SRT。
 - POST /api/v1/projects/:id/preview-frames：真实前后画面。
 - POST /api/v1/projects/:id/confirm-operation：确认预览。
 - POST /api/v1/projects/:id/discard-operation：取消。
@@ -38,6 +42,8 @@
 
 ### Go 编辑迁移接口（默认关闭）
 
+App 已接入的 detached 路由不受实验编辑标志控制：`POST /editor/apply` 接收 `{project,commands}`；`POST /editor/captions` 接收 `{project,assetId,segments}`；`POST /editor/caption-style` 接收 `{project,style}`。返回 `{project,operations}`，只计算独立结果，由原 App 预览/确认权威保存；失败不返回部分结果。`POST /media/inspect` 接收 `{projectId,path,name}`，只接受工程内 ≤1GB 媒体副本，返回真实元数据/内容 SHA-256/缩略图及 warnings。`POST /render-preview` 接收 `{edl,assets,atMs}`，与烧录共用样式和素材检查，响应为真实 PNG data URL；本机会话/来源隔离均适用。
+
 仅独立工作区设置 `AUTO_STUDIO_GO_EDITOR=1` 开启；Electron 适配层强制关闭此标志，防止两个引擎共同写同一工程。当前桌面编辑仍走既有 TypeScript 协调层，以下接口不代表 App 已切换：
 
 - GET/POST /api/v1/projects，GET /api/v1/projects/:id、/edl、/srt。
@@ -48,8 +54,10 @@
 
 ## Python AI 本机服务
 
-独立开发默认 127.0.0.1:3793；Electron 按需启动随机端口 worker。提供相同 health/EDL validate 路径与 FastAPI /docs、/openapi.json，health 明确标示分析工作流尚未交付。
+独立开发默认 127.0.0.1:3793；Electron 按需启动随机端口 worker。提供相同 health/EDL validate 路径与 FastAPI /docs、/openapi.json，health 列出 timestamped-transcription，videoAnalysis 仍为 not-implemented。
 
-POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，不能把协议连通当成语音/画面理解能力已验收。
+POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content、transcribe。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，语音工作流已接入真实音频准备和分段时间戳，但真实供应商识别质量、画面理解仍须分别验收。
 
 Go 设置不保存 API Key；系统密钥仍由 Electron safeStorage 保护，经过迁移适配层仅在实际调用时传给 Python。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。
+
+`transcribe` 接收 projectId/assetId/mediaPath/language，经已分配服务的 audio 授权；仅 openai/compatible/local 的 `audio/transcriptions` multipart 协议。Python 使用 runtime 注入的工作区与 FFmpeg/FFprobe，拆成最长 300 秒的 16kHz 单声道 WAV；必须由服务返回 verbose_json segments，拒绝缺失/越界时间戳，不虚构句时长。每段（含缓存命中）前通过私有 Go 会话重查当前授权；父连接中断时取消工作流和本地进程。最多 60 段/5 小时；单段遵循服务 timeoutMs，无自动重试。结果缓存于工程 `.analysis/transcripts`，内容哈希、模型/服务/地址、语言与版本共同隔离，不含 API Key。

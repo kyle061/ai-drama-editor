@@ -93,6 +93,44 @@ export function Inspector({
           {clip.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
         </button>
       </div>
+      {asset && (
+        <details className="property-group" open>
+          <summary className="cursor-pointer text-xs font-semibold">
+            素材信息
+          </summary>
+          <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-xs">
+            <dt className="opacity-60">原始时长</dt>
+            <dd>{(asset.durationMs / 1000).toFixed(3)} 秒</dd>
+            <dt className="opacity-60">视频编码</dt>
+            <dd>{asset.videoCodec || "未记录"}</dd>
+            <dt className="opacity-60">音频编码</dt>
+            <dd>
+              {asset.audioCodec || (asset.hasAudio ? "未记录" : "无音轨")}
+            </dd>
+            <dt className="opacity-60">码率</dt>
+            <dd>
+              {asset.bitrate
+                ? `${Math.round(asset.bitrate / 1000)} kbps`
+                : "未记录"}
+            </dd>
+            <dt className="opacity-60">采样率</dt>
+            <dd>{asset.sampleRate ? `${asset.sampleRate} Hz` : "未记录"}</dd>
+            <dt className="opacity-60">文件大小</dt>
+            <dd>
+              {asset.fingerprint
+                ? `${(asset.fingerprint.size / 1024 / 1024).toFixed(2)} MB`
+                : "未记录"}
+            </dd>
+            <dt className="opacity-60">媒体创建时间</dt>
+            <dd className="break-all">{asset.mediaCreatedAt || "未记录"}</dd>
+            <dt className="opacity-60">SHA-256</dt>
+            <dd className="select-text break-all font-mono leading-relaxed">
+              {asset.contentSha256 || "旧素材未计算，重新导入后可用"}
+            </dd>
+          </dl>
+          {asset.statusReason && <p className="hint">{asset.statusReason}</p>}
+        </details>
+      )}
       <section className="property-group">
         <h3>
           <Clock3 />
@@ -285,7 +323,7 @@ export function Inspector({
         </label>
         {volume > 1 && (
           <p className="hint">
-            超过 100% 的音量增强将在导出时生效，预览最高为原始音量。
+            音量增强同时用于预览与导出。右下角监听音量仅影响预览。
           </p>
         )}
         <button

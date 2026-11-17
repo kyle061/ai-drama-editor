@@ -64,7 +64,15 @@ export async function startServer(
   store.settings = await backend.settings();
   const ai = new ModelGateway(store, options.cipher, backend);
   await ai.init();
-  const engine = new Engine(store, ai, backend.renderEdl);
+  const engine = new Engine(
+    store,
+    ai,
+    backend.renderEdl,
+    backend.applyCommands,
+    backend.inspectMedia,
+    backend.captions,
+    backend.captionStyler,
+  );
   const operations = new OperationService(store, engine);
   const token = randomBytes(32).toString("hex");
   const uiDir =
@@ -301,6 +309,21 @@ export async function startServer(
           res.end(JSON.stringify(p, null, 2));
           return;
         }
+        if (action === "export-preview" && req.method === "POST") {
+          const b = z
+            .object({
+              atMs: z.number().min(0),
+              subtitleMode: z.enum(["sidecar", "burn-in"]).default("sidecar"),
+            })
+            .strict()
+            .parse(await jsonBody(req));
+          const edl = toProtocolEdl(p);
+          edl.render.subtitleMode = b.subtitleMode;
+          return apiJson(
+            res,
+            await backend.renderPreview(edl, p.assets, b.atMs),
+          );
+        }
         if (req.method !== "POST")
           throw new AppError("method", "请求方式不支持");
         if (["pause", "cancel-export"].includes(action)) {
@@ -318,7 +341,7 @@ export async function startServer(
             url.searchParams.get("name") || "media.mp4",
           );
           if (
-            !/\.(mp4|mov|mkv|webm|m4v|mp3|wav|m4a|aac|ogg|png|jpe?g|webp|srt)$/i.test(
+            !/\.(mp4|mov|mkv|webm|m4v|avi|mp3|wav|m4a|aac|ogg|flac|png|jpe?g|webp|srt)$/i.test(
               name,
             )
           )
@@ -374,7 +397,16 @@ export async function startServer(
             await engine.start(p);
             break;
           case "export":
-            await engine.export(p);
+            await engine.export(
+              p,
+              z
+                .object({
+                  subtitleMode: z
+                    .enum(["sidecar", "burn-in"])
+                    .default("sidecar"),
+                })
+                .parse(body).subtitleMode,
+            );
             break;
           default:
             throw new AppError("not_found", "操作不存在");

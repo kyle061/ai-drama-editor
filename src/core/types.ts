@@ -42,6 +42,10 @@ export interface MediaAsset {
   language?: string;
   analysisStatus: "none" | "partial" | "done";
   fingerprint?: { size: number; mtimeMs: number };
+  bitrate?: number;
+  sampleRate?: number;
+  mediaCreatedAt?: string;
+  contentSha256?: string;
   shotId?: string;
   heldReason?: string;
 }

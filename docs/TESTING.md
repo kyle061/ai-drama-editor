@@ -18,3 +18,5 @@ Go 使用 httptest 验证 health、EDL 校验与请求大小；Python 使用 Fas
 CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语言测试与生产构建；本地通过不能替代远程 CI 成功。
 
 本轮实际结果和界面/桌面验收见 validation.md，未运行的环境必须明确列出。
+
+字幕回归包括真实 FFmpeg 分段/预览/烧录、缓存及授权撤销、Go 源时间到裁切片段映射、原子样式与撤销、ASS/路径转义、解码 PCM 音量比。ASR 集成使用明确标注的本机模拟供应商和真实音频，不等于识别质量验收。Web Audio 用浏览器 OfflineAudioContext 样本验证，不以 Node 模拟 DOM 代替。可额外执行 `node scripts/go.mjs test -race ./internal/editor ./internal/httpapi`。

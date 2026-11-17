@@ -31,6 +31,9 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	command.Stderr = &stderr
 	if err := command.Run(); err != nil {
 		message := stderr.String()
+		if message == "" {
+			message = err.Error()
+		}
 		if len(message) > 600 {
 			message = message[len(message)-600:]
 		}
@@ -48,15 +51,19 @@ func probe(ctx context.Context, file, name string) (Asset, error) {
 	}
 	var result struct {
 		Streams []struct {
-			Type     string `json:"codec_type"`
-			Codec    string `json:"codec_name"`
-			Width    int    `json:"width"`
-			Height   int    `json:"height"`
-			Rate     string `json:"avg_frame_rate"`
-			Duration string `json:"duration"`
+			Type       string            `json:"codec_type"`
+			Codec      string            `json:"codec_name"`
+			Width      int               `json:"width"`
+			Height     int               `json:"height"`
+			Rate       string            `json:"avg_frame_rate"`
+			Duration   string            `json:"duration"`
+			SampleRate string            `json:"sample_rate"`
+			Tags       map[string]string `json:"tags"`
 		} `json:"streams"`
 		Format struct {
-			Duration string `json:"duration"`
+			Bitrate  string            `json:"bit_rate"`
+			Tags     map[string]string `json:"tags"`
+			Duration string            `json:"duration"`
 		} `json:"format"`
 	}
 	if err = json.Unmarshal(data, &result); err != nil {
@@ -64,6 +71,8 @@ func probe(ctx context.Context, file, name string) (Asset, error) {
 	}
 	a := Asset{ID: id("asset"), Name: name, Path: file, Origin: "import", Kind: "audio", Status: "ready", AnalysisStatus: "none"}
 	seconds, _ := strconv.ParseFloat(result.Format.Duration, 64)
+	a.Bitrate, _ = strconv.ParseInt(result.Format.Bitrate, 10, 64)
+	a.MediaCreatedAt = result.Format.Tags["creation_time"]
 	for _, stream := range result.Streams {
 		if stream.Type == "video" {
 			a.Kind = "video"
@@ -81,6 +90,7 @@ func probe(ctx context.Context, file, name string) (Asset, error) {
 		if stream.Type == "audio" {
 			a.HasAudio = true
 			a.AudioCodec = stream.Codec
+			a.SampleRate, _ = strconv.Atoi(stream.SampleRate)
 		}
 	}
 	ext := strings.ToLower(filepath.Ext(name))
@@ -337,6 +347,10 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		return "", err
 	}
 	defer os.RemoveAll(temp)
+	subtitles, err := subtitleFilter(doc, temp)
+	if err != nil {
+		return "", err
+	}
 	outDir := filepath.Join(p.Directory, "exports")
 	if err = os.MkdirAll(outDir, 0700); err != nil {
 		return "", err
@@ -452,7 +466,17 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 	}
 	if len(labels) > 1 {
 		filters = append(filters, strings.Join(labels, "")+fmt.Sprintf("amix=inputs=%d:duration=first:normalize=0[mix]", len(labels)))
-		args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-movflags", "+faststart", output)
+		args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "0:v", "-map", "[mix]", "-c:a", "aac")
+	} else {
+		args = append(args, "-map", "0:v", "-map", "0:a", "-c:a", "copy")
+	}
+	if subtitles != "" {
+		args = append(args, "-vf", subtitles, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")
+	} else {
+		args = append(args, "-c:v", "copy")
+	}
+	if len(labels) > 1 || subtitles != "" {
+		args = append(args, "-movflags", "+faststart", output)
 		if _, err = run(ctx, "ffmpeg", args...); err != nil {
 			return "", err
 		}

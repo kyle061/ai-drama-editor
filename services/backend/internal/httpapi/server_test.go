@@ -26,6 +26,16 @@ func TestDetachedRenderRoutesRequireServiceSession(t *testing.T) {
 		method, path, body, host, token, origin string
 		status                                  int
 	}{
+		{"POST", "/render-preview", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/render-preview", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/editor/caption-style", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/editor/caption-style", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/editor/captions", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/editor/captions", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/editor/apply", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/editor/apply", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/media/inspect", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/media/inspect", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
 		{"POST", "/render-jobs", "not-json", "127.0.0.1:3792", "", "", 401},
 		{"POST", "/render-jobs", "not-json", "127.0.0.1:3792", "render-test-session", "https://invalid.example", 403},
 		{"POST", "/render-jobs", "{}", "attacker.invalid:3792", "render-test-session", "", 403},

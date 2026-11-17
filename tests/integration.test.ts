@@ -2,6 +2,8 @@ import { beforeAll, afterAll, describe, it, expect } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import http from "node:http";
 import { startServer } from "../src/server/main.js";
 import { binaries, run, probe } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
@@ -91,6 +93,165 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("真实音频经 Python Gateway 转写，Go 映射先预览；取消不落盘、确认幂等并可校对撤销导出", async () => {
+    const original = structuredClone(service.store.settings);
+    let requests = 0;
+    const supplier = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const bytes = Buffer.concat(chunks);
+      requests++;
+      expect(req.url).toBe("/v1/audio/transcriptions");
+      expect(bytes.includes(Buffer.from("RIFF"))).toBe(true);
+      expect(bytes.includes(Buffer.from("verbose_json"))).toBe(true);
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          language: "zh",
+          segments: [{ start: 0.2, end: 2.5, text: "明确标注的模拟语音结果" }],
+        }),
+      );
+    });
+    await new Promise<void>((r) => supplier.listen(0, "127.0.0.1", r));
+    try {
+      const settings = structuredClone(original);
+      const provider = settings.providers.find((x) => x.id === "compatible")!;
+      provider.enabled = true;
+      provider.model = "explicit-asr-test-model";
+      provider.baseUrl =
+        "http://127.0.0.1:" +
+        (supplier.address() as { port: number }).port +
+        "/v1";
+      settings.assignments.transcribe = provider.id;
+      settings.dataScope = withProviderPermissions(settings.dataScope, {
+        compatible: { text: false, audio: true, frames: false, video: false },
+      });
+      await call("/settings", settings);
+      let q: Project = await call("/projects", {
+        name: "转写真实处理链验证",
+        mode: "edit",
+        aspect: "16:9",
+      });
+      const upload = await fetch(
+        service.url + "/api/projects/" + q.id + "/upload?name=asr-fixture.mp4",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: new Uint8Array(fixture),
+        },
+      );
+      q = await confirmPreview(await upload.json());
+      const prepare = async () => {
+        const response = await fetch(
+          service.url + "/api/projects/" + q.id + "/transcribe",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ assetId: q.assets[0].id, language: "zh" }),
+          },
+        );
+        const value = await response.json();
+        expect(response.ok, JSON.stringify(value)).toBe(true);
+        return value;
+      };
+      let preview = await prepare();
+      expect(requests).toBe(1);
+      expect(preview.kind).toBe("operation-preview");
+      expect(preview.after.cues).toHaveLength(1);
+      expect(preview.after.cues[0]).toMatchObject({
+        offsetInClipMs: 200,
+        durationMs: 2300,
+        origin: "auto",
+        uncertain: true,
+        manualProof: false,
+      });
+      expect((await call("/projects/" + q.id)).cues).toHaveLength(0);
+      await call("/projects/" + q.id + "/discard-operation", {
+        previewId: preview.id,
+      });
+      expect(
+        JSON.parse(
+          await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+        ).cues,
+      ).toHaveLength(0);
+      preview = await prepare();
+      expect(requests).toBe(1); // Operator retry reuses actual cached supplier response.
+      q = await confirmPreview(preview);
+      const repeated = await call("/projects/" + q.id + "/confirm-operation", {
+        previewId: preview.id,
+      });
+      expect(repeated.cues).toHaveLength(1);
+      expect(requests).toBe(1);
+      expect(q.history.at(-1)?.operations?.[0].operationId).toMatch(
+        /^operation_[a-f0-9]{20}$/,
+      );
+      q = await call("/projects/" + q.id + "/edit", {
+        label: "校对",
+        commands: [
+          {
+            type: "updateCue",
+            cueId: q.cues[0].id,
+            text: "已校对的测试字幕",
+            manualProof: true,
+          },
+        ],
+      });
+      expect(q.cues[0].manualProof).toBe(true);
+      q = await call("/projects/" + q.id + "/undo", {});
+      expect(q.cues[0].manualProof).toBe(false);
+      const srt = await fetch(service.url + "/api/projects/" + q.id + "/srt", {
+        headers: { Authorization: "Bearer " + token },
+      });
+      expect(await srt.text()).toContain("00:00:00,200 --> 00:00:02,500");
+      const style = {
+        fontFamily: "sans-serif",
+        fontSize: 64,
+        color: "#ffff00",
+        background: "#00000099",
+        position: "top",
+        maxLines: 3,
+      };
+      q = await call("/projects/" + q.id + "/caption-style", { style });
+      expect(q.cues[0].style).toEqual(style);
+      expect(q.cues[0].text).toBe("明确标注的模拟语音结果");
+      q = await call("/projects/" + q.id + "/undo", {});
+      expect(q.cues[0].style).toBeUndefined();
+      q = await call("/projects/" + q.id + "/redo", {});
+      expect(q.cues[0].style?.position).toBe("top");
+      const rendered = await call("/projects/" + q.id + "/export-preview", {
+        atMs: 600,
+        subtitleMode: "burn-in",
+      });
+      const plain = await call("/projects/" + q.id + "/export-preview", {
+        atMs: 600,
+        subtitleMode: "sidecar",
+      });
+      expect(rendered.image).toMatch(/^data:image\/png;base64,/);
+      expect(rendered.image).not.toBe(plain.image);
+      expect((await call("/projects/" + q.id)).mutationGeneration).toBe(
+        q.mutationGeneration,
+      );
+      await call("/projects/" + q.id + "/export", { subtitleMode: "burn-in" });
+      q = await waitForDone(q.id);
+      expect(q.jobs.at(-1)?.state).toBe("completed");
+      expect(
+        await fs.readFile(
+          q.deliverables[0].path.replace(/\.mp4$/, ".srt"),
+          "utf8",
+        ),
+      ).toContain("明确标注的模拟语音结果");
+      settings.dataScope.providerPermissions!.compatible.audio = false;
+      await call("/settings", settings);
+      await expect(prepare()).rejects.toThrow();
+      expect(requests).toBe(1);
+    } finally {
+      await call("/settings", original);
+      await new Promise<void>((r) => supplier.close(() => r()));
+    }
+  }, 30000);
   it("服务授权经真实设置 API 落盘重开；非法设置与保存失败不改变生效权限", async () => {
     const original = structuredClone(service.store.settings);
     const denied = { text: false, audio: false, frames: false, video: false };
@@ -215,6 +376,11 @@ describe("真实本地媒体工作流", () => {
     expect(edl.assets[0]).not.toHaveProperty("path");
     expect(p.assets[0].durationMs).toBeCloseTo(3000, -2);
     expect(p.assets[0].hasAudio).toBe(true);
+    expect(p.assets[0].sampleRate).toBe(48000);
+    expect(p.assets[0].bitrate).toBeGreaterThan(0);
+    expect(p.assets[0].contentSha256).toBe(
+      createHash("sha256").update(fixture).digest("hex"),
+    );
     const range = await fetch(
       service.url + "/api/projects/" + p.id + "/media?id=" + p.assets[0].id,
       { headers: { Authorization: "Bearer " + token, Range: "bytes=0-99" } },
@@ -336,11 +502,43 @@ describe("真实本地媒体工作流", () => {
       label: "分割",
     });
     expect(p.cues).toHaveLength(2);
+    expect(p.history.at(-1)?.operations?.[0].operationId).toMatch(
+      /^operation_[a-f0-9]{20}$/,
+    );
     p = await call("/projects/" + p.id + "/undo", {});
     expect(p.clips).toHaveLength(1);
     expect(p.cues).toHaveLength(1);
     p = await call("/projects/" + p.id + "/redo", {});
     expect(p.clips).toHaveLength(2);
+  });
+  it("实际 App 的 Go 原子批次失败不部分提交，也不落盘", async () => {
+    const before = await fs.readFile(
+      path.join(p.directory, "project.json"),
+      "utf8",
+    );
+    const response = await fetch(
+      service.url + "/api/projects/" + p.id + "/edit",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          label: "失败批次验证",
+          commands: [
+            { type: "setVolume", clipId: p.clips[0].id, volume: 0.2 },
+            { type: "move", clipId: "missing", timelineInMs: 0 },
+          ],
+        }),
+      },
+    );
+    expect(response.ok).toBe(false);
+    expect((await response.json()).code).toBe("edit_input");
+    expect(
+      await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+    ).toBe(before);
+    expect((await call("/projects/" + p.id)).clips).toEqual(p.clips);
   });
   it("确认一次后连续执行规则剪辑方案并保存", async () => {
     service.store.settings.animationMs = 0;
@@ -503,5 +701,65 @@ describe("真实本地媒体工作流", () => {
     expect(response.ok).toBe(true);
     expect(response.headers.get("content-type")).toBe("image/png");
     expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(100);
+  });
+  it("实际 AVI/FLAC 可导入、探测并通过 Go 导出，元数据与内容哈希持久保留", async () => {
+    for (const extension of ["avi", "flac"]) {
+      const input = path.join(root, "format-fixture." + extension);
+      const args = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        path.join(root, "source.mp4"),
+        "-t",
+        "1",
+      ];
+      args.push(
+        ...(extension === "avi"
+          ? ["-c:v", "mpeg4", "-c:a", "pcm_s16le"]
+          : ["-vn", "-c:a", "flac"]),
+        input,
+      );
+      await run(binaries.ffmpeg, args);
+      const bytes = await fs.readFile(input);
+      let q: Project = await call("/projects", {
+        name: "格式验证 " + extension,
+        mode: "edit",
+        aspect: "16:9",
+      });
+      const upload = await fetch(
+        service.url +
+          "/api/projects/" +
+          q.id +
+          "/upload?name=fixture." +
+          extension,
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: new Uint8Array(bytes),
+        },
+      );
+      expect(upload.ok).toBe(true);
+      q = await confirmPreview(await upload.json());
+      expect(q.assets[0].contentSha256).toBe(
+        createHash("sha256").update(bytes).digest("hex"),
+      );
+      expect(q.assets[0].sampleRate).toBe(48000);
+      expect(q.assets[0].kind).toBe(extension === "avi" ? "video" : "audio");
+      if (extension === "avi") {
+        await call("/projects/" + q.id + "/export", {});
+        q = await waitForDone(q.id);
+        expect(q.jobs.at(-1)?.state).toBe("completed");
+        expect(
+          (await probe(q.deliverables[0].path, "converted.mp4")).videoCodec,
+        ).toBe("h264");
+      }
+      const reopened = new Store(service.store.directory);
+      await reopened.init();
+      expect(reopened.get(q.id).assets[0].contentSha256).toBe(
+        q.assets[0].contentSha256,
+      );
+    }
   });
 });

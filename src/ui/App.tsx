@@ -59,6 +59,9 @@ import type {
   TrendLibrary,
   Shot,
 } from "../core/types";
+import { ExportDialog } from "./ExportDialog";
+import { PreviewAudioMixer } from "./previewAudio";
+import { CaptionStyleEditor } from "./CaptionStyleEditor";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import {
@@ -194,6 +197,26 @@ export default function App() {
   const edlInput = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
+  const audioMixer = useRef<PreviewAudioMixer>();
+  const mixer = () => (audioMixer.current ||= new PreviewAudioMixer());
+  const resumePreviewAudio = () => {
+    void mixer()
+      .resume()
+      .catch(() => {
+        setPlaying(false);
+        setError("无法启用音频预览，请重新打开工程后再试。");
+      });
+  };
+  useEffect(
+    () => () => {
+      audioMixer.current?.close();
+      audioMixer.current = undefined;
+    },
+    [],
+  );
+  useEffect(() => {
+    setPlaying(false);
+  }, [page]);
   const pRef = useRef(project);
   pRef.current = project;
   const durationMs = project ? timelineDurationMs(project.clips) : 0;
@@ -282,15 +305,24 @@ export default function App() {
       const expected =
         (activeClip.sourceInMs + playhead - activeClip.timelineInMs) / 1000;
       if (Math.abs(el.currentTime - expected) > 0.35) el.currentTime = expected;
-      el.volume = Math.min(1, activeClip.volume) * monitorVolume;
-      el.muted = monitorMuted || activeClip.audioStatus === "none";
+      try {
+        mixer().level(el, activeClip.volume * monitorVolume);
+      } catch {
+        setPlaying(false);
+        setError("无法初始化音频预览，请重新打开工程后再试。");
+        return;
+      }
+      el.muted = monitorMuted || activeClip.audioStatus !== "native";
       el.playbackRate = previewRate;
       if (playing) void el.play().catch(() => setPlaying(false));
       else el.pause();
     };
     onReady();
     el.addEventListener("loadedmetadata", onReady, { once: true });
-    return () => el.removeEventListener("loadedmetadata", onReady);
+    return () => {
+      el.removeEventListener("loadedmetadata", onReady);
+      if (!el.isConnected) audioMixer.current?.detach(el);
+    };
   }, [
     activeClip?.id,
     activeAsset?.id,
@@ -301,6 +333,7 @@ export default function App() {
     monitorMuted,
     monitorVolume,
     previewRate,
+    page,
   ]);
   useEffect(() => {
     if (!playing) return;
@@ -329,7 +362,7 @@ export default function App() {
   ]);
   useEffect(() => {
     project?.clips
-      .filter((c) => c.track === "audio")
+      .filter((c) => c.track === "audio" || c.audioStatus === "imported")
       .forEach((c) => {
         const el = audioRefs.current.get(c.id);
         if (!el) return;
@@ -340,7 +373,13 @@ export default function App() {
         }
         const time = (c.sourceInMs + local) / 1000;
         if (Math.abs(el.currentTime - time) > 0.4) el.currentTime = time;
-        el.volume = Math.min(1, c.volume) * monitorVolume;
+        try {
+          mixer().level(el, c.volume * monitorVolume);
+        } catch {
+          setPlaying(false);
+          setError("无法初始化音频预览，请重新打开工程后再试。");
+          return;
+        }
         el.muted = monitorMuted;
         el.playbackRate = previewRate;
         void el.play().catch(() => {});
@@ -603,7 +642,10 @@ export default function App() {
         return;
       if (e.code === "Space") {
         e.preventDefault();
-        if (durationMs) setPlaying((p) => !p);
+        if (durationMs) {
+          resumePreviewAudio();
+          setPlaying((p) => !p);
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -661,7 +703,7 @@ export default function App() {
         type="file"
         multiple
         hidden
-        accept=".mp4,.mov,.mkv,.webm,.m4v,.mp3,.wav,.m4a,.aac,.ogg,.png,.jpg,.jpeg,.webp,.srt"
+        accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp,.srt"
         onChange={importFiles}
       />
       <header className="titlebar">
@@ -1318,6 +1360,7 @@ export default function App() {
                           onImport={pickMedia}
                           onSeek={seek}
                           onPlay={() => {
+                            resumePreviewAudio();
                             if (playhead >= durationMs - 2) seek(0);
                             setPlaying(!playing);
                           }}
@@ -1898,71 +1941,19 @@ export default function App() {
         />
       )}
       {showExport && project && (
-        <Modal title="导出你的作品" onClose={() => setShowExport(false)}>
-          <p className="modal-description">最后一步，让故事被看见。</p>
-          <a
-            className="button"
-            href={"/api/v1/projects/" + project.id + "/edl"}
-            download
-          >
-            <FileText size={15} />
-            下载时间线 EDL
-          </a>
-          <div className="export-overview">
-            <div className="export-art">
-              <Film />
-              <span>{project.aspect}</span>
-            </div>
-            <div>
-              <strong>{project.name}</strong>
-              <p>
-                {shortTime(durationMs)} ·{" "}
-                {project.clips.filter((c) => c.track === "video").length}{" "}
-                个视频片段
-              </p>
-            </div>
-          </div>
-          <div className="export-specs">
-            <div>
-              <span>视频格式</span>
-              <strong>MP4 · H.264</strong>
-            </div>
-            <div>
-              <span>画质</span>
-              <strong>1080p · {project.fps} fps</strong>
-            </div>
-            <div>
-              <span>音频</span>
-              <strong>AAC · 48 kHz</strong>
-            </div>
-            <div>
-              <span>字幕</span>
-              <strong>独立 SRT 文件</strong>
-            </div>
-          </div>
-          <p className="hint">
-            <HardDrive />
-            导出保存在本机工程中，完成后可下载到其他位置。
-          </p>
-          <div className="modal-actions">
-            <Button onClick={() => setShowExport(false)}>继续编辑</Button>
-            <Button
-              primary
-              disabled={blocked}
-              onClick={() =>
-                void action("export", {}, "准备导出").then((result) => {
-                  if (result) {
-                    setShowExport(false);
-                    setPage("tasks");
-                  }
-                })
-              }
-            >
-              <ArrowUpRight />
-              开始导出
-            </Button>
-          </div>
-        </Modal>
+        <ExportDialog
+          project={project}
+          durationMs={durationMs}
+          blocked={blocked}
+          onClose={() => setShowExport(false)}
+          onExport={async (subtitleMode) => {
+            const result = await action("export", { subtitleMode }, "准备导出");
+            if (result) {
+              setShowExport(false);
+              setPage("tasks");
+            }
+          }}
+        />
       )}
       {showHelp && (
         <Modal title="快速上手" onClose={() => setShowHelp(false)}>
@@ -2019,20 +2010,46 @@ export default function App() {
         </Modal>
       )}
       {project?.clips
-        .filter((c) => c.track === "audio")
+        .filter((c) => c.track === "audio" || c.audioStatus === "imported")
         .map((c) => (
-          <audio
+          <TimelineAudio
             key={c.id}
-            ref={(el) => {
-              if (el) audioRefs.current.set(c.id, el);
-              else audioRefs.current.delete(c.id);
-            }}
-            src={mediaUrl(project.id, c.assetId)}
-            preload="metadata"
+            clipId={c.id}
+            elements={audioRefs.current}
+            mixer={audioMixer}
+            src={mediaUrl(
+              project.id,
+              c.audioStatus === "imported" && c.importedAudioAssetId
+                ? c.importedAudioAssetId
+                : c.assetId,
+            )}
           />
         ))}
     </div>
   );
+}
+
+function TimelineAudio({
+  clipId,
+  src,
+  elements,
+  mixer,
+}: {
+  clipId: string;
+  src: string;
+  elements: Map<string, HTMLAudioElement>;
+  mixer: React.MutableRefObject<PreviewAudioMixer | undefined>;
+}) {
+  const element = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const media = element.current!;
+    elements.set(clipId, media);
+    return () => {
+      mixer.current?.detach(media);
+      elements.delete(clipId);
+    };
+  }, [clipId, elements, mixer]);
+  return <audio ref={element} src={src} preload="metadata" />;
 }
 
 function CharacterForm({
@@ -2167,6 +2184,17 @@ function CaptionsPage({
   const [language, setLanguage] = useState("en");
   const [draft, setDraft] = useState("");
   const [start, setStart] = useState(0);
+  const [speechAssetId, setSpeechAssetId] = useState("");
+  const [speechLanguage, setSpeechLanguage] = useState("");
+  const speechAssets =
+    project?.assets.filter(
+      (a) =>
+        a.hasAudio &&
+        a.status === "ready" &&
+        project.clips.some((c) => c.assetId === a.id),
+    ) || [];
+  const speechAsset =
+    speechAssets.find((a) => a.id === speechAssetId) || speechAssets[0];
   const sources = project?.cues.filter((c) => c.role === "source") || [];
   return (
     <div className="content-page">
@@ -2192,6 +2220,78 @@ function CaptionsPage({
           )}
         </div>
       </div>
+      <section className="mb-5 rounded-xl border border-white/10 bg-white/[0.025] p-4">
+        <h2 className="mb-2 text-base font-semibold">从声音生成字幕</h2>
+        <p className="mb-3 text-xs leading-relaxed opacity-70">
+          选择时间线中的素材，转写结果先预览，再保存到字幕轨道。请在 AI
+          设置中配置语音识别模型并允许发送音频。
+        </p>
+        <div className="row wrap">
+          <label className="inline-label">
+            音频来源
+            <select
+              aria-label="转写素材"
+              disabled={busy || !speechAssets.length}
+              value={speechAsset?.id || ""}
+              onChange={(e) => setSpeechAssetId(e.target.value)}
+            >
+              {!speechAssets.length && (
+                <option value="">先导入带音轨的素材</option>
+              )}
+              {speechAssets.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="inline-label">
+            原声语言
+            <select
+              aria-label="转写原声语言"
+              value={speechLanguage}
+              disabled={busy}
+              onChange={(e) => setSpeechLanguage(e.target.value)}
+            >
+              <option value="">自动识别</option>
+              <option value="zh">中文</option>
+              <option value="en">英语</option>
+              <option value="ja">日语</option>
+              <option value="ko">韩语</option>
+              <option value="es">西班牙语</option>
+              <option value="fr">法语</option>
+            </select>
+          </label>
+          <Button
+            primary
+            disabled={busy || !speechAsset}
+            onClick={() =>
+              speechAsset &&
+              void onAction(
+                "transcribe",
+                { assetId: speechAsset.id, language: speechLanguage },
+                "正在转写音频，完成后预览字幕",
+              )
+            }
+          >
+            <Sparkles />
+            生成字幕并预览
+          </Button>
+        </div>
+        <p className="mt-3 text-xs leading-relaxed opacity-60">
+          已有字幕会保留。失败会停止并说明原因，由你选择重试或在设置中更换模型；重试会复用已完成分段。
+        </p>
+      </section>
+      {project && (
+        <CaptionStyleEditor
+          key={project.id}
+          project={project}
+          busy={busy}
+          onApply={(style) =>
+            onAction("caption-style", { style }, "统一字幕样式")
+          }
+        />
+      )}
       <div className="caption-toolbar row wrap">
         <label className="inline-label">
           目标语言
@@ -2319,7 +2419,8 @@ function CaptionsPage({
         </div>
       ) : (
         <div className="quiet-empty">
-          导入 SRT 或添加对白字幕。当前版本暂未接入自动语音转写。
+          导入
+          SRT、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
         </div>
       )}
       {project && (
@@ -2668,7 +2769,7 @@ function SettingsPage({
               </p>
               {p.kind !== "video" && (
                 <p className="hint">
-                  当前可使用文字任务；音频分析和关键帧理解尚未开放。已发送内容的保存与删除由服务方规则决定。
+                  音频授权用于语音转写；请选择支持时间戳的语音模型。关键帧理解尚未开放。已发送内容的保存与删除由服务方规则决定。
                 </p>
               )}
             </fieldset>

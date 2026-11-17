@@ -27,6 +27,10 @@ type Asset struct {
 	StatusReason   string          `json:"statusReason,omitempty"`
 	Language       string          `json:"language,omitempty"`
 	AnalysisStatus string          `json:"analysisStatus"`
+	Bitrate        int64           `json:"bitrate,omitempty"`
+	SampleRate     int             `json:"sampleRate,omitempty"`
+	MediaCreatedAt string          `json:"mediaCreatedAt,omitempty"`
+	ContentSHA256  string          `json:"contentSha256,omitempty"`
 	Fingerprint    json.RawMessage `json:"fingerprint,omitempty"`
 	ShotID         string          `json:"shotId,omitempty"`
 	HeldReason     string          `json:"heldReason,omitempty"`

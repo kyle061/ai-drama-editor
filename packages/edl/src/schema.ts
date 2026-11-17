@@ -502,6 +502,13 @@ export const schema = {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "subtitleMode": {
+          "type": "string",
+          "enum": [
+            "sidecar",
+            "burn-in"
+          ]
+        },
         "format": {
           "type": "string",
           "const": "mp4"

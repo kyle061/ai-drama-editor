@@ -23,6 +23,7 @@ import type { Project, Clip, MediaAsset } from "../core/types";
 import { formatTimecode } from "../core/time";
 import { cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
+import { defaultCaptionStyle } from "./CaptionStyleEditor";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
 type Props = {
@@ -146,18 +147,59 @@ export function Player(p: Props) {
               <i />
             </div>
           )}
-          {subtitles && (
-            <div className="subtitle-overlay">
-              {visible.map((c) => (
-                <div
-                  className={c.role === "source" ? "" : "translation"}
-                  key={c.id}
-                >
-                  {c.text}
-                </div>
-              ))}
-            </div>
-          )}
+          {subtitles &&
+            (["top", "center", "bottom"] as const).map((position) => (
+              <div
+                key={position}
+                className="subtitle-overlay"
+                style={{
+                  position: "absolute",
+                  left: "8%",
+                  right: "8%",
+                  bottom: position === "bottom" ? "8%" : "auto",
+                  top:
+                    position === "top"
+                      ? "8%"
+                      : position === "center"
+                        ? "50%"
+                        : "auto",
+                  transform:
+                    position === "center" ? "translateY(-50%)" : undefined,
+                }}
+              >
+                {visible
+                  .filter((c) => (c.style?.position || "bottom") === position)
+                  .map((c) => {
+                    const style = c.style || defaultCaptionStyle;
+                    const width = p.project.aspect === "16:9" ? 1920 : 1080;
+                    return (
+                      <div
+                        key={c.id}
+                        style={{
+                          fontFamily: style.fontFamily,
+                          fontSize: `max(12px, ${(style.fontSize / width) * 100}cqw)`,
+                          color: style.color,
+                          lineHeight: 1.25,
+                          whiteSpace: "pre-wrap",
+                          overflowWrap: "anywhere",
+                          textAlign: "center",
+                          marginTop: 4,
+                        }}
+                      >
+                        <span
+                          style={{
+                            background: style.background,
+                            boxDecorationBreak: "clone",
+                            padding: "2px 4px",
+                          }}
+                        >
+                          {c.text}
+                        </span>
+                      </div>
+                    );
+                  })}
+              </div>
+            ))}
         </div>
         <div className="stage-tools">
           <button

@@ -28,6 +28,8 @@ import type {
   Job,
   Clip,
   MediaAsset,
+  AtomicOperationRecord,
+  CueStyle,
 } from "../core/types.js";
 import type { Store } from "./store.js";
 import type { ModelGateway } from "./ai.js";
@@ -50,6 +52,10 @@ export const newClip = (p: Project, a: MediaAsset): Clip => ({
   cropY: 0.5,
   audioStatus: a.hasAudio ? "native" : "none",
 });
+export type CommandExecutor = (
+  p: Project,
+  commands: Command[],
+) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>;
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
@@ -57,6 +63,26 @@ export class Engine {
     public store: Store,
     public ai: ModelGateway,
     private renderer?: EdlRenderer,
+    public commandExecutor?: CommandExecutor,
+    public mediaInspector?: (
+      projectId: string,
+      file: string,
+      name: string,
+    ) => Promise<{ asset: MediaAsset; warnings: string[] }>,
+    public captionMapper?: (
+      p: Project,
+      assetId: string,
+      segments: {
+        startMs: number;
+        endMs: number;
+        text: string;
+        language: string;
+      }[],
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public captionStyler?: (
+      p: Project,
+      style: CueStyle,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -69,7 +95,7 @@ export class Engine {
   }
   async mutate(p: Project, commands: Command[], label: string) {
     this.assertIdle(p);
-    const { project: next, operations } = applyCommands(p, commands);
+    const { project: next, operations } = await this.apply(p, commands);
     this.snapshot(p);
     p.clips = next.clips;
     p.cues = next.cues;
@@ -84,6 +110,11 @@ export class Engine {
     });
     await this.store.save(p);
     return p;
+  }
+  async apply(p: Project, commands: Command[]) {
+    return this.commandExecutor
+      ? this.commandExecutor(p, commands)
+      : applyCommands(p, commands);
   }
   invalidate(p: Project) {
     const plan = p.plans.find((x) => x.id === p.activePlanId);
@@ -140,15 +171,67 @@ export class Engine {
       p.cues.push(...cues);
       this.invalidate(p);
     } else {
-      const asset = await probe(file, name);
-      await thumbnail(asset, path.join(p.directory, "thumbnails")).catch(
-        () => {},
-      );
+      const inspected = this.mediaInspector
+        ? await this.mediaInspector(p.id, file, name)
+        : undefined;
+      const asset = inspected?.asset || (await probe(file, name));
+      if (!inspected)
+        await thumbnail(asset, path.join(p.directory, "thumbnails")).catch(
+          () => {},
+        );
       this.snapshot(p);
       p.assets.push(asset);
-      p.clips.push(newClip(p, asset));
+      p.clips = (
+        await this.apply(p, [{ type: "addClip", clip: newClip(p, asset) }])
+      ).project.clips;
       this.invalidate(p);
     }
+    await this.store.save(p);
+    return p;
+  }
+  async transcribe(p: Project, assetId: string, language: string) {
+    this.assertIdle(p);
+    const asset = p.assets.find(
+      (a) => a.id === assetId && a.status === "ready" && a.hasAudio,
+    );
+    if (!asset) throw new AppError("audio", "请选择带音轨的可用素材");
+    if (!this.captionMapper)
+      throw new AppError("backend", "缺少 Go 字幕执行服务");
+    const result = await this.ai.transcribe(
+      p.id,
+      asset.id,
+      asset.path,
+      language,
+    );
+    const mapped = await this.captionMapper(p, assetId, result.segments);
+    this.snapshot(p);
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "应用语音转写字幕",
+      impact: `真实转写 ${result.chunks} 段，复用 ${result.cachedChunks} 段缓存；字幕需人工校对`,
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async captionStyle(p: Project, style: CueStyle) {
+    this.assertIdle(p);
+    if (!this.captionStyler)
+      throw new AppError("backend", "缺少 Go 字幕样式服务");
+    const result = await this.captionStyler(p, style);
+    this.snapshot(p);
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "统一字幕样式",
+      impact: "应用到已有字幕；可撤销",
+      operations: result.operations,
+    });
     await this.store.save(p);
     return p;
   }
@@ -470,6 +553,7 @@ export class Engine {
           break;
         }
         p.execution.phase = "running";
+        let stepOperations: AtomicOperationRecord[] = [];
         if (step.kind === "generate") {
           const existing = p.generationTasks.some(
             (t) => t.planId === plan.id && t.shotId === step.shotId,
@@ -530,7 +614,11 @@ export class Engine {
               });
           }
         } else if (step.commands.length) {
-          const result = applyCommands(p, step.commands).project;
+          const { project: result, operations } = await this.apply(
+            p,
+            step.commands,
+          );
+          stepOperations = operations;
           p.clips = result.clips;
           p.cues = result.cues;
         }
@@ -540,6 +628,7 @@ export class Engine {
           id: nid("history"),
           at: new Date().toISOString(),
           label: step.action,
+          operations: stepOperations,
           impact: step.impact,
         });
         await this.store.save(p);
@@ -722,10 +811,11 @@ export class Engine {
       "等待超时。远程任务保留，继续执行时查询原任务",
     );
   }
-  async export(p: Project) {
+  async export(p: Project, subtitleMode: "sidecar" | "burn-in" = "sidecar") {
     this.assertIdle(p);
     if (!this.renderer) throw new AppError("renderer", "缺少 Go 导出服务");
     const edl = toProtocolEdl(p);
+    edl.render.subtitleMode = subtitleMode;
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");

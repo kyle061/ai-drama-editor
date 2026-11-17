@@ -27,3 +27,5 @@ TypeScript `validateEdl / serializeEdl / deserializeEdl`、Go `Validate / Serial
 `renderEdl` 从校验后的 EDL 和独立素材登记构造渲染状态，再复用现有 FFmpeg 渲染器。协议不应擅自解析外部 URI 或下载媒体。
 
 当前桌面执行器只接受已有横/竖/方形输出和一个视频、一个音频通道；额外轨道或轨道级状态明确拒绝。高级速度、变换、特效、关键帧、调色及独立 EDL 工程包迁移留待后续 schema/capability 演进；不能标记为已支持。
+
+`render.subtitleMode` 为可选的 `sidecar | burn-in`。缺省沿用原独立 SRT 行为，导出弹窗只对本次不可变快照设置该字段；工程 EDL 下载不保存上次导出选择。burn-in 使用当前字幕和 CueStyle：字体、12～200 输出像素字号、#RRGGBB/#RRGGBBAA 颜色、top/center/bottom、1～6 行；最终渲染器对这个可执行子集检查，不支持的样式和过长文本明确拒绝。SRT 始终另存，旧 EDL 与 sidecar 不受影响。共同夹具覆盖合法 burn-in 与非法枚举，生成类型随唯一 Schema 更新。

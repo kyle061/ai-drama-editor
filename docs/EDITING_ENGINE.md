@@ -1,6 +1,6 @@
 # 编辑引擎与原子记录
 
-单一实现为 src/core/edit.ts，packages/editing-engine 是兼容导出。已有 Project/Clip/Cue 保留，避免重复实现编辑语义。
+Command / Project / Clip / Cue 保持兼容。App 已注入既有 Go `editor.ApplyCommands` 执行手动与已批准方案命令，复用 Go 迁移实现；`src/core/edit.ts` 与 packages/editing-engine 保留兼容导出/测试用途。Go detached 执行不保存工程，原有 OperationService / Store 继续作为单一确认与写盘权威，完整协调迁移仍未完成。
 
 ## 命令
 
@@ -12,6 +12,6 @@ Engine 仍通过已有内容快照维护撤销/重做。OperationService 将整�
 
 ## 边界
 
-所有内容编辑必须通过 prepare/confirm。日常手动编辑、导入、撤销和重做由客户端自动确认暂存 ID，不弹窗；AI 结果和 EDL 恢复保留整体审阅。AI 自动方案的命令复用同一引擎；远程生成任务保留原批准/预算/幂等机制，不可在 dry-run 阶段提交。
+所有内容编辑必须通过 prepare/confirm。日常手动编辑、导入、撤销和重做由客户端自动确认暂存 ID，不弹窗；AI 转写/翻译/分镜结果和 EDL 恢复保留整体审阅。AI 自动方案的命令复用同一引擎；远程生成任务保留原批准/预算/幂等机制，不可在 dry-run 阶段提交。
 
 本轮未把轨道模型、特效或速度系统伪装成完成；新能力需要同时扩展共享协议、引擎、预览、渲染和测试。

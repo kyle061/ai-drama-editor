@@ -9,20 +9,23 @@
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
-- 原子命令继续使用 `src/core/edit.ts`，不要创建第二套剪辑引擎。实际执行时生成受影响前后状态的 AtomicOperationRecord，随确认批次保存；撤销仍复用既有内容快照。
+- 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；撤销继续复用既有内容快照。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
 - App 的成片导出已迁至 Go `editor.Renderer`：仅接收已校验 EDL 2.0 与本地素材登记的不可变快照，复用既有 FFmpeg 渲染器，不打开/保存第二个 Project Store。Go 负责真实进度、任务 ID 幂等、取消等待与半成品清理；TypeScript 仅传输和把结果记入原工程，禁止回退 Node 渲染。导出目录由 Go 推导，拒绝外部素材/输出路径。桌面仍关闭实验 Go 编辑标志。
 - `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
 - `services/backend/internal/settings` 是服务配置、细分授权合并与 settings.json 的唯一写入权威；迁移适配层只在 Go 保存成功后更新内存镜像，不再自行写设置。Go 本机 API 需要独立随机服务会话并拒绝浏览器来源请求。
 - `services/backend/internal/editor` 是存量编辑引擎的 Go 迁移实现，沿用 Project formatVersion 1、旧快照、原子预览/确认和 EDL 2.0，保留未知工程字段。仅在独立工作区开启 AUTO_STUDIO_GO_EDITOR=1 验证；桌面全路由切换前不能与现有编辑器共同管理同一工程，不把独立 API 测试记为 App 已切换。
-- Go 编辑器尚待接管桌面全编辑路由；FastAPI 视频分析工作流、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。
+- App 的媒体探测/内容 SHA-256/缩略图由 Go 完成，只接收工程副本；AVI/FLAC 已进入实际导入白名单。Go detached 字幕映射/统一样式及导出预览不打开第二个工程 Store。Go 编辑器尚待接管桌面项目、上传、预览及方案的完整协调；FastAPI 画面分析工作流、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。
 
 ## 编辑协议
+
+- 语音转写由 Python `transcription` 工作流经唯一 Gateway 执行：工程副本、真实 FFprobe/FFmpeg、300 秒音频分段、真实分段时间戳。每次分段前重查 Go 当前音频授权；失败停止，不自动重试/切换。缓存只存分析结果，不拥有时间线；以素材内容哈希/服务地址与模型/语言/算法版本隔离，操作者重试可复用。Go 将源时间映射到裁切/分割后片段，保留旧字幕与校对状态，结果必须审阅确认后入轨。
+- 导出 EDL 的可选 `render.subtitleMode` 为 sidecar（旧文档默认）或 burn-in；该选择是本次导出设置，不新增可编辑工程副本。Go 用同一 ASS 样式生成实际导出预览与烧录 MP4，同时保留 SRT。字体按系统解析；超出支持样式/最大行数明确拒绝，不静默截字。播放器 DOM 字幕为编辑预览，最终排版以 FFmpeg 导出预览为准。
 
 - HTTP 内容编辑必须经 `OperationService.prepare/imported → OperationPreview → confirm`。包括导入、分割、裁切、移动、复制、删除、锁定、声音、画幅、字幕、角色与分镜、EDL 恢复、撤销重做。不得新增直接修改工程的 HTTP 编辑路由。
 - 日常手动编辑以用户手势作为授权，客户端收到预览 ID 后自动提交 confirm 并保存，不弹确认、不请求 FFmpeg 对比帧，也不逐次显示成功通知；撤销/重做同样直接生效。仍保留服务端暂存、冲突校验和原子保存，不新增绕过协议的路由。
 - 服务端保存确认结果后才替换 live 工程；过期、工程变化、错误批次不得部分提交。重复确认幂等。确认日志一批一条。客户端从准备到保存期间保持请求互斥，失败后重读工程并恢复输入；不得因响应丢失自动重放命令。
-- AI 自动方案继续使用既有整体批准、未来三步预告与暂停机制。AI 翻译、AI 分镜结果及 EDL 恢复保留真实 before/after 审阅；确认只提交服务端预览 ID，取消不改工程并恢复草稿。手动分镜及本地段落拆分直接保存。预览服务不可 dry-run 视频生成、付费任务提交或导出。
+- AI 自动方案继续使用既有整体批准、未来三步预告与暂停机制。AI 转写、AI 翻译、AI 分镜结果及 EDL 恢复保留真实 before/after 审阅；确认只提交服务端预览 ID，取消不改工程并恢复草稿。手动分镜及本地段落拆分直接保存。预览服务不可 dry-run 视频生成、付费任务提交或导出。
 - 服务绑定并授权成功后，不逐任务或逐付费步骤重复询问费用；记录真实用量，未知价格不冒充实际账单。用户主动设置的预算上限必须遵守。AI 方案整体批准仍保留。
 - 绑定服务时分别勾选文字/字幕、音频、视频关键帧的发送授权，视频生成另需生成任务授权；保存后在该服务范围内自动使用，不逐任务重复询问。实际授权由 Go 检查并由 Python Gateway 复核；`src/core/permissions.ts` 用于界面/迁移适配视图，聚合开关仅为旧配置兼容摘要。旧配置保留原范围，旧客户端漏传细分字段只能保留或撤销已有授权，不能扩大授权。设置必须先成功落盘再发布生效；撤销停止后续内容发送，不能撤回已发送内容。
 - 模型失败时暂停相关任务并说明原因，保留已完成结果，由操作者选择重试、更换已授权模型或取消；不得自动重试或切换供应商。提交状态不明时先核实远程状态，不能直接重发。已有未实现的恢复入口须在计划中如实标记，不得仅凭规则记录声称已交付。

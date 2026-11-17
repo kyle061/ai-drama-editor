@@ -130,6 +130,11 @@ func (s *Renderer) snapshot(request RenderRequest) (Project, edl.Edl, error) {
 		}
 		a.Path = file
 	}
+	if doc.Render.SubtitleMode != nil && *doc.Render.SubtitleMode == "burn-in" {
+		if _, err := subtitleASS(doc); err != nil {
+			return Project{}, doc, err
+		}
+	}
 	return p, doc, nil
 }
 

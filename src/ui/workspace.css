@@ -1112,6 +1112,7 @@ kbd {
     -1px -1px 3px #000;
   z-index: 3;
 }
+.video-frame { container-type: inline-size; }
 .subtitle-overlay .translation {
   font-size: max(12px, 0.8em);
   color: #e7eae9;

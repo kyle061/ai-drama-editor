@@ -1866,5 +1866,173 @@
         "audioCodec": "aac"
       }
     }
+  },
+  {
+    "name": "burned-subtitles",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "subtitleMode": "burn-in"
+      }
+    }
+  },
+  {
+    "name": "invalid-subtitle-mode",
+    "valid": false,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 105840000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native"
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 35280000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source"
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac",
+        "subtitleMode": "unsupported"
+      }
+    }
   }
 ]

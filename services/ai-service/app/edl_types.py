@@ -76,6 +76,7 @@ class EdlSubtitle(TypedDict):
     quality: Literal["translated", "pending", "source"]
     style: NotRequired[EdlCueStyle]
 class EdlRender(TypedDict):
+    subtitleMode: NotRequired[Literal["sidecar", "burn-in"]]
     format: Literal["mp4"]
     videoCodec: Literal["h264"]
     audioCodec: Literal["aac"]
