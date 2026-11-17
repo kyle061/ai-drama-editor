@@ -6,7 +6,7 @@ import { applyCommands } from "../core/edit.js";
 import { contentSnapshot, restoreContent } from "../core/content.js";
 import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
-import { toProtocolEdl } from "../core/protocol.js";
+import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
 import type { EdlRenderer } from "./renderEdl.js";
 import {
   buildEditPlan,
@@ -56,6 +56,10 @@ export type CommandExecutor = (
   p: Project,
   commands: Command[],
 ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>;
+export interface RecoveryExecutor {
+  history: (project: Project, redo: boolean) => Promise<Project>;
+  restoreEdl: (project: Project, edl: unknown) => Promise<Project>;
+}
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
@@ -83,6 +87,7 @@ export class Engine {
       p: Project,
       style: CueStyle,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public recovery?: RecoveryExecutor,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -128,6 +133,15 @@ export class Engine {
   }
   async history(p: Project, redo: boolean) {
     this.assertIdle(p);
+    if (this.recovery) {
+      const next = await this.recovery.history(p, redo);
+      // Mirror the full result, including removal of optional snapshot fields.
+      // Go alone applies snapshot and remote-side-effect recovery rules.
+      for (const key of Object.keys(p)) Reflect.deleteProperty(p, key);
+      Object.assign(p, next);
+      await this.store.save(p);
+      return p;
+    }
     const from = redo ? p.redoStack : p.undoStack;
     const to = redo ? p.undoStack : p.redoStack;
     const previous = from.pop();
@@ -145,6 +159,22 @@ export class Engine {
     for (const plan of p.plans)
       plan.budgetSpent = Math.max(plan.budgetSpent, spent.get(plan.id) || 0);
     // Remote effects remain real; restored edit plans must be reviewed anew.
+    this.invalidate(p);
+    await this.store.save(p);
+    return p;
+  }
+  async restoreEdl(p: Project, edl: unknown) {
+    this.assertIdle(p);
+    const next = this.recovery
+      ? await this.recovery.restoreEdl(p, edl)
+      : structuredClone(p);
+    if (!this.recovery) restoreEdlContent(next, edl);
+    this.snapshot(p);
+    p.clips = next.clips;
+    p.cues = next.cues;
+    p.name = next.name;
+    p.aspect = next.aspect;
+    p.fps = next.fps;
     this.invalidate(p);
     await this.store.save(p);
     return p;

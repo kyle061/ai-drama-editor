@@ -185,18 +185,27 @@ type RenderPreviewRequest struct {
 	EDL    json.RawMessage `json:"edl"`
 	Assets []Asset         `json:"assets"`
 	AtMS   float64         `json:"atMs"`
+	Mode   string          `json:"mode,omitempty"`
 }
 type RenderPreview struct {
-	Image string  `json:"image"`
-	AtMS  float64 `json:"atMs"`
+	Image    string   `json:"image"`
+	AtMS     float64  `json:"atMs"`
+	Width    int64    `json:"width"`
+	Height   int64    `json:"height"`
+	Empty    bool     `json:"empty"`
+	Captions []string `json:"captions"`
 }
 
 func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (RenderPreview, error) {
-	p, doc, err := s.snapshot(RenderRequest{EDL: request.EDL, Assets: request.Assets})
+	if request.Mode != "" && request.Mode != "operation" {
+		return RenderPreview{}, errors.New("不支持的预览模式")
+	}
+	operation := request.Mode == "operation"
+	p, doc, err := s.resolveSnapshot(RenderRequest{EDL: request.EDL, Assets: request.Assets}, !operation)
 	if err != nil {
 		return RenderPreview{}, err
 	}
-	if math.IsNaN(request.AtMS) || math.IsInf(request.AtMS, 0) || request.AtMS < 0 || request.AtMS >= duration(p) {
+	if math.IsNaN(request.AtMS) || math.IsInf(request.AtMS, 0) || request.AtMS < 0 || (!operation && request.AtMS >= duration(p)) {
 		return RenderPreview{}, errors.New("预览时间超出时间线范围")
 	}
 	temp, err := os.MkdirTemp(p.Directory, ".render-preview-")
@@ -205,6 +214,16 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 	}
 	defer os.RemoveAll(temp)
 	w, h := doc.Project.Resolution.Width, doc.Project.Resolution.Height
+	if operation {
+		switch p.Aspect {
+		case "9:16":
+			w, h = 540, 960
+		case "1:1":
+			w, h = 720, 720
+		default:
+			w, h = 960, 540
+		}
+	}
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*0.5:(ih-oh)*0.5,setsar=1", w, h, w, h)
 	found := false
@@ -231,6 +250,11 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 	if !found {
 		args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("color=c=black:s=%dx%d:r=1", w, h))
 	}
+	// Operation comparisons keep editable caption text as separate metadata;
+	// export previews burn the exact full-resolution ASS selected for export.
+	if operation {
+		doc.Render.SubtitleMode = nil
+	}
 	subtitles, err := subtitleFilter(doc, temp)
 	if err != nil {
 		return RenderPreview{}, err
@@ -238,10 +262,31 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 	if subtitles != "" {
 		filter += ",setpts=PTS-STARTPTS+" + f(request.AtMS/1000) + "/TB," + subtitles
 	}
-	args = append(args, "-vf", filter, "-frames:v", "1", "-an", "-c:v", "png", "-f", "image2pipe", "pipe:1")
-	png, err := run(ctx, "ffmpeg", args...)
+	codec, mime := "png", "image/png"
+	if operation {
+		codec, mime = "mjpeg", "image/jpeg"
+	}
+	args = append(args, "-vf", filter, "-frames:v", "1", "-an", "-c:v", codec, "-f", "image2pipe", "pipe:1")
+	data, err := run(ctx, "ffmpeg", args...)
 	if err != nil {
 		return RenderPreview{}, err
 	}
-	return RenderPreview{Image: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), AtMS: request.AtMS}, nil
+	captions := []string{}
+	for _, cue := range p.Cues {
+		start, linked := 0.0, false
+		if cue.ClipID != "" {
+			for _, clip := range p.Clips {
+				if clip.ID == cue.ClipID {
+					start, linked = clip.TimelineInMS+cue.OffsetMS, true
+					break
+				}
+			}
+		} else if cue.AbsoluteMS != nil {
+			start, linked = *cue.AbsoluteMS, true
+		}
+		if linked && request.AtMS >= start && request.AtMS < start+cue.DurationMS {
+			captions = append(captions, cue.Text)
+		}
+	}
+	return RenderPreview{Image: "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), AtMS: request.AtMS, Width: w, Height: h, Empty: !found, Captions: captions}, nil
 }

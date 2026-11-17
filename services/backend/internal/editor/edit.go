@@ -460,31 +460,55 @@ func (s *Store) UndoRedo(projectID string, redo bool) (Preview, error) {
 	if !ok {
 		return Preview{}, errors.New("找不到工程")
 	}
-	stack := p.Undo
+	next, err := RestoreHistory(p, redo)
+	if err != nil {
+		return Preview{}, err
+	}
 	action, label := "undo", "撤销"
 	if redo {
-		stack = p.Redo
 		action, label = "redo", "重做"
 	}
+	return s.prepare(p, next, action, label, []AtomicRecord{}, nil)
+}
+
+// RestoreHistory applies the existing snapshot contract without owning a Store.
+// Remote tasks, generated media and spent budgets are facts, never undoable.
+func RestoreHistory(p Project, redo bool) (Project, error) {
+	stack := p.Undo
+	if redo {
+		stack = p.Redo
+	}
 	if len(stack) == 0 {
-		return Preview{}, errors.New("没有可恢复的操作")
+		return Project{}, errors.New("没有可恢复的操作")
 	}
 	current, err := snapshot(p)
 	if err != nil {
-		return Preview{}, err
+		return Project{}, err
 	}
 	next, err := restore(p, stack[len(stack)-1])
 	if err != nil {
-		return Preview{}, err
+		return Project{}, err
 	}
 	if redo {
-		next.Redo = stack[:len(stack)-1]
-		next.Undo = append(p.Undo, current)
+		next.Redo = next.Redo[:len(stack)-1]
+		next.Undo = append(next.Undo, current)
 	} else {
-		next.Undo = stack[:len(stack)-1]
-		next.Redo = append(p.Redo, current)
+		next.Undo = next.Undo[:len(stack)-1]
+		next.Redo = append(next.Redo, current)
 	}
-	return s.prepare(p, next, action, label, []AtomicRecord{}, nil)
+	if err = preserveRemoteEffects(p, &next); err != nil {
+		return Project{}, err
+	}
+	if err = invalidateRecoveredPlan(&next); err != nil {
+		return Project{}, err
+	}
+	if err = checkProfile(next.Name, next.Aspect); err != nil {
+		return Project{}, err
+	}
+	if _, err = protocol(next); err != nil {
+		return Project{}, err
+	}
+	return next, nil
 }
 func (s *Store) Profile(projectID, name, aspect string) (Preview, error) {
 	s.mu.Lock()

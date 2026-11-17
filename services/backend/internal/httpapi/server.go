@@ -44,6 +44,38 @@ func New(options ...Options) http.Handler {
 		if config.Editor != nil {
 			registerEditor(mux, config.Editor, protect)
 		}
+		mux.HandleFunc("POST /api/v1/editor/history", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project `json:"project"`
+				Redo    bool           `json:"redo"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "history_input", "error": "无效的历史快照"})
+				return
+			}
+			value, err := editor.RestoreHistory(body.Project, body.Redo)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "history_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
+		mux.HandleFunc("POST /api/v1/editor/restore-edl", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project  `json:"project"`
+				EDL     json.RawMessage `json:"edl"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "edl_input", "error": "无效的恢复请求"})
+				return
+			}
+			value, err := editor.RestoreTimeline(body.Project, body.EDL)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "edl_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
 		mux.HandleFunc("POST /api/v1/editor/caption-style", protect(func(w http.ResponseWriter, r *http.Request) {
 			var body struct {
 				Project editor.Project  `json:"project"`

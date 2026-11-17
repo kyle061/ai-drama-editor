@@ -231,9 +231,19 @@ func restore(p Project, data json.RawMessage) (Project, error) {
 	if err = json.Unmarshal(data, &content); err != nil {
 		return Project{}, err
 	}
-	for key, value := range content {
-		if key != "profile" && key != "mutationGeneration" {
+	for _, key := range []string{"assets", "clips", "cues"} {
+		var values []json.RawMessage
+		if err = json.Unmarshal(content[key], &values); err != nil || values == nil {
+			return Project{}, fmt.Errorf("损坏的历史快照: %s", key)
+		}
+	}
+	// Content snapshots cannot replace identity, paths, jobs or revision. Missing
+	// optional content must be removed (older snapshots may have no script).
+	for _, key := range []string{"assets", "clips", "cues", "shots", "characters", "scenes", "script", "plans", "activePlanId", "execution", "generationTasks", "glossary", "trendSnapshots", "deliverables"} {
+		if value, ok := content[key]; ok {
 			fields[key] = value
+		} else if key == "script" || key == "activePlanId" {
+			delete(fields, key)
 		}
 	}
 	if profile, ok := content["profile"]; ok {
@@ -241,8 +251,10 @@ func restore(p Project, data json.RawMessage) (Project, error) {
 		if err = json.Unmarshal(profile, &values); err != nil {
 			return Project{}, err
 		}
-		for key, value := range values {
-			fields[key] = value
+		for _, key := range []string{"name", "mode", "aspect", "fps", "style", "sourceLanguage", "targetLanguages"} {
+			if value, ok := values[key]; ok {
+				fields[key] = value
+			}
 		}
 	}
 	encoded, err := json.Marshal(fields)

@@ -15,3 +15,5 @@ Engine 仍通过已有内容快照维护撤销/重做。OperationService 将整�
 所有内容编辑必须通过 prepare/confirm。日常手动编辑、导入、撤销和重做由客户端自动确认暂存 ID，不弹窗；AI 转写/翻译/分镜结果和 EDL 恢复保留整体审阅。AI 自动方案的命令复用同一引擎；远程生成任务保留原批准/预算/幂等机制，不可在 dry-run 阶段提交。
 
 本轮未把轨道模型、特效或速度系统伪装成完成；新能力需要同时扩展共享协议、引擎、预览、渲染和测试。
+
+App 撤销/重做与 EDL 恢复现通过 Go RestoreHistory/RestoreTimeline，复用既有快照和协议转换，原 Store 仍负责最终保存。空/损坏栈拒绝，撤销不伪装回滚远程任务或费用；optional script/activePlanId 缺失时移除旧值，旧无 profile 快照保留当前设置，revision 不回退。操作前后画面使用 Go Renderer 的 operation 模式，原子预览/确认边界不变。

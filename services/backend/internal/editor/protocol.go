@@ -104,18 +104,92 @@ func (s *Store) RestoreEDL(projectID string, data []byte) (Preview, error) {
 	if !ok {
 		return Preview{}, errors.New("找不到工程")
 	}
-	doc, err := edl.Validate(data)
-	if err != nil {
-		return Preview{}, err
-	}
-	if doc.Project.Id != p.ID {
-		return Preview{}, errors.New("仅支持同一工程的 EDL 恢复")
-	}
-	next, err := projectFromEDL(p, doc)
+	next, err := RestoreTimeline(p, data)
 	if err != nil {
 		return Preview{}, err
 	}
 	return s.prepare(p, next, "restore-edl", "恢复 EDL", []AtomicRecord{}, nil)
+}
+
+// RestoreTimeline shares the validated recovery path with the desktop adapter;
+// it neither reads nor writes Project files and keeps the caller's revision.
+func RestoreTimeline(p Project, data []byte) (Project, error) {
+	doc, err := recoveryDocument(data)
+	if err != nil {
+		return Project{}, err
+	}
+	if doc.Project.Id != p.ID {
+		return Project{}, errors.New("仅支持同一工程的 EDL 恢复")
+	}
+	next, err := projectFromEDL(p, doc)
+	if err != nil {
+		return Project{}, err
+	}
+	if err = invalidateRecoveredPlan(&next); err != nil {
+		return Project{}, err
+	}
+	if _, err = protocol(next); err != nil {
+		return Project{}, err
+	}
+	return next, nil
+}
+
+func recoveryDocument(data []byte) (edl.Edl, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return edl.Edl{}, err
+	}
+	if _, ok := fields["schemaVersion"]; ok {
+		return edl.Validate(data)
+	}
+	if err := requiredRecoveryFields(fields, []string{"schema", "projectId", "revision", "durationMs", "aspect", "fps", "assets", "clips", "cues"}); err != nil {
+		return edl.Edl{}, err
+	}
+	for key, required := range map[string][]string{
+		"assets": {"id", "name", "kind", "durationMs", "status"},
+		"clips":  {"id", "assetId", "track", "timelineInMs", "sourceInMs", "sourceOutMs", "volume", "cropX", "cropY", "locked", "mustKeep", "audioStatus"},
+		"cues":   {"id", "groupId", "language", "role", "text", "offsetInClipMs", "durationMs", "manualProof", "stale", "uncertain", "origin", "quality"},
+	} {
+		items, err := objects(fields[key])
+		if err != nil {
+			return edl.Edl{}, err
+		}
+		for _, item := range items {
+			if err = requiredRecoveryFields(item, required); err != nil {
+				return edl.Edl{}, err
+			}
+		}
+	}
+	var legacy View
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return edl.Edl{}, err
+	}
+	if legacy.Schema != "ai-auto-studio/edl@1" || legacy.ProjectID == "" || legacy.Revision < 0 || legacy.DurationMS < 0 || legacy.Clips == nil || legacy.Cues == nil || legacy.Assets == nil {
+		return edl.Edl{}, errors.New("无效的旧版 EDL")
+	}
+	if err := checkProfile(legacy.ProjectID, legacy.Aspect); err != nil {
+		return edl.Edl{}, err
+	}
+	p := Project{ID: legacy.ProjectID, Name: legacy.ProjectID, Aspect: legacy.Aspect, FPS: legacy.FPS, Revision: legacy.Revision, Clips: legacy.Clips, Cues: legacy.Cues, Assets: []Asset{}}
+	for _, asset := range legacy.Assets {
+		hasAudio := asset.Kind == "audio"
+		for _, clip := range legacy.Clips {
+			if clip.AssetID == asset.ID && clip.AudioStatus == "native" {
+				hasAudio = true
+			}
+		}
+		p.Assets = append(p.Assets, Asset{ID: asset.ID, Name: asset.Name, Kind: asset.Kind, DurationMS: asset.DurationMS, Status: asset.Status, HasAudio: hasAudio})
+	}
+	return protocol(p)
+}
+
+func requiredRecoveryFields(fields map[string]json.RawMessage, required []string) error {
+	for _, key := range required {
+		if value, ok := fields[key]; !ok || string(value) == "null" {
+			return errors.New("旧版 EDL 缺少字段: " + key)
+		}
+	}
+	return nil
 }
 
 // projectFromEDL is shared by restoration and detached export snapshots. It
@@ -151,6 +225,10 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 		return Project{}, errors.New("不支持此输出分辨率")
 	}
 	next.Clips = []Clip{}
+	oldClips := map[string]Clip{}
+	for _, clip := range p.Clips {
+		oldClips[clip.ID] = clip
+	}
 	seen := map[string]bool{}
 	for _, track := range doc.Tracks {
 		if seen[track.Type] || track.Muted || track.Locked {
@@ -167,6 +245,8 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 			}
 			if c.ShotId != nil {
 				clip.ShotID = *c.ShotId
+			} else {
+				clip.ShotID = oldClips[c.Id].ShotID
 			}
 			if c.TransitionIn != nil {
 				clip.TransitionIn = &Transition{Type: "fade", DurationMS: millis(c.TransitionIn.DurationTicks)}

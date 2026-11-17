@@ -1,5 +1,15 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：继续迁移 App 恢复与操作画面
+
+- 基线 38d229a；复用现有 Go UndoRedo/RestoreEDL/Renderer，提取无 Store 执行器，App 实际注入恢复与前后画面传输。没有第二个 Project 保存者，日常撤销仍直接保存，EDL 恢复保留真实审阅。
+- TypeScript 7 文件 / 83 项、Python 55 项、Go 4 包及 editor/httpapi race 全部通过；生产构建成功。新增真实 App HTTP 测试直接验证 Go recovery 被调用、取消不写盘、确认幂等、@1/2.0、跨工程/损坏输入拒绝及撤销/重做。
+- Go 新回归验证旧无 profile 快照、optional script/activePlanId 删除、ID/目录/任务/revision 不被快照覆盖、未知工程/方案信息保留、已提交任务/生成素材/交付记录及累计费用保留、恢复方案失效、坏栈失败不部分提交。
+- Go operation 模式真实解码 JPEG 验证 960×540、字幕元信息、空时间线纯黑、缺失媒体报错、取消/失败清理。既有两个写入者失败等待测试改为显式注入执行器，继续确保另一侧结束后才删除文件。
+- macOS arm64 未签名目录包重新构建，独立 userData 启动 PID 46643，包内页面端口 52213；Go/Python 二进制 SHA-256 与构建输入一致。页面通过文件选择加载真实测试工程 EDL，显示真实 before/after JPEG 和 100%→150% 音量变化。取消返回原工程；重新载入确认，片段属性 150%；撤销100%、重做150%，无逐次确认浮层。
+- 磁盘实读 volume=1.5、revision=7，原有两条交付记录保留；previews/*、.render-preview-* 和 .render-native-* 均为空，浏览器 error/warn 为空。截图 go-recovery-preview.jpg、go-recovery-workspace.jpg。最后补齐损坏历史栈保护后重跑 Go 并重新打包；UI/供应商/Python 未改动。最终包再次启动，页面 200，保存的 volume=1.5、两条交付记录均保留；最终 Go SHA-256 为 f8467c0f753ad0d9916fbda5302f2f3cda66741377277ab4e0746fe3fac0f6b7，与包内相同。
+- 原生窗口点击、Windows、签名/公证、真实在线识别质量及长视频内容质量仍未验收；完整 Go 项目/上传/暂存发布/方案/任务协调仍未完成。
+
 ## 2026-11-17：App 转写、字幕与媒体闭环
 
 - 基线 c80d7c9；App 原子命令和媒体探测注入现有 Go 服务，Python 唯一 Gateway 分段 ASR，Go 字幕映射/样式与共用 ASS 的 FFmpeg 预览/烧录；单一工程 Store 不变。

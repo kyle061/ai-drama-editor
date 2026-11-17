@@ -72,8 +72,14 @@ export async function startServer(
     backend.inspectMedia,
     backend.captions,
     backend.captionStyler,
+    backend.recovery,
   );
-  const operations = new OperationService(store, engine);
+  const operations = new OperationService(
+    store,
+    engine,
+    undefined,
+    backend.renderOperationFrame,
+  );
   const token = randomBytes(32).toString("hex");
   const uiDir =
     options.uiDir ||

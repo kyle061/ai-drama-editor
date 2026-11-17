@@ -61,3 +61,9 @@ POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务
 Go 设置不保存 API Key；系统密钥仍由 Electron safeStorage 保护，经过迁移适配层仅在实际调用时传给 Python。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。
 
 `transcribe` 接收 projectId/assetId/mediaPath/language，经已分配服务的 audio 授权；仅 openai/compatible/local 的 `audio/transcriptions` multipart 协议。Python 使用 runtime 注入的工作区与 FFmpeg/FFprobe，拆成最长 300 秒的 16kHz 单声道 WAV；必须由服务返回 verbose_json segments，拒绝缺失/越界时间戳，不虚构句时长。每段（含缓存命中）前通过私有 Go 会话重查当前授权；父连接中断时取消工作流和本地进程。最多 60 段/5 小时；单段遵循服务 timeoutMs，无自动重试。结果缓存于工程 `.analysis/transcripts`，内容哈希、模型/服务/地址、语言与版本共同隔离，不含 API Key。
+
+### App 恢复与操作画面
+
+私有 Go 服务 `POST /api/v1/editor/history` 接收 `{project, redo}`，`POST /api/v1/editor/restore-edl` 接收 `{project, edl}`（2.0 或合法 @1）；返回 detached Project，不打开/保存第二个 Store。App 沿用原暂存 ID → confirm/discard 边界；手动撤销直接确认，EDL 恢复保留审阅。历史不回滚已发生远程任务/生成素材/导出记录/费用，不接受快照覆盖 identity/path/jobs/revision。
+
+`POST /api/v1/render-preview` 默认保持导出 PNG/全分辨率；内部 `mode: "operation"` 返回 JPEG 与 atMs/width/height/empty/captions，保留字幕独立元信息，支持空时间线及已删除范围的黑场。App 只保存返回的 JPEG；取消断开请求并由 Go 停止 FFmpeg/清理临时目录，不传入输出路径。

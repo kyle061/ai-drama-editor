@@ -9,7 +9,7 @@
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
-- 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；撤销继续复用既有内容快照。
+- 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；App 撤销/重做与 EDL 恢复通过 Go 无 Store 执行器复用既有内容快照。已提交生成任务、生成素材、导出记录与已发生预算不随撤销丢失。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
 - App 的成片导出已迁至 Go `editor.Renderer`：仅接收已校验 EDL 2.0 与本地素材登记的不可变快照，复用既有 FFmpeg 渲染器，不打开/保存第二个 Project Store。Go 负责真实进度、任务 ID 幂等、取消等待与半成品清理；TypeScript 仅传输和把结果记入原工程，禁止回退 Node 渲染。导出目录由 Go 推导，拒绝外部素材/输出路径。桌面仍关闭实验 Go 编辑标志。
 - `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
@@ -31,7 +31,7 @@
 - 模型失败时暂停相关任务并说明原因，保留已完成结果，由操作者选择重试、更换已授权模型或取消；不得自动重试或切换供应商。提交状态不明时先核实远程状态，不能直接重发。已有未实现的恢复入口须在计划中如实标记，不得仅凭规则记录声称已交付。
 - 已发生的远程请求与费用不可因取消或撤销伪装成已撤回。模型翻译与分镜结果先取得再预览，确认不得重复请求。
 - 上传只操作工程中的副本，取消、过期、正常关闭清理未确认副本，源文件保持完整。
-- 前后画面只能由实际暂存时间线与 FFmpeg 生成；空时间线显示黑场，缺失素材报错。确认/取消先终止并等待画面任务再删临时文件；字幕叠加不代表 MP4 已烧录字幕。
+- App 前后画面通过同一 Go Renderer 的 operation 模式从暂存 EDL 生成真实 JPEG，保留裁切/淡入、独立字幕元信息；该模式允许空时间线/结果之外的黑场，导出模式仍拒绝无视频。TypeScript 仅传输与保存临时回执文件，不执行桌面预览 FFmpeg。前后画面只能由实际暂存时间线与 FFmpeg 生成；空时间线显示黑场，缺失素材报错。确认/取消先终止并等待画面任务再删临时文件；字幕叠加不代表 MP4 已烧录字幕。
 - 协议细节及 API 兼容性变更见 `docs/EDITING_PROTOCOL.md`。
 
 ## 产品真实性与验证

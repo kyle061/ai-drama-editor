@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, it, expect } from "vitest";
+import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -93,6 +93,87 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("实际 App 经 Go 恢复 EDL 与撤销重做，审阅取消不写盘、确认幂等且兼容旧版", async () => {
+    expect(service.engine.recovery).toBeDefined();
+    const restore = vi.spyOn(service.engine.recovery!, "restoreEdl");
+    const history = vi.spyOn(service.engine.recovery!, "history");
+    try {
+      let q: Project = await call("/projects", {
+        name: "恢复前的名称",
+        mode: "edit",
+        aspect: "16:9",
+      });
+      const edl = await call("/v1/projects/" + q.id + "/edl");
+      q = await call("/projects/" + q.id + "/update", { name: "修改后的名称" });
+      const before = await fs.readFile(
+        path.join(q.directory, "project.json"),
+        "utf8",
+      );
+      const prepare = async (input: unknown) => {
+        const response = await fetch(
+          service.url + "/api/projects/" + q.id + "/restore-edl",
+          {
+            method: "POST",
+            headers: {
+              Authorization: "Bearer " + token,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ edl: input }),
+          },
+        );
+        return { response, value: await response.json() };
+      };
+      let result = await prepare(edl);
+      expect(result.response.ok).toBe(true);
+      expect(result.value.kind).toBe("operation-preview");
+      expect(restore).toHaveBeenCalledTimes(1);
+      expect(
+        await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+      ).toBe(before);
+      await call("/projects/" + q.id + "/discard-operation", {
+        previewId: result.value.id,
+      });
+      expect((await call("/projects/" + q.id)).name).toBe("修改后的名称");
+      result = await prepare(edl);
+      const previewId = result.value.id;
+      q = await confirmPreview(result.value);
+      expect(q.name).toBe("恢复前的名称");
+      const revision = q.mutationGeneration;
+      q = await call("/projects/" + q.id + "/confirm-operation", { previewId });
+      expect(q.mutationGeneration).toBe(revision);
+      expect(restore).toHaveBeenCalledTimes(2);
+      q = await call("/projects/" + q.id + "/undo", {});
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(q.name).toBe("修改后的名称");
+      expect(q.mutationGeneration).toBeGreaterThan(revision);
+      q = await call("/projects/" + q.id + "/redo", {});
+      expect(history).toHaveBeenCalledTimes(2);
+      expect(q.name).toBe("恢复前的名称");
+      const legacy = await call("/projects/" + q.id + "/edl");
+      result = await prepare(legacy);
+      expect(result.response.ok).toBe(true);
+      q = await confirmPreview(result.value);
+      expect(q.name).toBe(q.id); // Legacy view has no display-name field.
+      const saved = await fs.readFile(
+        path.join(q.directory, "project.json"),
+        "utf8",
+      );
+      result = await prepare({ ...legacy, assets: null });
+      expect(result.response.ok).toBe(false);
+      expect(result.value.code).toBe("edl_input");
+      result = await prepare({
+        ...edl,
+        project: { ...edl.project, id: "other-project" },
+      });
+      expect(result.response.ok).toBe(false);
+      expect(
+        await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+      ).toBe(saved);
+    } finally {
+      restore.mockRestore();
+      history.mockRestore();
+    }
+  });
   it("真实音频经 Python Gateway 转写，Go 映射先预览；取消不落盘、确认幂等并可校对撤销导出", async () => {
     const original = structuredClone(service.store.settings);
     let requests = 0;

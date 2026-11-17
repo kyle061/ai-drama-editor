@@ -6,11 +6,71 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestOperationPreviewRealFramesEmptyTimelineAndCancellation(t *testing.T) {
+	renderer, request, directory := renderFixture(t)
+	preview, err := renderer.Preview(context.Background(), RenderPreviewRequest{EDL: request.EDL, Assets: request.Assets, AtMS: 1650, Mode: "operation"})
+	if err != nil || preview.Empty || preview.Width != 960 || preview.Height != 540 || len(preview.Captions) != 1 {
+		t.Fatal("invalid operation frame", err)
+	}
+	frame, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(preview.Image, "data:image/jpeg;base64,"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := jpeg.Decode(bytes.NewReader(frame))
+	if err != nil || image.Bounds().Dx() != 960 || image.Bounds().Dy() != 540 {
+		t.Fatal("not a real preview JPEG", err)
+	}
+	doc, _ := edl.Validate(request.EDL)
+	for i := range doc.Tracks {
+		doc.Tracks[i].Clips = []edl.EdlClip{}
+	}
+	doc.Subtitles = []edl.EdlSubtitle{}
+	data, _ := edl.Serialize(doc)
+	black, err := renderer.Preview(context.Background(), RenderPreviewRequest{EDL: data, Assets: request.Assets, AtMS: 1650, Mode: "operation"})
+	if err != nil || !black.Empty || len(black.Captions) != 0 {
+		t.Fatal("empty timeline did not yield black frame", err)
+	}
+	frame, _ = base64.StdEncoding.DecodeString(strings.TrimPrefix(black.Image, "data:image/jpeg;base64,"))
+	image, err = jpeg.Decode(bytes.NewReader(frame))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for y := 0; y < image.Bounds().Dy(); y += 30 {
+		for x := 0; x < image.Bounds().Dx(); x += 30 {
+			r, g, b, _ := image.At(x, y).RGBA()
+			if r+g+b > 1000 {
+				t.Fatal("empty frame contains fabricated picture")
+			}
+		}
+	}
+	if _, err = renderer.Preview(context.Background(), RenderPreviewRequest{EDL: data, Assets: request.Assets, AtMS: 0}); err == nil {
+		t.Fatal("export preview accepted a timeline without video")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err = renderer.Preview(ctx, RenderPreviewRequest{EDL: request.EDL, Assets: request.Assets, AtMS: 500, Mode: "operation"}); err == nil {
+		t.Fatal("cancelled preview completed")
+	}
+	if err = os.Remove(request.Assets[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = renderer.Preview(context.Background(), RenderPreviewRequest{EDL: request.EDL, Assets: request.Assets, AtMS: 500, Mode: "operation"}); err == nil {
+		t.Fatal("missing media became a black frame")
+	}
+	entries, _ := os.ReadDir(directory)
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".render-preview-") {
+			t.Fatal("preview left temporary files")
+		}
+	}
+}
 
 func TestBurnSubtitlesUsesRealPreviewAndRenderedPixels(t *testing.T) {
 	renderer, request, directory := renderFixture(t)

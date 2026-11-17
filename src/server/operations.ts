@@ -8,7 +8,6 @@ import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
 import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
 import type { Command, Project } from "../core/types.js";
-import { restoreEdlContent } from "../core/protocol.js";
 import { renderPreviewFrame } from "./previewFrame.js";
 import type { PreviewFrames } from "../core/edl.js";
 
@@ -131,12 +130,8 @@ async function applyAction(
       break;
     }
     case "restore-edl": {
-      engine.assertIdle(p);
-      engine.snapshot(p);
       const b = z.object({ edl: z.unknown() }).strict().parse(body);
-      restoreEdlContent(p, b.edl);
-      engine.invalidate(p);
-      await store.save(p);
+      await engine.restoreEdl(p, b.edl);
       break;
     }
     case "append": {
@@ -406,6 +401,7 @@ export class OperationService {
     private store: Store,
     private engine: Engine,
     private ttlMs = 10 * 60 * 1000,
+    private frameRenderer = renderPreviewFrame,
   ) {
     this.timer = setInterval(
       () => {
@@ -462,6 +458,7 @@ export class OperationService {
         this.engine.mediaInspector,
         this.engine.captionMapper,
         this.engine.captionStyler,
+        this.engine.recovery,
       );
     try {
       this.engine.assertIdle(p);
@@ -644,8 +641,8 @@ export class OperationService {
       // Wait for both writers before cleanup: a failed frame must not leave
       // its sibling writing a file after the preview has been discarded.
       const results = await Promise.allSettled([
-        renderPreviewFrame(staged.before, atMs, staged.frameFiles[0], signal),
-        renderPreviewFrame(staged.project, atMs, staged.frameFiles[1], signal),
+        this.frameRenderer(staged.before, atMs, staged.frameFiles[0], signal),
+        this.frameRenderer(staged.project, atMs, staged.frameFiles[1], signal),
       ]);
       const frames = results.map((result) => {
         if (result.status === "rejected") throw result.reason;

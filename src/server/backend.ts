@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline";
 import type {
@@ -18,6 +19,7 @@ import type { Edl } from "@auto-studio/edl";
 import { AppError } from "../core/errors.js";
 import { binaries } from "./media.js";
 import { createEdlRenderer } from "./renderEdl.js";
+import { toProtocolEdl } from "../core/protocol.js";
 
 export async function startBackend(directory: string) {
   const name =
@@ -92,6 +94,7 @@ export async function startBackend(directory: string) {
     route: string,
     data?: unknown,
     timeoutMs = 10000,
+    signal?: AbortSignal,
   ): Promise<T> => {
     let response: Response;
     try {
@@ -102,10 +105,13 @@ export async function startBackend(directory: string) {
           ...(data === undefined ? {} : { "Content-Type": "application/json" }),
         },
         body: data === undefined ? undefined : JSON.stringify(data),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
         redirect: "error",
       });
     } catch {
+      signal?.throwIfAborted();
       throw new AppError(
         "backend_unavailable",
         "Go 业务服务不可用，请重启应用后重试",
@@ -120,6 +126,46 @@ export async function startBackend(directory: string) {
     return value as T;
   };
   return {
+    renderOperationFrame: async (
+      project: Project,
+      atMs: number,
+      file: string,
+      signal: AbortSignal,
+    ) => {
+      const { image, ...metadata } = await request<{
+        image: string;
+        atMs: number;
+        width: number;
+        height: number;
+        empty: boolean;
+        captions: string[];
+      }>(
+        "/render-preview",
+        {
+          edl: toProtocolEdl(project),
+          assets: project.assets,
+          atMs,
+          mode: "operation",
+        },
+        30000,
+        signal,
+      );
+      if (!image.startsWith("data:image/jpeg;base64,"))
+        throw new AppError("preview_media", "Go 预览服务未返回真实 JPEG 画面");
+      signal.throwIfAborted();
+      await fs.writeFile(
+        file,
+        Buffer.from(image.slice(image.indexOf(",") + 1), "base64"),
+      );
+      signal.throwIfAborted();
+      return metadata;
+    },
+    recovery: {
+      history: (project: Project, redo: boolean) =>
+        request<Project>("/editor/history", { project, redo }),
+      restoreEdl: (project: Project, edl: unknown) =>
+        request<Project>("/editor/restore-edl", { project, edl }),
+    },
     pythonContext: { permissionUrl: url, permissionToken: token },
     renderPreview: (edl: Edl, assets: MediaAsset[], atMs: number) =>
       request<{ image: string; atMs: number }>(

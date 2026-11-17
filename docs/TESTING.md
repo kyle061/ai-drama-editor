@@ -20,3 +20,5 @@ CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语
 本轮实际结果和界面/桌面验收见 validation.md，未运行的环境必须明确列出。
 
 字幕回归包括真实 FFmpeg 分段/预览/烧录、缓存及授权撤销、Go 源时间到裁切片段映射、原子样式与撤销、ASS/路径转义、解码 PCM 音量比。ASR 集成使用明确标注的本机模拟供应商和真实音频，不等于识别质量验收。Web Audio 用浏览器 OfflineAudioContext 样本验证，不以 Node 模拟 DOM 代替。可额外执行 `node scripts/go.mjs test -race ./internal/editor ./internal/httpapi`。
+
+恢复回归直接调用真实 App → Go HTTP 链路，覆盖 @1/2.0 审阅取消/确认幂等、撤销重做、旧无 profile 快照、远程任务/费用不回滚和损坏栈拒绝。Go operation 预览通过 JPEG 解码检查真实尺寸/黑场，验证缺失媒体与取消清理；这不等于动态代理或原生窗口验收。

@@ -152,9 +152,9 @@ describe("EDL 与原子操作预览", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
   it("一侧预览失败时等待另一侧写完再清理，避免残留临时画面", async () => {
-    const preview = await operations.prepare(p, "edit", split);
     const files: string[] = [];
-    vi.spyOn(previewFrames, "renderPreviewFrame")
+    const renderer = vi
+      .fn<typeof previewFrames.renderPreviewFrame>()
       .mockRejectedValueOnce(new Error("source unavailable"))
       .mockImplementationOnce(async (_project, atMs, file) => {
         await new Promise((resolve) => setTimeout(resolve, 30));
@@ -162,6 +162,9 @@ describe("EDL 与原子操作预览", () => {
         await fs.writeFile(file, "test frame writer");
         return { atMs, width: 1, height: 1, empty: false, captions: [] };
       });
+    await operations.dispose();
+    operations = new OperationService(store, engine, undefined, renderer);
+    const preview = await operations.prepare(p, "edit", split);
     await expect(operations.previewFrames(p, preview.id)).rejects.toThrow(
       "source unavailable",
     );

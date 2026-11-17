@@ -70,6 +70,10 @@ func within(root, file string) bool {
 }
 
 func (s *Renderer) snapshot(request RenderRequest) (Project, edl.Edl, error) {
+	return s.resolveSnapshot(request, true)
+}
+
+func (s *Renderer) resolveSnapshot(request RenderRequest, requireVideo bool) (Project, edl.Edl, error) {
 	doc, err := edl.Validate(request.EDL)
 	if err != nil {
 		return Project{}, doc, err
@@ -103,7 +107,7 @@ func (s *Renderer) snapshot(request RenderRequest) (Project, edl.Edl, error) {
 			required[clip.ImportedAudioAssetID] = true
 		}
 	}
-	if !hasVideo {
+	if requireVideo && !hasVideo {
 		return Project{}, doc, errors.New("时间线上没有视频或图片")
 	}
 	seen := map[string]bool{}

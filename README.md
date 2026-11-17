@@ -96,3 +96,5 @@ npm run ai:bundle  # 打包 Python worker 与唯一 EDL Schema，排除界面框
 当前阶段需求见 [PRD](docs/PRD.md)，早期依据保留在 [v0.2 需求归档](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。
 
 完整 V1.0 页面与能力对照见 [需求落地清单](docs/REQUIREMENTS_MATRIX.md)。只有在 App 中实际可用并完成相应验收的能力才能标记交付。
+
+桌面撤销/重做、EDL 恢复与操作前后静帧也已使用 Go 公共执行器。历史恢复保留已发生的远程任务、生成素材、导出记录和费用；空时间线用真实黑场，缺失媒体明确报错。项目/上传、暂存保存、方案与统一任务协调仍待完整 Go 切换。
