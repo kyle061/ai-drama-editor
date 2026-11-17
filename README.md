@@ -2,6 +2,8 @@
 
 面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**，最终桌面框架使用 Electron，保留当前 React 界面。业务按文档迁移至 Go，模型适配与 AI 工作流使用 Python/FastAPI，FFmpeg 处理真实媒体。**迁移尚未全部完成：当前 App 的项目/编辑协调仍有 TypeScript 实现，不把它写成已经完成 Go 接管。**
 
+也可通过独立 Go HTTPS 登录入口在 Linux 服务器托管现有编辑器，保留单操作者及同一工程权威，部署 / 验收 / 回滚见 [服务器部署文档](docs/SERVER_DEPLOYMENT.md)。
+
 ![手动编辑直接保存的剪辑工作台](docs/screenshots/direct-edit-workspace.jpg)
 
 界面采用素材库、播放器、AI／片段属性、视频／音频／字幕时间线布局。手动编辑直接生效并自动保存，保留撤销重做；AI 结果和 EDL 恢复保留整体审阅。图中彩条是明确的本地验证样片；验证范围见 [开发验收记录](docs/validation.md)。

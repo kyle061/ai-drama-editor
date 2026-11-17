@@ -1,0 +1,24 @@
+[Unit]
+Description=AI Auto Studio editor coordinator
+After=network.target
+
+[Service]
+Type=simple
+User=auto-studio
+Group=auto-studio
+WorkingDirectory=/opt/ai-auto-studio/current
+EnvironmentFile=/etc/ai-auto-studio/editor.env
+ExecStart=/opt/ai-auto-studio/runtime/node/bin/node dist/server/server/main.js
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/ai-auto-studio
+
+[Install]
+WantedBy=multi-user.target

@@ -1,5 +1,11 @@
 # 架构与渐进迁移
 
+## 服务器浏览器入口
+
+服务器部署复用原有 UI / 本机协调器和单一 Project 保存权威，新增独立 Go `cmd/access-gateway` 仅提供 HTTPS、登录会话和受保护反向代理。网关校验公网 Host / Origin 后转换为内部 loopback 请求，保留原协调器校验、App Bearer、媒体 Cookie 与 Range；不执行编辑、不访问工程 Store、不实现供应商协议。
+
+systemd 以专用非登录账号运行程序，发布与数据目录分离。协调器仍是迁移期 TypeScript，Go 执行编辑 / 恢复 / 渲染，Python 是唯一 Model Gateway；没有借部署重复建立业务后端。服务器可通过环境配置系统 FFmpeg / FFprobe，Electron 默认路径不变。浏览器没有桌面钥匙串，API Key 只在进程内存，未声称持久加密保存。配置、证书及回滚见 [SERVER_DEPLOYMENT.md](SERVER_DEPLOYMENT.md)。
+
 ## 当前目录与边界
 
 | 位置 | 实际职责 |

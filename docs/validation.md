@@ -1,5 +1,17 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：177.0.143.62 单操作者托管
+
+- 基线 `6afba24` 工作区干净且与远程一致。新增 Go HTTPS access gateway、服务器安装 / 构建 / 验收脚本与媒体路径环境配置，沿用原 Project / 预览确认 / Model Gateway，无第二个工程 Store。
+- `npm test` 83 项，`npm run test:go` 5 包（含网关 5 项），`npm run test:python` 55 项，生产构建全部通过；网关 `-race` 通过。初次在受限沙箱内监听失败，获得运行权限后重跑全部相关测试通过，不把跳过计作通过。
+- Debian 13 amd64，独立 Node 22.22.0（官方 SHA-256 校验）、Python 3.13 venv、Linux Go 程序、FFmpeg 7.1.5 与 Noto CJK。两个 systemd 服务运行于 `auto-studio`，enabled、active/running、NRestarts=0；业务 API 与 Go 子服务仅监听 127.0.0.1，公网只有 HTTPS 网关 443（原 SSH / 系统端口保留）。
+- 服务器 `smoke.py` 经 HTTPS 实际登录，验证无 AI Key 的真实媒体上传、预览 ID 确认分割、撤销重做、2.0.0 EDL、Go 导出、Cookie Range 播放与成片下载。FFprobe：1920×1080、H.264/AAC、3.021333 秒。样片是明确标注的 FFmpeg 测试信号，不是业务演示素材。
+- 从用户本机公网通过 SSH 取回的证书验证 TLS，登录 / bootstrap / 工程读取 / 下载成功，实际成片 1,308,316 字节；无登录 `/api/session` 401，携带无关站点 Origin 403。未绕过浏览器证书拦截；浏览器入口经 SSH 隧道检查远程页面、真实播放到 2.99 秒、导出设置与已完成记录，验收截图保存在工作区 outputs 部署目录，不含凭据。
+- 重启协调器后重新建立 App Session，工程保留 2 段、1 个成片及相同 mutationGeneration，导出文件存在。以非 root 服务账号实际启动服务器 Python Gateway，health 为 ok，未发送供应商请求。
+- 使用 IP 自签名证书，首次浏览器访问仍有信任提示；真实 AI 账号、长视频负载、受信任域名证书、Windows 与原生 Electron 交互不在本轮验收范围。浏览器版 API Key 仅服务内存，重启需重新输入。
+
+部署和回滚操作见 [SERVER_DEPLOYMENT.md](SERVER_DEPLOYMENT.md)，未把单操作者托管标记为完整多租户云平台。
+
 ## 2026-11-17：继续迁移 App 恢复与操作画面
 
 - 基线 38d229a；复用现有 Go UndoRedo/RestoreEDL/Renderer，提取无 Store 执行器，App 实际注入恢复与前后画面传输。没有第二个 Project 保存者，日常撤销仍直接保存，EDL 恢复保留真实审阅。

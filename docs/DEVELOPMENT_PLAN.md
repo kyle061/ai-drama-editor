@@ -138,3 +138,17 @@
 - [x] App 操作前后画面接同一 Go Renderer 的 operation 模式：真实 JPEG、原裁切/淡入、字幕元信息、空时间线/移除片段后的黑场。缺失媒体报错，取消终止 FFmpeg，双画面完成后清理。日常编辑不新增弹窗。
 - [x] TypeScript 7 文件 / 83 项、Python 55 项、Go 4 包及 editor/httpapi race、生产构建通过；新 macOS 包内页面实际恢复取消/确认/撤销/重做，磁盘和清理复验通过。
 - [ ] 完整 Go 协调仍缺项目保存/上传/SRT/方案/任务与暂存发布的整体切换；当前不宣称已移除全部 TypeScript 业务。
+
+## 用户指定服务器部署（2026-11-17）
+
+- [x] 检查 `177.0.143.62`：Debian 13 / amd64、约 2GB 内存、部署前约 17GB 可用磁盘；无其他业务端口，沿用授权 SSH 登录，不修改 `.12` 服务器。
+- [x] 部署现有完整 UI / 协调器、Linux Go 执行器、Python venv 和真实系统 FFmpeg / FFprobe / Noto CJK，未部署未接入业务的 Compose 脚手架。
+- [x] 新增独立 Go HTTPS 登录网关，保护页面 / session / API / 媒体 / 下载；原协调器与 Go/Python 端口只监听本机。独立随机应用密码与 SSH 密码分开，凭据不进仓库或日志。
+- [x] 专用非登录账号、systemd 开机自启动、只读发布目录、独立持久工程目录；实际服务重启后工程、分割、导出记录和文件仍可读取。
+- [x] 服务器 HTTPS 实测：无 AI Token 创建工程、真实测试视频上传、原子预览确认分割、撤销重做、EDL 2.0、Go 1080p H.264/AAC 导出与下载，FFprobe 1920×1080 / 3.021333 秒。
+- [x] 本机公网实测 TLS（信任 SSH 取得的证书）、登录 / bootstrap / 1,308,316 字节成片下载；未登录 session 返回 401、外站 Origin 返回 403。浏览器经 SSH 隧道检查远程项目、视频播放、导出配置与真实完成记录。
+- [x] TypeScript 83 项、Python 55 项、Go 5 包（含网关 5 项）通过；网关 race、生产构建、Linux 原生 Python Gateway health、shell 语法与 diff 检查通过。
+- [ ] 正式域名及公网受信任证书：当前 IP 自签名证书有首次访问提示，未冒充受信任证书。
+- [ ] 真实 AI 供应商绑定与长视频性能验收；本轮没有上传用户私有素材或复用本机 AI Key，也未把部署记为多租户、Windows 或原生 Electron 验收。
+
+操作方式和回滚见 [SERVER_DEPLOYMENT.md](SERVER_DEPLOYMENT.md)。

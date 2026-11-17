@@ -9,8 +9,12 @@ import type { Beat, MediaAsset, Clip } from "../core/types.js";
 
 const unpack = (file: string) =>
   file.replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
-const ffprobe = unpack((probeStatic as { path: string }).path);
-const ffmpeg = unpack(ffmpegStatic as unknown as string);
+const ffprobe = unpack(
+  process.env.AUTO_STUDIO_FFPROBE || (probeStatic as { path: string }).path,
+);
+const ffmpeg = unpack(
+  process.env.AUTO_STUDIO_FFMPEG || (ffmpegStatic as unknown as string),
+);
 export const binaries = { ffmpeg, ffprobe };
 
 export function run(

@@ -1,0 +1,97 @@
+"""Server acceptance using a clearly labelled, actually encoded test fixture.
+
+Run as root after install. Never calls a paid provider; credentials and session
+tokens stay in memory. Leaves one labelled project for browser verification.
+"""
+import http.cookiejar
+import json
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+def main():
+    access = dict(line.split(': ', 1) for line in Path('/etc/ai-auto-studio/access.txt').read_text().splitlines() if ': ' in line)
+    base = access['URL']
+    context = ssl.create_default_context(cafile='/etc/ai-auto-studio/tls.crt')
+    cookies = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), urllib.request.HTTPCookieProcessor(cookies))
+    # The shared app token must not be obtainable without gateway login.
+    try:
+        opener.open(urllib.request.Request(base+'/api/session', headers={'X-Jingxu-Client':'desktop-v1'}))
+        raise AssertionError('Unprotected app session')
+    except urllib.error.HTTPError as err:
+        assert err.code == 401
+    opener.open(urllib.request.Request(base+'/_access/login', data=urllib.parse.urlencode({'username':access['Username'], 'password':access['Password']}).encode(), headers={'Origin':base})).read()
+    token = json.load(opener.open(urllib.request.Request(base+'/api/session', headers={'X-Jingxu-Client':'desktop-v1'})))['token']
+
+    def call(route, body=None, raw=None, extra=None):
+        headers = {'Authorization':'Bearer '+token}
+        if body is not None or raw is not None:
+            headers.update({'Origin':base, 'Content-Type':'application/octet-stream' if raw is not None else 'application/json'})
+        if extra:
+            headers.update(extra)
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        response = opener.open(urllib.request.Request(base+route, data=data, headers=headers), timeout=180)
+        return json.load(response)
+
+    boot = call('/api/bootstrap')
+    assert not any(boot['hasKeys'].values()), 'This smoke test expects a fresh, unbound workspace'
+    project = call('/api/projects', {'name':'部署验收（自动生成测试样片）', 'mode':'edit', 'aspect':'16:9'})
+    project_id = project['id']
+    root = '/api/projects/'+project_id
+
+    def edit(action, body):
+        preview = call(root+'/'+action, body)
+        assert preview['kind'] == 'operation-preview'
+        return call(root+'/confirm-operation', {'previewId':preview['id']})
+
+    with tempfile.TemporaryDirectory(prefix='auto-studio-smoke-') as temp:
+        fixture = Path(temp)/'deployment-test-pattern.mp4'
+        subprocess.run(['ffmpeg','-v','error','-y','-f','lavfi','-i','testsrc2=size=320x180:rate=30','-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-t','3','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',str(fixture)], check=True)
+        preview = call(root+'/upload?name=deployment-test-pattern.mp4', raw=fixture.read_bytes())
+        assert preview['kind'] == 'operation-preview'
+        project = call(root+'/confirm-operation', {'previewId':preview['id']})
+        assert len(project['assets']) == 1 and len(project['clips']) == 1
+        asset_id = project['assets'][0]['id']
+        # Verify the authenticated media cookie and byte-range path.
+        response = opener.open(urllib.request.Request(base+root+'/media?id='+asset_id, headers={'Range':'bytes=0-31'}))
+        assert response.status == 206 and len(response.read()) == 32
+        project = edit('edit', {'commands':[{'type':'split','clipId':project['clips'][0]['id'],'atMs':1500,'rightId':'smoke-right'}], 'label':'部署验收分割'})
+        assert len(project['clips']) == 2
+        project = edit('undo', {})
+        assert len(project['clips']) == 1
+        project = edit('redo', {})
+        assert len(project['clips']) == 2
+        edl = call('/api/v1/projects/'+project_id+'/edl')
+        assert edl['schemaVersion'] == '2.0.0'
+        call(root+'/export', {'subtitleMode':'sidecar'})
+        deadline = time.monotonic()+120
+        while time.monotonic() < deadline:
+            project = call(root)
+            if any(job['state']=='failed' for job in project['jobs']):
+                raise AssertionError('Export failed: '+json.dumps(project['jobs'], ensure_ascii=False))
+            if not any(job['state'] in ('running','queued') for job in project['jobs']) and project['deliverables']:
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError('Export timed out')
+        deliverable = project['deliverables'][-1]
+        output = Path(temp)/'verified.mp4'
+        response = opener.open(base+root+'/download?id='+deliverable['id'])
+        output.write_bytes(response.read())
+        result = json.loads(subprocess.check_output(['ffprobe','-v','error','-show_format','-show_streams','-of','json',str(output)]))
+        video = next(s for s in result['streams'] if s['codec_type']=='video')
+        audio = next(s for s in result['streams'] if s['codec_type']=='audio')
+        assert (video['width'],video['height'],video['codec_name'],audio['codec_name']) == (1920,1080,'h264','aac')
+        assert 2.9 < float(result['format']['duration']) < 3.2
+        print(json.dumps({'result':'PASS','projectId':project_id,'video':'1920x1080 H.264/AAC','duration':result['format']['duration'],'checks':['access protection','login','bootstrap without AI keys','real video upload','range playback','preview-confirm split','undo','redo','EDL 2.0','Go export','authenticated download']}, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()
