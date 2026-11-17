@@ -187,11 +187,16 @@ func New(options ...Options) http.Handler {
 			var body struct {
 				ProviderID string `json:"providerId"`
 				Kind       string `json:"kind"`
+				Operation  string `json:"operation,omitempty"`
 			}
 			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 			decoder.DisallowUnknownFields()
 			if err := decoder.Decode(&body); err != nil {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的授权检查"})
+				return
+			}
+			if body.Operation != "" && (body.Operation != "production-planning" || body.Kind != "text") {
+				write(w, 422, map[string]string{"code": "input", "error": "无效的模型操作检查"})
 				return
 			}
 			snapshot := config.Settings.Snapshot()
@@ -207,6 +212,12 @@ func New(options ...Options) http.Handler {
 			labels := map[string]string{"text": "文字", "audio": "音频", "frames": "视频关键帧", "video": "视频生成请求"}
 			if !registered || !allowed[body.Kind] {
 				write(w, 403, map[string]string{"code": "data_scope", "error": "请在 AI 设置中允许此服务接收" + labels[body.Kind]})
+				return
+			}
+			// Planning has no verified text-model price or charge ceiling yet.
+			// A finite user budget must fail closed, even when it has room left.
+			if body.Operation == "production-planning" && snapshot.BudgetLimit != nil {
+				write(w, 409, map[string]string{"code": "budget_unknown", "error": "已设置预算上限，但此策划工具的模型价格未知，无法核实本次调用是否超额；已暂停且未发送模型请求。保留预算设置，待支持价格与额度核验后再继续。"})
 				return
 			}
 			write(w, 200, map[string]bool{"allowed": true})

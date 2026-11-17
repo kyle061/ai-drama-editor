@@ -14,6 +14,7 @@ let directory: string;
 let token = "";
 let calls = 0;
 let fail = false;
+let beforeReply: (() => Promise<void>) | undefined;
 const script = {
   title: "Fixture script",
   summary: "Explicit test planning",
@@ -102,6 +103,9 @@ beforeAll(async () => {
           ],
         }
       : script;
+    const updatePolicy = beforeReply;
+    beforeReply = undefined;
+    await updatePolicy?.();
     res.end(
       JSON.stringify({
         choices: [{ message: { content: JSON.stringify(result) } }],
@@ -225,5 +229,91 @@ describe("App Agent and hosted encrypted credential integration", () => {
     const saved = await call<ProductionTask>("/production/tasks/" + task.id);
     expect(saved.state).toBe("succeeded");
     expect(calls).toBe(3);
+  });
+  it("checks the live Go budget before every planning call and preserves completed work", async () => {
+    const initialCalls = calls;
+    const settings = (await call<{ settings: AppSettings }>("/bootstrap"))
+      .settings;
+    const project = await call<Project>("/projects", {
+      name: "Explicit budget policy fixture",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const original = await fs.readFile(
+      path.join(project.directory, "project.json"),
+      "utf8",
+    );
+    let task = await call<ProductionTask>("/production/agents", {
+      projectId: project.id,
+      requestId: "budget-policy-fixture",
+      article: "Explicit fixture article for budget enforcement.",
+      goal: "Test policy without bypassing configured limits.",
+      mode: "auto",
+      providerId: "openai",
+      targetSeconds: 10,
+    });
+    const setBudget = async (limit: number | null) => {
+      settings.budgetLimit = limit;
+      await call("/settings", settings);
+    };
+    try {
+      // Changed after creation: the persisted task may not override current policy.
+      await setBudget(1000);
+      task = await call<ProductionTask>(
+        "/production/tasks/" + task.id + "/control",
+        {
+          action: "start",
+          revision: task.revision,
+        },
+      );
+      task = await wait(task, "paused");
+      expect(task.error).toContain("预算上限");
+      expect(task.steps[1].requiresRetry).toBe(true);
+      expect(calls).toBe(initialCalls);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(calls).toBe(initialCalls);
+
+      await setBudget(null);
+      // Change policy while the first call is in flight: the second must recheck it.
+      beforeReply = () => setBudget(1000);
+      task = await call<ProductionTask>(
+        "/production/tasks/" + task.id + "/control",
+        {
+          action: "retry",
+          revision: task.revision,
+        },
+      );
+      task = await wait(task, "paused");
+      expect(task.error).toContain("预算上限");
+      expect(task.steps[1].state).toBe("succeeded");
+      expect(task.steps[2].requiresRetry).toBe(true);
+      expect(calls).toBe(initialCalls + 1);
+
+      await setBudget(null);
+      task = await call<ProductionTask>(
+        "/production/tasks/" + task.id + "/control",
+        {
+          action: "retry",
+          revision: task.revision,
+        },
+      );
+      task = await wait(task, "waiting_approval");
+      expect(calls).toBe(initialCalls + 2);
+      expect(task.steps[1].attempts).toHaveLength(2);
+      expect(
+        await fs.readFile(path.join(project.directory, "project.json"), "utf8"),
+      ).toBe(original);
+      expect(
+        (await call<{ settings: AppSettings }>("/bootstrap")).settings
+          .budgetSpent,
+      ).toBe(settings.budgetSpent);
+      await call("/production/tasks/" + task.id + "/control", {
+        action: "cancel",
+        revision: task.revision,
+      });
+    } finally {
+      beforeReply = undefined;
+      await setBudget(null);
+    }
   });
 });

@@ -31,7 +31,7 @@ AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templat
 
 - GET /api/v1/health、POST /api/v1/edl/validate：无凭据的健康与纯协议校验。校验体为 EDL 对象，成功 `{valid:true,edl}`，结构/语义错误 422，请求超过 2MB 返回 413。
 - GET /api/v1/settings、POST /api/v1/settings：设置唯一读写权威，校验、兼容授权合并、原子落盘后发布；桌面设置路由已接入。
-- POST /api/v1/permissions/check：`{providerId,kind}`，kind 为 text/audio/frames/video；核对已保存且启用服务的授权，未授权返回 403，成功 `{allowed:true}`。内容发送前实际调用，不以客户端勾选状态代替服务端检查。
+- POST /api/v1/permissions/check：`{providerId,kind,operation?}`，kind 为 text/audio/frames/video；核对已保存且启用服务的授权，未授权返回 403，成功 `{allowed:true}`。内容发送前实际调用，不以客户端勾选状态代替服务端检查。当前可选 operation 仅接受 `production-planning` 且 kind=text：若 Go 当前 settings 有预算上限，因文字价格/费用上界未知返回 409 `budget_unknown`，策划暂停且不发送模型请求；未知 operation 返回 422。省略 operation 保持既有权限检查兼容；此为私有服务接口，不开放浏览器直调。
 
 设置、授权、导出及实验编辑路由均要求 `Authorization: Bearer <独立服务会话>`，限制本机 Host，拒绝带 Origin 或跨站来源的请求。没有远程用户登录、账户或云端工程 API。
 

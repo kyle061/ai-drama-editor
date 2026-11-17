@@ -73,11 +73,21 @@ class ModelGateway:
             raise GatewayError("data_scope", "缺少 Go 当前授权，已停止发送内容")
         async with httpx.AsyncClient(timeout=5,follow_redirects=False,trust_env=False) as client:
             try:
-                response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json={"providerId":request.provider.id,"kind":kind})
+                check = {"providerId":request.provider.id,"kind":kind}
+                if request.action == "production":
+                    check["operation"] = "production-planning"
+                response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
+                    if response.status_code == 409:
+                        try:
+                            failure = response.json()
+                        except ValueError:
+                            failure = {}
+                        if isinstance(failure, dict) and failure.get("code") == "budget_unknown":
+                            raise GatewayError("budget_unknown", "已设置预算上限，但策划模型价格未知，无法核实本次调用是否超额；任务已暂停，未发送模型请求。", 409)
                     raise GatewayError("data_scope", "此服务的内容授权已撤销或不可用，请检查 AI 设置",403)
             except httpx.HTTPError as error:
-                raise GatewayError("data_scope", "无法核实 Go 当前授权，转写已停止") from error
+                raise GatewayError("data_scope", "无法核实 Go 当前授权，已停止发送内容") from error
 
     async def speech_chunk(self, request: GatewayRequest, audio: bytes) -> dict:
         base, headers = self.connection(request)

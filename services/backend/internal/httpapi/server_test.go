@@ -132,6 +132,34 @@ func TestSettingsAreAuthenticatedAndPermissionChecked(t *testing.T) {
 			t.Fatal(item, got.Code, got.Body.String())
 		}
 	}
+	// Text planning has unknown pricing: even a high, unspent cap must block it.
+	budget := 1000.0
+	next.BudgetLimit = &budget
+	body, _ = json.Marshal(next)
+	if got := call("POST", "/settings", body, "test-only-session-token", ""); got.Code != 200 {
+		t.Fatal(got.Code, got.Body.String())
+	}
+	for _, item := range []struct {
+		body   string
+		status int
+	}{
+		{`{"providerId":"compatible","kind":"text","operation":"production-planning"}`, 409},
+		{`{"providerId":"compatible","kind":"text","operation":"arbitrary"}`, 422},
+		{`{"providerId":"openai","kind":"audio","operation":"production-planning"}`, 422},
+		{`{"providerId":"openai","kind":"audio"}`, 200},
+	} {
+		if got := call("POST", "/permissions/check", []byte(item.body), "test-only-session-token", ""); got.Code != item.status {
+			t.Fatal(item, got.Code, got.Body.String())
+		}
+	}
+	next.BudgetLimit = nil
+	body, _ = json.Marshal(next)
+	if got := call("POST", "/settings", body, "test-only-session-token", ""); got.Code != 200 {
+		t.Fatal(got.Code)
+	}
+	if got := call("POST", "/permissions/check", []byte(`{"providerId":"compatible","kind":"text","operation":"production-planning"}`), "test-only-session-token", ""); got.Code != 200 {
+		t.Fatal(got.Code, got.Body.String())
+	}
 	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{}
 	body, _ = json.Marshal(next)
 	if got := call("POST", "/settings", body, "test-only-session-token", ""); got.Code != 200 {
