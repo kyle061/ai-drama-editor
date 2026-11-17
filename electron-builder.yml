@@ -9,6 +9,11 @@ files:
 asarUnpack:
   - node_modules/ffmpeg-static/**
   - node_modules/ffprobe-static/**
+extraResources:
+  - from: .tools/backend
+    to: backend
+  - from: .tools/ai-service
+    to: ai-service
 mac:
   category: public.app-category.video
   target: [dmg]

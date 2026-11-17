@@ -1,10 +1,11 @@
 import copy
 import json
+import sys
 from pathlib import Path
 from typing import cast
 from jsonschema import Draft7Validator
 from .edl_types import Edl
-SCHEMA_PATH = Path(__file__).resolve().parents[3] / 'packages/edl/schema/edl.schema.json'
+SCHEMA_PATH = (Path(sys._MEIPASS) / 'schema/edl.schema.json') if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[3] / 'packages/edl/schema/edl.schema.json'
 SCHEMA = json.loads(SCHEMA_PATH.read_text())
 VALIDATOR = Draft7Validator(SCHEMA)
 MAX_TIME = 9007199254740991

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
+import { startBackend } from "./backend.js";
 import { Store } from "./store.js";
 import { ModelGateway, type Cipher } from "./ai.js";
 import { Engine } from "./engine.js";
@@ -59,7 +60,9 @@ export async function startServer(
     path.join(process.cwd(), "workspace-data");
   const store = new Store(directory);
   await store.init();
-  const ai = new ModelGateway(store, options.cipher);
+  const backend = await startBackend(directory);
+  store.settings = await backend.settings();
+  const ai = new ModelGateway(store, options.cipher, backend);
   await ai.init();
   const engine = new Engine(store, ai);
   const operations = new OperationService(store, engine);
@@ -149,52 +152,9 @@ export async function startServer(
           });
         }
         if (url.pathname === "/api/settings" && req.method === "POST") {
-          const schema = z.object({
-            providers: z
-              .array(
-                z.object({
-                  id: z.string().regex(/^[a-z0-9_-]+$/),
-                  kind: z.enum([
-                    "openai",
-                    "anthropic",
-                    "gemini",
-                    "deepseek",
-                    "compatible",
-                    "video",
-                    "local",
-                  ]),
-                  name: z.string().max(100),
-                  baseUrl: z.string().max(2000),
-                  model: z.string().max(200),
-                  timeoutMs: number.min(1000).max(300000),
-                  concurrency: number.int().min(1).max(4),
-                  enabled: z.boolean(),
-                  pricePerSecond: number.nonnegative().optional(),
-                }),
-              )
-              .max(20),
-            assignments: z.object({
-              plan: text,
-              script: text,
-              translate: text,
-              transcribe: text,
-              trendSummary: text,
-              video: text,
-            }),
-            dataScope: z.object({
-              allowText: z.boolean(),
-              allowAudio: z.boolean(),
-              allowFrames: z.boolean(),
-              allowVideo: z.boolean(),
-              authorizedProviderIds: z.array(z.string()).max(20),
-            }),
-            budgetLimit: number.positive().nullable(),
-            animationMs: number.min(0).max(3000),
-            executionMode: z.enum(["continuous", "step"]),
-          });
-          const body = schema.parse(await jsonBody(req));
-          store.settings = { ...store.settings, ...body };
-          await store.saveSettings();
+          // Migration bridge only: Go owns validation, permission merging,
+          // serialization and persistence. Never write settings here.
+          store.settings = await backend.saveSettings(await jsonBody(req));
           return apiJson(res, store.settings);
         }
         const providerRoute = url.pathname.match(
@@ -461,6 +421,8 @@ export async function startServer(
     }
   });
   server.on("close", () => {
+    backend.stop();
+    ai.shutdown();
     void operations.dispose();
   });
   await new Promise<void>((resolve, reject) => {

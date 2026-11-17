@@ -1,6 +1,11 @@
 const { app, BrowserWindow, safeStorage, shell, dialog } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+// Isolate package verification from an already running editor and its projects.
+// Normal launches preserve Electron's existing userData location.
+if (process.env.AUTO_STUDIO_USER_DATA_DIR) {
+  app.setPath("userData", path.resolve(process.env.AUTO_STUDIO_USER_DATA_DIR));
+}
 let service;
 let window;
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -12,6 +17,16 @@ app.on("second-instance", () => {
 });
 async function openWindow() {
   if (!service) {
+    if (app.isPackaged) {
+      process.env.AUTO_STUDIO_BACKEND_BINARY = path.join(
+        process.resourcesPath, "backend",
+        "auto-studio-backend" + (process.platform === "win32" ? ".exe" : ""),
+      );
+      process.env.AUTO_STUDIO_AI_BINARY = path.join(
+        process.resourcesPath, "ai-service", "auto-studio-ai",
+        "auto-studio-ai" + (process.platform === "win32" ? ".exe" : ""),
+      );
+    }
     const { startServer } = await import(
       pathToFileURL(path.join(__dirname, "../dist/server/server/main.js")).href
     );

@@ -10,9 +10,9 @@
 | packages/editing-engine | 既有 core Command 引擎的导出边界，不是第二个引擎 |
 | packages/shared / packages/ui | 现有公共类型和组件的兼容导出边界 |
 | src/core | 当前 Project 模型、原子命令、撤销快照、旧 EDL 与 2.0 适配迁移 |
-| src/server | 现有本机项目/素材/预览/模型/渲染服务；不在 Electron 主进程中运行复杂业务 |
-| services/backend | Go REST 服务基础；当前实际提供 health 和 EDL 校验，不拥有另一份编辑状态 |
-| services/ai-service | FastAPI 服务基础、EDL 输入验证；未接 AI 工作流，不直接管理项目数据库 |
+| src/server | 迁移中的本机项目/素材/预览/渲染协调；设置仅转发 Go，模型仅转发 Python，不新增业务规则 |
+| services/backend | Go REST、EDL 校验、服务设置与授权；编辑执行器在独立工作区进行迁移验证，桌面尚未切换 |
+| services/ai-service | FastAPI、唯一 ModelGateway 供应商适配、EDL 验证；视频分析工作流未实现，不直接管理项目数据库 |
 | infra | 可选开发 Compose、PostgreSQL / SQLite 版本化索引基础 SQL；尚未接管项目存储 |
 
 ## 数据权威
@@ -21,19 +21,25 @@
 
 恢复流程为 EDL 校验 → 当前素材登记匹配 → 在 detached Project 上恢复 → 真实差异与画面 → 用户确认 → 原子写盘 → 发布 live Project。原格式、数据目录、供应商凭据与生成任务保持兼容。
 
-旧 @1 API 与新 `/api/v1` 过渡路由并存。桌面目前仍由 TypeScript 本机服务协调；Go 只新增可独立运行的协议边界。本轮没有声称 Go 已接管项目 CRUD 或 Model Gateway。
+旧 @1 API 与新 `/api/v1` 过渡路由并存。设置的 `settings.json` 改由 Go 单独负责校验、合并、原子保存与发布，TypeScript 仅保留已保存镜像。模型列表、文字和视频供应商 HTTP 请求已移至 Python；桌面 UI 仍调用兼容 API。工程编辑协调仍有存量 TypeScript，尚未完成整体 Go 切换。
+
+Go 编辑迁移读取同一 formatVersion 1，在保存时保留旧工程的剧本、角色、方案等未知字段；通过旧格式内容快照支持撤销重做，导出先派生并校验 EDL 2.0，再通过独立素材登记解析路径。`AUTO_STUDIO_GO_EDITOR=1` 只允许在独立验证工作区开启，避免形成两个同时可编辑的工程权威。桌面侧的素材上传、所有编辑路由、AI 方案执行、前后画面及兼容验收尚未全部切换，不能把 Go API 成功视作已完成 App 迁移。
 
 ## 目标技术栈的落地顺序
 
-已使用 Electron、React strict、Vite、FFmpeg、Zustand、TanStack Query、Tailwind，新增 Go 与 Python/FastAPI。现有 ModelGateway 继续是唯一模型入口；下一阶段逐项迁移到 Go 协调，Python 接受经验证的任务，不直接改编辑状态。
+最终选择 Electron，保留 React strict、Vite、Zustand、TanStack Query、Tailwind 界面。Electron 仅承担壳和系统集成；业务迁 Go，模型适配/工作流迁 Python/FastAPI，媒体执行 FFmpeg。迁移优先于继续扩展 Node 业务；下一优先级是完成桌面编辑协调的 Go 切换，并保持已有功能和数据兼容。
+
+Go 子进程和 Python 服务使用单独随机本机会话，绑定 127.0.0.1，不开放给外网。保存权限不上传数据；内容请求先查 Go 当前授权，再由 Python 检查具体内容种类。模型错误不自动重试或切换。Python 服务按需启动，无 Token 的本地编辑不启动模型请求。桌面包内置 Go 可执行文件、Python/FastAPI worker 与唯一 EDL Schema；凭据继续由 Electron safeStorage 保存，密钥不进入工程、Git 或日志。
 
 PostgreSQL 为未来协作/服务器业务库，SQLite 为本地索引，Redis 为服务队列。它们不能成为离线编辑的启动依赖。本轮只有索引迁移和 Compose 基础，没有接入数据库/Redis/S3，不制造空队列或假持久化结果。
 
 ## 启动与运行
 
-- `npm run desktop`：本地编辑器，可不启动 Go/Python/数据库。
+- `npm run desktop`：构建并启动 Electron，本机 Go 设置服务随桌面启动，Python AI worker 按需启动；不依赖数据库。
 - `npm run dev:backend`：Go，默认 127.0.0.1:3792。
 - `npm run dev:ai`：FastAPI，默认 127.0.0.1:3793。
 - `docker compose -f infra/compose.yml up --build`：可选容器开发，需 Docker 与环境变量 POSTGRES_PASSWORD；当前机器未安装 Docker，未做容器启动验收。
 
-Go 工具链优先 PATH；本轮验证使用 .tools/go 内的官方校验版本，缓存留在 .tools，均不提交。Python 使用 .venv，依赖锁在 requirements.txt。Go/Python 不属于本轮桌面安装包运行依赖。
+包验收可设置 `AUTO_STUDIO_USER_DATA_DIR` 指向独立测试目录；壳在申请单实例锁前切换 userData，既不占用已有桌面实例，也不打开其工程或凭据。正常启动不设置此变量，继续使用原有 Electron 数据位置。
+
+Go 工具链优先 PATH；验证使用 .tools/go，缓存不提交。Python 使用 .venv 与锁定 requirements，打包依赖另见 build-requirements.txt。开发需要 Go 与 Python；用户使用内置 worker 的安装包，无须自行安装 Python、模型或 GPU。平台间构建和真实供应商仍须分别验收。

@@ -184,9 +184,6 @@ export class Store {
       throw e;
     }
   }
-  async saveSettings() {
-    await writeJson(path.join(this.directory, "settings.json"), this.settings);
-  }
   async saveTrends() {
     await writeJson(path.join(this.directory, "trends.json"), this.trends);
   }

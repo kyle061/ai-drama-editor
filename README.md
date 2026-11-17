@@ -1,6 +1,6 @@
 # AI Auto Studio · 视频剪辑工作台
 
-面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**：React strict + Electron + FFmpeg，逐步迁移至共享 EDL、Go 与 FastAPI 的模块化架构。
+面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**，最终桌面框架使用 Electron，保留当前 React 界面。业务按文档迁移至 Go，模型适配与 AI 工作流使用 Python/FastAPI，FFmpeg 处理真实媒体。**迁移尚未全部完成：当前 App 的项目/编辑协调仍有 TypeScript 实现，不把它写成已经完成 Go 接管。**
 
 ![手动编辑直接保存的剪辑工作台](docs/screenshots/direct-edit-workspace.jpg)
 
@@ -8,10 +8,12 @@
 
 ## 启动
 
-需要 Node.js 22.22+、npm、用于首次下载依赖和 Electron 的网络连接。
+开发需要 Node.js 22.22+、npm、Go 1.23+、Python 虚拟环境及首次下载依赖的网络连接。Electron 内置的 Node 用于桌面壳；不再新增 Node 业务规则。用户运行打包 App 无须安装 Go、Python、本地 AI 模型或 GPU 环境。
 
 ```bash
 npm ci
+python3 -m venv .venv
+.venv/bin/python -m pip install -r services/ai-service/build-requirements.txt
 npm run desktop
 ```
 
@@ -24,12 +26,12 @@ npm run test:go      # Go 协议与 HTTP 测试，需 Go 1.23+
 npm run test:python  # FastAPI/协议测试，先创建 .venv 并安装 requirements
 npm run package:dir  # 本机可运行的未签名应用目录
 npm run package:mac  # macOS DMG，需在对应平台验收与签名
-npm run package:win  # Windows NSIS，建议在 Windows 构建验收
+npm run package:win  # Windows NSIS，必须在 Windows 构建验收
 ```
 
-Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
+Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules、Go 或 Python worker；当前脚本只编译宿主平台服务，不支持从 macOS 直接生成可用的 Windows 包。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
 
-Go/Python 服务可独立启动，当前提供实际健康检查和 EDL 校验，不是离线桌面编辑的启动前提：
+Go 服务已接管 App 服务设置与发送授权，构建时自动编译并随桌面启动。Python Model Gateway 按需启动，离线编辑不发送任何模型请求。开发时也可独立验证服务：
 
 ```bash
 python3 -m venv .venv
@@ -37,6 +39,8 @@ python3 -m venv .venv
 npm run dev:backend  # 127.0.0.1:3792，Go 工具链在 PATH 或 .tools/go
 npm run dev:ai       # 127.0.0.1:3793，另一个终端
 npm run protocol:generate  # Schema 修改后重新生成跨语言类型，需要 gofmt
+.venv/bin/python scripts/backend.py test  # Go/Python 独立迁移与真实媒体测试
+npm run ai:bundle  # 打包 Python worker 与唯一 EDL Schema，排除界面框架
 ```
 
 目录与迁移边界见 [架构](docs/ARCHITECTURE.md)。`infra/compose.yml` 提供可选 PostgreSQL/Redis 与服务容器基础，需要 Docker 和本地 POSTGRES_PASSWORD；当前未验收容器运行，数据库和队列尚未接入业务。
@@ -56,11 +60,13 @@ npm run protocol:generate  # Schema 修改后重新生成跨语言类型，需�
 - 中英默认字幕，支持选择其他目标语言、在线翻译和人工校对，保留已校对的译文；修改原文会提示译文过期。
 - FFmpeg 实际渲染 1080p H.264 / AAC MP4，混合背景音轨，另存 SRT；任务进度、取消、下载。
 - 热点链接手动记录、搜索、引用到工程。
-- 经唯一 Model Gateway 接入 OpenAI / Claude / Gemini / DeepSeek / 兼容服务配置、获取模型、连接测试、按任务分配服务。模型名由用户从服务实际可用列表选择或填写。在线规划前显示 Gateway 的配置状态；缺少模型、Key、授权或有效地址时直达当前任务服务设置。获取模型后可用下拉框选择，再保存并用于剪辑规划；不会猜测模型或把其他任务的配置默认为当前任务。
+- 经唯一 Python Model Gateway 接入 OpenAI / Claude / Gemini / DeepSeek / 兼容服务配置、真实模型列表与供应商协议、连接测试、按任务分配服务；Go 保存每个服务的细分发送授权。模型名由用户从服务实际可用列表选择或填写。在线规划前显示配置状态，缺少模型、Key、授权或有效地址时直达当前任务服务设置。
 
 ## AI 配置
 
-在「AI 设置」填写服务地址、Key 与模型，保存后允许服务接收所需文字。视频生成还需要独立的「视频生成」服务、视频生成授权、每秒估算单价、预算上限。**不配置在线服务也可使用本地剪辑、字幕校对与导出。**
+在「AI 设置」填写服务地址、Key 与模型，分别勾选此服务可接收的文字/字幕、必要音频片段和视频关键帧，再保存。之后仅在该服务的授权范围内自动使用，不逐任务重复询问授权或费用；AI 方案和结果仍保留整体审阅。服务间不共享授权，取消勾选并保存可停止后续内容发送。保存授权不会立即上传素材，已发送内容的保留与删除遵循供应商规则。当前已接入文字任务，音频转写和关键帧理解仍未开放。
+
+视频生成还需要独立的「视频生成」服务、文字与视频生成任务授权、每秒估算单价、预算上限。**不配置在线服务也可使用本地剪辑、字幕校对与导出。**
 
 视频适配器目前使用 OpenAI 风格 Videos 协议：`POST /videos`（multipart model / prompt / seconds / size），`GET /videos/:id`，`GET /videos/:id/content`。具体模型支持的时长与画幅以服务方为准；不匹配此协议的供应商需要额外适配。方形项目默认请求横屏生成后按方形裁切。
 
@@ -83,7 +89,10 @@ npm run protocol:generate  # Schema 修改后重新生成跨语言类型，需�
 - 部分 MOV / MKV 编码无法直接在 Chromium 播放，但可由 FFmpeg 处理；不保证所有媒体格式。
 - 在线模型及视频供应商的真实账号调用、计费和生成质量尚未验收。协议测试使用本地模拟服务。
 - Windows 安装及运行尚未在真实 Windows 机器验收；未签名开发包不等于可正式发布的安装包。
+- Go 编辑迁移执行器已在独立工作区验证项目保存、原子编辑、字幕联动、EDL 和无 Token 1080p 导出，尚未接管 App 的所有路由。不得在现有桌面工程目录开启实验编辑 API；下一步先完成界面路由迁移与功能兼容验收。
 
 开发规则见 [AGENTS.md](AGENTS.md)，任务状态见 [开发计划](docs/DEVELOPMENT_PLAN.md)，接口变更见 [编辑协议](docs/EDITING_PROTOCOL.md)。
 
 当前阶段需求见 [PRD](docs/PRD.md)，早期依据保留在 [v0.2 需求归档](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。
+
+完整 V1.0 页面与能力对照见 [需求落地清单](docs/REQUIREMENTS_MATRIX.md)。只有在 App 中实际可用并完成相应验收的能力才能标记交付。

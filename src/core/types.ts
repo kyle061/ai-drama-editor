@@ -582,6 +582,7 @@ export interface AppSettings {
     allowAudio: boolean;
     allowVideo: boolean;
     authorizedProviderIds: string[];
+    providerPermissions?: Record<string, ProviderDataPermissions>;
   };
   budgetLimit: number | null;
   budgetSpent: number;
@@ -590,6 +591,9 @@ export interface AppSettings {
   trendSources: TrendSourceConfig[];
   verifiedCapabilities: Record<string, CapabilityReport>;
 }
+
+export type ProviderDataKind = "text" | "audio" | "frames" | "video";
+export type ProviderDataPermissions = Record<ProviderDataKind, boolean>;
 
 export interface TrendRecord {
   id: string;

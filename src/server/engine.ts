@@ -762,6 +762,7 @@ export class Engine {
   }
   shutdown() {
     for (const controller of this.running.values()) controller.abort();
+    this.ai.shutdown();
   }
   cancelExport(p: Project) {
     this.running.get(p.id)?.abort();

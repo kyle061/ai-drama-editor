@@ -1,15 +1,91 @@
 package httpapi
 
 import (
+	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/edl"
+	"auto-studio/backend/internal/settings"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"strings"
 )
 
-func New() http.Handler {
+type Options struct {
+	Settings *settings.Store
+	Editor   *editor.Store
+	Token    string
+}
+
+func New(options ...Options) http.Handler {
 	mux := http.NewServeMux()
+	var config Options
+	if len(options) > 0 {
+		config = options[0]
+	}
+	if config.Settings != nil && config.Token != "" {
+		protect := func(fn http.HandlerFunc) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				host, _, err := net.SplitHostPort(r.Host)
+				if err != nil || (host != "127.0.0.1" && host != "localhost" && host != "::1") || r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+					write(w, 403, map[string]string{"code": "origin", "error": "拒绝非本机服务请求"})
+					return
+				}
+				if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+config.Token)) != 1 {
+					write(w, 401, map[string]string{"code": "auth", "error": "本地服务会话已失效"})
+					return
+				}
+				fn(w, r)
+			}
+		}
+		if config.Editor != nil {
+			registerEditor(mux, config.Editor, protect)
+		}
+		mux.HandleFunc("GET /api/v1/settings", protect(func(w http.ResponseWriter, r *http.Request) { write(w, 200, config.Settings.Snapshot()) }))
+		mux.HandleFunc("POST /api/v1/settings", protect(func(w http.ResponseWriter, r *http.Request) {
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+			if err != nil {
+				write(w, 413, map[string]string{"code": "size", "error": "设置内容过大"})
+				return
+			}
+			next, err := config.Settings.Update(data)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "settings", "error": err.Error()})
+				return
+			}
+			write(w, 200, next)
+		}))
+		mux.HandleFunc("POST /api/v1/permissions/check", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				ProviderID string `json:"providerId"`
+				Kind       string `json:"kind"`
+			}
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&body); err != nil {
+				write(w, 422, map[string]string{"code": "input", "error": "无效的授权检查"})
+				return
+			}
+			snapshot := config.Settings.Snapshot()
+			registered := false
+			for _, provider := range snapshot.Providers {
+				if provider.ID == body.ProviderID && provider.Enabled {
+					registered = true
+					break
+				}
+			}
+			grant := snapshot.DataScope.Permissions(body.ProviderID)
+			allowed := map[string]bool{"text": grant.Text, "audio": grant.Audio, "frames": grant.Frames, "video": grant.Video}
+			labels := map[string]string{"text": "文字", "audio": "音频", "frames": "视频关键帧", "video": "视频生成请求"}
+			if !registered || !allowed[body.Kind] {
+				write(w, 403, map[string]string{"code": "data_scope", "error": "请在 AI 设置中允许此服务接收" + labels[body.Kind]})
+				return
+			}
+			write(w, 200, map[string]bool{"allowed": true})
+		}))
+	}
 	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]any{"service": "backend", "status": "ok", "edlVersion": "2.0.0"})
 	})
@@ -29,7 +105,7 @@ func New() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		slog.Info("request", "method", r.Method, "path", r.URL.Path)
+		slog.Info("request", "method", r.Method, "path", strings.SplitN(r.URL.Path, "?", 2)[0])
 		mux.ServeHTTP(w, r)
 	})
 }

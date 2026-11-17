@@ -77,6 +77,11 @@ import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
 import type { OperationPreview } from "../core/edl";
 import { needsOperationReview, resolveOperationResult } from "./operationFlow";
+import {
+  providerPermissions,
+  withProviderPermissions,
+} from "../core/permissions";
+import type { ProviderDataKind } from "../core/types";
 
 type Page =
   "projects" | "editor" | "trends" | "captions" | "settings" | "tasks";
@@ -2408,17 +2413,20 @@ function SettingsPage({
     setMessage("设置已保存。");
     return latest;
   };
-  const authorize = (allowed: boolean) =>
-    setSettings({
-      ...settings,
-      dataScope: {
-        ...settings.dataScope,
-        authorizedProviderIds: allowed
-          ? [...new Set([...settings.dataScope.authorizedProviderIds, p.id])]
-          : settings.dataScope.authorizedProviderIds.filter(
-              (id) => id !== p.id,
-            ),
-      },
+  const permissions = providerPermissions(settings.dataScope, p.id);
+  const authorize = (kind: ProviderDataKind, allowed: boolean) =>
+    setSettings((current) => {
+      const grants = Object.fromEntries(
+        current.providers.map((provider) => [
+          provider.id,
+          providerPermissions(current.dataScope, provider.id),
+        ]),
+      );
+      grants[p.id] = { ...grants[p.id], [kind]: allowed };
+      return {
+        ...current,
+        dataScope: withProviderPermissions(current.dataScope, grants),
+      };
     });
   return (
     <div className="content-page">
@@ -2615,34 +2623,55 @@ function SettingsPage({
                 </label>
               </>
             )}
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={settings.dataScope.authorizedProviderIds.includes(
-                  p.id,
-                )}
-                onChange={(e) => authorize(e.target.checked)}
-              />
-              允许此服务接收本项目的文字与所选生成要求
-            </label>
-            {p.kind === "video" && (
+            <fieldset className="provider-permissions" disabled={busy}>
+              <legend>此服务的发送授权</legend>
               <label className="check-label">
                 <input
                   type="checkbox"
-                  checked={settings.dataScope.allowVideo}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      dataScope: {
-                        ...settings.dataScope,
-                        allowVideo: e.target.checked,
-                      },
-                    })
-                  }
+                  checked={permissions.text}
+                  onChange={(e) => authorize("text", e.target.checked)}
                 />
-                允许提交视频生成任务（会产生服务费用）
+                允许发送文字、字幕与生成要求
               </label>
-            )}
+              {p.kind !== "video" && (
+                <>
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={permissions.audio}
+                      onChange={(e) => authorize("audio", e.target.checked)}
+                    />
+                    允许发送必要的音频片段
+                  </label>
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={permissions.frames}
+                      onChange={(e) => authorize("frames", e.target.checked)}
+                    />
+                    允许发送必要的视频关键帧
+                  </label>
+                </>
+              )}
+              {p.kind === "video" && (
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={permissions.video}
+                    onChange={(e) => authorize("video", e.target.checked)}
+                  />
+                  允许提交视频生成任务
+                </label>
+              )}
+              <p className="hint">
+                保存后仅在此服务的授权范围内调用，不再逐次询问。保存授权不会立即上传素材，可随时取消勾选并保存以停止后续发送。
+              </p>
+              {p.kind !== "video" && (
+                <p className="hint">
+                  当前可使用文字任务；音频分析和关键帧理解尚未开放。已发送内容的保存与删除由服务方规则决定。
+                </p>
+              )}
+            </fieldset>
             {message && (
               <p role="status" className="success-text">
                 {message}

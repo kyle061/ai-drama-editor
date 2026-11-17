@@ -1,9 +1,15 @@
 package main
 
 import (
+	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
+	"auto-studio/backend/internal/settings"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,7 +22,41 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:3792"
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second}
+	directory := os.Getenv("JINGXU_DATA_DIR")
+	if directory == "" {
+		directory = "workspace-data"
+	}
+	store, err := settings.Open(directory)
+	if err != nil {
+		slog.Error("settings unavailable", "error", err)
+		os.Exit(1)
+	}
+	// The Go editor remains opt-in until every desktop editing route has
+	// migrated. Never allow two editable authorities over one workspace.
+	var projects *editor.Store
+	if os.Getenv("AUTO_STUDIO_GO_EDITOR") == "1" {
+		projects, err = editor.Open(directory)
+		if err != nil {
+			slog.Error("projects unavailable", "error", err)
+			os.Exit(1)
+		}
+		defer projects.Close()
+	}
+	token := os.Getenv("AUTO_STUDIO_BACKEND_TOKEN")
+	if token == "" {
+		var secret [32]byte
+		if _, err := rand.Read(secret[:]); err != nil {
+			slog.Error("session unavailable")
+			os.Exit(1)
+		}
+		token = hex.EncodeToString(secret[:])
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		slog.Error("listen failed", "error", err)
+		os.Exit(1)
+	}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
@@ -25,8 +65,9 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(timeout)
 	}()
-	slog.Info("backend listening", "address", addr)
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"event": "ready", "url": "http://" + listener.Addr().String()})
+	slog.Info("backend listening", "address", listener.Addr().String())
+	if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
 		slog.Error("backend failed", "error", err)
 		os.Exit(1)
 	}

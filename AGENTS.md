@@ -4,14 +4,17 @@
 
 ## 现有架构
 
+- 最终桌面方案使用 Electron，现有 React 界面继续保留；产品需求以 PRODUCT_SPEC_V1.md 为全量验收基准，页面按钮必须接真实业务。Electron 的内置 Node 仅用于桌面生命周期、系统集成、安全凭据与迁移期传输适配；禁止继续增加 Node 业务规则或供应商适配。目标业务后端为 Go，AI 工作流/模型适配为 Python/FastAPI，FFmpeg 实际处理媒体。当前存量 TypeScript 编辑协调尚未迁完，不能声称已经完全移除 Node 后端。
 - React / TypeScript strict / Vite 界面在 `src/ui`，Electron 壳在 `electron`，本机 HTTP 服务在 `src/server/main.ts`，FFmpeg 负责真实探测、波形和渲染。新增 UI 使用 Tailwind，局部编辑状态由 Zustand 管理，预览请求使用 TanStack Query。
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 原子命令继续使用 `src/core/edit.ts`，不要创建第二套剪辑引擎。实际执行时生成受影响前后状态的 AtomicOperationRecord，随确认批次保存；撤销仍复用既有内容快照。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
-- `src/server/ai.ts` 中的 `ModelGateway` 是唯一模型入口，兼容导出 `AI` 指向同一实现。UI 和新业务模块不得直接请求供应商。文字任务的服务/模型/授权/地址/凭据检查统一由 Gateway.textTaskStatus 提供，bootstrap 仅返回无密钥的配置状态；已配置不代表连接或能力已验收。
-- `services/backend` 是 Go 的 health/EDL 校验服务，`services/ai-service` 是 FastAPI 协议服务；尚未接管项目 CRUD、模型和任务。`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 为后续基础，不是桌面启动依赖，不另存一套可编辑时间线。
+- `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
+- `services/backend/internal/settings` 是服务配置、细分授权合并与 settings.json 的唯一写入权威；迁移适配层只在 Go 保存成功后更新内存镜像，不再自行写设置。Go 本机 API 需要独立随机服务会话并拒绝浏览器来源请求。
+- `services/backend/internal/editor` 是存量编辑引擎的 Go 迁移实现，沿用 Project formatVersion 1、旧快照、原子预览/确认和 EDL 2.0，保留未知工程字段。仅在独立工作区开启 AUTO_STUDIO_GO_EDITOR=1 验证；桌面全路由切换前不能与现有编辑器共同管理同一工程，不把独立 API 测试记为 App 已切换。
+- Go 编辑器尚待接管桌面全编辑路由；FastAPI 视频分析工作流、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。
 
 ## 编辑协议
 
@@ -20,6 +23,7 @@
 - 服务端保存确认结果后才替换 live 工程；过期、工程变化、错误批次不得部分提交。重复确认幂等。确认日志一批一条。客户端从准备到保存期间保持请求互斥，失败后重读工程并恢复输入；不得因响应丢失自动重放命令。
 - AI 自动方案继续使用既有整体批准、未来三步预告与暂停机制。AI 翻译、AI 分镜结果及 EDL 恢复保留真实 before/after 审阅；确认只提交服务端预览 ID，取消不改工程并恢复草稿。手动分镜及本地段落拆分直接保存。预览服务不可 dry-run 视频生成、付费任务提交或导出。
 - 服务绑定并授权成功后，不逐任务或逐付费步骤重复询问费用；记录真实用量，未知价格不冒充实际账单。用户主动设置的预算上限必须遵守。AI 方案整体批准仍保留。
+- 绑定服务时分别勾选文字/字幕、音频、视频关键帧的发送授权，视频生成另需生成任务授权；保存后在该服务范围内自动使用，不逐任务重复询问。实际授权由 Go 检查并由 Python Gateway 复核；`src/core/permissions.ts` 用于界面/迁移适配视图，聚合开关仅为旧配置兼容摘要。旧配置保留原范围，旧客户端漏传细分字段只能保留或撤销已有授权，不能扩大授权。设置必须先成功落盘再发布生效；撤销停止后续内容发送，不能撤回已发送内容。
 - 模型失败时暂停相关任务并说明原因，保留已完成结果，由操作者选择重试、更换已授权模型或取消；不得自动重试或切换供应商。提交状态不明时先核实远程状态，不能直接重发。已有未实现的恢复入口须在计划中如实标记，不得仅凭规则记录声称已交付。
 - 已发生的远程请求与费用不可因取消或撤销伪装成已撤回。模型翻译与分镜结果先取得再预览，确认不得重复请求。
 - 上传只操作工程中的副本，取消、过期、正常关闭清理未确认副本，源文件保持完整。

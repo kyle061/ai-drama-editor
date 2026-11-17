@@ -5,6 +5,11 @@ import path from "node:path";
 import { startServer } from "../src/server/main.js";
 import { binaries, run, probe } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
+import { Store } from "../src/server/store.js";
+import {
+  providerPermissions,
+  withProviderPermissions,
+} from "../src/core/permissions.js";
 let service: Awaited<ReturnType<typeof startServer>>;
 let root: string;
 let token: string;
@@ -86,6 +91,73 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("服务授权经真实设置 API 落盘重开；非法设置与保存失败不改变生效权限", async () => {
+    const original = structuredClone(service.store.settings);
+    const denied = { text: false, audio: false, frames: false, video: false };
+    try {
+      const next = {
+        ...original,
+        dataScope: withProviderPermissions(original.dataScope, {
+          openai: { ...denied, audio: true },
+          compatible: { ...denied, text: true },
+        }),
+      };
+      await call("/settings", next);
+      const reopened = new Store(service.store.directory);
+      await reopened.init();
+      expect(
+        providerPermissions(reopened.settings.dataScope, "openai"),
+      ).toEqual({ ...denied, audio: true });
+      expect(
+        providerPermissions(reopened.settings.dataScope, "compatible").audio,
+      ).toBe(false);
+      expect(
+        providerPermissions(
+          (await call("/bootstrap")).settings.dataScope,
+          "openai",
+        ).text,
+      ).toBe(false);
+      const disk = await fs.readFile(
+        path.join(service.store.directory, "settings.json"),
+        "utf8",
+      );
+      const invalid = structuredClone(next);
+      invalid.dataScope.providerPermissions!.unknown = {
+        ...denied,
+        frames: true,
+      };
+      await expect(call("/settings", invalid)).rejects.toThrow(/未登记/);
+      expect(
+        await fs.readFile(
+          path.join(service.store.directory, "settings.json"),
+          "utf8",
+        ),
+      ).toBe(disk);
+      const unsaved = structuredClone(next);
+      unsaved.dataScope.providerPermissions!.openai.text = true;
+      const settingsFile = path.join(service.store.directory, "settings.json");
+      const backup = settingsFile + ".test-backup";
+      await fs.rename(settingsFile, backup);
+      await fs.mkdir(settingsFile);
+      try {
+        await expect(call("/settings", unsaved)).rejects.toThrow(/保存服务设置失败/);
+      } finally {
+        await fs.rmdir(settingsFile);
+        await fs.rename(backup, settingsFile);
+      }
+      expect(
+        providerPermissions(service.store.settings.dataScope, "openai").text,
+      ).toBe(false);
+      expect(
+        await fs.readFile(
+          path.join(service.store.directory, "settings.json"),
+          "utf8",
+        ),
+      ).toBe(disk);
+    } finally {
+      await call("/settings", original);
+    }
+  });
   it("启动信息包含 Gateway 的任务配置状态，不把缺失模型报告为可用", async () => {
     const boot = await call("/bootstrap");
     expect(boot.aiTextTasks.plan).toMatchObject({

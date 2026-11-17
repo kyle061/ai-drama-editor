@@ -9,6 +9,7 @@ import { Engine, newClip } from "../src/server/engine.js";
 import { OperationService } from "../src/server/operations.js";
 import { run, binaries } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
+import { withProviderPermissions } from "../src/core/permissions.js";
 let root: string;
 let remote: http.Server;
 let store: Store;
@@ -126,6 +127,37 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("模拟供应商协议与远程任务一致性", () => {
+  it("Gateway 逐次检查已保存的服务权限：授权后可复用，撤销后阻止请求", async () => {
+    const previous = structuredClone(store.settings);
+    const denied = { text: false, audio: false, frames: false, video: false };
+    const before = textRequests;
+    try {
+      store.settings.assignments.translate = "openai";
+      store.settings.dataScope = withProviderPermissions(
+        store.settings.dataScope,
+        {
+          openai: { ...denied, audio: true },
+          compatible: { ...denied, text: true, frames: true },
+        },
+      );
+      const provider = ai.getProvider("openai");
+      expect(() => ai.authorize(provider, "audio")).not.toThrow();
+      expect(() => ai.authorize(provider, "frames")).toThrow(/关键帧/);
+      await expect(ai.translate("原文", "zh", "en")).rejects.toThrow(/允许/);
+      expect(textRequests).toBe(before);
+      store.settings.dataScope.providerPermissions!.openai.text = true;
+      expect(await ai.translate("原文", "zh", "en")).toBe("A translated line");
+      expect(await ai.translate("原文二", "zh", "en")).toBe(
+        "A translated line",
+      );
+      expect(textRequests).toBe(before + 2);
+      store.settings.dataScope.providerPermissions!.openai.text = false;
+      await expect(ai.translate("原文三", "zh", "en")).rejects.toThrow(/允许/);
+      expect(textRequests).toBe(before + 2);
+    } finally {
+      store.settings = previous;
+    }
+  });
   it("规划检查实际任务分配和模型，失败不请求供应商或伪造方案", async () => {
     const previous = structuredClone(store.settings);
     const calls = textRequests;

@@ -2291,6 +2291,20 @@ kbd {
 .settings-form {
   gap: 21px;
 }
+.provider-permissions {
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  min-width: 0;
+}
+.provider-permissions legend {
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-form .provider-permissions .hint {
+  margin: 12px 0 0;
+}
 .settings-form label,
 .assignment-grid label {
   font-size: 12px;

@@ -1,5 +1,19 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-17：Electron 与 Go / Python 服务集成
+
+- 基线 e10d828，最终桌面使用 Electron / React；临时 Qt 源码未纳入交付。Go 已接管设置/授权，Python 已接管供应商协议；桌面编辑协调仍有存量 TypeScript，完整差距见 REQUIREMENTS_MATRIX.md。
+- `npm run test`：6 文件 / 73 项通过。包含权限隔离、旧配置兼容/旧客户端不扩权、HTTP 保存、磁盘重开、撤销及唯一 Gateway；既有真实 FFmpeg 编辑/导出回归通过。
+- `npm run test:go`：editor、edl、httpapi、settings 四个测试包通过。设置先写盘再生效、失败不发布，空授权映射重开后不退回旧全局授权；迁移编辑器覆盖原子预览/确认/取消、保存失败、幂等、冲突、未知工程元信息和旧快照恢复。
+- `npm run test:python`：43 项通过，含协议 23、Gateway 18、Go/Python 真实进程 2。Gateway 覆盖三种文字协议、真实模型列表解析、视频幂等提交、权限拒绝、错误脱敏、不自动重试以及内部会话/本机 Host/浏览器来源隔离。会话检查先于敏感请求体验证，拒绝响应不回显输入密钥。
+- 进程测试使用明确标识的三秒彩条/正弦音夹具，实际导入副本、添加字幕、分割、取消、撤销重做、生成 EDL 和 FFmpeg 导出。FFprobe：1920×1080、H.264、约 3 秒，独立 SRT 存在，源文件 SHA256 不变且不配置 AI Key。此项验证独立 Go 迁移执行器，不代表桌面编辑已切换。
+- 供应商测试均为明确标识的本机模拟 HTTP 服务，没有真实账号、在线计费或语义质量验收。服务细分授权由 Go 检查，Python 复核；浏览器验证不同服务不继承授权、真实列表下拉选择、保存/刷新及撤销，截图 provider-permissions.jpg。测试配置已清理。
+- `npm run build` 通过：Go 编译、共享协议、TypeScript strict、Vite、服务端编译；UI JS 452.82kB、CSS 79.22kB（未压缩）。`git diff --check` 通过，EDL Schema 未变更。
+- `npm run ai:bundle` 和 `npx electron-builder --dir --mac --config.mac.identity=null --config.directories.output=release/electron-verified` 成功。当前产物为 release/electron-verified/mac-arm64/AI Auto Studio.app；旧 release/mac-arm64 仍属于此前版本，不用作本轮证据。
+- 包内 Electron 壳、当前 UI、共享 EDL、Go/Python 可执行文件和唯一 Schema 均与构建输入比对一致，不包含 PySide6。直接以包内 Python 可执行文件运行进程测试：2 项通过，实际请求本机模拟供应商并验证撤销授权阻止发送。
+- 设置 AUTO_STUDIO_USER_DATA_DIR 为独立测试目录实际启动新包；加载新 app.asar，Go 子进程来自新包 Resources/backend。内置页面与当前 JS 返回 200，Go health 为 ok。浏览器连接此包的内置页面服务，创建 Electron 包验证工程、保存默认未授权设置，工程与 settings.json 实际落盘，截图 electron-package-settings.jpg。验证后关闭本次独立测试进程，旧实例保持运行。
+- 原生窗口检查持续超时；上述截图是包内页面服务的浏览器视图，不能当作原生窗口点击通过。Windows/Intel Mac、签名公证、Docker/数据库、长视频性能和真实供应商仍未验收。safeStorage 同步可用性检测在 Electron 45 有弃用提示，当前加密路径可用，后续需迁到异步安全存储接口。
+
 ## 2026-11-17：手动编辑与模型配置修复
 
 - 干净基线 e31eca3；手动操作自动提交原暂存 ID，保留原子保存、EDL、操作历史与撤销。AI 结果/方案和 EDL 恢复仍整体审阅。

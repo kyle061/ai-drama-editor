@@ -4,6 +4,7 @@
 
 - GET /api/session：既有 X-Jingxu-Client: desktop-v1 客户端头初始化本机会话。
 - GET /api/v1/bootstrap：工程列表与设置，建立媒体下载 cookie；新增 aiTextTasks（plan/script/translate），含 providerId、providerName、model、ready、code、message，由 Gateway 使用与实际请求一致的配置检查生成，不含凭据，不进行在线请求，不宣称模型能力可用。
+- POST /api/v1/settings：保存服务配置、任务分配及数据发送授权。`dataScope.providerPermissions` 为可选的按服务 ID 映射，每个值必须完整包含 `text`、`audio`、`frames`、`video` 四个布尔字段，最多 20 个服务，仅接受本次 `providers` 已登记的 ID。存在该映射时，缺失服务默认无授权，旧 `allowText/allowAudio/allowFrames/allowVideo/authorizedProviderIds` 仅作为服务端归一化的兼容摘要；旧客户端漏传映射不得扩大已有细分权限，仍可撤销。旧磁盘配置没有映射时保留原全局开关与服务名单的交集。设置写盘成功后才替换 live 状态，失败不启用新授权。每次内容请求由 Gateway 检查目标服务的实际权限；保存本身不上传素材。
 - POST /api/v1/projects：创建工程。
 - GET /api/v1/projects/:id：已保存工程。
 - GET /api/v1/projects/:id/edl：校验后的 EDL 2.0。
@@ -15,6 +16,30 @@
 
 实际请求仍需原会话 Authorization；媒体/下载 GET 可使用 HttpOnly SameSite cookie。没有新增远程认证、用户管理或云端项目 API。
 
-Go 后端 3792：GET /api/v1/health、POST /api/v1/edl/validate。Python 3793：相同健康/校验路径，并提供 FastAPI /docs 和 /openapi.json。校验体为 EDL 对象，成功 `{valid:true,edl}`，结构/语义错误 422，请求超过 2MB 返回 413。
+## Go 本机服务
 
-Go 与 Python 当前不调用模型、不保存第二份工程。其余主控要求接口还未实现，不创建占位成功响应。
+独立开发默认 127.0.0.1:3792；Electron 启动时分配随机端口和独立随机会话，业务接口仅供本机适配层调用，不向页面暴露服务会话。
+
+- GET /api/v1/health、POST /api/v1/edl/validate：无凭据的健康与纯协议校验。校验体为 EDL 对象，成功 `{valid:true,edl}`，结构/语义错误 422，请求超过 2MB 返回 413。
+- GET /api/v1/settings、POST /api/v1/settings：设置唯一读写权威，校验、兼容授权合并、原子落盘后发布；桌面设置路由已接入。
+- POST /api/v1/permissions/check：`{providerId,kind}`，kind 为 text/audio/frames/video；核对已保存且启用服务的授权，未授权返回 403，成功 `{allowed:true}`。内容发送前实际调用，不以客户端勾选状态代替服务端检查。
+
+设置、授权及实验编辑路由均要求 `Authorization: Bearer <独立服务会话>`，限制本机 Host，拒绝带 Origin 或跨站来源的请求。没有远程用户登录、账户或云端工程 API。
+
+### Go 编辑迁移接口（默认关闭）
+
+仅独立工作区设置 `AUTO_STUDIO_GO_EDITOR=1` 开启；Electron 适配层强制关闭此标志，防止两个引擎共同写同一工程。当前桌面编辑仍走既有 TypeScript 协调层，以下接口不代表 App 已切换：
+
+- GET/POST /api/v1/projects，GET /api/v1/projects/:id、/edl、/srt。
+- POST /api/v1/projects/:id/import：`{path}`，复制本机源文件后返回待确认预览，不直接修改工程；不是桌面 multipart 上传接口。
+- POST /api/v1/projects/:id/edit、/profile、/undo、/redo、/restore-edl：返回待确认预览。
+- POST /api/v1/projects/:id/confirm-operation、/discard-operation：`{previewId}`，确认原子保存或取消；冲突拒绝、确认幂等。
+- POST /api/v1/projects/:id/export、/cancel-export：真实 FFmpeg 任务；状态随工程 jobs 返回。尚无桌面全量上传、前后帧、AI 方案执行等兼容路由。
+
+## Python AI 本机服务
+
+独立开发默认 127.0.0.1:3793；Electron 按需启动随机端口 worker。提供相同 health/EDL validate 路径与 FastAPI /docs、/openapi.json，health 明确标示分析工作流尚未交付。
+
+POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，不能把协议连通当成语音/画面理解能力已验收。
+
+Go 设置不保存 API Key；系统密钥仍由 Electron safeStorage 保护，经过迁移适配层仅在实际调用时传给 Python。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。

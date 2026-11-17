@@ -1,0 +1,488 @@
+package editor
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"reflect"
+)
+
+type Command struct {
+	Type            string          `json:"type"`
+	ClipID          string          `json:"clipId,omitempty"`
+	CueID           string          `json:"cueId,omitempty"`
+	AssetID         string          `json:"assetId,omitempty"`
+	RightID         string          `json:"rightId,omitempty"`
+	Clip            *Clip           `json:"clip,omitempty"`
+	Cue             *Cue            `json:"cue,omitempty"`
+	AtMS            *float64        `json:"atMs,omitempty"`
+	AtSourceMS      *float64        `json:"atSourceMs,omitempty"`
+	SourceInMS      *float64        `json:"sourceInMs,omitempty"`
+	SourceOutMS     *float64        `json:"sourceOutMs,omitempty"`
+	TimelineInMS    *float64        `json:"timelineInMs,omitempty"`
+	Volume          *float64        `json:"volume,omitempty"`
+	CropX           *float64        `json:"cropX,omitempty"`
+	CropY           *float64        `json:"cropY,omitempty"`
+	Locked          *bool           `json:"locked,omitempty"`
+	MustKeep        *bool           `json:"mustKeep,omitempty"`
+	OverrideLock    bool            `json:"overrideLock,omitempty"`
+	ReleaseMustKeep bool            `json:"releaseMustKeep,omitempty"`
+	Ripple          *bool           `json:"ripple,omitempty"`
+	Transition      *Transition     `json:"transition,omitempty"`
+	Text            *string         `json:"text,omitempty"`
+	OffsetMS        *float64        `json:"offsetInClipMs,omitempty"`
+	DurationMS      *float64        `json:"durationMs,omitempty"`
+	ManualProof     *bool           `json:"manualProof,omitempty"`
+	Style           json.RawMessage `json:"style,omitempty"`
+}
+
+func index(p *Project, clipID string) (int, error) {
+	for i, c := range p.Clips {
+		if c.ID == clipID {
+			return i, nil
+		}
+	}
+	return -1, errors.New("找不到片段")
+}
+func mutable(c Clip, override bool) error {
+	if c.Locked && !override {
+		return errors.New("片段已锁定，请先解锁")
+	}
+	return nil
+}
+func shift(p *Project, track string, at, delta float64, except string) error {
+	for i := range p.Clips {
+		c := &p.Clips[i]
+		if c.ID != except && c.Track == track && c.TimelineInMS >= at-0.5 {
+			if c.Locked && delta != 0 {
+				return errors.New("后续片段已锁定，不能进行波纹编辑")
+			}
+			c.TimelineInMS += delta
+		}
+	}
+	return nil
+}
+func cueMutable(p *Project, c Cue, override bool) error {
+	if c.ClipID == "" {
+		return nil
+	}
+	i, err := index(p, c.ClipID)
+	if err != nil {
+		return err
+	}
+	return mutable(p.Clips[i], override)
+}
+func apply(p *Project, cmd Command) error {
+	for _, v := range []*float64{cmd.AtMS, cmd.AtSourceMS, cmd.SourceInMS, cmd.SourceOutMS, cmd.TimelineInMS, cmd.Volume, cmd.CropX, cmd.CropY, cmd.OffsetMS, cmd.DurationMS} {
+		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+			return errors.New("时间与数值必须有效")
+		}
+	}
+	if cmd.Type == "addCue" {
+		if cmd.Cue == nil {
+			return errors.New("缺少字幕")
+		}
+		for _, c := range p.Cues {
+			if c.ID == cmd.Cue.ID {
+				return nil
+			}
+		}
+		if err := cueMutable(p, *cmd.Cue, cmd.OverrideLock); err != nil {
+			return err
+		}
+		p.Cues = append(p.Cues, *cmd.Cue)
+		return nil
+	}
+	if cmd.Type == "updateCue" || cmd.Type == "deleteCue" {
+		for i := range p.Cues {
+			c := &p.Cues[i]
+			if c.ID != cmd.CueID {
+				continue
+			}
+			if err := cueMutable(p, *c, cmd.OverrideLock); err != nil {
+				return err
+			}
+			if cmd.Type == "deleteCue" {
+				p.Cues = append(p.Cues[:i], p.Cues[i+1:]...)
+				return nil
+			}
+			if cmd.Text != nil {
+				if *cmd.Text != c.Text && c.Role == "source" {
+					for j := range p.Cues {
+						if p.Cues[j].GroupID == c.GroupID && p.Cues[j].ID != c.ID {
+							p.Cues[j].Stale = true
+						}
+					}
+				}
+				c.Text = *cmd.Text
+			}
+			if cmd.OffsetMS != nil {
+				c.OffsetMS = *cmd.OffsetMS
+			}
+			if cmd.DurationMS != nil {
+				c.DurationMS = *cmd.DurationMS
+			}
+			if cmd.ManualProof != nil {
+				c.ManualProof = *cmd.ManualProof
+				if c.ManualProof {
+					c.Stale = false
+				}
+			}
+			if cmd.Style != nil {
+				c.Style = cmd.Style
+			}
+			return nil
+		}
+		return errors.New("找不到字幕")
+	}
+	if cmd.Type == "addClip" {
+		if cmd.Clip == nil {
+			return errors.New("缺少片段")
+		}
+		for _, c := range p.Clips {
+			if c.ID == cmd.Clip.ID {
+				return nil
+			}
+		}
+		c := *cmd.Clip
+		if c.TimelineInMS < 0 {
+			c.TimelineInMS = 0
+			for _, other := range p.Clips {
+				if other.Track == c.Track {
+					c.TimelineInMS = math.Max(c.TimelineInMS, other.TimelineInMS+other.Duration())
+				}
+			}
+		}
+		if err := shift(p, c.Track, c.TimelineInMS, c.Duration(), ""); err != nil {
+			return err
+		}
+		p.Clips = append(p.Clips, c)
+		return nil
+	}
+	i, err := index(p, cmd.ClipID)
+	if err != nil {
+		return err
+	}
+	c := p.Clips[i]
+	if cmd.Type != "setLock" {
+		if err = mutable(c, cmd.OverrideLock); err != nil {
+			return err
+		}
+	}
+	switch cmd.Type {
+	case "setLock":
+		if cmd.Locked != nil {
+			p.Clips[i].Locked = *cmd.Locked
+		}
+		if cmd.MustKeep != nil {
+			p.Clips[i].MustKeep = *cmd.MustKeep
+		}
+	case "setVolume":
+		if cmd.Volume == nil || *cmd.Volume < 0 || *cmd.Volume > 2 {
+			return errors.New("音量必须为 0～200%")
+		}
+		p.Clips[i].Volume = *cmd.Volume
+	case "setCrop":
+		if cmd.CropX == nil || cmd.CropY == nil || *cmd.CropX < 0 || *cmd.CropX > 1 || *cmd.CropY < 0 || *cmd.CropY > 1 {
+			return errors.New("画面焦点必须为 0～1")
+		}
+		p.Clips[i].CropX = *cmd.CropX
+		p.Clips[i].CropY = *cmd.CropY
+	case "setTransition":
+		if cmd.Transition != nil && (cmd.Transition.Type != "fade" || cmd.Transition.DurationMS < 40 || cmd.Transition.DurationMS > 2000) {
+			return errors.New("淡入需为 40～2000 毫秒")
+		}
+		p.Clips[i].TransitionIn = cmd.Transition
+	case "clearAudio":
+		p.Clips[i].AudioStatus = "none"
+		p.Clips[i].ImportedAudioAssetID = ""
+	case "attachImportedAudio":
+		found := false
+		for _, a := range p.Assets {
+			if a.ID == cmd.AssetID && a.HasAudio {
+				found = true
+			}
+		}
+		if !found {
+			return errors.New("找不到可用音频素材")
+		}
+		p.Clips[i].AudioStatus = "imported"
+		p.Clips[i].ImportedAudioAssetID = cmd.AssetID
+	case "split":
+		if cmd.RightID == "" {
+			return errors.New("缺少右片段标识")
+		}
+		for _, other := range p.Clips {
+			if other.ID == cmd.RightID {
+				return nil
+			}
+		}
+		var at float64
+		if cmd.AtSourceMS != nil {
+			at = c.TimelineInMS + *cmd.AtSourceMS - c.SourceInMS
+		} else if cmd.AtMS != nil {
+			at = *cmd.AtMS
+		} else {
+			return errors.New("缺少分割点")
+		}
+		offset := at - c.TimelineInMS
+		if offset < 40 || c.Duration()-offset < 40 {
+			return errors.New("分割点距离两端至少 40 毫秒")
+		}
+		right := c
+		right.ID = cmd.RightID
+		right.TimelineInMS = at
+		right.SourceInMS = c.SourceInMS + offset
+		p.Clips[i].SourceOutMS = c.SourceInMS + offset
+		groups := map[string]string{}
+		extra := []Cue{}
+		for j := range p.Cues {
+			cue := &p.Cues[j]
+			if cue.ClipID != c.ID {
+				continue
+			}
+			end := cue.OffsetMS + cue.DurationMS
+			if end <= offset {
+				continue
+			}
+			group := groups[cue.GroupID]
+			if group == "" {
+				group = id("grp")
+				groups[cue.GroupID] = group
+			}
+			if cue.OffsetMS >= offset {
+				cue.ClipID = right.ID
+				cue.GroupID = group
+				cue.OffsetMS -= offset
+			} else {
+				other := *cue
+				other.ID = id("cue")
+				other.GroupID = group
+				other.ClipID = right.ID
+				other.OffsetMS = 0
+				other.DurationMS = end - offset
+				cue.DurationMS = offset - cue.OffsetMS
+				extra = append(extra, other)
+			}
+		}
+		p.Cues = append(p.Cues, extra...)
+		p.Clips = append(p.Clips, right)
+	case "trim":
+		start, end := c.SourceInMS, c.SourceOutMS
+		if cmd.SourceInMS != nil {
+			start = *cmd.SourceInMS
+		}
+		if cmd.SourceOutMS != nil {
+			end = *cmd.SourceOutMS
+		}
+		if start < 0 || end-start < 40 {
+			return errors.New("裁切后至少保留 40 毫秒")
+		}
+		head := start - c.SourceInMS
+		kept := []Cue{}
+		for _, cue := range p.Cues {
+			if cue.ClipID == c.ID {
+				cue.OffsetMS -= head
+				if cue.OffsetMS < 0 {
+					cue.DurationMS += cue.OffsetMS
+					cue.OffsetMS = 0
+				}
+				if cue.OffsetMS >= end-start || cue.DurationMS <= 0 {
+					continue
+				}
+				cue.DurationMS = math.Min(cue.DurationMS, end-start-cue.OffsetMS)
+			}
+			kept = append(kept, cue)
+		}
+		p.Cues = kept
+		p.Clips[i].SourceInMS = start
+		p.Clips[i].SourceOutMS = end
+		if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
+			return err
+		}
+	case "delete":
+		if c.MustKeep && !cmd.ReleaseMustKeep {
+			return errors.New("必留片段不能删除")
+		}
+		p.Clips = append(p.Clips[:i], p.Clips[i+1:]...)
+		kept := []Cue{}
+		for _, cue := range p.Cues {
+			if cue.ClipID != c.ID {
+				kept = append(kept, cue)
+			}
+		}
+		p.Cues = kept
+		if cmd.Ripple == nil || *cmd.Ripple {
+			if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), -c.Duration(), c.ID); err != nil {
+				return err
+			}
+		}
+	case "move":
+		if cmd.TimelineInMS == nil {
+			return errors.New("缺少移动位置")
+		}
+		p.Clips = append(p.Clips[:i], p.Clips[i+1:]...)
+		if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), -c.Duration(), ""); err != nil {
+			return err
+		}
+		target := math.Max(0, *cmd.TimelineInMS)
+		for _, other := range p.Clips {
+			if other.Track == c.Track && target > other.TimelineInMS && target < other.TimelineInMS+other.Duration() {
+				return errors.New("请移动到片段边界或空白处")
+			}
+		}
+		if err = shift(p, c.Track, target, c.Duration(), ""); err != nil {
+			return err
+		}
+		c.TimelineInMS = target
+		p.Clips = append(p.Clips, c)
+	default:
+		return fmt.Errorf("不支持的原子操作 %s", cmd.Type)
+	}
+	return nil
+}
+func affected(a, b State) (State, State) {
+	before, after := State{[]Clip{}, []Cue{}}, State{[]Clip{}, []Cue{}}
+	for _, c := range a.Clips {
+		found := false
+		for _, d := range b.Clips {
+			if c.ID == d.ID && reflect.DeepEqual(c, d) {
+				found = true
+			}
+		}
+		if !found {
+			before.Clips = append(before.Clips, c)
+		}
+	}
+	for _, c := range b.Clips {
+		found := false
+		for _, d := range a.Clips {
+			if c.ID == d.ID && reflect.DeepEqual(c, d) {
+				found = true
+			}
+		}
+		if !found {
+			after.Clips = append(after.Clips, c)
+		}
+	}
+	for _, c := range a.Cues {
+		found := false
+		for _, d := range b.Cues {
+			if c.ID == d.ID && reflect.DeepEqual(c, d) {
+				found = true
+			}
+		}
+		if !found {
+			before.Cues = append(before.Cues, c)
+		}
+	}
+	for _, c := range b.Cues {
+		found := false
+		for _, d := range a.Cues {
+			if c.ID == d.ID && reflect.DeepEqual(c, d) {
+				found = true
+			}
+		}
+		if !found {
+			after.Cues = append(after.Cues, c)
+		}
+	}
+	return before, after
+}
+func (s *Store) Edit(projectID, label string, commands []Command) (Preview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return Preview{}, errors.New("找不到工程")
+	}
+	if _, busy := s.running[projectID]; busy {
+		return Preview{}, errors.New("任务进行中，请等待或取消")
+	}
+	if len(commands) == 0 || len(commands) > 200 {
+		return Preview{}, errors.New("编辑批次需为 1～200 个操作")
+	}
+	next, err := clone(p)
+	if err != nil {
+		return Preview{}, err
+	}
+	records := []AtomicRecord{}
+	for _, cmd := range commands {
+		old, err := clone(next)
+		if err != nil {
+			return Preview{}, err
+		}
+		if err = apply(&next, cmd); err != nil {
+			return Preview{}, err
+		}
+		before, after := affected(State{old.Clips, old.Cues}, State{next.Clips, next.Cues})
+		params, err := json.Marshal(cmd)
+		if err != nil {
+			return Preview{}, err
+		}
+		target := cmd.ClipID
+		if target == "" {
+			target = cmd.CueID
+		}
+		if cmd.Clip != nil {
+			target = cmd.Clip.ID
+		}
+		if cmd.Cue != nil {
+			target = cmd.Cue.ID
+		}
+		records = append(records, AtomicRecord{id("operation"), cmd.Type, p.ID, p.Revision, target, params, before, after})
+	}
+	return s.prepare(p, next, "edit", label, records, nil)
+}
+func (s *Store) UndoRedo(projectID string, redo bool) (Preview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return Preview{}, errors.New("找不到工程")
+	}
+	stack := p.Undo
+	action, label := "undo", "撤销"
+	if redo {
+		stack = p.Redo
+		action, label = "redo", "重做"
+	}
+	if len(stack) == 0 {
+		return Preview{}, errors.New("没有可恢复的操作")
+	}
+	current, err := snapshot(p)
+	if err != nil {
+		return Preview{}, err
+	}
+	next, err := restore(p, stack[len(stack)-1])
+	if err != nil {
+		return Preview{}, err
+	}
+	if redo {
+		next.Redo = stack[:len(stack)-1]
+		next.Undo = append(p.Undo, current)
+	} else {
+		next.Undo = stack[:len(stack)-1]
+		next.Redo = append(p.Redo, current)
+	}
+	return s.prepare(p, next, action, label, []AtomicRecord{}, nil)
+}
+func (s *Store) Profile(projectID, name, aspect string) (Preview, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.projects[projectID]
+	if !ok {
+		return Preview{}, errors.New("找不到工程")
+	}
+	if err := checkProfile(name, aspect); err != nil {
+		return Preview{}, err
+	}
+	next, err := clone(p)
+	if err != nil {
+		return Preview{}, err
+	}
+	next.Name = name
+	next.Aspect = aspect
+	return s.prepare(p, next, "profile", "修改工程设置", []AtomicRecord{}, nil)
+}
