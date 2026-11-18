@@ -22,9 +22,11 @@
 
 ## 编辑协议
 
-- `services/backend/internal/workflow` 是 AI Auto Production 任务/模板/Agent 会话元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。在本地检查之外，已登记 generate_script / generate_storyboard 策划工具及 generate_voice 配音工具，输入/输出均校验 Schema，经私有本机传输接 Python 唯一 Gateway，每次发送复核 Go 文字授权。策划三种模式均需审核；配音默认 Copilot 并试听审核，音轨导入复用原 OperationPreview，不声称已交付完整三模式编辑工具与自动成片。状态/调用 ID/权限/输入先落盘，再调用；实际回执/Token/未知价格及审批持久保存。最多两任务×两节点并发；模型失败或中断暂停且 requiresRetry，resume 不得重放，必须明确 retry（最多三次）或取消。新编辑工具仍须接现有 OperationPreview，禁止把只读恢复语义用于远程提交。工作流及凭据故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
+- `services/backend/internal/workflow` 是 AI Auto Production 任务/模板/Agent 会话元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。在本地检查之外，已登记 generate_script / generate_storyboard 策划工具及 generate_voice 配音工具及generate_publish_copy发布文案工具，输入/输出均校验 Schema，经私有本机传输接 Python 唯一 Gateway，每次发送复核 Go 文字授权。策划三种模式均需审核；配音默认 Copilot 并试听审核，音轨导入复用原 OperationPreview，不声称已交付完整三模式编辑工具与自动成片。状态/调用 ID/权限/输入先落盘，再调用；实际回执/Token/未知价格及审批持久保存。最多两任务×两节点并发；模型失败或中断暂停且 requiresRetry，resume 不得重放，必须明确 retry（最多三次）或取消。新编辑工具仍须接现有 OperationPreview，禁止把只读恢复语义用于远程提交。工作流及凭据故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
 
 - 配音仅由 Python Gateway 的 OpenAI 兼容 audio/speech 适配调用：服务需显式 supportsSpeech 和当前文字授权，发送前复核 Go 预算；未知价格且有上限则阻止发送，不重试或自动切换。正文≤3000字、PCM WAV≤16MB/300秒；Go 完整解码/测量/SHA-256 后保存 production/media/<已落盘callId>.wav，仅从已成功任务回执解析下载，不接外部路径。任务中断不重放；迟到结果丢弃。音频导入仍走原上传→Go PrepareImport(audioRole=narration)→OperationPreview→confirm，按音频轨末尾追加、音量100%，可撤销重做；不得直接写工程或把提示音夹具当作真实供应商质量验收。
+
+- 发布文案人工校对仅随其直接依赖generate_publish_copy的approve保存，原始模型回执和实际用量保持；不得把校对内容注入其他审批、冒充视频理解、封面图片或对外发布。仍使用任务revision/工程哈希/原子任务保存，文案不写Project或绕过EDL编辑协议。
 
 - 语音转写由 Python `transcription` 工作流经唯一 Gateway 执行：工程副本、真实 FFprobe/FFmpeg、300 秒音频分段、真实分段时间戳。每次分段前重查 Go 当前音频授权；失败停止，不自动重试/切换。缓存只存分析结果，不拥有时间线；以素材内容哈希/服务地址与模型/语言/算法版本隔离，操作者重试可复用。Go 将源时间映射到裁切/分割后片段，保留旧字幕与校对状态，结果必须审阅确认后入轨。
 - 导出 EDL 的可选 `render.subtitleMode` 为 sidecar（旧文档默认）或 burn-in；该选择是本次导出设置，不新增可编辑工程副本。Go 用同一 ASS 样式生成实际导出预览与烧录 MP4，同时保留 SRT。字体按系统解析；超出支持样式/最大行数明确拒绝，不静默截字。播放器 DOM 字幕为编辑预览，最终排版以 FFmpeg 导出预览为准。

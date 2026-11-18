@@ -6,7 +6,7 @@ import os from "node:os";
 import { randomBytes } from "node:crypto";
 import { startServer } from "../src/server/main";
 import type { AppSettings, Project } from "../src/core/types";
-import type { ProductionTask } from "../src/core/workflow";
+import type { ProductionTask, ProductionOverview } from "../src/core/workflow";
 import { withProviderPermissions } from "../src/core/permissions";
 import { binaries, run } from "../src/server/media";
 import type { OperationPreview } from "../src/core/edl";
@@ -32,6 +32,12 @@ const script = {
       durationMs: 10000,
     },
   ],
+};
+const publishCopy = {
+  title: "明确标注的测试标题",
+  description: "本地模拟供应商返回的发布文案夹具。",
+  hashtags: ["测试", "视频剪辑"],
+  coverText: "测试封面文字",
 };
 async function call<T>(route: string, body?: unknown): Promise<T> {
   const response = await fetch(service.url + "/api" + route, {
@@ -127,19 +133,21 @@ beforeAll(async () => {
       return;
     }
     const input = JSON.parse(raw) as { messages: { content: string }[] };
-    const result = input.messages[0].content.includes("分镜师")
-      ? {
-          summary: "Explicit test storyboard",
-          shots: [
-            {
-              segmentId: "s1",
-              description: "Explicit fixture visual",
-              narration: script.narration,
-              durationMs: 10000,
-            },
-          ],
-        }
-      : script;
+    const result = input.messages[0].content.includes("发布文案编辑")
+      ? publishCopy
+      : input.messages[0].content.includes("分镜师")
+        ? {
+            summary: "Explicit test storyboard",
+            shots: [
+              {
+                segmentId: "s1",
+                description: "Explicit fixture visual",
+                narration: script.narration,
+                durationMs: 10000,
+              },
+            ],
+          }
+        : script;
     const updatePolicy = beforeReply;
     beforeReply = undefined;
     await updatePolicy?.();
@@ -541,5 +549,134 @@ describe("App Agent and hosted encrypted credential integration", () => {
     expect(mean).not.toBeNull();
     expect(Number(mean![1])).toBeGreaterThan(-30);
     expect(voiceCalls).toBe(2);
+  });
+  it("generates publication copy through Gateway, persists reviewed corrections and preserves the original receipt", async () => {
+    const overview = await call<ProductionOverview>("/production");
+    if (!overview.templates.some((item) => item.id === "publish-copy")) {
+      await call("/production/templates", {
+        id: "publish-copy",
+        version: 1,
+        name: "发布文案测试",
+        description: "明确夹具",
+        nodes: [
+          {
+            id: "project",
+            label: "读取工程",
+            kind: "project_summary",
+            needs: [],
+            timeoutMs: 10000,
+          },
+          {
+            id: "copy",
+            label: "生成文案",
+            kind: "tool",
+            toolId: "generate_publish_copy",
+            needs: ["project"],
+            timeoutMs: 120000,
+          },
+          {
+            id: "review",
+            label: "校对文案",
+            kind: "approval",
+            needs: ["copy"],
+            timeoutMs: 10000,
+          },
+          {
+            id: "report",
+            label: "保存报告",
+            kind: "report",
+            needs: ["review"],
+            timeoutMs: 10000,
+          },
+        ],
+      });
+    }
+    const project = await call<Project>("/projects", {
+      name: "发布文案测试工程",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const projectFile = path.join(project.directory, "project.json");
+    const before = await fs.readFile(projectFile);
+    const settings = (await call<{ settings: AppSettings }>("/bootstrap"))
+      .settings;
+    settings.budgetLimit = 100;
+    await call("/settings", settings);
+    const previousCalls = calls;
+    let task = await call<ProductionTask>("/production/agents", {
+      workflowId: "publish-copy",
+      version: 1,
+      projectId: project.id,
+      requestId: "publication-app-fixture",
+      article: "明确的发布文案夹具，请忠于提供的信息。",
+      goal: "简介自然，适合视频介绍。",
+      mode: "copilot",
+      providerId: "openai",
+      targetSeconds: 60,
+    });
+    task = await wait(
+      await call<ProductionTask>("/production/tasks/" + task.id + "/control", {
+        action: "start",
+        revision: task.revision,
+      }),
+      "paused",
+    );
+    expect(task.error).toContain("预算上限");
+    expect(calls).toBe(previousCalls);
+    settings.budgetLimit = null;
+    await call("/settings", settings);
+    task = await wait(
+      await call<ProductionTask>("/production/tasks/" + task.id + "/control", {
+        action: "retry",
+        revision: task.revision,
+      }),
+      "waiting_approval",
+    );
+    expect(calls).toBe(previousCalls + 1);
+    expect(task.steps[1].output).toMatchObject({
+      result: publishCopy,
+      usage: { inputTokens: 12, outputTokens: 6 },
+      costUSD: null,
+    });
+    await close();
+    await connect();
+    task = await call<ProductionTask>("/production/tasks/" + task.id);
+    const reviewed = {
+      ...publishCopy,
+      title: "操作者校对的真实标题",
+      hashtags: ["人工校对", "剪辑"],
+    };
+    await expect(
+      call("/production/tasks/" + task.id + "/control", {
+        action: "approve",
+        revision: task.revision,
+        nodeId: "review",
+        publishCopy: { ...reviewed, hashtags: ["重复", "重复"] },
+      }),
+    ).rejects.toThrow("标签");
+    task = await wait(
+      await call<ProductionTask>("/production/tasks/" + task.id + "/control", {
+        action: "approve",
+        revision: task.revision,
+        nodeId: "review",
+        publishCopy: reviewed,
+      }),
+      "succeeded",
+    );
+    expect(task.steps[2].output).toMatchObject({
+      approved: true,
+      publishCopy: reviewed,
+      humanEdited: true,
+      sourceNodeId: "copy",
+    });
+    expect(task.steps[1].output).toMatchObject({ result: publishCopy });
+    expect(task.steps[3].output).toMatchObject({ type: "publish-copy" });
+    expect(await fs.readFile(projectFile)).toEqual(before);
+    await close();
+    await connect();
+    task = await call<ProductionTask>("/production/tasks/" + task.id);
+    expect(task.steps[2].output).toMatchObject({ publishCopy: reviewed });
+    expect(task.approvals).toHaveLength(1);
+    expect(calls).toBe(previousCalls + 1);
   });
 });

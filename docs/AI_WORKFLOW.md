@@ -90,6 +90,14 @@ FFmpeg blackdetect（黑像素阈值0.10、画面比例0.98、≥0.5秒）及 fr
 
 新kind持久化会影响旧版模板校验，因此分两次发布：先上线识别并执行detect_scenes的兼容代码，不自动seed默认模板；验证线上后再启用scenesDefinition。第二次失败时上一版已能读取模板和任务，避免回滚使生产中心不可用。只读节点失败仍保留已完成结果，人工决定重试。
 
+## 发布文案与人工校对
+
+`generate_publish_copy`复用文字策划输入、Model Gateway、当前文字授权和`production-planning`预算检查。按提供的最终脚本/准确内容说明与发布要求，生成title/description/hashtags/coverText；不读取视频、不生成图片、不对外发布。输出同时由Python Pydantic及Go JSON Schema校验；标题1～120字、简介1～2000字、封面文字1～40字，1～10个唯一标签、每个1～40字且不含空白或#。模型失败与未知费用沿用暂停/人工重试/真实用量，不自动切换。
+
+`publish-copy` v1：读取工程→生成文案→校对审批→报告。审批接口可带`publishCopy`，仅approve且直接依赖成功generate_publish_copy时有效；拒绝向工程检查等其他审批注入文案。通过同一revision、工程哈希和原子任务保存边界，将校对版、sourceNodeId和humanEdited保存至approval输出，保留原模型输出及checks。后续report保留审批结果；不会写Project、EDL或建立第二个内容Store。仅完成报告后页面开放UTF-8文案下载，完整任务JSON含原稿、校对、用量与审批。
+
+新增工具须先发布识别代码再启用默认模板，与detect_scenes同样保证相邻发布可读取新模板/任务；本次兼容版本不seed publish-copy。封面图片、多平台规格和包含真实MP4/SRT/封面的完整资料包继续待办。
+
 ## 接口
 
 App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名私有端点仅独立本机服务会话可用，拒绝浏览器 Origin/跨站/外部 Host。
@@ -99,11 +107,11 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production?projectId=...` | 所有模板版本和该工程最近任务；省略工程返回最近全部任务 |
 | POST `/production/templates` | `{id,version,name,description,nodes:[{id,label,kind,needs,timeoutMs}]}`；id 为空复制/新建 v1，修改保存新版本 |
 | POST `/production/tasks` | `{projectId,workflowId,version,requestId}`，保存 pending，不直接开始 |
-| GET `/production/tools` | 三个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
+| GET `/production/tools` | 四个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
 | POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode,voice?,speed?}`，保存 pending Agent 任务 |
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
 | GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
-| POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
+| POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?,publishCopy?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
 kind 开放 project_summary / validate_edl / check_assets / inspect_export / detect_scenes / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
 

@@ -157,7 +157,7 @@ func Open(directory string) (*Engine, error) {
 	}
 	// Install the new runner before persisting its default template, so the
 	// immediately previous production release can read it during rollback.
-	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition()} {
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err
@@ -380,6 +380,10 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 		return Task{}, problem("workflow_conflict", "任务状态已变化，请刷新后再操作")
 	}
 	t = copyValue(t)
+	if control.PublishCopy != nil && control.Action != "approve" {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_input", "校对文案只能随审核批准保存")
+	}
 	invalid := func() (Task, error) {
 		e.mu.Unlock()
 		return Task{}, problem("workflow_state", "当前状态不允许此操作")
@@ -462,8 +466,17 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			if n.ID == control.NodeID && n.Kind == "approval" && t.Steps[i].State == Waiting {
 				found = true
 				if control.Action == "approve" {
+					review, err := e.reviewedPublication(t, i, control.PublishCopy)
+					if err != nil {
+						e.mu.Unlock()
+						return Task{}, err
+					}
 					t.Steps[i].State = Succeeded
-					t.Steps[i].Output, _ = json.Marshal(map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": t.Steps[i].Input})
+					output := map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": t.Steps[i].Input}
+					for key, value := range review {
+						output[key] = value
+					}
+					t.Steps[i].Output, _ = json.Marshal(output)
 					t.State = Queued
 				} else {
 					t.Steps[i].State = Cancelled

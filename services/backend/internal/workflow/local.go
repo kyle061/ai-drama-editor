@@ -126,6 +126,12 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		if input.DetectScenes {
 			output = map[string]any{"type": "source-scenes", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地画面切换候选与源时间/素材哈希；未分析剧情、人物、高光，不修改工程"}
 		}
+		for _, raw := range deps {
+			var review map[string]json.RawMessage
+			if json.Unmarshal(raw, &review) == nil && len(review["publishCopy"]) > 0 {
+				output = map[string]any{"type": "publish-copy", "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "已人工审核的标题、简介、标签及封面文字；不代表封面图片或对外发布"}
+			}
+		}
 	default:
 		return nil, errors.New("当前工作流节点未开放")
 	}

@@ -22,7 +22,13 @@ import type {
   ProductionTask,
   WorkflowDefinition,
   WorkflowState,
+  PublishCopy,
 } from "../core/workflow";
+import {
+  PublicationReview,
+  ReviewedPublication,
+  publicationForReview,
+} from "./PublicationReview";
 import { api, apiBlob, type Bootstrap } from "./api";
 import { providerPermissions } from "../core/permissions";
 
@@ -88,6 +94,12 @@ export function ProductionPage({
     data?.templates[0];
   const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
   const usesModels = !!template?.nodes.some((n) => n.kind === "tool");
+  const usesPublication = !!template?.nodes.some(
+    (n) => n.toolId === "generate_publish_copy",
+  );
+  const publicationTask = !!task?.workflow.nodes.some(
+    (n) => n.toolId === "generate_publish_copy",
+  );
   const usesVoice = !!template?.nodes.some(
     (n) => n.toolId === "generate_voice",
   );
@@ -158,13 +170,18 @@ export function ProductionPage({
         revision: saved.revision,
       });
     });
-  const control = (action: string, nodeId?: string) =>
+  const control = (
+    action: string,
+    nodeId?: string,
+    publishCopy?: PublishCopy,
+  ) =>
     perform(async () => {
       if (!task) return;
       await api("/production/tasks/" + task.id + "/control", {
         action,
         revision: task.revision,
         ...(nodeId ? { nodeId } : {}),
+        ...(publishCopy ? { publishCopy } : {}),
         ...(action === "retry" && task.input.agent && provider
           ? { providerId: provider }
           : {}),
@@ -254,24 +271,28 @@ export function ProductionPage({
             <h2 className="mb-1 text-base font-semibold">
               {usesVoice
                 ? "把正文变成可以试听的配音"
-                : usesModels
-                  ? "把文章整理成可制作的脚本"
-                  : checksExport
-                    ? "交付之前，再检查一遍成片"
-                    : checksScenes
-                      ? "先看清素材的画面切换"
-                      : "从工程就绪检查开始"}
+                : usesPublication
+                  ? "让发布文案与内容保持一致"
+                  : usesModels
+                    ? "把文章整理成可制作的脚本"
+                    : checksExport
+                      ? "交付之前，再检查一遍成片"
+                      : checksScenes
+                        ? "先看清素材的画面切换"
+                        : "从工程就绪检查开始"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {usesVoice
                 ? "正文 → 语音合成 → 完整解码 → 试听审核 → 预览加入音频轨"
-                : usesModels
-                  ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
-                  : checksExport
-                    ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
-                    : checksScenes
-                      ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
-                      : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
+                : usesPublication
+                  ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
+                  : usesModels
+                    ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
+                    : checksExport
+                      ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
+                      : checksScenes
+                        ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
+                        : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
@@ -327,7 +348,11 @@ export function ProductionPage({
         {usesModels && (
           <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
             <label className="grid gap-2 text-sm">
-              {usesVoice ? "配音正文" : "文章内容"}
+              {usesVoice
+                ? "配音正文"
+                : usesPublication
+                  ? "视频脚本或内容说明"
+                  : "文章内容"}
               <textarea
                 className="min-h-40 w-full"
                 maxLength={usesVoice ? 3000 : 50000}
@@ -336,14 +361,18 @@ export function ProductionPage({
                 placeholder={
                   usesVoice
                     ? "输入要朗读的正文，最多3000字。也可以粘贴已审核脚本中的旁白。"
-                    : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
+                    : usesPublication
+                      ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
+                      : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
                 }
                 disabled={busy}
               />
             </label>
             {!usesVoice && (
               <label className="grid gap-2 text-sm">
-                制作要求
+                {usesPublication
+                  ? "发布要求（受众、平台、语气等）"
+                  : "制作要求"}
                 <input
                   value={goal}
                   maxLength={2000}
@@ -434,9 +463,11 @@ export function ProductionPage({
             <p className="text-xs text-[var(--muted)]">
               {usesVoice
                 ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
-                : modelReady
-                  ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
-                  : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
+                : usesPublication && modelReady
+                  ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
+                  : modelReady
+                    ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
+                    : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
             </p>
           </div>
         )}
@@ -656,6 +687,10 @@ export function ProductionPage({
                 )}
                 {task.workflow.nodes.map((n, i) => {
                   const s = task.steps[i];
+                  const publication =
+                    n.kind === "approval"
+                      ? publicationForReview(task, n.id)
+                      : null;
                   return (
                     <div className={"production-node " + s.state} key={n.id}>
                       <div className="flex items-center gap-3">
@@ -721,6 +756,13 @@ export function ProductionPage({
                           }
                         />
                       )}
+                      {s.output !== undefined && n.kind === "approval" && (
+                        <ReviewedPublication
+                          output={s.output}
+                          canDownload={task.state === "succeeded"}
+                          taskId={task.id}
+                        />
+                      )}
                       {(s.output !== undefined ||
                         s.error ||
                         s.attempts.length > 0) && (
@@ -749,14 +791,26 @@ export function ProductionPage({
                             <p className="mb-3 text-sm">
                               {task.input.agent?.voice
                                 ? "请试听完整配音并核对正文。批准后保存报告；加入音频轨仍会显示编辑预览，不会自动修改工程。"
-                                : task.input.agent
-                                  ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
-                                  : task.input.inspectExport
-                                    ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
-                                    : task.input.detectScenes
-                                      ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
-                                      : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
+                                : publication
+                                  ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
+                                  : task.input.agent
+                                    ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
+                                    : task.input.inspectExport
+                                      ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
+                                      : task.input.detectScenes
+                                        ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
+                                        : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
+                            {publication && (
+                              <PublicationReview
+                                key={task.id + n.id}
+                                initial={publication}
+                                disabled={busy}
+                                onApprove={(copy) =>
+                                  control("approve", n.id, copy)
+                                }
+                              />
+                            )}
                             <div className="flex flex-wrap gap-2">
                               <button
                                 className="button"
@@ -765,15 +819,17 @@ export function ProductionPage({
                               >
                                 拒绝并结束
                               </button>
-                              <button
-                                className="button primary"
-                                disabled={busy}
-                                onClick={() => void control("approve", n.id)}
-                              >
-                                <Check />
-                                批准并继续
-                                <ArrowRight size={15} />
-                              </button>
+                              {!publication && (
+                                <button
+                                  className="button primary"
+                                  disabled={busy}
+                                  onClick={() => void control("approve", n.id)}
+                                >
+                                  <Check />
+                                  批准并继续
+                                  <ArrowRight size={15} />
+                                </button>
+                              )}
                             </div>
                           </div>
                         )}
@@ -787,24 +843,28 @@ export function ProductionPage({
                     <CheckCircle2 size={17} />
                     {task.input.agent?.voice
                       ? "配音报告已保存"
-                      : task.input.agent
-                        ? "策划报告已保存"
-                        : task.input.inspectExport
-                          ? "成片检查报告已保存"
-                          : task.input.detectScenes
-                            ? "场景切换报告已保存"
-                            : "检查报告已保存"}
+                      : publicationTask
+                        ? "已审核发布文案已保存"
+                        : task.input.agent
+                          ? "策划报告已保存"
+                          : task.input.inspectExport
+                            ? "成片检查报告已保存"
+                            : task.input.detectScenes
+                              ? "场景切换报告已保存"
+                              : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
                     {task.input.agent?.voice
                       ? "配音已保存，可在合成节点试听、下载或预览加入音频轨。已有视频可在专业编辑器继续调整和导出。此报告不代表已自动生成视频或字幕。"
-                      : task.input.agent
-                        ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
-                        : task.input.inspectExport
-                          ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
-                          : task.input.detectScenes
-                            ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
-                            : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
+                      : publicationTask
+                        ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
+                        : task.input.agent
+                          ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
+                          : task.input.inspectExport
+                            ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
+                            : task.input.detectScenes
+                              ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
+                              : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}
@@ -1133,6 +1193,27 @@ function PlanningResult({ output }: { output: unknown }) {
         <h4 className="font-semibold">{result.title}</h4>
       )}
       {typeof result.summary === "string" && <p>{result.summary}</p>}
+      {Array.isArray(result.hashtags) && (
+        <>
+          <p className="text-xs text-[var(--muted)]">
+            模型原稿 · 请在校对节点核对
+          </p>
+          {typeof result.description === "string" && (
+            <p className="whitespace-pre-wrap break-words">
+              {result.description}
+            </p>
+          )}
+          <p className="break-words text-[var(--muted)]">
+            {result.hashtags
+              .filter((tag: unknown) => typeof tag === "string")
+              .map((tag) => "#" + tag)
+              .join(" ")}
+          </p>
+          {typeof result.coverText === "string" && (
+            <p>封面文字：{result.coverText}</p>
+          )}
+        </>
+      )}
       <ol className="space-y-4">
         {rows.map((value: unknown, index: number) => {
           if (!value || typeof value !== "object") return null;

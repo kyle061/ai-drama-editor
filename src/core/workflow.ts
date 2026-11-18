@@ -7,6 +7,12 @@ export type WorkflowState =
   | "failed"
   | "cancelled"
   | "paused";
+export interface PublishCopy {
+  title: string;
+  description: string;
+  hashtags: string[];
+  coverText: string;
+}
 export interface WorkflowNode {
   id: string;
   label: string;

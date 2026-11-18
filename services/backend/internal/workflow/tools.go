@@ -56,8 +56,9 @@ type bridge struct{ URL, Token string }
 
 var agentInputSchema = json.RawMessage(`{"type":"object","additionalProperties":false,"required":["article","goal","targetSeconds","dependencies"],"properties":{"article":{"type":"string","minLength":1,"maxLength":50000},"goal":{"type":"string","maxLength":2000},"targetSeconds":{"type":"integer","minimum":10,"maximum":300},"dependencies":{"type":"object"}}}`)
 var schemas = map[string]string{
-	"generate_script":     `{"type":"object","additionalProperties":false,"required":["title","summary","narration","segments"],"properties":{"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","minLength":1,"maxLength":2000},"narration":{"type":"string","minLength":1,"maxLength":15000},"segments":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text","visual","durationMs"],"properties":{"id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,50}$"},"text":{"type":"string","minLength":1,"maxLength":2000},"visual":{"type":"string","minLength":1,"maxLength":2000},"durationMs":{"type":"integer","minimum":1000,"maximum":60000}}}}}}`,
-	"generate_storyboard": `{"type":"object","additionalProperties":false,"required":["summary","shots"],"properties":{"summary":{"type":"string","minLength":1,"maxLength":2000},"shots":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["segmentId","description","narration","durationMs"],"properties":{"segmentId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,50}$"},"description":{"type":"string","minLength":1,"maxLength":2000},"narration":{"type":"string","minLength":1,"maxLength":2000},"durationMs":{"type":"integer","minimum":1000,"maximum":60000}}}}}}`,
+	"generate_publish_copy": `{"type":"object","additionalProperties":false,"required":["title","description","hashtags","coverText"],"properties":{"title":{"type":"string","minLength":1,"maxLength":120},"description":{"type":"string","minLength":1,"maxLength":2000},"hashtags":{"type":"array","minItems":1,"maxItems":10,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":40,"pattern":"^[^\\s#]+$"}},"coverText":{"type":"string","minLength":1,"maxLength":40}}}`,
+	"generate_script":       `{"type":"object","additionalProperties":false,"required":["title","summary","narration","segments"],"properties":{"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","minLength":1,"maxLength":2000},"narration":{"type":"string","minLength":1,"maxLength":15000},"segments":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["id","text","visual","durationMs"],"properties":{"id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,50}$"},"text":{"type":"string","minLength":1,"maxLength":2000},"visual":{"type":"string","minLength":1,"maxLength":2000},"durationMs":{"type":"integer","minimum":1000,"maximum":60000}}}}}}`,
+	"generate_storyboard":   `{"type":"object","additionalProperties":false,"required":["summary","shots"],"properties":{"summary":{"type":"string","minLength":1,"maxLength":2000},"shots":{"type":"array","minItems":1,"maxItems":20,"items":{"type":"object","additionalProperties":false,"required":["segmentId","description","narration","durationMs"],"properties":{"segmentId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,50}$"},"description":{"type":"string","minLength":1,"maxLength":2000},"narration":{"type":"string","minLength":1,"maxLength":2000},"durationMs":{"type":"integer","minimum":1000,"maximum":60000}}}}}}`,
 }
 
 func compileSchema(name string, raw json.RawMessage) (*jsonschema.Schema, error) {
@@ -87,6 +88,9 @@ func toolRegistry() (map[string]Tool, error) {
 		if id == "generate_storyboard" {
 			description = "读取已保存脚本并生成分镜"
 		}
+		if id == "generate_publish_copy" {
+			description = "依据操作者提供的内容生成标题、简介、标签和封面文字，审核后导出，不对外发布"
+		}
 		out[id] = Tool{id, description, "model_text", agentInputSchema, output, 120000, "manual-only; maximum 3 task retries; no automatic fallback", in, result}
 	}
 	voice, err := voiceTool()
@@ -100,7 +104,7 @@ func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy"} {
 		out = append(out, e.tools[id])
 	}
 	return out

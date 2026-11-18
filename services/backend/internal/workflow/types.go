@@ -100,10 +100,11 @@ type CreateRequest struct {
 	RequestID  string `json:"requestId"`
 }
 type Control struct {
-	Action     string `json:"action"`
-	Revision   int    `json:"revision"`
-	NodeID     string `json:"nodeId,omitempty"`
-	ProviderID string `json:"providerId,omitempty"`
+	Action      string       `json:"action"`
+	Revision    int          `json:"revision"`
+	NodeID      string       `json:"nodeId,omitempty"`
+	ProviderID  string       `json:"providerId,omitempty"`
+	PublishCopy *PublishCopy `json:"publishCopy,omitempty"`
 }
 type Overview struct {
 	Templates []Definition `json:"templates"`

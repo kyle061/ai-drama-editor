@@ -44,3 +44,33 @@ def test_storyboard_cannot_change_saved_script_or_invent_missing_shots():
     gateway=ModelGateway(httpx.MockTransport(lambda req:httpx.Response(200,json={'choices':[{'message':{'content':json.dumps(bad)}}]})),authorizer=authorized)
     req=request('generate_storyboard');req.toolInput['dependencies']={'script':{'result':SCRIPT}}
     with pytest.raises(GatewayError,match='对应关系'):asyncio.run(gateway.execute(req))
+
+COPY={'title':'测试标题','description':'依据已提供的测试内容。','hashtags':['视频','剪辑'],'coverText':'测试封面文字'}
+def test_publication_uses_authorized_gateway_and_records_usage():
+    calls=[]
+    def supplier(req):
+        calls.append(req)
+        assert req.url.path=='/v1/chat/completions'
+        assert '明确用于测试' in json.loads(req.content)['messages'][1]['content']
+        return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps(COPY)}}],'usage':{'prompt_tokens':23,'completion_tokens':11}})
+    gateway=ModelGateway(httpx.MockTransport(supplier),authorizer=authorized)
+    result=asyncio.run(gateway.execute(request('generate_publish_copy')))
+    assert result['result']==COPY and result['usage']=={'inputTokens':23,'outputTokens':11} and result['costUSD'] is None
+    assert len(calls)==1
+
+@pytest.mark.parametrize('change',[{'title':' '},{'hashtags':['重复','重复']},{'hashtags':['含 空格']},{'hashtags':['#标签']},{'coverText':'字'*41},{'unexpected':'field'}])
+def test_publication_invalid_result_pauses_without_retry(change):
+    calls=[]
+    def supplier(req):
+        calls.append(req)
+        return httpx.Response(200,json={'choices':[{'message':{'content':json.dumps({**COPY,**change})}}],'usage':{'prompt_tokens':4,'completion_tokens':3}})
+    gateway=ModelGateway(httpx.MockTransport(supplier),authorizer=authorized)
+    with pytest.raises(GatewayError) as failure:asyncio.run(gateway.execute(request('generate_publish_copy')))
+    assert failure.value.receipt['usage']['inputTokens']==4 and len(calls)==1
+
+def test_publication_revoked_authorization_never_sends():
+    calls=[]
+    async def denied(req,kind):raise GatewayError('data_scope','授权撤销',403)
+    gateway=ModelGateway(httpx.MockTransport(lambda req:calls.append(req)),authorizer=denied)
+    with pytest.raises(GatewayError,match='授权撤销'):asyncio.run(gateway.execute(request('generate_publish_copy')))
+    assert not calls
