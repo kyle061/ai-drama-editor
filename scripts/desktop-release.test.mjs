@@ -9,6 +9,7 @@ import {
   prepareRelease,
   validateReport,
   verifyUploadedAssets,
+  findRelease,
 } from "./desktop-release.mjs";
 
 const revision = "a".repeat(40);
@@ -22,6 +23,33 @@ const report = (target) => ({
   codec: "h264",
   imageFixture: { result: "PASS" },
   scriptNarrationFixture: { result: "PASS" },
+});
+
+test("finds unpublished drafts without a Git tag and paginates without masking read failures", async () => {
+  const draft = { tag_name: "desktop-target", draft: true, id: 12 };
+  const paths = [];
+  const found = await findRelease(
+    "owner/repo",
+    draft.tag_name,
+    async (endpoint) => {
+      paths.push(endpoint);
+      return paths.length === 1
+        ? Array.from({ length: 100 }, () => ({ tag_name: "other" }))
+        : [draft];
+    },
+  );
+  assert.equal(found, draft);
+  assert.equal(paths.length, 2);
+  assert(paths[1].endsWith("page=2"));
+  assert.equal(
+    await findRelease("owner/repo", "missing", async () => []),
+    null,
+  );
+  await assert.rejects(
+    findRelease("owner/repo", "target", async () => {
+      throw new Error("read failed");
+    }),
+  );
 });
 
 test("rejects mixed revisions, wrong architectures and failed package acceptance", () => {

@@ -144,6 +144,19 @@ async function api(endpoint, allowMissing = false) {
   return response.json();
 }
 
+export async function findRelease(repo, tag, read = api) {
+  // Drafts without a created Git tag are absent from releases/tags/:tag.
+  // The authenticated list includes them; read failures must still propagate.
+  for (let page = 1; ; page++) {
+    const releases = await read(
+      `repos/${repo}/releases?per_page=100&page=${page}`,
+    );
+    const release = releases.find((item) => item.tag_name === tag);
+    if (release) return release;
+    if (releases.length < 100) return null;
+  }
+}
+
 async function waitForVerification(repo, revision, branch) {
   const deadline = Date.now() + 18 * 60 * 1000;
   while (Date.now() < deadline) {
@@ -194,7 +207,7 @@ async function main() {
   const verification = await waitForVerification(repo, revision, branch);
   const tag = `desktop-v${version}-${revision.slice(0, 12)}`;
   // Query failures propagate. A network error must never be mistaken for "not found".
-  const existing = await api(`repos/${repo}/releases/tags/${tag}`, true);
+  const existing = await findRelease(repo, tag);
   if (existing && !existing.draft) {
     assert.equal(existing.target_commitish, revision);
     console.log(
@@ -250,8 +263,8 @@ async function main() {
     "--clobber",
     ...assets.map((asset) => path.join(directory, asset.name)),
   );
-  const uploaded = await api(`repos/${repo}/releases/tags/${tag}`);
-  assert(uploaded.draft);
+  const uploaded = await findRelease(repo, tag);
+  assert(uploaded?.draft, "Uploaded release must still be a draft");
   verifyUploadedAssets(uploaded.assets, assets);
   gh(
     "release",

@@ -26,4 +26,4 @@ README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-dram
 
 ## 验证边界
 
-`node --test scripts/desktop-release.test.mjs` 覆盖混合 SHA / 错架构 / 未通过验收拒绝、显式名单、真实摘要、上传缺失 / 额外文件 / 摘要篡改拒绝与安装格式错误。包内报告验证真实进程/API和媒体输出；其中 AI 供应商响应为明确本地夹具，不代表真实图像、ASR 或 TTS 内容质量，也不替代人工原生窗口和物理设备验收。
+`node --test scripts/desktop-release.test.mjs` 覆盖未创建 Git tag 的草稿分页查找/读取失败保留、混合 SHA / 错架构 / 未通过验收拒绝、显式名单、真实摘要、上传缺失 / 额外文件 / 摘要篡改拒绝与安装格式错误。包内报告验证真实进程/API和媒体输出；其中 AI 供应商响应为明确本地夹具，不代表真实图像、ASR 或 TTS 内容质量，也不替代人工原生窗口和物理设备验收。
