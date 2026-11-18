@@ -5,9 +5,11 @@
 
 - 唯一Python Gateway新增兼容audio/speech；Go工作流登记generate_voice和voice-narration，沿用现有会话/工具审计/Schema/手动重试/审批。当前能力/文字授权/有限预算发送前复核，未估价且有上限时不发送。供应商错误正文不回显，usage和costUSD未提供均为null。
 - Python限制16MB与WAV头，Go完整解码/实际时长/SHA-256后持久保存；受保护读取支持Range，缺失/损坏/符号链接拒绝。导入复用Go PrepareImport(audioRole=narration)、registerAsset/addClip和原OperationPreview，取消不保存，确认后支持撤销重做、真实MP4混音。
-- 全量TypeScript9文件/92项、Python69项、Go7包通过；workflow/httpapi/editor race通过；生产构建、git diff --check及Impeccable检测通过。新增Go测试曾误将Providers切片当映射，已改正；TS测试二进制fetch类型改为显式Uint8Array后构建通过，未降低测试断言。
+- 全量TypeScript9文件/92项、Python69项、Go7包通过；workflow/httpapi/editor race通过；生产构建、git diff --check及Impeccable检测通过。App集成同时验证有限预算零请求、429脱敏/人工重试、重启持久音频、401/Range206、导入取消/确认/撤销重做与真实解码音量。
 - 浏览器实际运行本地提示音/测试图工程，试听→审批→报告→导入预览取消/确认→专业编辑器MP4导出通过；刷新可读取已保存音频。1280px与700px无横向溢出，最小可见字号12px，控制台无warn/error。截图screenshots/voice-narration-review.jpg。配音模板标题已独立显示，避免沿用策划说明。
-- 最终macOS arm64目录包位于release/agent-verified/mac-arm64/AI Auto Studio.app；包内Go/Python SHA-256与输入一致。独立userData实际启动，通过包内API完成提示音生成/试听字节读取/审批/音轨导入/Go混音导出/质检报告。真实3.022秒H.264/AAC，前0.8秒mean_volume=-24.1dB；有限预算0次、明确重试后1次本机模拟供应商请求。任务task_a04df4a3de0c0b9d2262c3153beebc1a，质检task_f2dfa5d1913f6cddf7df5c3ca461d5bb；测试实例结束后关闭。首次启动的临时测试进程在验证前退出，最终脚本在同一进程生命周期中启动并完整验收。
+- 最终macOS arm64目录包位于release/agent-verified/mac-arm64/AI Auto Studio.app；包内Go/Python SHA-256与输入一致。独立userData实际启动，通过包内API完成提示音生成/试听字节读取/审批/音轨导入/Go混音导出/质检报告。真实3.022秒H.264/AAC，前0.8秒mean_volume=-24.1dB；有限预算0次、明确重试后1次本机模拟供应商请求。任务task_a04df4a3de0c0b9d2262c3153beebc1a，质检task_f2dfa5d1913f6cddf7df5c3ca461d5bb；测试实例结束后关闭。包内UI、传输协调器和EDL Schema与最终构建一致；包内Schema路径为node_modules/@auto-studio/edl/schema。
+- 功能7b80c9223355001d2000d98de2afb51024293727已推送并部署/opt/ai-auto-studio/releases/20261118-7b80c92；发布包SHA-256为198211169d3712faf0e499ea63456f07950092827df5313877bdf1c765f4b6b1。两个服务active，原43个文件及主密钥摘要全部一致，已绑定Key可恢复，encryptedStorage=true、budgetLimit=null未变。服务器HTTPS真实编辑/字幕/烧录导出/下载/就绪DAG通过，测试MP4为1920×1080 H.264/AAC、3.033008秒；未调用模型。
+- 本机经保存的服务器CA证书实际访问公网HTTPS：登录/绑定Key恢复、3项工具与voice-narration模板登记、本地成片完整解码→审核→报告通过（task_07ba2ff31fd6d75e2759a0dfc34a9c89，3033ms）；工程内容不变、语音能力设置未变、模型调用0次。
 - 音频为明确标识的PCM提示音，不是实际真人配音；不计作真实供应商语义质量、多语言/情绪/声音一致性、原生窗口点击、Windows或签名验收。当前服务器现有Key未声明语音模型，不向其发送语音请求。完整文章→字幕→新EDL→成片自动生产仍未交付。
 
 ## 2026-11-18：本地成片检查发布与预算保护补验收
