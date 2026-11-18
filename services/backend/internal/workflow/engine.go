@@ -127,6 +127,9 @@ func Open(directory string) (*Engine, error) {
 					}
 				}
 				for i, s := range t.Steps {
+					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
+						return nil, errors.New("配音会话格式无效")
+					}
 					if t.Workflow.Nodes[i].Kind == "tool" && t.Input.Agent == nil {
 						return nil, errors.New("工具任务缺少 Agent 会话")
 					}
@@ -152,7 +155,7 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
-	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition()} {
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err
@@ -322,6 +325,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 	}
 	toolCount := 0
 	for _, n := range d.Nodes {
+		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
+			return Task{}, problem("workflow_input", "配音需提供不超过3000字正文、有效音色ID和0.25～4倍语速")
+		}
 		if n.Kind == "inspect_export" {
 			input.InspectExport = true
 		}
@@ -628,6 +634,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			go func(i int) {
 				deadline, stop := context.WithTimeout(wave, time.Duration(node.TimeoutMS)*time.Millisecond)
 				defer stop()
+				if tool := t.Steps[i].Attempts[len(t.Steps[i].Attempts)-1].Tool; tool != nil {
+					deadline = context.WithValue(deadline, voiceCallKey{}, tool.ID)
+				}
 				out, err := e.runner(deadline, node, t.Input, deps)
 				if err == nil && deadline.Err() != nil {
 					err = deadline.Err()
@@ -651,6 +660,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 					state = Paused
 				}
 				interrupt(step, state, "执行中止，未发布此节点结果")
+				if node.ToolID == "generate_voice" {
+					e.discardVoice(result.output)
+				}
 				step.RequiresRetry = node.Kind == "tool"
 			} else if result.err != nil {
 				if errors.Is(result.err, context.Canceled) && failed {

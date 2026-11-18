@@ -195,15 +195,17 @@ func New(options ...Options) http.Handler {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的授权检查"})
 				return
 			}
-			if body.Operation != "" && (body.Operation != "production-planning" || body.Kind != "text") {
+			if body.Operation != "" && ((body.Operation != "production-planning" && body.Operation != "generate-voice") || body.Kind != "text") {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的模型操作检查"})
 				return
 			}
 			snapshot := config.Settings.Snapshot()
 			registered := false
+			speech := false
 			for _, provider := range snapshot.Providers {
 				if provider.ID == body.ProviderID && provider.Enabled {
 					registered = true
+					speech = provider.SupportsSpeech && (provider.Kind == "openai" || provider.Kind == "compatible" || provider.Kind == "local")
 					break
 				}
 			}
@@ -216,8 +218,12 @@ func New(options ...Options) http.Handler {
 			}
 			// Planning has no verified text-model price or charge ceiling yet.
 			// A finite user budget must fail closed, even when it has room left.
-			if body.Operation == "production-planning" && snapshot.BudgetLimit != nil {
-				write(w, 409, map[string]string{"code": "budget_unknown", "error": "已设置预算上限，但此策划工具的模型价格未知，无法核实本次调用是否超额；已暂停且未发送模型请求。保留预算设置，待支持价格与额度核验后再继续。"})
+			if body.Operation == "generate-voice" && !speech {
+				write(w, 403, map[string]string{"code": "speech_capability", "error": "请配置支持 audio/speech 的配音服务，并按服务方文档启用语音合成能力"})
+				return
+			}
+			if body.Operation != "" && snapshot.BudgetLimit != nil {
+				write(w, 409, map[string]string{"code": "budget_unknown", "error": "已设置预算上限，但此模型工具的价格未知，无法核实本次调用是否超额；已暂停且未发送模型请求。保留预算设置，待支持价格与额度核验后再继续。"})
 				return
 			}
 			write(w, 200, map[string]bool{"allowed": true})

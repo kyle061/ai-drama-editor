@@ -540,6 +540,7 @@ export interface ProviderConfig {
   concurrency: number;
   enabled: boolean;
   pricePerSecond?: number;
+  supportsSpeech?: boolean;
 }
 
 export interface CapabilityReport {

@@ -1805,7 +1805,27 @@ export default function App() {
               busy={blocked}
             />
           )}
-          {page === "production" && <ProductionPage project={project} />}
+          {page === "production" && (
+            <ProductionPage
+              project={project}
+              onImportVoice={async (audio, name) => {
+                if (!project) return;
+                await performProjectAction(
+                  "预览加入配音",
+                  () =>
+                    api<Project | OperationPreview>(
+                      "/projects/" +
+                        project.id +
+                        "/upload?audioRole=narration&name=" +
+                        encodeURIComponent(name),
+                      undefined,
+                      audio,
+                    ),
+                  true,
+                );
+              }}
+            />
+          )}
           {page === "tasks" && (
             <div className="content-page">
               <div className="page-heading">
@@ -2634,6 +2654,21 @@ function SettingsPage({
                 ))}
               </datalist>
             </label>
+            {["openai", "compatible", "local"].includes(p.kind) && (
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={!!p.supportsSpeech}
+                  onChange={(e) => patch({ supportsSpeech: e.target.checked })}
+                />
+                此服务及模型支持语音合成（audio/speech）
+              </label>
+            )}
+            {p.supportsSpeech && (
+              <p className="hint">
+                请依据服务方文档确认语音模型和音色ID，并授权发送文字。此勾选为能力声明，实际合成后才验证结果；不会将普通文字模型自动视为配音模型。
+              </p>
+            )}
             {models.length > 0 && (
               <label>
                 从服务返回的模型中选择

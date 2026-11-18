@@ -72,7 +72,7 @@ func TestDetachedSubtitleImportMapsAcrossCutsAndPreservesLiveProject(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "cut.vtt"})
+	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "cut.vtt", ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestDetachedSubtitleImportMapsAcrossCutsAndPreservesLiveProject(t *testing.
 		t.Fatal("prepare wrote the project")
 	}
 	p.Clips[1].Locked = true
-	if result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "cut.vtt"}); err == nil || result.Project.ID != "" {
+	if result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "cut.vtt", ""}); err == nil || result.Project.ID != "" {
 		t.Fatal("locked fragment partially imported")
 	}
 }
@@ -116,7 +116,7 @@ func TestSubtitleImportRetainsGapsAndCanUndoWithExistingEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer renderer.Close()
-	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "gaps.srt"})
+	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "gaps.srt", ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestImportPathSizeAndCancellationBoundaries(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []ImportRequest{{p, outside, "outside.vtt"}, {p, link, "link.vtt"}, {p, file, "../bad.vtt"}, {p, file, "bad\\name.vtt"}} {
+	for _, item := range []ImportRequest{{p, outside, "outside.vtt", ""}, {p, link, "link.vtt", ""}, {p, file, "../bad.vtt", ""}, {p, file, "bad\\name.vtt", ""}} {
 		if _, err := renderer.PrepareImport(context.Background(), item); err == nil {
 			t.Fatal("accepted unsafe import")
 		}
@@ -184,12 +184,12 @@ func TestImportPathSizeAndCancellationBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if _, err := renderer.PrepareImport(context.Background(), ImportRequest{p, large, "large.srt"}); err == nil || !strings.Contains(err.Error(), "8MB") {
+	if _, err := renderer.PrepareImport(context.Background(), ImportRequest{p, large, "large.srt", ""}); err == nil || !strings.Contains(err.Error(), "8MB") {
 		t.Fatal("oversize not rejected", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := renderer.PrepareImport(ctx, ImportRequest{p, file, "valid.vtt"}); err == nil {
+	if _, err := renderer.PrepareImport(ctx, ImportRequest{p, file, "valid.vtt", ""}); err == nil {
 		t.Fatal("cancel ignored")
 	}
 }
@@ -199,7 +199,7 @@ func TestImportMediaUsesRealProbeAndRegistersAtomicAsset(t *testing.T) {
 	defer renderer.Close()
 	asset := request.Assets[0]
 	p := Project{FormatVersion: 1, ID: "project_fixture", Name: "导入验证", Aspect: "16:9", FPS: 30, SourceLanguage: "zh", Assets: []Asset{}, Clips: []Clip{}, Cues: []Cue{}}
-	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, asset.Path, asset.Name})
+	result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, asset.Path, asset.Name, ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +209,30 @@ func TestImportMediaUsesRealProbeAndRegistersAtomicAsset(t *testing.T) {
 	}
 	if len(p.Assets) != 0 {
 		t.Fatal("import published caller")
+	}
+}
+
+func TestNarrationImportKeepsFullVolumeAndRejectsNonAudio(t *testing.T) {
+	renderer, request, directory := renderFixture(t)
+	defer renderer.Close()
+	p := Project{FormatVersion: 1, ID: "project_fixture", Name: "配音测试", Aspect: "16:9", FPS: 30, SourceLanguage: "zh", Assets: []Asset{}, Clips: []Clip{}, Cues: []Cue{}}
+	file := filepath.Join(directory, "imports", "voice.wav")
+	if _, err := run(context.Background(), "ffmpeg", "-v", "error", "-i", request.Assets[0].Path, "-vn", "-c:a", "pcm_s16le", file); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		role   string
+		volume float64
+	}{{"", .3}, {"narration", 1}} {
+		result, err := renderer.PrepareImport(context.Background(), ImportRequest{p, file, "voice.wav", item.role})
+		if err != nil || result.Project.Clips[0].Volume != item.volume || result.Project.Clips[0].Track != "audio" {
+			t.Fatal("incorrect import volume", err, result)
+		}
+	}
+	subtitle := ownedSubtitle(t, Project{Directory: directory}, "voice.vtt", "WEBVTT\n\n00:00.000 --> 00:01.000\nx")
+	for _, item := range []ImportRequest{{p, file, "voice.wav", "unknown"}, {p, request.Assets[0].Path, "fixture.mp4", "narration"}, {p, subtitle, "voice.vtt", "narration"}} {
+		if _, err := renderer.PrepareImport(context.Background(), item); err == nil {
+			t.Fatal("accepted non-audio narration or invalid role")
+		}
 	}
 }

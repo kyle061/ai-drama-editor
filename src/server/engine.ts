@@ -59,6 +59,7 @@ export type ImportExecutor = (
   project: Project,
   file: string,
   name: string,
+  audioRole?: string,
 ) => Promise<{
   project: Project;
   operations: AtomicOperationRecord[];
@@ -179,11 +180,11 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
-  async imported(p: Project, file: string, name: string) {
+  async imported(p: Project, file: string, name: string, audioRole = "") {
     this.assertIdle(p);
     if (!this.importer)
       throw new AppError("backend", "缺少 Go 导入服务，请重新启动应用");
-    const result = await this.importer(p, file, name);
+    const result = await this.importer(p, file, name, audioRole);
     this.snapshot(p);
     p.assets = result.project.assets;
     p.clips = result.project.clips;

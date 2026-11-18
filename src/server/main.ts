@@ -25,6 +25,19 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
+async function* responseChunks(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
 async function jsonBody(
   req: IncomingMessage,
   limit = 2 * 1024 * 1024,
@@ -125,15 +138,24 @@ export async function startServer(
           .parse(await jsonBody(req));
         const controller = new AbortController();
         res.once("close", () => controller.abort());
-        return apiJson(
-          res,
-          await ai.production(
-            body.providerId,
-            body.toolId,
-            body.input,
-            controller.signal,
-          ),
+        const result = await ai.production(
+          body.providerId,
+          body.toolId,
+          body.input,
+          controller.signal,
         );
+        for (const header of [
+          "content-type",
+          "content-length",
+          "x-auto-studio-model",
+          "x-auto-studio-provider",
+        ]) {
+          const value = result.headers.get(header);
+          if (value) res.setHeader(header, value);
+        }
+        if (result.body) await pipeline(responseChunks(result.body), res);
+        else res.end();
+        return;
       }
       const versioned = url.pathname.startsWith("/api/v1/");
       if (versioned)
@@ -198,6 +220,30 @@ export async function startServer(
           // serialization and persistence. Never write settings here.
           store.settings = await backend.saveSettings(await jsonBody(req));
           return apiJson(res, store.settings);
+        }
+        const audioRoute = url.pathname.match(
+          /^\/api\/production\/tasks\/([a-zA-Z0-9_-]+)\/audio\/([a-zA-Z0-9_-]+)$/,
+        );
+        if (audioRoute && req.method === "GET") {
+          const result = await backend.productionAudio(
+            audioRoute[1],
+            audioRoute[2],
+            req.headers.range,
+          );
+          res.statusCode = result.status;
+          for (const header of [
+            "content-type",
+            "content-length",
+            "content-range",
+            "accept-ranges",
+            "content-disposition",
+          ]) {
+            const value = result.headers.get(header);
+            if (value) res.setHeader(header, value);
+          }
+          if (result.body) await pipeline(responseChunks(result.body), res);
+          else res.end();
+          return;
         }
         const productionRoute = url.pathname.match(
           /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/control)?)?))?$/,
@@ -413,7 +459,15 @@ export async function startServer(
           });
           try {
             await pipeline(req, fs.createWriteStream(file));
-            return apiJson(res, await operations.imported(p, file, name));
+            return apiJson(
+              res,
+              await operations.imported(
+                p,
+                file,
+                name,
+                url.searchParams.get("audioRole") || "",
+              ),
+            );
           } catch (e) {
             await fsp.rm(file, { force: true });
             throw e;

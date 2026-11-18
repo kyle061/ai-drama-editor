@@ -46,17 +46,31 @@ flowchart LR
 
 ## Agent 策划子闭环（2026-11-18）
 
-生产页选择“文章策划与分镜”后，保存文章、制作要求、目标时长、服务 ID 和 assistant/copilot/auto 模式，生成持久 Agent Session。默认模板 `article-planning` v1：读取真实工程 → generate_script → generate_storyboard → 审核 → 策划报告。可以复制和修改不可变模板版本；上下游使用实际节点依赖，分镜读取已保存脚本，不再次生成脚本。所有工具当前只产出策划，三种模式均需最后审核；尚无时间线写工具、TTS 或成片生产，不能声称完整三模式 Agent 已验收。
+生产页选择“文章策划与分镜”后，保存文章、制作要求、目标时长、服务 ID 和 assistant/copilot/auto 模式，生成持久 Agent Session。默认模板 `article-planning` v1：读取真实工程 → generate_script → generate_storyboard → 审核 → 策划报告。可以复制和修改不可变模板版本；上下游使用实际节点依赖，分镜读取已保存脚本，不再次生成脚本。所有工具当前只产出策划，三种模式均需最后审核；此模板尚无时间线写工具或成片生产；独立配音模板见下文，不能声称完整三模式 Agent 已验收。
 
 Go Tool Registry 对每个工具登记 ID/描述/JSON 输入与输出 Schema/`model_text` 权限/120 秒超时/人工重试策略，拒绝未知工具和额外字段。Go 保存 call ID、tool ID、权限和输入后调用随机 Token 保护的本机桥；桥只接受独立服务 Token，不接受页面会话或 Origin，不写入任务文件。桥将请求转交 Python `production`，供应商协议只使用原 `ModelGateway.execute(action=text)`，每次发送前复查 Go 当前文字授权。
 
 Python 校验结构化结果、唯一段落 ID，并以段落正文派生完整旁白。分镜必须逐一保持脚本 ID、顺序、正文和策划时长，不能偷偷改写。策划时长不是实际 TTS 测量。保存真实模型、服务、Token 用量及 `costUSD:null`（未知价格），校验失败也保留可用用量回执。当前没有模型单价或预算预估能力，不把 Token 换算成虚构费用。
 
-预算保护复用 Go settings 唯一权威：Python 每次策划发送前向 `/permissions/check` 提交 `operation:production-planning`，复核当前授权及预算；只要存在预算上限，就因文字价格/最大费用无法核验而返回 `budget_unknown`（409）并暂停。不会清除上限、改动累计费用或把未知费用当成零；没有上限时沿用绑定时授权。创建后或脚本调用中设置上限，同样阻止后续分镜发送。此保护仅覆盖当前两项新策划工具，不宣称已交付所有模型的统一预算账本/预留与结算系统。本地检查和专业编辑不受影响。
+预算保护复用 Go settings 唯一权威：Python 每次策划发送前向 `/permissions/check` 提交 `operation:production-planning`，复核当前授权及预算；只要存在预算上限，就因文字价格/最大费用无法核验而返回 `budget_unknown`（409）并暂停。不会清除上限、改动累计费用或把未知费用当成零；没有上限时沿用绑定时授权。创建后或脚本调用中设置上限，同样阻止后续分镜发送。此保护覆盖两项策划工具和新增配音工具，不宣称已交付所有模型的统一预算账本/预留与结算系统。本地检查和专业编辑不受影响。
 
 模型失败、暂停/关闭中断均标记 `requiresRetry` 并暂停，保留之前完成输出；普通 resume 明确拒绝重放。操作者可明确 retry 或 cancel；重试最多三次，可选择另一个已绑定服务，后续调用再次检查其授权。更换服务不改写已完成结果及其模型回执。HTTP 文字调用没有可查询的远程任务 ID，故中断视为结果未知，只能人工决定是否再次产生请求，不承诺取消能撤回已发送内容或费用。重启不自动调用模型。
 
 Go 仍只读工程并校验创建时 SHA-256；任意工程修改会使旧审批/后续节点失败，不替换工程内容。后续编辑工具必须通过现有 OperationPreview 与原子执行，不能让 Agent 直接保存 EDL。
+
+## 文字配音子闭环
+
+`voice-narration` v1：读取工程 → generate_voice → 试听审核 → 保存报告。复用同一个 Agent Session、工具注册、队列、人工重试和持久记录，不创建第二套任务系统。生产页默认 Copilot；Assistant 禁止执行此付费生成工具。Auto API 仍必须停在审核节点，不代表完整三模式自动生产已经交付。
+
+服务必须在 AI 设置中明确启用 `supportsSpeech`，仅 openai / compatible / local 类别且模型实际支持 `/audio/speech` 才可使用；勾选能力不是已经连通的证明，普通文字模型不能当成语音模型。复用绑定时文字内容授权，Python 每次发送前检查 Go 当前授权、能力和预算（`operation:generate-voice`）；有预算上限且价格未知则暂停，未发送请求。此版本未提供价格注册/预留结算，不修改用户预算、不记录虚假零费用。
+
+正文最多3000字，操作者填写服务支持的音色 ID 和0.25～4倍语速。Python 唯一 Gateway 请求 WAV，无自动重试/切换；超时或中断视为结果未知，任务暂停并要求明确 retry（最多三次）。供应商错误正文不回显，防止输入或密钥泄漏。供应商未提供用量/价格时回执 `usage:null,costUSD:null`。
+
+Python 限制结果16MB及RIFF/WAVE头；Go 复用真实 FFprobe/FFmpeg 验证0.1～300秒PCM纯音频、完整解码并测量时长。以调用前已持久保存的 call ID 命名，临时0600文件 Sync/rename，输出工具Schema通过后保存回执（artifactId/SHA-256/size/durationMs/format/voice/speed/provider/model）。媒体位于 `production/media`；API 不接路径，读取时从成功步骤解析、拒绝符号链接并核对大小和哈希。暂停/取消不发布迟到结果；应用重启保留已完成音频，不自动重新调用。保存异常可能留下不可访问的孤立文件，自动回收尚未实现。
+
+页面通过受保护接口读取 Blob 试听/下载，完成报告后提供“预览加入音频轨”。导入复用原上传、Go PrepareImport 的 `audioRole:narration` 和原子 registerAsset/addClip；在原音频轨末尾追加、音量100%，既有手动背景音导入仍为30%。原 OperationPreview 展示影响，取消不保存，确认后才发布，可撤销重做；已有视频随后使用既有Go导出。任务报告完成不等于已自动生成字幕或视频，生产任务尚不自动编排渲染/质检。
+
+本轮以明确标注的本地提示音及视频测试图验证传输、解码、保存、审批、导入和真实MP4混音，不作为真人语音/多语言/情绪/声音一致性验收。当前服务器绑定Key只列出8个文字模型，未启用其语音能力、未向这些模型发送语音请求。真实TTS供应商验收及“脚本→配音→真实时间戳字幕→新EDL→预览→渲染/质检”仍待完成。
 
 ## 本地成片检查模板
 
@@ -75,9 +89,10 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production?projectId=...` | 所有模板版本和该工程最近任务；省略工程返回最近全部任务 |
 | POST `/production/templates` | `{id,version,name,description,nodes:[{id,label,kind,needs,timeoutMs}]}`；id 为空复制/新建 v1，修改保存新版本 |
 | POST `/production/tasks` | `{projectId,workflowId,version,requestId}`，保存 pending，不直接开始 |
-| GET `/production/tools` | 两个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
-| POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode}`，保存 pending Agent 任务 |
+| GET `/production/tools` | 三个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
+| POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode,voice?,speed?}`，保存 pending Agent 任务 |
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
+| GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
 | POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
 kind 开放 project_summary / validate_edl / check_assets / inspect_export / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
@@ -112,11 +127,14 @@ flowchart TB
     DAG --> Checks --> Approval
     DAG --> Agent --> PlanTools --> Gateway
     PlanTools --> Approval
+    DAG --> Voice[generate_voice / WAV测量与持久化] --> Gateway
+    Voice --> Approval
+    Voice -.审核后手动导入.-> Preview
     Checks -.只读.-> Project
   end
   subgraph Future[后续阶段：尚未交付]
     EditingAgent[Phase B：编辑工具 / 完整三模式权限]
-    Planning[Phase C：配音 / 字幕 / 可编辑成片]
+    Planning[Phase C剩余：脚本配音联动 / 时间戳字幕 / 可编辑成片]
     Analysis[Phase D/E：Blueprint / 场景 / 高光 / 多版本]
     Scenes[Phase F：Remotion / HyperFrames 评估与场景媒体]
     Series[Phase G：人物与场景设定 / 连续剧集状态]

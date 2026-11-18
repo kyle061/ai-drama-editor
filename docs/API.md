@@ -1,6 +1,6 @@
 # 当前 REST API 边界
 
-AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。新增 GET `/production/tools` 及 POST `/production/agents`，接入文章→脚本→分镜→审核→策划报告。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。不是直接工程修改入口，配音/成片生产仍未接入。
+AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。新增 GET `/production/tools` 及 POST `/production/agents`，接入文章→脚本→分镜→审核→策划报告。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。不是直接工程修改入口；独立文字配音已接入，完整文章成片生产仍未接入。
 
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。
 
@@ -63,7 +63,7 @@ App 已接入的 detached 路由不受实验编辑标志控制：`POST /editor/a
 
 独立开发默认 127.0.0.1:3793；Electron 按需启动随机端口 worker。提供相同 health/EDL validate 路径与 FastAPI /docs、/openapi.json，health 列出 timestamped-transcription，videoAnalysis 仍为 not-implemented。
 
-POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content、transcribe、production。production 只接受 generate_script / generate_storyboard，结构化输入/输出及回执校验见 AI_WORKFLOW。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，语音工作流已接入真实音频准备和分段时间戳，但真实供应商识别质量、画面理解仍须分别验收。
+POST /internal/gateway 是唯一供应商协议入口，要求独立随机服务会话，限制本机 Host 并拒绝浏览器来源；不允许 UI 直接调用。接收 action、服务配置、系统密钥、已保存授权及相应任务参数；支持 models、text、submit-video、query-video、video-content、transcribe、production。production 接受 generate_script / generate_storyboard / generate_voice（WAV二进制回执），结构化输入/输出及回执校验见 AI_WORKFLOW。Python 复核权限、限制地址、处理真实响应与流式视频内容，不自动重试或切换服务。错误脱敏后返回，语音工作流已接入真实音频准备和分段时间戳，但真实供应商识别质量、画面理解仍须分别验收。
 
 Go 设置不保存 API Key；桌面系统密钥由 Electron safeStorage 保护。托管模式配置主密钥后，Go 独立 credentials.Vault 加密保存，不混入 settings/project/task。内部 GET `/api/v1/credentials` 返回 enabled/available 及供可信传输层启动用的密钥；POST `/api/v1/credentials/:id` 接收 `{key}` 并加密保存。二者只允许 Go 独立本机会话，不向公网或页面代理；失败 503，不发布新凭据。内部 `/production/runtime` 同样不向页面代理，仅注入严格限定的本机 callback URL/随机 Token。Go/Python 服务均由桌面管理生命周期；打包附带可执行文件，用户无需安装 Go/Python。完整业务迁移与未交付接口见 REQUIREMENTS_MATRIX.md。
 
@@ -74,3 +74,11 @@ Go 设置不保存 API Key；桌面系统密钥由 Electron safeStorage 保护�
 私有 Go 服务 `POST /api/v1/editor/history` 接收 `{project, redo}`，`POST /api/v1/editor/restore-edl` 接收 `{project, edl}`（2.0 或合法 @1）；返回 detached Project，不打开/保存第二个 Store。App 沿用原暂存 ID → confirm/discard 边界；手动撤销直接确认，EDL 恢复保留审阅。历史不回滚已发生远程任务/生成素材/导出记录/费用，不接受快照覆盖 identity/path/jobs/revision。
 
 `POST /api/v1/render-preview` 默认保持导出 PNG/全分辨率；内部 `mode: "operation"` 返回 JPEG 与 atMs/width/height/empty/captions，保留字幕独立元信息，支持空时间线及已删除范围的黑场。App 只保存返回的 JPEG；取消断开请求并由 Go 停止 FFmpeg/清理临时目录，不传入输出路径。
+
+## 配音接口（2026-11-18）
+
+复用 POST `/production/agents`：workflowId=`voice-narration`、version=1、article为正文（1～3000字）、voice为实际音色ID、speed为0.25～4；保留Agent兼容字段targetSeconds（10～300，配音实际时长以测量为准）与mode（assistant拒绝，界面默认copilot）。请求幂等和控制revision规则不变。
+
+GET `/production/tasks/:id/audio/:node`（App `/api`或`/api/v1`；Go私有同名接口）从成功工具输出解析并验证已保存WAV，支持Range206；没有会话401，结果缺失/损坏404。输出记录包含artifactId、sha256、size、durationMs、format、voice、speed和真实服务/模型；usage/costUSD未知为null。
+
+POST `/projects/:id/upload?name=...&audioRole=narration` 仍返回原OperationPreview，必须走confirm-operation；不增加直接写工程路由。Go私有 `/media/prepare-import` 同样接受可选audioRole，仅空值或narration，非音频拒绝；默认音量100%，普通手动音频不变。服务配置可选supportsSpeech，默认false；Go `/permissions/check` 的generate-voice操作仅允许text，当前能力/授权撤回拒绝，有限预算且价格未知409。

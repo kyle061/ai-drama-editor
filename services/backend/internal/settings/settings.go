@@ -124,6 +124,7 @@ type Provider struct {
 	TimeoutMS      int      `json:"timeoutMs"`
 	Concurrency    int      `json:"concurrency"`
 	Enabled        bool     `json:"enabled"`
+	SupportsSpeech bool     `json:"supportsSpeech,omitempty"`
 	PricePerSecond *float64 `json:"pricePerSecond,omitempty"`
 }
 

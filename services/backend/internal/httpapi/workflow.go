@@ -45,6 +45,22 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		respond(w, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/production/tools", guard(func(w http.ResponseWriter, r *http.Request) { respond(w, engine.Tools(), nil) }))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/audio/{node}", guard(func(w http.ResponseWriter, r *http.Request) {
+		audio, err := engine.VoiceAudio(r.PathValue("id"), r.PathValue("node"))
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		defer audio.Close()
+		info, err := audio.Stat()
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Header().Set("Content-Disposition", `inline; filename="voice.wav"`)
+		http.ServeContent(w, r, "voice.wav", info.ModTime(), audio)
+	}))
 	mux.HandleFunc("POST /api/v1/production/agents", guard(func(w http.ResponseWriter, r *http.Request) {
 		var body workflow.AgentRequest
 		if err := decode(w, r, &body); err != nil {

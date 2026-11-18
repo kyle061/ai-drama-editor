@@ -55,5 +55,20 @@ export async function api<T>(
 }
 export const mediaUrl = (projectId: string, assetId: string) =>
   "/api/projects/" + projectId + "/media?id=" + encodeURIComponent(assetId);
+export async function apiBlob(
+  route: string,
+  signal?: AbortSignal,
+): Promise<Blob> {
+  if (!token) await api<Bootstrap>("/bootstrap");
+  const response = await fetch("/api" + route, {
+    headers: { Authorization: "Bearer " + token },
+    signal,
+  });
+  if (!response.ok) {
+    const error = (await response.json()) as { error?: string };
+    throw new Error(error.error || "音频读取失败");
+  }
+  return response.blob();
+}
 export const thumbUrl = (projectId: string, assetId: string) =>
   "/api/projects/" + projectId + "/thumbnail?id=" + encodeURIComponent(assetId);

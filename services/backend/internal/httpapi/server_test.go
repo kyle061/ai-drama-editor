@@ -168,4 +168,34 @@ func TestSettingsAreAuthenticatedAndPermissionChecked(t *testing.T) {
 	if got := call("POST", "/permissions/check", []byte(`{"providerId":"compatible","kind":"text"}`), "test-only-session-token", ""); got.Code != 403 {
 		t.Fatal("revocation did not block", got.Code)
 	}
+	// Speech needs a current explicit capability AND text grant, never just a model name.
+	voiceBody := []byte(`{"providerId":"compatible","kind":"text","operation":"generate-voice"}`)
+	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{Text: true}
+	update := func() {
+		body, _ := json.Marshal(next)
+		if got := call("POST", "/settings", body, "test-only-session-token", ""); got.Code != 200 {
+			t.Fatal(got.Code, got.Body.String())
+		}
+	}
+	checkVoice := func(status int) {
+		if got := call("POST", "/permissions/check", voiceBody, "test-only-session-token", ""); got.Code != status {
+			t.Fatal("speech permission", got.Code, got.Body.String())
+		}
+	}
+	update()
+	checkVoice(403)
+	for i := range next.Providers {
+		if next.Providers[i].ID == "compatible" {
+			next.Providers[i].SupportsSpeech = true
+		}
+	}
+	update()
+	checkVoice(200)
+	next.BudgetLimit = &budget
+	update()
+	checkVoice(409)
+	next.BudgetLimit = nil
+	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{}
+	update()
+	checkVoice(403)
 }

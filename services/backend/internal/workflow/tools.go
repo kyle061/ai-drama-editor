@@ -25,23 +25,27 @@ type Tool struct {
 	input, output *jsonschema.Schema
 }
 type AgentSession struct {
-	ID            string `json:"id"`
-	Mode          string `json:"mode"`
-	Goal          string `json:"goal"`
-	Article       string `json:"article"`
-	ProviderID    string `json:"providerId"`
-	TargetSeconds int    `json:"targetSeconds"`
+	ID            string  `json:"id"`
+	Mode          string  `json:"mode"`
+	Goal          string  `json:"goal"`
+	Article       string  `json:"article"`
+	ProviderID    string  `json:"providerId"`
+	TargetSeconds int     `json:"targetSeconds"`
+	Voice         string  `json:"voice,omitempty"`
+	Speed         float64 `json:"speed,omitempty"`
 }
 type AgentRequest struct {
-	WorkflowID    string `json:"workflowId,omitempty"`
-	Version       int    `json:"version,omitempty"`
-	ProjectID     string `json:"projectId"`
-	RequestID     string `json:"requestId"`
-	Mode          string `json:"mode"`
-	Goal          string `json:"goal"`
-	Article       string `json:"article"`
-	ProviderID    string `json:"providerId"`
-	TargetSeconds int    `json:"targetSeconds"`
+	WorkflowID    string  `json:"workflowId,omitempty"`
+	Version       int     `json:"version,omitempty"`
+	ProjectID     string  `json:"projectId"`
+	RequestID     string  `json:"requestId"`
+	Mode          string  `json:"mode"`
+	Goal          string  `json:"goal"`
+	Article       string  `json:"article"`
+	ProviderID    string  `json:"providerId"`
+	TargetSeconds int     `json:"targetSeconds"`
+	Voice         string  `json:"voice,omitempty"`
+	Speed         float64 `json:"speed,omitempty"`
 }
 type ToolInvocation struct {
 	ID         string `json:"id"`
@@ -85,13 +89,18 @@ func toolRegistry() (map[string]Tool, error) {
 		}
 		out[id] = Tool{id, description, "model_text", agentInputSchema, output, 120000, "manual-only; maximum 3 task retries; no automatic fallback", in, result}
 	}
+	voice, err := voiceTool()
+	if err != nil {
+		return nil, err
+	}
+	out[voice.ID] = voice
 	return out, nil
 }
 func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice"} {
 		out = append(out, e.tools[id])
 	}
 	return out
@@ -115,7 +124,7 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 	if len(strings.TrimSpace(req.Article)) == 0 || utf8.RuneCountInString(req.Article) > 50000 || utf8.RuneCountInString(req.Goal) > 2000 || !identifier.MatchString(req.ProviderID) || req.TargetSeconds < 10 || req.TargetSeconds > 300 {
 		return Task{}, problem("workflow_input", "文章、目标、模型服务或时长无效")
 	}
-	session := &AgentSession{Mode: req.Mode, Goal: req.Goal, Article: req.Article, ProviderID: req.ProviderID, TargetSeconds: req.TargetSeconds}
+	session := &AgentSession{Mode: req.Mode, Goal: req.Goal, Article: req.Article, ProviderID: req.ProviderID, TargetSeconds: req.TargetSeconds, Voice: req.Voice, Speed: req.Speed}
 	if req.WorkflowID == "" {
 		req.WorkflowID = "article-planning"
 	}
@@ -146,6 +155,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		return nil, errors.New("Agent 会话模式无效")
 	}
 	params := map[string]any{"article": session.Article, "goal": session.Goal, "targetSeconds": session.TargetSeconds, "dependencies": deps}
+	if tool.ID == "generate_voice" {
+		params = map[string]any{"text": session.Article, "voice": session.Voice, "speed": session.Speed}
+	}
 	encoded, _ := json.Marshal(params)
 	var normalized any
 	_ = json.Unmarshal(encoded, &normalized)
@@ -171,6 +183,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		return nil, errors.New("模型连接中断或任务已停止；响应状态未知，不会自动重发")
 	}
 	defer response.Body.Close()
+	if tool.ID == "generate_voice" && response.StatusCode == 200 {
+		return e.receiveVoice(ctx, response, session)
+	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (64<<10)+1))
 	if err != nil || len(data) > 64<<10 {
 		return nil, errors.New("工具响应不可读或超过 64KB")

@@ -109,6 +109,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		if input.Agent != nil {
 			output = map[string]any{"type": "article-planning", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "文章策划、脚本与分镜；尚未生成配音或视频"}
 		}
+		if input.Agent != nil && input.Agent.Voice != "" {
+			output = map[string]any{"type": "voice-narration", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "已生成并完整解码的配音及人工试听审核；导入时间线仍需操作预览确认，未自动生成视频"}
+		}
 		if input.InspectExport {
 			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场及冻结候选；未覆盖字幕、音频削波或语义质量，不自动修复"}
 		}

@@ -431,12 +431,13 @@ export class OperationService {
     p: Project,
     file: string,
     name: string,
+    audioRole = "",
   ): Promise<OperationPreview> {
     return this.prepareDraft(
       p,
       "upload",
       `导入 ${name}`,
-      (engine, _store, draft) => engine.imported(draft, file, name),
+      (engine, _store, draft) => engine.imported(draft, file, name, audioRole),
       [file],
     );
   }

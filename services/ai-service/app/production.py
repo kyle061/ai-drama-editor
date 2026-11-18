@@ -44,6 +44,9 @@ def usage_record(raw):
 
 async def execute(gateway,request):
     from .gateway import GatewayError
+    if request.toolId == 'generate_voice':
+        from .speech import synthesize
+        return await synthesize(gateway, request)
     try:
         value=PlanningInput.model_validate(request.toolInput)
     except ValidationError as error:

@@ -224,14 +224,12 @@ export class ModelGateway {
     this.connection(provider);
     this.authorize(provider, "text");
     await this.permissionService?.authorize(provider.id, "text");
-    return (
-      await this.request(
-        provider,
-        "production",
-        { toolId, toolInput: input },
-        signal,
-      )
-    ).json();
+    return this.request(
+      provider,
+      "production",
+      { toolId, toolInput: input },
+      signal,
+    );
   }
   async chat(
     task: keyof Store["settings"]["assignments"],

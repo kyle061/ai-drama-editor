@@ -8,6 +8,8 @@ import { startServer } from "../src/server/main";
 import type { AppSettings, Project } from "../src/core/types";
 import type { ProductionTask } from "../src/core/workflow";
 import { withProviderPermissions } from "../src/core/permissions";
+import { binaries, run } from "../src/server/media";
+import type { OperationPreview } from "../src/core/edl";
 let service: Awaited<ReturnType<typeof startServer>>;
 let supplier: http.Server;
 let directory: string;
@@ -15,6 +17,9 @@ let token = "";
 let calls = 0;
 let fail = false;
 let beforeReply: (() => Promise<void>) | undefined;
+let voiceBytes: Buffer;
+let voiceCalls = 0;
+let voiceFailure = false;
 const script = {
   title: "Fixture script",
   summary: "Explicit test planning",
@@ -79,9 +84,41 @@ beforeAll(async () => {
   await fs.writeFile(path.join(directory, "master.key"), randomBytes(32), {
     mode: 0o600,
   });
+  const voiceFile = path.join(directory, "explicit-tone-fixture.wav");
+  await run(binaries.ffmpeg, [
+    "-v",
+    "error",
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=16000",
+    "-t",
+    "1",
+    "-c:a",
+    "pcm_s16le",
+    voiceFile,
+  ]);
+  voiceBytes = await fs.readFile(voiceFile);
   supplier = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (req.url === "/v1/audio/speech") {
+      voiceCalls++;
+      expect(JSON.parse(raw)).toMatchObject({
+        response_format: "wav",
+        voice: "fixture_voice",
+        speed: 1,
+      });
+      if (voiceFailure) {
+        res.writeHead(429);
+        res.end("explicit-fixture-secret");
+        return;
+      }
+      res.setHeader("Content-Type", "audio/wav");
+      res.end(voiceBytes);
+      return;
+    }
     calls++;
     res.setHeader("Content-Type", "application/json");
     if (fail) {
@@ -315,5 +352,194 @@ describe("App Agent and hosted encrypted credential integration", () => {
       beforeReply = undefined;
       await setBudget(null);
     }
+  });
+  it("synthesizes through Gateway, reviews real WAV, previews audio import and exports audible MP4", async () => {
+    const settings = (await call<{ settings: AppSettings }>("/bootstrap"))
+      .settings;
+    const provider = settings.providers.find((p) => p.id === "openai")!;
+    provider.supportsSpeech = true;
+    settings.budgetLimit = null;
+    await call("/settings", settings);
+    let project = await call<Project>("/projects", {
+      name: "Explicit voice transport fixture",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const projectRoute = "/projects/" + project.id;
+    const projectFile = path.join(project.directory, "project.json");
+    const video = path.join(directory, "explicit-silent-video.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=160x90:rate=30",
+      "-t",
+      "2",
+      "-an",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      video,
+    ]);
+    const upload = async (name: string, raw: Buffer, role = "") => {
+      const response = await fetch(
+        service.url +
+          "/api" +
+          projectRoute +
+          "/upload?name=" +
+          encodeURIComponent(name) +
+          "&audioRole=" +
+          role,
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/octet-stream",
+          },
+          body: new Uint8Array(raw),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      return result as OperationPreview;
+    };
+    const initial = await upload(
+      "explicit-silent-video.mp4",
+      await fs.readFile(video),
+    );
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: initial.id,
+    });
+    const before = await fs.readFile(projectFile);
+    const request = {
+      workflowId: "voice-narration",
+      projectId: project.id,
+      requestId: "speech-integration-fixture",
+      mode: "copilot",
+      article:
+        "Explicit test text. The returned tone verifies protocol, not voice quality.",
+      goal: "Verify speech transport",
+      targetSeconds: 10,
+      voice: "fixture_voice",
+      speed: 1,
+      providerId: "openai",
+    };
+    let task = await call<ProductionTask>("/production/agents", request);
+    // Even with declared capability, a finite unknown-price budget blocks sending.
+    settings.budgetLimit = 1000;
+    await call("/settings", settings);
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "start", revision: task.revision },
+    );
+    task = await wait(task, "paused");
+    expect(task.error).toContain("预算上限");
+    expect(voiceCalls).toBe(0);
+    settings.budgetLimit = null;
+    await call("/settings", settings);
+    voiceFailure = true;
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "retry", revision: task.revision },
+    );
+    task = await wait(task, "paused");
+    expect(voiceCalls).toBe(1);
+    expect(task.error).toContain("429");
+    expect(task.error).not.toContain("explicit-fixture-secret");
+    voiceFailure = false;
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "retry", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    expect(voiceCalls).toBe(2);
+    expect(task.steps[1].output).toMatchObject({
+      result: {
+        durationMs: 1000,
+        format: "wav",
+        voice: "fixture_voice",
+        speed: 1,
+      },
+      usage: null,
+      costUSD: null,
+    });
+    const audioRoute = "/api/production/tasks/" + task.id + "/audio/voice";
+    const forbidden = await fetch(service.url + audioRoute);
+    expect(forbidden.status).toBe(401);
+    const headers = { Authorization: "Bearer " + token };
+    const full = await fetch(service.url + audioRoute, { headers });
+    const wav = Buffer.from(await full.arrayBuffer());
+    expect(wav).toEqual(voiceBytes);
+    const partial = await fetch(service.url + audioRoute, {
+      headers: { ...headers, Range: "bytes=0-31" },
+    });
+    expect(partial.status).toBe(206);
+    expect(Buffer.from(await partial.arrayBuffer())).toEqual(
+      voiceBytes.subarray(0, 32),
+    );
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "approve", revision: task.revision, nodeId: "review" },
+    );
+    task = await wait(task, "succeeded");
+    expect(await fs.readFile(projectFile)).toEqual(before);
+    expect(task.steps[3].output).toMatchObject({ type: "voice-narration" });
+    await close();
+    await connect();
+    const reopened = await fetch(service.url + audioRoute, {
+      headers: { Authorization: "Bearer " + token },
+    });
+    expect(Buffer.from(await reopened.arrayBuffer())).toEqual(voiceBytes);
+    expect(voiceCalls).toBe(2);
+    let preview = await upload(
+      "explicit-generated-voice.wav",
+      wav,
+      "narration",
+    );
+    expect(preview.after.clips.some((c) => c.track === "audio")).toBe(true);
+    await call(projectRoute + "/discard-operation", { previewId: preview.id });
+    expect(await fs.readFile(projectFile)).toEqual(before);
+    preview = await upload("explicit-generated-voice.wav", wav, "narration");
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: preview.id,
+    });
+    expect(project.clips.find((c) => c.track === "audio")?.volume).toBe(1);
+    const undo = await call<OperationPreview>(projectRoute + "/undo", {});
+    await call(projectRoute + "/confirm-operation", { previewId: undo.id });
+    const redo = await call<OperationPreview>(projectRoute + "/redo", {});
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: redo.id,
+    });
+    expect(project.clips.some((c) => c.track === "audio")).toBe(true);
+    await call(projectRoute + "/export", {});
+    for (let i = 0; i < 300; i++) {
+      project = await call<Project>(projectRoute);
+      if (project.jobs.at(-1)?.state === "completed") break;
+      if (project.jobs.at(-1)?.state === "failed")
+        throw new Error(project.jobs.at(-1)?.error);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(project.jobs.at(-1)?.state).toBe("completed");
+    const level = await run(binaries.ffmpeg, [
+      "-hide_banner",
+      "-i",
+      project.jobs.at(-1)!.outputPath!,
+      "-t",
+      "0.8",
+      "-af",
+      "volumedetect",
+      "-vn",
+      "-f",
+      "null",
+      "-",
+    ]);
+    const mean = /mean_volume: (-?[0-9.]+) dB/.exec(level);
+    expect(mean).not.toBeNull();
+    expect(Number(mean![1])).toBeGreaterThan(-30);
+    expect(voiceCalls).toBe(2);
   });
 });

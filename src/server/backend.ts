@@ -127,6 +127,36 @@ export async function startBackend(directory: string) {
     return value as T;
   };
   return {
+    productionAudio: async (id: string, node: string, range?: string) => {
+      const response = await fetch(
+        url +
+          "/api/v1/production/tasks/" +
+          encodeURIComponent(id) +
+          "/audio/" +
+          encodeURIComponent(node),
+        {
+          headers: {
+            Authorization: "Bearer " + token,
+            ...(range ? { Range: range } : {}),
+          },
+          redirect: "error",
+          signal: AbortSignal.timeout(30000),
+        },
+      );
+      if (!response.ok) {
+        if (
+          response.headers.get("content-type")?.includes("application/json")
+        ) {
+          const error = (await response.json()) as {
+            code: string;
+            error: string;
+          };
+          throw new AppError(error.code, error.error);
+        }
+        throw new AppError("voice_audio", "配音音频不可读取");
+      }
+      return response;
+    },
     configureProduction: (url: string, token: string) =>
       request("/production/runtime", { url, token }),
     loadCredentials: () =>
@@ -140,12 +170,21 @@ export async function startBackend(directory: string) {
     // Only transport: task validation, scheduling and persistence belong to Go.
     production: (route: string, data?: unknown) =>
       request<unknown>("/production" + route, data, 120000),
-    prepareImport: (project: Project, file: string, name: string) =>
+    prepareImport: (
+      project: Project,
+      file: string,
+      name: string,
+      audioRole = "",
+    ) =>
       request<{
         project: Project;
         operations: AtomicOperationRecord[];
         warnings: string[];
-      }>("/media/prepare-import", { project, path: file, name }, 120000),
+      }>(
+        "/media/prepare-import",
+        { project, path: file, name, audioRole },
+        120000,
+      ),
     renderOperationFrame: async (
       project: Project,
       atMs: number,

@@ -62,6 +62,8 @@ export interface ProductionTask {
       article: string;
       providerId: string;
       targetSeconds: number;
+      voice?: string;
+      speed?: number;
     };
   };
   state: WorkflowState;
