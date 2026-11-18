@@ -55,6 +55,88 @@ func TestEnhancedVolumeIsMeasuredInDecodedOutput(t *testing.T) {
 	}
 }
 
+func TestAudioFadesMeasuredAfterTrimAndTimelineDelay(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	source := request.Assets[0].Path
+	original, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := edl.Validate(request.EDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"native", "imported", "background"} {
+		t.Run(kind, func(t *testing.T) {
+			doc := base
+			doc.Tracks = append([]edl.EdlTrack{}, base.Tracks...)
+			video := base.Tracks[0].Clips[0]
+			video.TransitionIn = nil
+			video.Volume = 1
+			video.SourceStart = ticks(100)
+			video.SourceDuration = ticks(800)
+			video.TimelineDuration = ticks(800)
+			doc.Tracks[0].Clips = []edl.EdlClip{video}
+			doc.Tracks[1].Clips = []edl.EdlClip{}
+			doc.Subtitles = []edl.EdlSubtitle{}
+			clip := &doc.Tracks[0].Clips[0]
+			delay := 0.0
+			if kind == "imported" {
+				clip.AudioStatus = "imported"
+				clip.ImportedAudioAssetId = &clip.AssetId
+			}
+			if kind == "background" {
+				clip.Volume = 0
+				clip.SourceStart, clip.SourceDuration, clip.TimelineDuration = 0, ticks(1000), ticks(1000)
+				audio := video
+				audio.Id = "background"
+				audio.TimelineStart = ticks(100)
+				doc.Tracks[1].Clips = []edl.EdlClip{audio}
+				clip = &doc.Tracks[1].Clips[0]
+				delay = .1
+			}
+			fade := ticks(250)
+			clip.AudioFadeInTicks, clip.AudioFadeOutTicks = &fade, &fade
+			request.ID = "fades_" + kind
+			request.EDL, err = edl.Serialize(doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = renderer.Start(request); err != nil {
+				t.Fatal(err)
+			}
+			job := awaitRender(t, renderer, request.ID)
+			if job.State != "completed" {
+				t.Fatal(job.Error)
+			}
+			pcm, err := run(context.Background(), "ffmpeg", "-v", "error", "-i", job.OutputPath, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rms := func(start, end float64) float64 {
+				first, last := int((delay+start)*48000), int((delay+end)*48000)
+				if last*4 > len(pcm) {
+					t.Fatal("output too short")
+				}
+				sum := 0.0
+				for n := first; n < last; n++ {
+					v := float64(math.Float32frombits(byteorder.LittleEndian.Uint32(pcm[n*4 : n*4+4])))
+					sum += v * v
+				}
+				return math.Sqrt(sum / float64(last-first))
+			}
+			middle, head, tail := rms(.35, .45), rms(.01, .05), rms(.75, .79)
+			if middle < .02 || head/middle > .4 || tail/middle > .4 {
+				t.Fatalf("missing fades after trim/delay: head=%f middle=%f tail=%f", head, middle, tail)
+			}
+		})
+	}
+	after, err := os.ReadFile(source)
+	if err != nil || sha256.Sum256(original) != sha256.Sum256(after) {
+		t.Fatal("source modified", err)
+	}
+}
+
 func renderFixture(t *testing.T) (*Renderer, RenderRequest, string) {
 	t.Helper()
 	name := "ffmpeg"

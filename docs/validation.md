@@ -1,5 +1,8 @@
 # AI Auto Studio 开发验收记录
 
+2026-11-18追加：4a186cc服务器Actions44260135462成功，线上readlink核对同SHA，两服务active，原52文件/主密钥/Key恢复/预算null保持。Windows Actions44260135190的构建/安装/实际服务导出全部成功，artifact14407703343含NSIS、blockmap和验收JSON；本机大文件下载网络中断，完整ZIP摘要/文件内容尚待核对。Windows物理设备/原生窗口点击与正式签名仍未验收。
+
+
 ## 2026-11-18：资料包恢复及线上真实模型
 
 - f7aef22ce7b6d496021b35d9efa10f64de54019f通过GitHub Actions44254182092的三语言验证/生成漂移/15项部署策略/Linux构建/自动部署及HTTPS精确版本验收。两个服务active，原52文件和主密钥摘要不变，hasKey/encryptedStorage=true、预算null保持。

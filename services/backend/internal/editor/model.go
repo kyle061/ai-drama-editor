@@ -49,6 +49,8 @@ type Clip struct {
 	Locked               bool        `json:"locked"`
 	MustKeep             bool        `json:"mustKeep"`
 	Volume               float64     `json:"volume"`
+	AudioFadeInMS        float64     `json:"audioFadeInMs,omitempty"`
+	AudioFadeOutMS       float64     `json:"audioFadeOutMs,omitempty"`
 	TransitionIn         *Transition `json:"transitionIn,omitempty"`
 	CropX                float64     `json:"cropX"`
 	CropY                float64     `json:"cropY"`

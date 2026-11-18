@@ -123,7 +123,7 @@ export function operationChanges(
     (c) =>
       `${c.track === "video" ? "视频" : "音频"} · ${(after.assets.find((a) => a.id === c.assetId) || before.assets.find((a) => a.id === c.assetId))?.name || c.id}`,
     (c) =>
-      `时间线 ${stamp(c.timelineInMs)}–${stamp(c.timelineInMs + c.sourceOutMs - c.sourceInMs)}；源入出点 ${stamp(c.sourceInMs)}–${stamp(c.sourceOutMs)}；音量 ${Math.round(c.volume * 100)}%；${c.audioStatus === "none" ? "静音" : "保留声音"}；焦点 ${Math.round(c.cropX * 100)}% / ${Math.round(c.cropY * 100)}%；淡入 ${c.transitionIn?.durationMs || 0} ms；${c.locked ? "锁定" : "可编辑"}；${c.mustKeep ? "AI 必留" : "允许 AI 编辑"}`,
+      `时间线 ${stamp(c.timelineInMs)}–${stamp(c.timelineInMs + c.sourceOutMs - c.sourceInMs)}；源入出点 ${stamp(c.sourceInMs)}–${stamp(c.sourceOutMs)}；音量 ${Math.round(c.volume * 100)}%；声音淡入 ${c.audioFadeInMs || 0} ms / 淡出 ${c.audioFadeOutMs || 0} ms；${c.audioStatus === "none" ? "静音" : "保留声音"}；焦点 ${Math.round(c.cropX * 100)}% / ${Math.round(c.cropY * 100)}%；画面淡入 ${c.transitionIn?.durationMs || 0} ms；${c.locked ? "锁定" : "可编辑"}；${c.mustKeep ? "AI 必留" : "允许 AI 编辑"}`,
   );
   compare(
     before.cues,

@@ -79,6 +79,11 @@ export function validateEdl(input: unknown): Edl {
         issues.push(`missing audio binding: ${c.id}`);
       if (c.transitionIn && c.transitionIn.durationTicks > c.timelineDuration)
         issues.push(`transition range: ${c.id}`);
+      if (
+        (c.audioFadeInTicks ?? 0) + (c.audioFadeOutTicks ?? 0) >
+        c.timelineDuration
+      )
+        issues.push(`audio fade range: ${c.id}`);
     }
   }
   for (const cue of edl.subtitles) {

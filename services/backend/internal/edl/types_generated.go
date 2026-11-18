@@ -42,6 +42,8 @@ type EdlClip struct {
 	SourceDuration       int64          `json:"sourceDuration"`
 	Speed                float64        `json:"speed"`
 	Volume               float64        `json:"volume"`
+	AudioFadeInTicks     *int64         `json:"audioFadeInTicks,omitempty"`
+	AudioFadeOutTicks    *int64         `json:"audioFadeOutTicks,omitempty"`
 	CropX                float64        `json:"cropX"`
 	CropY                float64        `json:"cropY"`
 	Locked               bool           `json:"locked"`

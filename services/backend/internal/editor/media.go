@@ -315,6 +315,12 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 			if c.ImportedAudioAssetId != nil {
 				clip.ImportedAudioAssetID = *c.ImportedAudioAssetId
 			}
+			if c.AudioFadeInTicks != nil {
+				clip.AudioFadeInMS = millis(*c.AudioFadeInTicks)
+			}
+			if c.AudioFadeOutTicks != nil {
+				clip.AudioFadeOutMS = millis(*c.AudioFadeOutTicks)
+			}
 			clips = append(clips, clip)
 		}
 	}
@@ -406,7 +412,7 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		if c.TransitionIn != nil {
 			vf += ",fade=t=in:d=" + f(c.TransitionIn.DurationMS/1000)
 		}
-		args = append(args, "-t", f(c.Duration()/1000), "-map", "0:v:0", "-map", audioMap, "-vf", vf, "-af", "volume="+f(c.Volume)+",apad")
+		args = append(args, "-t", f(c.Duration()/1000), "-map", "0:v:0", "-map", audioMap, "-vf", vf, "-af", audioFilter(c)+",apad")
 		args = append(args, encode...)
 		args = append(args, "-shortest", part)
 		if _, err = run(ctx, "ffmpeg", args...); err != nil {
@@ -441,7 +447,7 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		}
 		i := len(labels)
 		args = append(args, "-ss", f(c.SourceInMS/1000), "-t", f(c.Duration()/1000), "-i", a.Path)
-		filters = append(filters, fmt.Sprintf("[%d:a]volume=%s,adelay=%d:all=1[a%d]", i, f(c.Volume), int64(math.Round(c.TimelineInMS)), i))
+		filters = append(filters, fmt.Sprintf("[%d:a]%s,adelay=%d:all=1[a%d]", i, audioFilter(c), int64(math.Round(c.TimelineInMS)), i))
 		labels = append(labels, fmt.Sprintf("[a%d]", i))
 	}
 	if len(labels) > 1 {

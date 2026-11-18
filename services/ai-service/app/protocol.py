@@ -51,6 +51,8 @@ def validate_edl(value: object) -> Edl:
                 raise ValueError('missing audio binding')
             if clip.get('transitionIn') and clip['transitionIn']['durationTicks'] > clip['timelineDuration']:
                 raise ValueError('transition range')
+            if clip.get('audioFadeInTicks', 0) + clip.get('audioFadeOutTicks', 0) > clip['timelineDuration']:
+                raise ValueError('audio fade range')
     for cue in doc['subtitles']:
         unique(cue['id'])
         if cue.get('clipId'):

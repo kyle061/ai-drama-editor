@@ -29,3 +29,13 @@ TypeScript `validateEdl / serializeEdl / deserializeEdl`、Go `Validate / Serial
 当前桌面执行器只接受已有横/竖/方形输出和一个视频、一个音频通道；额外轨道或轨道级状态明确拒绝。高级速度、变换、特效、关键帧、调色及独立 EDL 工程包迁移留待后续 schema/capability 演进；不能标记为已支持。
 
 `render.subtitleMode` 为可选的 `sidecar | burn-in`。缺省沿用原独立 SRT 行为，导出弹窗只对本次不可变快照设置该字段；工程 EDL 下载不保存上次导出选择。burn-in 使用当前字幕和 CueStyle：字体、12～200 输出像素字号、#RRGGBB/#RRGGBBAA 颜色、top/center/bottom、1～6 行；最终渲染器对这个可执行子集检查，不支持的样式和过长文本明确拒绝。SRT 始终另存，旧 EDL 与 sidecar 不受影响。共同夹具覆盖合法 burn-in 与非法枚举，生成类型随唯一 Schema 更新。
+
+## 声音淡入淡出
+
+Clip可选`audioFadeInTicks`/`audioFadeOutTicks`为非负整数，缺省0，合计不得超过`timelineDuration`；三语言语义校验与共享夹具一致。Project保持formatVersion 1，以可选`audioFadeInMs`/`audioFadeOutMs`映射，不另存时间线。旧无字段工程、历史和EDL继续读取。
+
+`setAudioFades {clipId,fadeInMs,fadeOutMs}`同时更新两端；复用Go执行器、原OperationPreview/confirm、原子批次和撤销重做。0关闭渐变，时长与NaN/锁定错误整批拒绝。曲线为线性振幅，保持中间音量，静音仍为静音。FFmpeg在重置输入PTS后、时间线delay前应用afade；原声、视频替换音频与背景音轨共用过滤器。
+
+裁切后渐变依附新的两端，若长度不足则拒绝，先调整渐变再裁切。分割只保留原始左端淡入/右端淡出，内侧不重复渐变；暂不支持在渐变区域内分割，明确提示先缩短渐变，不静默改变声音。复制/移动保持参数。高级音量关键帧/交叉淡化仍未开放。
+
+可选字段先发布兼容执行/校验后启用属性面板，保证紧邻前一版本可以读取新保存的工程与EDL。播放器试听在UI发布后按AudioContext时钟调度，支持seek/播放速度；不将调度测试当物理音频设备验收。

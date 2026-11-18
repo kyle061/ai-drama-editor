@@ -256,6 +256,16 @@ export const schema = {
           "minimum": 0,
           "maximum": 2
         },
+        "audioFadeInTicks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "audioFadeOutTicks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
         "cropX": {
           "type": "number",
           "minimum": 0,

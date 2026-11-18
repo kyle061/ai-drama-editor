@@ -42,6 +42,12 @@ const cmdSchema = z.discriminatedUnion("type", [
     volume: number.min(0).max(2),
   }),
   z.object({
+    type: z.literal("setAudioFades"),
+    clipId: text,
+    fadeInMs: number.nonnegative(),
+    fadeOutMs: number.nonnegative(),
+  }),
+  z.object({
     type: z.literal("setLock"),
     clipId: text,
     locked: z.boolean().optional(),

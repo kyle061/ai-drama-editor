@@ -22,6 +22,8 @@ type Command struct {
 	SourceOutMS     *float64        `json:"sourceOutMs,omitempty"`
 	TimelineInMS    *float64        `json:"timelineInMs,omitempty"`
 	Volume          *float64        `json:"volume,omitempty"`
+	FadeInMS        *float64        `json:"fadeInMs,omitempty"`
+	FadeOutMS       *float64        `json:"fadeOutMs,omitempty"`
 	CropX           *float64        `json:"cropX,omitempty"`
 	CropY           *float64        `json:"cropY,omitempty"`
 	Locked          *bool           `json:"locked,omitempty"`
@@ -74,7 +76,7 @@ func cueMutable(p *Project, c Cue, override bool) error {
 	return mutable(p.Clips[i], override)
 }
 func apply(p *Project, cmd Command) error {
-	for _, v := range []*float64{cmd.AtMS, cmd.AtSourceMS, cmd.SourceInMS, cmd.SourceOutMS, cmd.TimelineInMS, cmd.Volume, cmd.CropX, cmd.CropY, cmd.OffsetMS, cmd.DurationMS} {
+	for _, v := range []*float64{cmd.AtMS, cmd.AtSourceMS, cmd.SourceInMS, cmd.SourceOutMS, cmd.TimelineInMS, cmd.Volume, cmd.CropX, cmd.CropY, cmd.OffsetMS, cmd.DurationMS, cmd.FadeInMS, cmd.FadeOutMS} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 			return errors.New("时间与数值必须有效")
 		}
@@ -183,6 +185,12 @@ func apply(p *Project, cmd Command) error {
 			return errors.New("音量必须为 0～200%")
 		}
 		p.Clips[i].Volume = *cmd.Volume
+	case "setAudioFades":
+		if cmd.FadeInMS == nil || cmd.FadeOutMS == nil || *cmd.FadeInMS < 0 || *cmd.FadeOutMS < 0 || *cmd.FadeInMS+*cmd.FadeOutMS > c.Duration() {
+			return errors.New("声音淡入与淡出时长之和不能超过片段时长")
+		}
+		p.Clips[i].AudioFadeInMS = *cmd.FadeInMS
+		p.Clips[i].AudioFadeOutMS = *cmd.FadeOutMS
 	case "setCrop":
 		if cmd.CropX == nil || cmd.CropY == nil || *cmd.CropX < 0 || *cmd.CropX > 1 || *cmd.CropY < 0 || *cmd.CropY > 1 {
 			return errors.New("画面焦点必须为 0～1")
@@ -230,10 +238,15 @@ func apply(p *Project, cmd Command) error {
 		if offset < 40 || c.Duration()-offset < 40 {
 			return errors.New("分割点距离两端至少 40 毫秒")
 		}
+		if offset < c.AudioFadeInMS || c.Duration()-offset < c.AudioFadeOutMS {
+			return errors.New("分割点位于声音淡入淡出区域，请先缩短声音淡入淡出时长")
+		}
 		right := c
 		right.ID = cmd.RightID
 		right.TimelineInMS = at
 		right.SourceInMS = c.SourceInMS + offset
+		right.AudioFadeInMS = 0
+		p.Clips[i].AudioFadeOutMS = 0
 		p.Clips[i].SourceOutMS = c.SourceInMS + offset
 		groups := map[string]string{}
 		extra := []Cue{}
@@ -278,6 +291,9 @@ func apply(p *Project, cmd Command) error {
 		}
 		if start < 0 || end-start < 40 {
 			return errors.New("裁切后至少保留 40 毫秒")
+		}
+		if c.AudioFadeInMS+c.AudioFadeOutMS > end-start {
+			return errors.New("裁切后不足以容纳声音淡入淡出，请先缩短淡入淡出时长")
 		}
 		head := start - c.SourceInMS
 		kept := []Cue{}

@@ -123,6 +123,16 @@ func Validate(data []byte) (Edl, error) {
 			if c.TransitionIn != nil && c.TransitionIn.DurationTicks > c.TimelineDuration {
 				return out, fmt.Errorf("transition range")
 			}
+			fadeIn, fadeOut := int64(0), int64(0)
+			if c.AudioFadeInTicks != nil {
+				fadeIn = *c.AudioFadeInTicks
+			}
+			if c.AudioFadeOutTicks != nil {
+				fadeOut = *c.AudioFadeOutTicks
+			}
+			if fadeIn+fadeOut > c.TimelineDuration {
+				return out, fmt.Errorf("audio fade range")
+			}
 			for _, other := range t.Clips {
 				if c.Id != other.Id && c.TimelineStart < other.TimelineStart+other.TimelineDuration && other.TimelineStart < c.TimelineStart+c.TimelineDuration {
 					return out, fmt.Errorf("overlap")

@@ -71,6 +71,12 @@ export function toProtocolEdl(
           sourceDuration: msToTicks(c.sourceOutMs) - msToTicks(c.sourceInMs),
           speed: 1,
           volume: c.volume,
+          ...(c.audioFadeInMs !== undefined && c.audioFadeInMs !== 0
+            ? { audioFadeInTicks: msToTicks(c.audioFadeInMs) }
+            : {}),
+          ...(c.audioFadeOutMs !== undefined && c.audioFadeOutMs !== 0
+            ? { audioFadeOutTicks: msToTicks(c.audioFadeOutMs) }
+            : {}),
           cropX: c.cropX,
           cropY: c.cropY,
           locked: c.locked,
@@ -143,6 +149,8 @@ export function migrateEdl(input: unknown): Edl {
           sourceInMs: n,
           sourceOutMs: n,
           volume: z.number().min(0).max(2),
+          audioFadeInMs: n.optional(),
+          audioFadeOutMs: n.optional(),
           cropX: z.number().min(0).max(1),
           cropY: z.number().min(0).max(1),
           locked: z.boolean(),
@@ -253,6 +261,12 @@ export function restoreEdlContent(p: Project, input: unknown): void {
       sourceInMs: ticksToMs(c.sourceStart),
       sourceOutMs: ticksToMs(c.sourceStart + c.sourceDuration),
       volume: c.volume,
+      ...(c.audioFadeInTicks !== undefined
+        ? { audioFadeInMs: ticksToMs(c.audioFadeInTicks) }
+        : {}),
+      ...(c.audioFadeOutTicks !== undefined
+        ? { audioFadeOutMs: ticksToMs(c.audioFadeOutTicks) }
+        : {}),
       cropX: c.cropX,
       cropY: c.cropY,
       locked: c.locked,

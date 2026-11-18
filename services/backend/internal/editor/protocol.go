@@ -54,6 +54,14 @@ func protocol(p Project) (edl.Edl, error) {
 				v := c.ImportedAudioAssetID
 				clip.ImportedAudioAssetId = &v
 			}
+			if c.AudioFadeInMS != 0 {
+				v := ticks(c.AudioFadeInMS)
+				clip.AudioFadeInTicks = &v
+			}
+			if c.AudioFadeOutMS != 0 {
+				v := ticks(c.AudioFadeOutMS)
+				clip.AudioFadeOutTicks = &v
+			}
 			if c.ShotID != "" {
 				v := c.ShotID
 				clip.ShotId = &v
@@ -246,6 +254,12 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
 			if c.ImportedAudioAssetId != nil {
 				clip.ImportedAudioAssetID = *c.ImportedAudioAssetId
+			}
+			if c.AudioFadeInTicks != nil {
+				clip.AudioFadeInMS = millis(*c.AudioFadeInTicks)
+			}
+			if c.AudioFadeOutTicks != nil {
+				clip.AudioFadeOutMS = millis(*c.AudioFadeOutTicks)
 			}
 			if c.ShotId != nil {
 				clip.ShotID = *c.ShotId

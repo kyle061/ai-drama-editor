@@ -82,6 +82,22 @@ function applyOne(project: Project, command: Command, impact: Impact): void {
       return deleteClip(project, command, impact);
     case "setVolume":
       return setVolume(project, command);
+    case "setAudioFades": {
+      const clip = clipById(project, command.clipId);
+      assertMutable(clip, "调整声音", command.overrideLock ?? false);
+      if (
+        command.fadeInMs < 0 ||
+        command.fadeOutMs < 0 ||
+        command.fadeInMs + command.fadeOutMs > clipDurationMs(clip)
+      )
+        throw new AppError(
+          "audio_fade_range",
+          "声音淡入与淡出时长之和不能超过片段时长",
+        );
+      clip.audioFadeInMs = command.fadeInMs;
+      clip.audioFadeOutMs = command.fadeOutMs;
+      return;
+    }
     case "setTransition":
       return setTransition(project, command);
     case "setLock":
@@ -221,12 +237,22 @@ function splitClip(
   if (offset < 40 || duration - offset < 40) {
     throw new AppError("bad_split", "分割点必须离开片段两端至少 40 毫秒");
   }
+  if (
+    offset < (clip.audioFadeInMs || 0) ||
+    duration - offset < (clip.audioFadeOutMs || 0)
+  )
+    throw new AppError(
+      "audio_fade_split",
+      "分割点位于声音淡入淡出区域，请先缩短声音淡入淡出时长",
+    );
   const right: Clip = {
     ...structuredClone(clip),
     id: command.rightId,
     timelineInMs: atMs,
     sourceInMs: clip.sourceInMs + offset,
+    audioFadeInMs: 0,
   };
+  clip.audioFadeOutMs = 0;
   clip.sourceOutMs = clip.sourceInMs + offset;
   const rightGroups = new Map<string, string>();
   const rightGroup = (group: string) => {
@@ -270,6 +296,11 @@ function trimClip(
   const oldDuration = clipDurationMs(clip);
   const nextIn = command.sourceInMs ?? clip.sourceInMs;
   const nextOut = command.sourceOutMs ?? clip.sourceOutMs;
+  if ((clip.audioFadeInMs || 0) + (clip.audioFadeOutMs || 0) > nextOut - nextIn)
+    throw new AppError(
+      "audio_fade_range",
+      "裁切后不足以容纳声音淡入淡出，请先缩短淡入淡出时长",
+    );
   if (nextOut - nextIn < 40)
     throw new AppError("bad_range", "裁切后的片段至少保留 40 毫秒");
   if (

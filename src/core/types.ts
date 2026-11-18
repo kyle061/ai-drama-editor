@@ -60,6 +60,8 @@ export interface Clip {
   locked: boolean;
   mustKeep: boolean;
   volume: number;
+  audioFadeInMs?: number;
+  audioFadeOutMs?: number;
   transitionIn?: { type: "fade"; durationMs: number } | null;
   cropX: number;
   cropY: number;
@@ -129,6 +131,13 @@ export type Command =
       type: "setVolume";
       clipId: string;
       volume: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setAudioFades";
+      clipId: string;
+      fadeInMs: number;
+      fadeOutMs: number;
       overrideLock?: boolean;
     }
   | {

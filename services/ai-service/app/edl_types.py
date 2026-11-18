@@ -36,6 +36,8 @@ class EdlClip(TypedDict):
     sourceDuration: int
     speed: Literal[1]
     volume: float
+    audioFadeInTicks: NotRequired[int]
+    audioFadeOutTicks: NotRequired[int]
     cropX: float
     cropY: float
     locked: bool

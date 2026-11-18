@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import http from "node:http";
+import { execFileSync } from "node:child_process";
 import { startServer } from "../src/server/main.js";
 import { binaries, run, probe } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
@@ -93,6 +94,116 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("声音淡入淡出经App预览取消/确认、撤销恢复及真实Go导出", async () => {
+    let q: Project = await call("/projects", {
+      name: "声音渐变验收夹具",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + q.id;
+    const upload = await fetch(
+      service.url + "/api" + route + "/upload?name=audio-fades-fixture.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    q = await confirmPreview(await upload.json());
+    const prepare = async () => {
+      const response = await fetch(service.url + "/api" + route + "/edit", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          label: "声音渐变",
+          commands: [
+            {
+              type: "setAudioFades",
+              clipId: q.clips[0].id,
+              fadeInMs: 1000,
+              fadeOutMs: 1000,
+            },
+          ],
+        }),
+      });
+      expect(response.ok).toBe(true);
+      return response.json();
+    };
+    let preview = await prepare();
+    expect(preview.changes[0].after).toContain(
+      "声音淡入 1000 ms / 淡出 1000 ms",
+    );
+    expect((await call(route)).clips[0].audioFadeInMs).toBeUndefined();
+    await call(route + "/discard-operation", { previewId: preview.id });
+    preview = await prepare();
+    q = await confirmPreview(preview);
+    expect(q.history.at(-1)?.operations?.[0].operationType).toBe(
+      "setAudioFades",
+    );
+    const edl = await call("/v1" + route + "/edl");
+    expect(edl.tracks[0].clips[0].audioFadeInTicks).toBe(35280000);
+    q = await call(route + "/undo", {});
+    expect(q.clips[0].audioFadeInMs || 0).toBe(0);
+    q = await call(route + "/redo", {});
+    expect(q.clips[0].audioFadeOutMs).toBe(1000);
+    const reopened = new Store(service.store.directory);
+    await reopened.init();
+    expect(reopened.get(q.id).clips[0].audioFadeInMs).toBe(1000);
+    const before = await fs.readFile(path.join(q.directory, "project.json"));
+    await expect(
+      call(route + "/edit", {
+        label: "失败原子批次",
+        commands: [
+          { type: "setVolume", clipId: q.clips[0].id, volume: 0.2 },
+          {
+            type: "setAudioFades",
+            clipId: q.clips[0].id,
+            fadeInMs: 2000,
+            fadeOutMs: 2000,
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+    expect(await fs.readFile(path.join(q.directory, "project.json"))).toEqual(
+      before,
+    );
+    await call(route + "/export", {});
+    q = await waitForDone(q.id);
+    expect(q.jobs.at(-1)?.state).toBe("completed");
+    const bytes = execFileSync(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-i",
+      q.deliverables[0].path,
+      "-vn",
+      "-ac",
+      "1",
+      "-ar",
+      "48000",
+      "-f",
+      "f32le",
+      "pipe:1",
+    ]);
+    const rms = (start: number, end: number) => {
+      const first = Math.floor(start * 48000),
+        last = Math.floor(end * 48000);
+      let sum = 0;
+      for (let i = first; i < last; i++) sum += bytes.readFloatLE(i * 4) ** 2;
+      return Math.sqrt(sum / (last - first));
+    };
+    const middle = rms(1.3, 1.5);
+    expect(middle).toBeGreaterThan(0.02);
+    expect(rms(0.05, 0.15) / middle).toBeLessThan(0.3);
+    expect(rms(2.85, 2.95) / middle).toBeLessThan(0.3);
+    expect(
+      createHash("sha256")
+        .update(await fs.readFile(q.assets[0].path))
+        .digest("hex"),
+    ).toBe(createHash("sha256").update(fixture).digest("hex"));
+  });
   it("App 导入经真实 Go 执行，VTT 跨剪切点映射、取消、确认、撤销及烧录导出闭环", async () => {
     expect(service.engine.importer).toBeDefined();
     const original = service.engine.importer!;

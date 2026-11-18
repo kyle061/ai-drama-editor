@@ -40,6 +40,8 @@ export interface EdlClip {
   sourceDuration: number;
   speed: 1;
   volume: number;
+  audioFadeInTicks?: number;
+  audioFadeOutTicks?: number;
   cropX: number;
   cropY: number;
   locked: boolean;

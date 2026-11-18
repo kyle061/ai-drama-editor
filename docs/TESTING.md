@@ -29,4 +29,4 @@ CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语
 
 验收创建唯一userData与明确的3秒测试素材，走App上传/OperationPreview确认、字幕、Go原子分割、无Key导出/受保护下载，FFprobe检查实际1920×1080 H.264/AAC/时长、EDL2.0和源文件未改。结果写`.tools/desktop-verification.json`，安装包/结果作为私有Actions artifact保留7天。脚本只终止自身启动的应用进程树。此项是Windows VM实际安装及服务/API验收，不代替Windows人工窗口点击、GPU/专业编码、真实设备质量或签名/SmartScreen/正式分发验收。
 
-同一脚本可在macOS目录包的`Contents/MacOS/AI Auto Studio`运行；已在独立userData实际通过。Windows流水线未成功前，不因有配置文件而宣称已经完成Windows构建。
+同一脚本可在macOS目录包的`Contents/MacOS/AI Auto Studio`运行；已在独立userData实际通过。Windows Actions44260135190已成功执行实际构建、静默安装与该API验收；artifact14407703343保留7天，未签名，Windows人工窗口与真实设备仍待验收。
