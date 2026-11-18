@@ -31,6 +31,7 @@ type Engine struct {
 	write     func(string, []byte) error
 	tools     map[string]Tool
 	bridge    *bridge
+	bundling  chan struct{}
 }
 
 func atomicWrite(file string, data []byte) error {
@@ -69,7 +70,7 @@ func Open(directory string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{directory: absolute, templates: map[string]Definition{}, tasks: map[string]Task{}, active: map[string]*execution{}, write: atomicWrite}
+	e := &Engine{directory: absolute, templates: map[string]Definition{}, tasks: map[string]Task{}, active: map[string]*execution{}, write: atomicWrite, bundling: make(chan struct{}, 1)}
 	e.tools, err = toolRegistry()
 	if err != nil {
 		return nil, err
@@ -155,9 +156,9 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
-	// Install the new runner before persisting its default template, so the
-	// immediately previous production release can read it during rollback.
-	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition()} {
+	// Both new capabilities shipped in a previous compatible production release
+	// before these defaults were enabled, preserving adjacent-version rollback.
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition(), publicationDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err

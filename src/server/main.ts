@@ -180,9 +180,12 @@ export async function startServer(
             ?.slice(7);
           const mediaRequest =
             req.method === "GET" &&
-            /\/(media|thumbnail|waveform|download|srt|project-file|edl|operation-frame)$/.test(
+            (/\/(media|thumbnail|waveform|download|srt|project-file|edl|operation-frame)$/.test(
               url.pathname,
-            );
+            ) ||
+              /^\/api\/production\/tasks\/[a-zA-Z0-9_-]+\/packages\/bundle_[a-f0-9]{32}$/.test(
+                url.pathname,
+              ));
           if (!mediaRequest || cookie !== token)
             throw new AppError("auth", "本地会话已失效，请刷新页面");
         }
@@ -224,12 +227,21 @@ export async function startServer(
         const audioRoute = url.pathname.match(
           /^\/api\/production\/tasks\/([a-zA-Z0-9_-]+)\/audio\/([a-zA-Z0-9_-]+)$/,
         );
-        if (audioRoute && req.method === "GET") {
-          const result = await backend.productionAudio(
-            audioRoute[1],
-            audioRoute[2],
-            req.headers.range,
-          );
+        const deliveryRoute = url.pathname.match(
+          /^\/api\/production\/tasks\/([a-zA-Z0-9_-]+)\/packages\/(bundle_[a-f0-9]{32})$/,
+        );
+        if ((audioRoute || deliveryRoute) && req.method === "GET") {
+          const result = audioRoute
+            ? await backend.productionAudio(
+                audioRoute[1],
+                audioRoute[2],
+                req.headers.range,
+              )
+            : await backend.productionDelivery(
+                deliveryRoute![1],
+                deliveryRoute![2],
+                req.headers.range,
+              );
           res.statusCode = result.status;
           for (const header of [
             "content-type",
@@ -246,10 +258,15 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/control)?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|packages))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";
+          const controller =
+            suffix.endsWith("/packages") && req.method === "POST"
+              ? new AbortController()
+              : undefined;
+          if (controller) res.once("close", () => controller.abort());
           return apiJson(
             res,
             await backend.production(
@@ -261,6 +278,7 @@ export async function startServer(
                     encodeURIComponent(url.searchParams.get("projectId")!)
                   : ""),
               req.method === "POST" ? await jsonBody(req) : undefined,
+              controller?.signal,
             ),
           );
         }

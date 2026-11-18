@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"auto-studio/backend/internal/workflow"
+	"context"
 	"errors"
 	"net/http"
+	"time"
 )
 
 func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func(http.HandlerFunc) http.HandlerFunc) {
@@ -45,6 +47,40 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		respond(w, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/production/tools", guard(func(w http.ResponseWriter, r *http.Request) { respond(w, engine.Tools(), nil) }))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/packages", guard(func(w http.ResponseWriter, r *http.Request) {
+		value, err := engine.Deliveries(r.Context(), r.PathValue("id"))
+		respond(w, value, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/packages", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Revision  int   `json:"revision"`
+			CoverAtMS int64 `json:"coverAtMs"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+		defer cancel()
+		value, err := engine.CreateDelivery(ctx, r.PathValue("id"), body.Revision, body.CoverAtMS)
+		respond(w, value, err)
+	}))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/packages/{bundle}", guard(func(w http.ResponseWriter, r *http.Request) {
+		archive, err := engine.DeliveryArchive(r.Context(), r.PathValue("id"), r.PathValue("bundle"))
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		defer archive.Close()
+		info, err := archive.Stat()
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", `attachment; filename="publication-package.zip"`)
+		http.ServeContent(w, r, "publication-package.zip", info.ModTime(), archive)
+	}))
 	mux.HandleFunc("GET /api/v1/production/tasks/{id}/audio/{node}", guard(func(w http.ResponseWriter, r *http.Request) {
 		audio, err := engine.VoiceAudio(r.PathValue("id"), r.PathValue("node"))
 		if err != nil {

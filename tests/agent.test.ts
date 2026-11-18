@@ -3,10 +3,14 @@ import http from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { randomBytes } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { startServer } from "../src/server/main";
 import type { AppSettings, Project } from "../src/core/types";
-import type { ProductionTask, ProductionOverview } from "../src/core/workflow";
+import type {
+  ProductionTask,
+  ProductionOverview,
+  DeliveryRecord,
+} from "../src/core/workflow";
 import { withProviderPermissions } from "../src/core/permissions";
 import { binaries, run } from "../src/server/media";
 import type { OperationPreview } from "../src/core/edl";
@@ -591,12 +595,78 @@ describe("App Agent and hosted encrypted credential integration", () => {
         ],
       });
     }
-    const project = await call<Project>("/projects", {
+    let project = await call<Project>("/projects", {
       name: "发布文案测试工程",
       mode: "edit",
       aspect: "16:9",
     });
+    const clip = path.join(directory, "explicit-delivery-fixture.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=30",
+      "-t",
+      "2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      clip,
+    ]);
+    const upload = async (name: string, data: Buffer) => {
+      const response = await fetch(
+        service.url +
+          "/api/projects/" +
+          project.id +
+          "/upload?name=" +
+          encodeURIComponent(name),
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: new Uint8Array(data),
+        },
+      );
+      const preview = (await response.json()) as OperationPreview;
+      expect(response.status).toBe(200);
+      project = await call<Project>(
+        "/projects/" + project.id + "/confirm-operation",
+        { previewId: preview.id },
+      );
+    };
+    await upload("explicit-delivery-fixture.mp4", await fs.readFile(clip));
+    await upload(
+      "explicit-delivery-fixture.srt",
+      Buffer.from(
+        "1\n00:00:00,200 --> 00:00:01,600\nExplicit exported subtitle fixture\n",
+      ),
+    );
+    await call("/projects/" + project.id + "/export", {});
+    for (let n = 0; n < 300; n++) {
+      project = await call<Project>("/projects/" + project.id);
+      if (project.jobs.at(-1)?.state === "completed") break;
+      if (project.jobs.at(-1)?.state === "failed")
+        throw new Error(project.jobs.at(-1)?.error);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(project.jobs.at(-1)?.state).toBe("completed");
     const projectFile = path.join(project.directory, "project.json");
+    await expect
+      .poll(async () => {
+        const persisted = JSON.parse(
+          await fs.readFile(projectFile, "utf8"),
+        ) as Project;
+        return (
+          persisted.jobs.at(-1)?.state === "completed" &&
+          persisted.deliverables.some(
+            (item) => item.kind === "mp4" && item.complete,
+          )
+        );
+      })
+      .toBe(true);
     const before = await fs.readFile(projectFile);
     const settings = (await call<{ settings: AppSettings }>("/bootstrap"))
       .settings;
@@ -678,5 +748,69 @@ describe("App Agent and hosted encrypted credential integration", () => {
     expect(task.steps[2].output).toMatchObject({ publishCopy: reviewed });
     expect(task.approvals).toHaveLength(1);
     expect(calls).toBe(previousCalls + 1);
+    const record = await call<DeliveryRecord>(
+      "/production/tasks/" + task.id + "/packages",
+      { revision: task.revision, coverAtMs: 500 },
+    );
+    expect(record.files.map((file) => file.name)).toEqual([
+      "video.mp4",
+      "subtitles.srt",
+      "cover.jpg",
+      "publication.txt",
+      "publication.json",
+      "quality-report.json",
+    ]);
+    const packageURL =
+      service.url +
+      "/api/production/tasks/" +
+      task.id +
+      "/packages/" +
+      record.id;
+    expect((await fetch(packageURL)).status).toBe(401);
+    const downloaded = await fetch(packageURL, {
+      headers: { Authorization: "Bearer " + token },
+    });
+    const archive = Buffer.from(await downloaded.arrayBuffer());
+    expect(createHash("sha256").update(archive).digest("hex")).toBe(
+      record.sha256,
+    );
+    expect(archive.length).toBe(record.size);
+    const bootstrap = await fetch(service.url + "/api/bootstrap", {
+      headers: { Authorization: "Bearer " + token },
+    });
+    const cookie = bootstrap.headers.get("set-cookie")!.split(";")[0];
+    const ranged = await fetch(packageURL, {
+      headers: { Cookie: cookie, Range: "bytes=0-31" },
+    });
+    expect(ranged.status).toBe(206);
+    expect(Buffer.from(await ranged.arrayBuffer())).toEqual(
+      archive.subarray(0, 32),
+    );
+    const crossSite = await fetch(packageURL, {
+      headers: { Cookie: cookie, Origin: "https://untrusted.example" },
+    });
+    expect(crossSite.status).toBe(400);
+    expect(await crossSite.json()).toMatchObject({ code: "origin" });
+    const same = await call<DeliveryRecord>(
+      "/production/tasks/" + task.id + "/packages",
+      { revision: task.revision, coverAtMs: 500 },
+    );
+    expect(same.id).toBe(record.id);
+    expect(same.sha256).toBe(record.sha256);
+    await close();
+    await connect();
+    const listed = await call<DeliveryRecord[]>(
+      "/production/tasks/" + task.id + "/packages",
+    );
+    expect(listed).toEqual([record]);
+    expect(
+      (
+        await fetch(
+          service.url + "/api/production/tasks/" + task.id + "/packages",
+        )
+      ).status,
+    ).toBe(401);
+    expect(calls).toBe(previousCalls + 1);
+    expect(await fs.readFile(projectFile)).toEqual(before);
   });
 });

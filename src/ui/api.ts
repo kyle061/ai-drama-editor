@@ -26,6 +26,7 @@ export async function api<T>(
   route: string,
   data?: unknown,
   raw?: Blob,
+  signal?: AbortSignal,
 ): Promise<T> {
   if (!token) {
     const response = await fetch("/api/session", {
@@ -45,6 +46,7 @@ export async function api<T>(
           : {}),
     },
     body: raw || (data !== undefined ? JSON.stringify(data) : undefined),
+    signal,
   });
   const result = await response.json();
   if (!response.ok)

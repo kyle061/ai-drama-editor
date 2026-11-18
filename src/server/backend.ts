@@ -126,37 +126,40 @@ export async function startBackend(directory: string) {
       );
     return value as T;
   };
-  return {
-    productionAudio: async (id: string, node: string, range?: string) => {
-      const response = await fetch(
-        url +
-          "/api/v1/production/tasks/" +
-          encodeURIComponent(id) +
-          "/audio/" +
-          encodeURIComponent(node),
-        {
-          headers: {
-            Authorization: "Bearer " + token,
-            ...(range ? { Range: range } : {}),
-          },
-          redirect: "error",
-          signal: AbortSignal.timeout(30000),
-        },
-      );
-      if (!response.ok) {
-        if (
-          response.headers.get("content-type")?.includes("application/json")
-        ) {
-          const error = (await response.json()) as {
-            code: string;
-            error: string;
-          };
-          throw new AppError(error.code, error.error);
-        }
-        throw new AppError("voice_audio", "配音音频不可读取");
+  const productionFile = async (route: string, range?: string) => {
+    const response = await fetch(url + "/api/v1/production/tasks/" + route, {
+      headers: {
+        Authorization: "Bearer " + token,
+        ...(range ? { Range: range } : {}),
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(
+        route.includes("/packages/") ? 300000 : 30000,
+      ),
+    });
+    if (!response.ok) {
+      if (response.headers.get("content-type")?.includes("application/json")) {
+        const error = (await response.json()) as {
+          code: string;
+          error: string;
+        };
+        throw new AppError(error.code, error.error);
       }
-      return response;
-    },
+      throw new AppError("production_file", "生产文件不可读取");
+    }
+    return response;
+  };
+  return {
+    productionAudio: (id: string, node: string, range?: string) =>
+      productionFile(
+        encodeURIComponent(id) + "/audio/" + encodeURIComponent(node),
+        range,
+      ),
+    productionDelivery: (id: string, bundle: string, range?: string) =>
+      productionFile(
+        encodeURIComponent(id) + "/packages/" + encodeURIComponent(bundle),
+        range,
+      ),
     configureProduction: (url: string, token: string) =>
       request("/production/runtime", { url, token }),
     loadCredentials: () =>
@@ -168,8 +171,8 @@ export async function startBackend(directory: string) {
     saveCredential: (id: string, key: string) =>
       request("/credentials/" + encodeURIComponent(id), { key }),
     // Only transport: task validation, scheduling and persistence belong to Go.
-    production: (route: string, data?: unknown) =>
-      request<unknown>("/production" + route, data, 120000),
+    production: (route: string, data?: unknown, signal?: AbortSignal) =>
+      request<unknown>("/production" + route, data, 125000, signal),
     prepareImport: (
       project: Project,
       file: string,

@@ -446,18 +446,20 @@ export function ProductionPage({
                   />
                 </label>
               ) : (
-                <label className="grid gap-2 text-xs">
-                  目标时长（秒）
-                  <input
-                    aria-label="生产目标时长"
-                    type="number"
-                    min={10}
-                    max={300}
-                    value={seconds}
-                    onChange={(e) => setSeconds(Number(e.target.value))}
-                    disabled={busy}
-                  />
-                </label>
+                !usesPublication && (
+                  <label className="grid gap-2 text-xs">
+                    目标时长（秒）
+                    <input
+                      aria-label="生产目标时长"
+                      type="number"
+                      min={10}
+                      max={300}
+                      value={seconds}
+                      onChange={(e) => setSeconds(Number(e.target.value))}
+                      disabled={busy}
+                    />
+                  </label>
+                )
               )}
             </div>
             <p className="text-xs text-[var(--muted)]">
@@ -675,7 +677,11 @@ export function ProductionPage({
                       任务目标：{task.input.agent.goal} ·{" "}
                       {task.input.agent.voice
                         ? `${task.input.agent.voice} · ${task.input.agent.speed}倍语速`
-                        : `${task.input.agent.targetSeconds} 秒`}{" "}
+                        : task.workflow.nodes.some(
+                              (node) => node.toolId === "generate_publish_copy",
+                            )
+                          ? "发布文案"
+                          : `${task.input.agent.targetSeconds} 秒`}{" "}
                       · {task.input.agent.mode}
                     </p>
                     {task.state === "paused" && requiresRetry && (
@@ -761,6 +767,7 @@ export function ProductionPage({
                           output={s.output}
                           canDownload={task.state === "succeeded"}
                           taskId={task.id}
+                          revision={task.revision}
                         />
                       )}
                       {(s.output !== undefined ||

@@ -13,6 +13,18 @@ export interface PublishCopy {
   hashtags: string[];
   coverText: string;
 }
+export interface DeliveryRecord {
+  id: string;
+  taskId: string;
+  projectId: string;
+  projectSha256: string;
+  operatorId: string;
+  createdAt: string;
+  coverAtMs: number;
+  files: { name: string; size: number; sha256: string }[];
+  size: number;
+  sha256: string;
+}
 export interface WorkflowNode {
   id: string;
   label: string;

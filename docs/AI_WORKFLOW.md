@@ -96,7 +96,21 @@ FFmpeg blackdetect（黑像素阈值0.10、画面比例0.98、≥0.5秒）及 fr
 
 `publish-copy` v1：读取工程→生成文案→校对审批→报告。审批接口可带`publishCopy`，仅approve且直接依赖成功generate_publish_copy时有效；拒绝向工程检查等其他审批注入文案。通过同一revision、工程哈希和原子任务保存边界，将校对版、sourceNodeId和humanEdited保存至approval输出，保留原模型输出及checks。后续report保留审批结果；不会写Project、EDL或建立第二个内容Store。仅完成报告后页面开放UTF-8文案下载，完整任务JSON含原稿、校对、用量与审批。
 
-新增工具须先发布识别代码再启用默认模板，与detect_scenes同样保证相邻发布可读取新模板/任务；本次兼容版本不seed publish-copy。封面图片、多平台规格和包含真实MP4/SRT/封面的完整资料包继续待办。
+新增工具须先发布识别代码再启用默认模板，与detect_scenes同样保证相邻发布可读取新模板/任务；兼容版本b51af7f已先上线，本次再seed publish-copy，回滚上一版仍可读取。多平台规格与AI封面生成继续待办。
+
+## 真实发布资料包
+
+成功的发布文案任务可创建本地ZIP。Go `workflow.CreateDelivery`读取原审批保存的校对文案，校验任务revision/工程哈希，并复用`editor.InspectLatestExport`的登记、路径、完整解码及前后SHA校验。只支持最近登记完成的≤1GB MP4；SRT必须是该次导出的真实sidecar（UTF-8、≤8MB），不能用当前字幕替换。FFmpeg从实际时长内指定时间取得最大1280×1280 JPEG，封面文字单独提供，不冒充AI图片或自动叠字。
+
+ZIP含video.mp4、subtitles.srt、cover.jpg、publication.txt、publication.json、quality-report.json、manifest.json；内清单记6个内容文件的真实大小/摘要，外部记录再记ZIP大小/摘要，避免自引用。保存于`production/deliveries`（0700目录、0600文件），临时写入/Sync/rename；包构建前后复核工程，视频复制摘要须与完整质检一致。ZIP、SRT与JPEG真实可读；质检候选仍需人工复核，不能将打包成功当作全部质量通过。
+
+同任务/工程版本/审核文案/截图时间产生稳定ID，重复请求核对已有包并返回，不再次调用模型。每次只构建一包，120秒截止；页面“取消打包”或离开页面会中止请求，经原App传输传播Go上下文，停止未完成处理，若结果已保存则保留；不持有工作流全局锁。每任务≤8包，工作区≤128包/4GB，达到上限明确拒绝，不自动删除。打包是同步派生导出，不是持久DAG作业；进程崩溃可能留下孤立临时/ZIP文件，恢复/回收尚未实现，不覆盖缺记录的既有ZIP。
+
+- `POST /api/v1/production/tasks/:id/packages`：`{revision,coverAtMs}`，返回DeliveryRecord。
+- `GET /api/v1/production/tasks/:id/packages`：读取该成功任务已持久化包，页面刷新和重启后可选取旧结果；列表核对常规文件/大小，下载再完整核对摘要。
+- `GET /api/v1/production/tasks/:id/packages/:bundleId`：受原本机会话保护，校验任务归属/规则ID/常规文件/大小/SHA后流式ZIP与Range。App只对精确规则路径开放既有严格媒体Cookie，列表和创建仍需Bearer；拒绝跨站Origin，不放查询Token，不构造大Blob。
+
+页面在已审核文案下选择截图时间、创建/下载并展示大小/摘要，原工程和素材不变。先导出后创建文案任务；工程变化须创建新任务。生产中心按页加载，避免初始JS超过500kB。没有Key时已有工程编辑与本地导出保持可用；新文案生成依然必须走绑定服务及Gateway。
 
 ## 接口
 

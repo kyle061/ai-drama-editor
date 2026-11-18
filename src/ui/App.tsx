@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useState,
   useEffect,
   useRef,
@@ -62,7 +64,6 @@ import type {
 import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
-import { ProductionPage } from "./ProductionPage";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import {
@@ -86,6 +87,12 @@ import {
   withProviderPermissions,
 } from "../core/permissions";
 import type { ProviderDataKind } from "../core/types";
+
+const ProductionPage = lazy(() =>
+  import("./ProductionPage").then((module) => ({
+    default: module.ProductionPage,
+  })),
+);
 
 type Page =
   | "projects"
@@ -1806,25 +1813,27 @@ export default function App() {
             />
           )}
           {page === "production" && (
-            <ProductionPage
-              project={project}
-              onImportVoice={async (audio, name) => {
-                if (!project) return;
-                await performProjectAction(
-                  "预览加入配音",
-                  () =>
-                    api<Project | OperationPreview>(
-                      "/projects/" +
-                        project.id +
-                        "/upload?audioRole=narration&name=" +
-                        encodeURIComponent(name),
-                      undefined,
-                      audio,
-                    ),
-                  true,
-                );
-              }}
-            />
+            <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
+              <ProductionPage
+                project={project}
+                onImportVoice={async (audio, name) => {
+                  if (!project) return;
+                  await performProjectAction(
+                    "预览加入配音",
+                    () =>
+                      api<Project | OperationPreview>(
+                        "/projects/" +
+                          project.id +
+                          "/upload?audioRole=narration&name=" +
+                          encodeURIComponent(name),
+                        undefined,
+                        audio,
+                      ),
+                    true,
+                  );
+                }}
+              />
+            </Suspense>
           )}
           {page === "tasks" && (
             <div className="content-page">
