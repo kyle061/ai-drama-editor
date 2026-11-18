@@ -1,5 +1,16 @@
 # AI Auto Studio · 视频剪辑工作台
 
+## 下载安装
+
+| 系统 | 安装包 |
+| --- | --- |
+| macOS · Apple Silicon（M 系列芯片） | [下载 DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) |
+| Windows · x64 | [下载安装程序 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe) |
+
+[全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](docs/DESKTOP_DISTRIBUTION.md)
+
+当前为未签名的开发预览版，系统可能显示应用信任提示。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
+
 面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**，最终桌面框架使用 Electron，保留当前 React 界面。业务按文档迁移至 Go，模型适配与 AI 工作流使用 Python/FastAPI，FFmpeg 处理真实媒体。**迁移尚未全部完成：当前 App 的项目/编辑协调仍有 TypeScript 实现，不把它写成已经完成 Go 接管。**
 
 生产中心支持持久工程检查，以及通过已绑定模型执行“文章→脚本→分镜→审核→策划报告”。已审核脚本可直接创建带来源记录的配音任务，选择独立语音服务、音色和语速，开始后生成WAV→试听审核→预览确认加入音轨→既有视频导出。GPT图像工作流支持真实模型发现、PNG审核/下载与预览入轨。发布文案可人工校对，真实MP4/SRT/JPEG/文案/质量报告和清单可打包ZIP，并保存各平台人工发布状态/链接及完整审计。完整文章自动成片仍未完成。托管Key由Go加密持久保存，桌面使用系统加密。完整进度见 [开发清单](docs/DEVELOPMENT_PLAN.md)。
@@ -35,7 +46,7 @@ npm run package:mac  # macOS DMG，需在对应平台验收与签名
 npm run package:win  # Windows NSIS，必须在 Windows 构建验收
 ```
 
-Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules、Go 或 Python worker；当前脚本只编译宿主平台服务，不支持从 macOS 直接生成可用的 Windows 包。GitHub Windows流水线已真实构建、静默安装并验证包内无Key编辑与媒体导出，产物见 [Actions](https://github.com/kyle061/ai-drama-editor/actions/workflows/desktop-windows.yml)；不等于物理设备/原生窗口或正式签名验收。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
+Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules、Go 或 Python worker；当前脚本只编译宿主平台服务，不支持从 macOS 直接生成可用的 Windows 包。GitHub [桌面流水线](https://github.com/kyle061/ai-drama-editor/actions/workflows/desktop-windows.yml)分别原生构建 Windows x64 / macOS arm64，安装或挂载后启动验证；同 SHA 全测试通过后才一起发布到 Release，下载入口自动指向最新已验证版本。不等于物理设备/原生窗口或正式签名验收。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
 
 Go 服务已接管 App 服务设置与发送授权，构建时自动编译并随桌面启动。Python Model Gateway 按需启动，离线编辑不发送任何模型请求。开发时也可独立验证服务：
 

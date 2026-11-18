@@ -1,0 +1,29 @@
+# 桌面安装包与 GitHub 分发
+
+README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) 与 [Windows x64 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe)；[全部版本](https://github.com/kyle061/ai-drama-editor/releases)保留每批源码 SHA、包内验收报告、安装包摘要及清单。仓库为私有，需登录拥有访问权限的 GitHub 账号，不能匿名下载。
+
+## 安装
+
+- macOS：下载 DMG，打开并将 AI Auto Studio 拖入 Applications 后启动；当前仅 Apple Silicon（M 系列），不是 Intel / Universal 包。
+- Windows：下载 EXE，运行安装向导选择目录；当前仅 x64。
+- 当前均为未签名开发预览包，macOS Gatekeeper / Windows SmartScreen 可能显示信任提示；仅在确认来源和摘要后使用系统提供的打开入口。尚未完成签名、公证和真实设备验收。
+- 用户不需要安装 Go、Python、Node.js、本地模型或 GPU。模型服务可稍后配置，无 Key 的本地编辑和导出继续可用。更新前正常关闭应用，保留工程和数据目录。
+
+如需核验，下载同一 Release 的 `SHA256SUMS.txt`，macOS 运行 `shasum -a 256 <安装包>`；Windows PowerShell 运行 `Get-FileHash <安装包> -Algorithm SHA256`，与清单比较。`release-manifest.json` 记录完整源码 SHA、各文件大小和摘要；清单还包含两个包内验收 JSON 的摘要。
+
+## 发布流程
+
+复用 `.github/workflows/desktop-windows.yml`，工作流名为 Desktop installers and release；可信 `main` / `codex/protocol-foundation` 分支的相关代码变更自动构建，也可手动触发。纯 README / docs 更新不重建安装包，不重启服务器。
+
+1. Windows runner 原生编译 Go 和 Python worker、构建 NSIS、实际静默安装；macOS 15 ARM runner 原生编译、构建 DMG，通过 `hdiutil verify` 并只读挂载。
+2. 两个平台从各自安装介质启动，使用独立 userData，通过 `verify-desktop-package.mjs` 实际验证无 Key 编辑、字幕、声音渐变、真实 Go MP4、图片与策划配音本地协议夹具。不会读取操作者工程或真实 Key。
+3. 发布 job 下载本次运行的两个产物，检查 PASS / 平台架构 / 完整 SHA / EXE 与 DMG 格式；等待同 SHA 的 `verify.yml` 中 `protocol-and-editor` 完整测试成功。任一失败均不切换下载入口，也不等待服务器重启。
+4. `scripts/desktop-release.mjs` 显式选取两个安装包和两个无 Key 报告，生成 `release-manifest.json` 与 `SHA256SUMS.txt`；仅这六个文件上传，不上传原始工程、虚拟环境、日志、凭据或整个 `.tools`。
+5. 创建 `desktop-v<版本>-<12位SHA>` 草稿、上传后核对 GitHub 每个资产的字节数 / SHA-256，再一次发布。未发布草稿可重建；已发布版本不覆盖，重新运行保持原资产。网络写入失败不自动重放，先读取远端状态。
+6. 同仓库发布 job 串行；通过 GitHub compare 检查祖先关系，较旧 / 分叉构建不替换最新入口。README 的 `releases/latest/download/...` 随成功发布更新；“latest”是开发预览下载入口，不代表稳定版。Release 使用常规发布以支持 GitHub 的 latest 下载路由，标题及正文均明确标记开发预览。
+
+构建 job 只有 contents:read，发布 job 单独拥有 contents:write / actions:read。不需要额外 PAT / SSH 密码，不修改服务器部署凭据或接收器。Actions 临时 artifact 保留 7 天；Release 安装包不采用此过期机制。
+
+## 验证边界
+
+`node --test scripts/desktop-release.test.mjs` 覆盖混合 SHA / 错架构 / 未通过验收拒绝、显式名单、真实摘要、上传缺失 / 额外文件 / 摘要篡改拒绝与安装格式错误。包内报告验证真实进程/API和媒体输出；其中 AI 供应商响应为明确本地夹具，不代表真实图像、ASR 或 TTS 内容质量，也不替代人工原生窗口和物理设备验收。

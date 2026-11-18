@@ -58,6 +58,7 @@
 
 ## 产品真实性与验证
 
+- 桌面分发复用 `.github/workflows/desktop-windows.yml`：Windows x64 原生 NSIS 安装、macOS arm64 原生 DMG 挂载后均须通过包内验收，并等待同 SHA 的完整验证。仅发布 job 拥有 contents:write；只允许显式列出的安装包/无密钥报告/摘要清单进入 Release，不上传整个工作区。先上传草稿并核对 GitHub 资产 SHA-256，再一起发布；已发布版本不可覆盖，较旧/分叉构建不替换最新入口。README 使用稳定的 latest/download 链接，私有仓库、平台架构及未签名状态须如实标注，详见 docs/DESKTOP_DISTRIBUTION.md。
 - 没有 AI Token 时本地导入、专业编辑、字幕校对、EDL / SRT 下载和 MP4 导出必须可用。
 - 不用占位素材、虚构波形、假翻译或假进度冒充真实功能。测试可使用明确标注的夹具与本地模拟供应商。
 - 保持现有工程格式、应用内部标识和数据位置兼容，避免改名后丢失工程或凭据。

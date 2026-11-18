@@ -25,6 +25,8 @@ CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语
 
 ## Windows安装包与真实本地编辑
 
+双平台 Release 交付已扩展同一工作流：macOS ARM runner 构建并校验/挂载 DMG，从介质内运行同一验收脚本；两个平台及同 SHA 完整验证均通过后，才发布六个显式文件并切换 README 下载入口。运行 `node --test scripts/desktop-release.test.mjs` 检查发布完整性边界。分发规则见 [DESKTOP_DISTRIBUTION.md](DESKTOP_DISTRIBUTION.md)，以下原始 Windows 记录保留历史验收范围。
+
 `.github/workflows/desktop-windows.yml`在可信代码分支相关变更时独立运行，复用锁定依赖和现有Go/Python构建；不影响服务器发布的权限或接收器。Windows runner先校验共享协议，构建未签名x64 NSIS，在该临时VM静默安装到独立目录，再用`scripts/verify-desktop-package.mjs <installed exe>`验证安装后进程/包内服务。固定PyInstaller6.16.0，运行时仍只有Electron壳、Go业务和Python Gateway；不携带用户Key。
 
 验收创建唯一userData与明确的3秒测试素材，走App上传/OperationPreview确认、字幕、Go原子分割、无Key导出/受保护下载，FFprobe检查实际1920×1080 H.264/AAC/时长、EDL2.0和源文件未改。结果写`.tools/desktop-verification.json`，安装包/结果作为私有Actions artifact保留7天。脚本只终止自身启动的应用进程树。此项是Windows VM实际安装及服务/API验收，不代替Windows人工窗口点击、GPU/专业编码、真实设备质量或签名/SmartScreen/正式分发验收。

@@ -1,4 +1,4 @@
-name: Windows desktop package
+name: Desktop installers and release
 on:
   workflow_dispatch:
   push:
@@ -15,6 +15,9 @@ on:
       - '*config*'
 permissions:
   contents: read
+concurrency:
+  group: desktop-installers-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   windows-x64:
     runs-on: windows-latest
@@ -55,14 +58,96 @@ jobs:
           if ($installed.ExitCode -ne 0) { throw "Installer failed: $($installed.ExitCode)" }
           node scripts/verify-desktop-package.mjs (Join-Path $target 'AI Auto Studio.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Installed application verification failed' }
+          New-Item -ItemType Directory -Force .tools/desktop-release | Out-Null
+          Copy-Item $installer[0].FullName .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
+          Copy-Item .tools/desktop-verification.json .tools/desktop-release/Windows-x64-verification.json
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-unsigned-${{ github.sha }}
-          path: |
-            release/*.exe
-            release/*.blockmap
-            .tools/desktop-verification.json
+          path: .tools/desktop-release/*
           if-no-files-found: error
           # This exact .tools JSON contains fixture measurements only.
           include-hidden-files: true
           retention-days: 7
+  macos-arm64:
+    # Native ARM runner: Go, Python worker, FFmpeg and Electron share an architecture.
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/backend/go.mod
+          cache-dependency-path: services/backend/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: test "$(uname -m)" = arm64
+      - run: npm ci
+      - name: Install isolated worker and build dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r services/ai-service/build-requirements.txt
+      - name: Check shared protocol on macOS
+        run: |
+          node scripts/go.mjs test ./internal/edl
+          node scripts/python.mjs -m pytest -c services/ai-service/pytest.ini services/ai-service/tests/test_protocol.py
+      - name: Build unsigned macOS disk image
+        run: npm run package:mac -- --arm64 --publish never -c.mac.identity=null
+      - name: Verify disk image and its bundled application
+        shell: bash
+        run: |
+          images=(release/*.dmg)
+          test "${#images[@]}" -eq 1
+          hdiutil verify "${images[0]}"
+          mount="$RUNNER_TEMP/AutoStudioMounted"
+          mkdir -p "$mount"
+          hdiutil attach "${images[0]}" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          node scripts/verify-desktop-package.mjs "$mount/AI Auto Studio.app/Contents/MacOS/AI Auto Studio"
+          mkdir -p .tools/desktop-release
+          cp "${images[0]}" .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
+          cp .tools/desktop-verification.json .tools/desktop-release/macOS-arm64-verification.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-unsigned-${{ github.sha }}
+          path: .tools/desktop-release/*
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 7
+  publish:
+    needs: [windows-x64, macos-arm64]
+    if: github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: desktop-release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-unsigned-${{ github.sha }}
+          path: .tools/desktop-release
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-unsigned-${{ github.sha }}
+          path: .tools/desktop-release
+      - name: Check release integrity guards
+        run: node --test scripts/desktop-release.test.mjs
+      - name: Publish verified installers together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/desktop-release.mjs

@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import {
+  packages,
+  prepareRelease,
+  validateReport,
+  verifyUploadedAssets,
+} from "./desktop-release.mjs";
+
+const revision = "a".repeat(40);
+const report = (target) => ({
+  revision,
+  platform: target.platform,
+  architecture: target.architecture,
+  result: "PASS",
+  noKey: true,
+  realMedia: true,
+  codec: "h264",
+  imageFixture: { result: "PASS" },
+  scriptNarrationFixture: { result: "PASS" },
+});
+
+test("rejects mixed revisions, wrong architectures and failed package acceptance", () => {
+  const target = packages[0];
+  validateReport(report(target), target, revision);
+  for (const change of [
+    { revision: "b".repeat(40) },
+    { architecture: "arm64" },
+    { result: "FAIL" },
+    { noKey: false },
+    { scriptNarrationFixture: null },
+  ]) {
+    assert.throws(() =>
+      validateReport({ ...report(target), ...change }, target, revision),
+    );
+  }
+});
+
+test("only explicit installers/reports enter manifest; checksums match uploaded bytes", async () => {
+  const directory = await fs.mkdtemp(
+    path.join(os.tmpdir(), "desktop-distribution-"),
+  );
+  try {
+    for (const target of packages) {
+      const bytes =
+        target.platform === "win32"
+          ? Buffer.from("MZfixture")
+          : Buffer.concat([
+              Buffer.from("fixture"),
+              Buffer.from("koly"),
+              Buffer.alloc(508),
+            ]);
+      await fs.writeFile(path.join(directory, target.installer), bytes);
+      await fs.writeFile(
+        path.join(directory, target.report),
+        JSON.stringify(report(target)),
+      );
+    }
+    await fs.writeFile(
+      path.join(directory, "must-not-upload.key"),
+      "explicit fixture",
+    );
+    const assets = await prepareRelease(directory, revision, "0.3.0");
+    assert.equal(assets.length, 6);
+    assert(!assets.some((asset) => asset.name.endsWith(".key")));
+    for (const asset of assets) {
+      const bytes = await fs.readFile(path.join(directory, asset.name));
+      assert.equal(asset.bytes, bytes.length);
+      assert.equal(
+        asset.sha256,
+        createHash("sha256").update(bytes).digest("hex"),
+      );
+    }
+    const remote = assets.map((asset) => ({
+      ...asset,
+      state: "uploaded",
+      size: asset.bytes,
+      digest: `sha256:${asset.sha256}`,
+    }));
+    verifyUploadedAssets(remote, assets);
+    assert.throws(() => verifyUploadedAssets(remote.slice(1), assets));
+    assert.throws(() =>
+      verifyUploadedAssets([...remote, { name: "secret.key" }], assets),
+    );
+    assert.throws(() =>
+      verifyUploadedAssets(
+        remote.map((asset, i) =>
+          i ? asset : { ...asset, digest: "sha256:wrong" },
+        ),
+        assets,
+      ),
+    );
+    await fs.writeFile(
+      path.join(directory, packages[1].installer),
+      "wrong archive",
+    );
+    await assert.rejects(prepareRelease(directory, revision, "0.3.0"));
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
