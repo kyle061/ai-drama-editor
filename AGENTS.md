@@ -8,6 +8,7 @@
 - React / TypeScript strict / Vite 界面在 `src/ui`，Electron 壳在 `electron`，本机 HTTP 服务在 `src/server/main.ts`，FFmpeg 负责真实探测、波形和渲染。新增 UI 使用 Tailwind，局部编辑状态由 Zustand 管理，预览请求使用 TanStack Query。
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
 - 服务器浏览器入口仅为单操作者托管现有协调器，须经独立 Go HTTPS access gateway 登录；不能把 `/api/session` 或本机 Go/Python 端口直接暴露公网。网关不拥有工程、不承载编辑业务或 AI 协议，保留内部 Host/Origin 校验、Bearer、媒体 Cookie 和 Range。托管凭据由 Go `credentials.Vault` 使用独立主密钥 AES-256-GCM 保存，成功落盘后才更新内存；不将明文或主密钥放入工程、任务、响应或发布包。未配置主密钥的开发模式仍仅内存，桌面继续使用 Electron safeStorage。系统 FFmpeg 路径通过环境配置，运维见 `docs/SERVER_DEPLOYMENT.md`。
+- GitHub 发布复用 verify 工作流：PR 只验证，可信分支测试成功才传输同 SHA 归档。服务器专用 SSH Key 只能调用固定 root-owned 接收器，不允许 shell/转发，不执行归档中的部署脚本；依赖由隔离的非登录 build 用户安装。发布保留数据/凭据，活动任务阻止重启，切换失败回滚程序和环境；不得用 CI 存储 root 密码。接收器策略升级须经运维显式安装，不能随普通发布自动以 root 替换。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；App 撤销/重做与 EDL 恢复通过 Go 无 Store 执行器复用既有内容快照。已提交生成任务、生成素材、导出记录与已发生预算不随撤销丢失。

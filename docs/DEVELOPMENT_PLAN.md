@@ -3,6 +3,15 @@
 更新：2026-11-18。此前 checkout 没有任务清单，本文件根据实际代码与验证建立，不追认未实现需求。
 
 
+## GitHub 自动部署（2026-11-18）
+
+- [x] 复用验证工作流，PR 只测试；可信分支全测试及 Linux 构建成功后发布同 SHA artifact，生产发布串行且不中断在途任务。
+- [x] 固定 SSH 接收器、SHA-256 / 安全归档 / 活动任务检查、隔离依赖安装、原子版本切换、失败恢复与只读 HTTPS 验收；12 项本地策略测试通过。
+- [x] GitHub 加密 Secret、固定主机密钥和服务器受限公钥已配置；实测专用 Key 请求普通 shell 被拒绝，不修改原管理员登录。
+- [x] 本地 TypeScript92项、Python69项、Go7包、12项部署策略测试及Linux发布构建通过。
+- [ ] 真实 Actions 发布及工程/凭据保留验收（进行中）。
+- [ ] 历史发布保留策略与磁盘容量预警；不自动删除当前或上一发布。
+
 ## Phase C：文字配音、试听审核与可编辑音轨（2026-11-18）
 
 - [x] 复用既有 workflow.Engine / Agent Session / Tool Registry / 唯一Gateway，新增 generate_voice 与 voice-narration v1；不创建第二个任务或工程Store。

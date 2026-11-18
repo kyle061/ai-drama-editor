@@ -1,5 +1,7 @@
-name: Verify foundation
-on: [push, pull_request]
+name: Verify and deploy
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
 jobs:
   protocol-and-editor:
     runs-on: ubuntu-latest
@@ -22,4 +24,31 @@ jobs:
       - run: npm run test
       - run: npm run test:go
       - run: npm run test:python
-      - run: npm run build
+      - run: python -m unittest discover -s infra/server/tests -v
+      - run: sh infra/server/package.sh
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main')
+        with:
+          name: server-${{ github.sha }}
+          path: .tools/server-release/release.tar.gz
+          retention-days: 7
+  deploy:
+    needs: protocol-and-editor
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: ai-auto-studio-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-${{ github.sha }}
+          path: .tools/server-release
+      - name: Deploy verified release
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.STUDIO_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.STUDIO_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.STUDIO_DEPLOY_HOST }}
+        run: sh infra/server/deploy-client.sh

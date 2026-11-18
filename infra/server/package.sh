@@ -7,13 +7,14 @@ mkdir -p .tools/server-release/bin
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 node scripts/go.mjs build -trimpath -o "$PWD/.tools/server-release/bin/auto-studio-backend" ./cmd/server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 node scripts/go.mjs build -trimpath -o "$PWD/.tools/server-release/bin/auto-studio-access" ./cmd/access-gateway
 python3 - <<'PY'
-import pathlib, subprocess, tarfile
+import json, pathlib, subprocess, tarfile
 root = pathlib.Path.cwd()
 output = root / '.tools/server-release'
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 if subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip():
     revision += '+worktree'
 (output / 'REVISION').write_text(revision + '\n')
+(root / 'dist/ui/release.json').write_text(json.dumps({'revision': revision}) + '\n')
 with tarfile.open(output / 'release.tar.gz', 'w:gz') as archive:
     def add(source, target=None):
         archive.add(source, arcname=target or str(source.relative_to(root)), filter=lambda info: None if '__pycache__' in info.name or info.name.endswith('.pyc') else info)
