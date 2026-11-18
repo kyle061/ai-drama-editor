@@ -30,3 +30,9 @@ CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语
 验收创建唯一userData与明确的3秒测试素材，走App上传/OperationPreview确认、字幕、Go原子分割、无Key导出/受保护下载，FFprobe检查实际1920×1080 H.264/AAC/时长、EDL2.0和源文件未改。结果写`.tools/desktop-verification.json`，安装包/结果作为私有Actions artifact保留7天。脚本只终止自身启动的应用进程树。此项是Windows VM实际安装及服务/API验收，不代替Windows人工窗口点击、GPU/专业编码、真实设备质量或签名/SmartScreen/正式分发验收。
 
 同一脚本可在macOS目录包的`Contents/MacOS/AI Auto Studio`运行；已在独立userData实际通过。Windows Actions44260135190已成功执行实际构建、静默安装与该API验收；artifact14407703343保留7天，未签名，Windows人工窗口与真实设备仍待验收。
+
+## 音频淡入淡出
+
+共享协议增加6组新夹具，覆盖真实ticks、0、合计越界、负数、小数ticks及null。Go真实媒体测试分别测量原声、视频替换音频、裁切且延迟的背景音轨；App集成保留原OperationPreview取消/确认/历史/撤销重做/重开及失败批次不落盘。通过FFmpeg解码PCM比较实际首尾和中段RMS，不能仅凭afade参数存在就声称声音生效。
+
+`scripts/verify-desktop-package.mjs`现再为首/尾片段应用500ms渐变，检查EDL整数、实际导出PCM首尾衰减和源文件摘要。已在macOS新目录包通过，最终Windows代码需由其对应Actions实际执行，不复用旧Windows报告证明新功能。播放器AudioParam调度覆盖seek、倍速、暂停与无效果保持；本次CUA连接超时，不代替交互/物理设备验收。

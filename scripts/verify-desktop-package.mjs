@@ -176,6 +176,24 @@ try {
   });
   project = await call(route + "/confirm-operation", { previewId: preview.id });
   assert.equal(project.clips.length, 2);
+  const faded = await call(route + "/edit", {
+    label: "Package audio fade acceptance",
+    commands: [
+      {
+        type: "setAudioFades",
+        clipId: project.clips[0].id,
+        fadeInMs: 500,
+        fadeOutMs: 0,
+      },
+      {
+        type: "setAudioFades",
+        clipId: project.clips[1].id,
+        fadeInMs: 0,
+        fadeOutMs: 500,
+      },
+    ],
+  });
+  project = await call(route + "/confirm-operation", { previewId: faded.id });
   await call(route + "/export", { subtitleMode: "sidecar" });
   const end = Date.now() + 180000;
   while (Date.now() < end) {
@@ -214,8 +232,41 @@ try {
   assert(probe.streams.some((stream) => stream.codec_name === "aac"));
   assert(Math.abs(Number(probe.format.duration) - 3) < 0.15);
   assert.equal(digest(await fs.readFile(source)), digest(original));
+  const pcm = execFileSync(ffmpeg, [
+    "-v",
+    "error",
+    "-i",
+    output,
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "48000",
+    "-f",
+    "f32le",
+    "pipe:1",
+  ]);
+  function rms(start, end) {
+    const first = Math.floor(start * 48000),
+      last = Math.floor(end * 48000);
+    assert(last * 4 <= pcm.length);
+    let sum = 0;
+    for (let i = first; i < last; i++) sum += pcm.readFloatLE(i * 4) ** 2;
+    return Math.sqrt(sum / (last - first));
+  }
+  const middle = rms(0.8, 1);
+  const fadeRatios = {
+    head: rms(0.02, 0.08) / middle,
+    tail: rms(2.92, 2.98) / middle,
+  };
+  assert(
+    middle > 0.02 && fadeRatios.head < 0.4 && fadeRatios.tail < 0.4,
+    "Rendered audio fades missing",
+  );
   const edl = await call(route + "/edl?version=2");
   assert.equal(edl.schemaVersion, "2.0.0");
+  assert.equal(edl.tracks[0].clips[0].audioFadeInTicks, 17640000);
+  assert.equal(edl.tracks[0].clips[1].audioFadeOutTicks, 17640000);
   const result = {
     platform: process.platform,
     architecture: process.arch,
@@ -224,6 +275,7 @@ try {
     realMedia: true,
     clips: project.clips.length,
     subtitles: project.cues.length,
+    audioFadeRatios: fadeRatios,
     codec: video.codec_name,
     width: video.width,
     height: video.height,

@@ -25,6 +25,8 @@ export function Inspector({
   const [start, setStart] = useState(0),
     [end, setEnd] = useState(0),
     [volume, setVolume] = useState(1),
+    [audioFadeIn, setAudioFadeIn] = useState(0),
+    [audioFadeOut, setAudioFadeOut] = useState(0),
     [x, setX] = useState(0.5),
     [y, setY] = useState(0.5),
     [fade, setFade] = useState(0);
@@ -33,6 +35,8 @@ export function Inspector({
       setStart(clip.sourceInMs / 1000);
       setEnd(clip.sourceOutMs / 1000);
       setVolume(clip.volume);
+      setAudioFadeIn((clip.audioFadeInMs || 0) / 1000);
+      setAudioFadeOut((clip.audioFadeOutMs || 0) / 1000);
       setX(clip.cropX);
       setY(clip.cropY);
       setFade((clip.transitionIn?.durationMs || 0) / 1000);
@@ -42,6 +46,8 @@ export function Inspector({
     clip?.sourceInMs,
     clip?.sourceOutMs,
     clip?.volume,
+    clip?.audioFadeInMs,
+    clip?.audioFadeOutMs,
     clip?.cropX,
     clip?.cropY,
     clip?.transitionIn?.durationMs,
@@ -326,6 +332,68 @@ export function Inspector({
             音量增强同时用于预览与导出。右下角监听音量仅影响预览。
           </p>
         )}
+        <div className="property-grid">
+          <label>
+            声音淡入（秒）
+            <input
+              aria-label="声音淡入时长"
+              type="number"
+              min={0}
+              max={(clip.sourceOutMs - clip.sourceInMs) / 1000 - audioFadeOut}
+              step={0.1}
+              value={Number.isFinite(audioFadeIn) ? audioFadeIn : ""}
+              disabled={locked}
+              onChange={(e) => setAudioFadeIn(e.target.valueAsNumber)}
+            />
+          </label>
+          <label>
+            声音淡出（秒）
+            <input
+              aria-label="声音淡出时长"
+              type="number"
+              min={0}
+              max={(clip.sourceOutMs - clip.sourceInMs) / 1000 - audioFadeIn}
+              step={0.1}
+              value={Number.isFinite(audioFadeOut) ? audioFadeOut : ""}
+              disabled={locked}
+              onChange={(e) => setAudioFadeOut(e.target.valueAsNumber)}
+            />
+          </label>
+        </div>
+        <button
+          className="button full subtle"
+          disabled={
+            locked ||
+            !Number.isFinite(audioFadeIn) ||
+            !Number.isFinite(audioFadeOut) ||
+            audioFadeIn < 0 ||
+            audioFadeOut < 0 ||
+            (audioFadeIn + audioFadeOut) * 1000 >
+              clip.sourceOutMs - clip.sourceInMs ||
+            (Math.abs(audioFadeIn * 1000 - (clip.audioFadeInMs || 0)) < 0.001 &&
+              Math.abs(audioFadeOut * 1000 - (clip.audioFadeOutMs || 0)) <
+                0.001)
+          }
+          onClick={() =>
+            onSave(
+              [
+                {
+                  type: "setAudioFades",
+                  clipId: clip.id,
+                  fadeInMs: Math.round(audioFadeIn * 1000),
+                  fadeOutMs: Math.round(audioFadeOut * 1000),
+                },
+              ],
+              "调整声音淡入淡出",
+            )
+          }
+        >
+          应用声音淡入淡出
+        </button>
+        <p className="hint">
+          从片段两端渐变音量，同时用于试听与导出。填 0
+          可关闭，合计不能超过片段时长。
+        </p>
         <button
           className="button full subtle"
           disabled={locked}

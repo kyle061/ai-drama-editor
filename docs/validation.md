@@ -1,5 +1,10 @@
 # AI Auto Studio 开发验收记录
 
+2026-11-18声音渐变：TypeScript104/Python83/Go7包、editor/workflow/httpapi race、部署策略15项、生产构建通过；原声/视频替换音频/延迟背景轨三条真实FFmpeg解码曲线测试、App取消/确认/撤销重做/重开/原子批次失败/真实MP4测量与源文件摘要保持。macOS `release/audio-fades-verified/mac-arm64/AI Auto Studio.app`实际启动，独立userData无Key通过2片段/2字幕/Go渐变导出，3.022秒H.264/AAC 1920×1080，首尾/中段RMS0.0672519/0.1734474，包内Go摘要与本次构建核对。页面CUA初始化超时，本次不声称实际控件点击通过。兼容后端392671c已通过Actions44265740806，先上线兼容再发布控件。
+
+Windows4a186cc真实报告已从artifact14407703343提取并通过该ZIP条目CRC：win32/x64、无Key、真实媒体、2片段/2字幕、H.264/AAC 1920×1080、3.022秒、1307244字节、MP4 SHA256 `10ea1d4f3c9c58fb1cbf9972ceffbd13b556fe490b9865896e3e02ab85f34445`。报告已交付outputs/ai-auto-studio-windows-2026-11-18/windows-verification.json；完整258589427字节ZIP网络下载中断，整包SHA和本机安装器提取尚未通过，不将半成品ZIP当可安装产物。
+
+
 2026-11-18追加：4a186cc服务器Actions44260135462成功，线上readlink核对同SHA，两服务active，原52文件/主密钥/Key恢复/预算null保持。Windows Actions44260135190的构建/安装/实际服务导出全部成功，artifact14407703343含NSIS、blockmap和验收JSON；本机大文件下载网络中断，完整ZIP摘要/文件内容尚待核对。Windows物理设备/原生窗口点击与正式签名仍未验收。
 
 

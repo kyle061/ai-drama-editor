@@ -320,7 +320,14 @@ export default function App() {
         (activeClip.sourceInMs + playhead - activeClip.timelineInMs) / 1000;
       if (Math.abs(el.currentTime - expected) > 0.35) el.currentTime = expected;
       try {
-        mixer().level(el, activeClip.volume * monitorVolume);
+        mixer().level(el, activeClip.volume * monitorVolume, {
+          localMs: el.currentTime * 1000 - activeClip.sourceInMs,
+          durationMs: clipDurationMs(activeClip),
+          fadeInMs: activeClip.audioFadeInMs || 0,
+          fadeOutMs: activeClip.audioFadeOutMs || 0,
+          playing,
+          rate: previewRate,
+        });
       } catch {
         setPlaying(false);
         setError("无法初始化音频预览，请重新打开工程后再试。");
@@ -375,6 +382,31 @@ export default function App() {
     previewLoop,
   ]);
   useEffect(() => {
+    const el = video.current;
+    if (!el || !activeClip || activeAsset?.kind === "image") return;
+    try {
+      mixer().level(el, activeClip.volume * monitorVolume, {
+        localMs: el.currentTime * 1000 - activeClip.sourceInMs,
+        durationMs: clipDurationMs(activeClip),
+        fadeInMs: activeClip.audioFadeInMs || 0,
+        fadeOutMs: activeClip.audioFadeOutMs || 0,
+        playing,
+        rate: previewRate,
+      });
+    } catch {
+      setPlaying(false);
+      setError("无法初始化音频预览，请重新打开工程后再试。");
+    }
+  }, [
+    activeClip,
+    activeAsset?.kind,
+    playhead,
+    playing,
+    monitorVolume,
+    previewRate,
+    page,
+  ]);
+  useEffect(() => {
     project?.clips
       .filter((c) => c.track === "audio" || c.audioStatus === "imported")
       .forEach((c) => {
@@ -388,7 +420,14 @@ export default function App() {
         const time = (c.sourceInMs + local) / 1000;
         if (Math.abs(el.currentTime - time) > 0.4) el.currentTime = time;
         try {
-          mixer().level(el, c.volume * monitorVolume);
+          mixer().level(el, c.volume * monitorVolume, {
+            localMs: el.currentTime * 1000 - c.sourceInMs,
+            durationMs: clipDurationMs(c),
+            fadeInMs: c.audioFadeInMs || 0,
+            fadeOutMs: c.audioFadeOutMs || 0,
+            playing,
+            rate: previewRate,
+          });
         } catch {
           setPlaying(false);
           setError("无法初始化音频预览，请重新打开工程后再试。");
