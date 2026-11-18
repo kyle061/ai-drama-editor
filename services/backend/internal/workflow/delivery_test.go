@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"image/jpeg"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
@@ -131,18 +133,45 @@ func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
 	if _, err = e.CreateDelivery(context.Background(), task.ID, task.Revision, 600); err == nil {
 		t.Fatal("symlink sidecar accepted")
 	}
+	// Simulate a process crash after the ZIP rename but before record commit.
+	bundleDir := filepath.Join(root, "production/deliveries")
+	recordFile := filepath.Join(bundleDir, record.ID+".json")
+	os.Remove(recordFile)
+	staleTemp := filepath.Join(bundleDir, ".bundle-123.tmp")
+	freshTemp := filepath.Join(bundleDir, ".bundle-456.tmp")
+	foreignTemp := filepath.Join(bundleDir, "original-file.tmp")
+	linkedTemp := filepath.Join(bundleDir, ".bundle-789.tmp")
+	for _, path := range []string{staleTemp, freshTemp, foreignTemp} {
+		os.WriteFile(path, []byte("scratch"), 0600)
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	os.Chtimes(staleTemp, old, old)
+	os.Chtimes(foreignTemp, old, old)
+	os.Symlink(video, linkedTemp)
 	e.Close()
 	reopened, err := Open(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
+	listed, err := reopened.Deliveries(context.Background(), task.ID)
+	if err != nil || len(listed) != 1 || listed[0].SHA256 != record.SHA256 || listed[0].CreatedAt != record.CreatedAt {
+		t.Fatal("crash archive was not recovered exactly", err, listed)
+	}
+	if _, err := os.Lstat(staleTemp); !os.IsNotExist(err) {
+		t.Fatal("expired application scratch was not collected")
+	}
+	for _, path := range []string{freshTemp, foreignTemp, linkedTemp, video} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Fatal("recovery deleted a protected file", path, err)
+		}
+	}
 	file, err = reopened.DeliveryArchive(context.Background(), task.ID, record.ID)
 	if err != nil {
 		t.Fatal("archive not durable", err)
 	}
 	file.Close()
-	listed, err := reopened.Deliveries(context.Background(), task.ID)
+	listed, err = reopened.Deliveries(context.Background(), task.ID)
 	if err != nil || len(listed) != 1 || listed[0].SHA256 != record.SHA256 || listed[0].CoverAtMS != 500 {
 		t.Fatal("persisted package not discoverable after restart", err, listed)
 	}
@@ -158,9 +187,50 @@ func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
 		t.Fatal("cancel ignored")
 	}
 	archiveFile := filepath.Join(root, "production/deliveries", record.ID+".zip")
+	originalArchive, _ := os.ReadFile(archiveFile)
 	os.WriteFile(archiveFile, make([]byte, record.Size), 0600)
 	if _, err = reopened.DeliveryArchive(context.Background(), task.ID, record.ID); err == nil {
 		t.Fatal("tampered zip accepted")
+	}
+	os.Remove(recordFile)
+	if _, err := reopened.Deliveries(context.Background(), task.ID); err == nil {
+		t.Fatal("partial ZIP recovered")
+	}
+	if _, err := os.Lstat(recordFile); !os.IsNotExist(err) {
+		t.Fatal("invalid record committed")
+	}
+	if data, _ := os.ReadFile(archiveFile); len(data) != len(originalArchive) {
+		t.Fatal("invalid ZIP removed")
+	}
+	// Self-consistent checksums cannot replace the task's approved text.
+	entries["publication.txt"] = []byte("Unapproved replacement")
+	var manifest map[string]any
+	json.Unmarshal(entries["manifest.json"], &manifest)
+	files := append([]DeliveryFile(nil), record.Files...)
+	for i := range files {
+		if files[i].Name == "publication.txt" {
+			files[i].Size = int64(len(entries["publication.txt"]))
+			files[i].SHA256 = digestBytes(entries["publication.txt"])
+		}
+	}
+	manifest["files"] = files
+	entries["manifest.json"], _ = json.Marshal(manifest)
+	var forged bytes.Buffer
+	w := zip.NewWriter(&forged)
+	for name, data := range entries {
+		entry, _ := w.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		entry.Write(data)
+	}
+	w.Close()
+	os.WriteFile(archiveFile, forged.Bytes(), 0600)
+	if _, err := reopened.Deliveries(context.Background(), task.ID); err == nil {
+		t.Fatal("unapproved content recovered")
+	}
+	if data, _ := os.ReadFile(archiveFile); !bytes.Equal(data, forged.Bytes()) {
+		t.Fatal("invalid orphan ZIP changed")
+	}
+	if _, err := os.Lstat(recordFile); !os.IsNotExist(err) {
+		t.Fatal("unapproved content committed")
 	}
 }
 

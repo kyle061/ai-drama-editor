@@ -798,6 +798,14 @@ describe("App Agent and hosted encrypted credential integration", () => {
     expect(same.id).toBe(record.id);
     expect(same.sha256).toBe(record.sha256);
     await close();
+    // Emulate a crash between the already verified ZIP and its metadata save.
+    await fs.unlink(
+      path.join(
+        directory,
+        "workspace/production/deliveries",
+        record.id + ".json",
+      ),
+    );
     await connect();
     const listed = await call<DeliveryRecord[]>(
       "/production/tasks/" + task.id + "/packages",

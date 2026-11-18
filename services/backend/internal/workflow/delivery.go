@@ -79,28 +79,11 @@ func (e *Engine) CreateDelivery(ctx context.Context, taskID string, revision int
 	if task.State != Succeeded || task.Revision != revision || atMS < 0 || atMS > 24*60*60*1000 {
 		return record, problem("workflow_state", "请先完成文案审核并刷新任务，封面时间需有效")
 	}
-	var reviewed *PublishCopy
-	for i, node := range task.Workflow.Nodes {
-		if node.Kind != "approval" || task.Steps[i].State != Succeeded {
-			continue
-		}
-		var output struct {
-			Approved    bool         `json:"approved"`
-			PublishCopy *PublishCopy `json:"publishCopy"`
-		}
-		if json.Unmarshal(task.Steps[i].Output, &output) == nil && output.Approved && output.PublishCopy != nil {
-			if reviewed != nil {
-				return record, problem("workflow_input", "资料包只能使用一份明确的已审核文案")
-			}
-			reviewed = output.PublishCopy
-		}
+	reviewed, err := reviewedPublication(task)
+	if err != nil {
+		return record, err
 	}
-	if reviewed == nil {
-		return record, problem("workflow_state", "该任务没有已审核发布文案")
-	}
-	encoded, _ := json.Marshal(reviewed)
-	digest := digestBytes([]byte(task.ID + "|" + task.Input.ProjectSHA256 + "|" + string(encoded) + fmt.Sprintf("|%d", atMS)))
-	id := "bundle_" + digest[:32]
+	id := deliveryIdentity(task, reviewed, atMS)
 	dir, err := e.deliveryDirectory()
 	if err != nil {
 		return record, err
@@ -115,6 +98,14 @@ func (e *Engine) CreateDelivery(ctx context.Context, taskID string, revision int
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return record, err
 	}
+	if _, err = os.Lstat(filepath.Join(dir, id+".zip")); err == nil {
+		return e.recoverDelivery(ctx, task, dir, id)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return record, err
+	}
+	if err = cleanDeliveryTemps(ctx, dir); err != nil {
+		return record, err
+	}
 	p, err := e.checkInput(task.Input)
 	if err != nil {
 		return record, err
@@ -126,7 +117,7 @@ func (e *Engine) CreateDelivery(ctx context.Context, taskID string, revision int
 	if err = deliveryCapacity(dir, taskID, inputs.Size+(16<<20)); err != nil {
 		return record, err
 	}
-	text := reviewed.Title + "\n\n" + reviewed.Description + "\n\n#" + strings.Join(reviewed.Hashtags, " #") + "\n\n封面文字：" + reviewed.CoverText + "\n"
+	text := publicationText(reviewed)
 	metadata := map[string]any{"copy": reviewed, "coverSource": "exported-video-frame", "coverAtMs": atMS, "taskId": task.ID, "projectId": task.ProjectID, "scope": "封面为真实成片截图，封面文字单独提供；未合成文字到图片，未发布到外部平台"}
 	copyJSON, _ := json.MarshalIndent(metadata, "", "  ")
 	qualityJSON, _ := json.MarshalIndent(inputs.Quality, "", "  ")
@@ -274,9 +265,46 @@ func (e *Engine) deliveryRecord(ctx context.Context, taskID, id string) (Deliver
 	return record, ctx.Err()
 }
 
+func reviewedPublication(task Task) (*PublishCopy, error) {
+	var reviewed *PublishCopy
+	for i, node := range task.Workflow.Nodes {
+		if node.Kind != "approval" || task.Steps[i].State != Succeeded {
+			continue
+		}
+		var output struct {
+			Approved    bool         `json:"approved"`
+			PublishCopy *PublishCopy `json:"publishCopy"`
+		}
+		if json.Unmarshal(task.Steps[i].Output, &output) == nil && output.Approved && output.PublishCopy != nil {
+			if reviewed != nil {
+				return nil, problem("workflow_input", "资料包只能使用一份明确的已审核文案")
+			}
+			reviewed = output.PublishCopy
+		}
+	}
+	if reviewed == nil {
+		return nil, problem("workflow_state", "该任务没有已审核发布文案")
+	}
+	return reviewed, nil
+}
+func deliveryIdentity(task Task, reviewed *PublishCopy, atMS int64) string {
+	encoded, _ := json.Marshal(reviewed)
+	digest := digestBytes([]byte(task.ID + "|" + task.Input.ProjectSHA256 + "|" + string(encoded) + fmt.Sprintf("|%d", atMS)))
+	return "bundle_" + digest[:32]
+}
+func publicationText(copy *PublishCopy) string {
+	return copy.Title + "\n\n" + copy.Description + "\n\n#" + strings.Join(copy.Hashtags, " #") + "\n\n封面文字：" + copy.CoverText + "\n"
+}
+
 // Deliveries lists persisted artifacts for this task, including after restart.
 // Download still verifies the complete archive digest before serving any bytes.
 func (e *Engine) Deliveries(ctx context.Context, taskID string) ([]DeliveryRecord, error) {
+	select {
+	case e.bundling <- struct{}{}:
+		defer func() { <-e.bundling }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	task, err := e.Get(taskID)
 	if err != nil {
 		return nil, err
@@ -288,7 +316,27 @@ func (e *Engine) Deliveries(ctx context.Context, taskID string) ([]DeliveryRecor
 	if err != nil {
 		return nil, err
 	}
+	if err := cleanDeliveryTemps(ctx, dir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		id := strings.TrimSuffix(entry.Name(), ".zip")
+		if !strings.HasSuffix(entry.Name(), ".zip") || !deliveryID.MatchString(id) {
+			continue
+		}
+		if _, err = os.Lstat(filepath.Join(dir, id+".json")); errors.Is(err, os.ErrNotExist) {
+			if _, err = e.recoverDelivery(ctx, task, dir, id); err != nil && !errors.Is(err, errOtherDeliveryTask) {
+				return nil, err
+			}
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	entries, err = os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
