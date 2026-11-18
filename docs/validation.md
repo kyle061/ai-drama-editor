@@ -12,6 +12,7 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - TypeScript105/Python99/Go7包、editor/workflow/httpapi race与生产构建通过。Schema/授权/预算/撤销授权/缺模型无POST、发现后撤销、限量/格式/超时/外部URL拒绝和脱敏；PNG完整解码/尺寸/摘要、读取401/206、审核/重启不重发、导入取消/确认/撤销重做/真实Go H.264导出和原文件不变均通过。
 - 浏览器实际新建图像任务→已保存PNG预览→批准4/4报告→真实前后预览取消（0片段）→确认（1片段）→撤销（0）→重做（1）。1280px scrollWidth1280、700px scrollWidth685，可见字号最小12px，console无warn/error。截图docs/screenshots/generated-image-operation-preview.jpg与generated-image-review.jpg；单色绿色PNG来自明确本地模拟供应商，不是真实GPT生成画质验收。
 - 当前服务器Key的models实际返回11个文字模型，无gpt-image；未向不支持模型发送图像生成请求。兼容代码先部署、后启用默认模板，最终安装包/线上状态另行记录，不宣称完整文章自动成片。
+- 兼容c020be8已通过Actions44272738914的验证与生产部署，再启用gpt-image默认模板。最终macOS arm64未签名目录包release/image-verified实际启动，scripts/verify-desktop-package.mjs同时验证原无Key真实编辑/字幕/声音渐变及包内Python图像模块：预算0请求、缺模型仅GET、人工重试后1次明确本地PNG生成→完整解码/401/206→审核→入轨取消/确认→真实Go导出5.022秒H.264 1920×1080；图像SHA256 08c5ccb8439f39bec97399e3ca48c0b22785f0db778846f7d8b335492777a1d6保持，输出MP4 SHA256 349c7e0bfded4b9f72153807f833e62762c2094bd03d7bf8024e369c00042b35。报告revision=null表示本机工作树构建，代码部署SHA另记，不冒充GitHub产物；不是原生窗口点击/真实GPT画质/正式签名验收。
 
 
 ## 2026-11-18：资料包恢复及线上真实模型

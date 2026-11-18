@@ -161,7 +161,7 @@ func Open(directory string) (*Engine, error) {
 	}
 	// Both new capabilities shipped in a previous compatible production release
 	// before these defaults were enabled, preserving adjacent-version rollback.
-	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition(), publicationDefinition()} {
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition(), publicationDefinition(), imageDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err

@@ -2770,6 +2770,12 @@ function SettingsPage({
                     <span className="hint">
                       生成前会重新获取模型列表；未找到GPT图像模型则暂停。只发送图像描述，结果审核后通过操作预览入轨。
                     </span>
+                    {models.length > 0 &&
+                      !models.some((m) => m.startsWith("gpt-image-")) && (
+                        <span className="hint" role="status">
+                          此次返回的模型列表未包含GPT图像模型。请先在服务方开通相应能力；当前不会向文字模型发送图像生成请求。
+                        </span>
+                      )}
                   </label>
                 )}
               </>

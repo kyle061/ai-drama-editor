@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import ffmpeg from "ffmpeg-static";
 import ffprobe from "ffprobe-static";
+import { verifyImagePackage } from "./verify-image-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -267,6 +268,12 @@ try {
   assert.equal(edl.schemaVersion, "2.0.0");
   assert.equal(edl.tracks[0].clips[0].audioFadeInTicks, 17640000);
   assert.equal(edl.tracks[0].clips[1].audioFadeOutTicks, 17640000);
+  const imageFixture = await verifyImagePackage({
+    call,
+    base,
+    token,
+    directory,
+  });
   const result = {
     platform: process.platform,
     architecture: process.arch,
@@ -276,6 +283,7 @@ try {
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,
+    imageFixture,
     codec: video.codec_name,
     width: video.width,
     height: video.height,
