@@ -1,5 +1,16 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-18：已审核脚本衔接配音
+
+- TypeScript106项、Python99项、Go7包及editor/workflow/httpapi race、生产build通过。Go回归包含未审核/不匹配审批/错误节点/过期版本/过期工程/3001字拒绝/JSON空白等价/来源持久/幂等冲突；App真实HTTP覆盖401/拒绝注入正文、重启零重发、预算零语音请求、两次策划不重算/一次合成、原工程和源任务不变。初次受限测试因本机监听失败，允许监听后全量通过。
+- 浏览器明确本地夹具：已审核脚本→选择音色→创建pending→显式开始→播放1秒提示音→批准4/4报告→返回来源策划，1280px scrollWidth1280、700px scrollWidth685，文本最小12px、console无warn/error。截图script-narration-settings.jpg、script-narration-settings-narrow.jpg、script-narration-reviewed.jpg；没有真实供应商内容质量验收。
+- macOS arm64未签名`release/script-narration-verified/mac-arm64/AI Auto Studio.app`实际启动，原无Key媒体/字幕/渐变/PNG入轨/资料包/人工记录回归通过。新增包内两次明确模拟策划请求→派生pending不发送→1次WAV→审核→原OperationPreview取消/确认→真实5.022秒H.264 MP4，sourceTask=task_81dc50f05dad28925c009f341836e41c、voiceTask=task_97df4341c8175df919a5b727402f2e89，正文SHA256 7f5adb77c7e8af8bcb7334194dfcf0f24f1418614852d181b953ed49e5a4462d。完整无Key基础导出3.022秒1920×1080，SHA256 f7d77d7f66edcb88ddcb23011104e1cab51e75694b5739dfabe7333aa59ea711。首次流式WAV测试头长度无效被完整解码拒绝，改为本地完整WAV夹具后通过，未修改产品校验。revision=null表示工作树本机打包，不冒充CI对应SHA；新提交部署另记。
+
+## 2026-11-18：22c4e63最终服务器与Windows证据
+
+- 代码22c4e63c8d2c8b104c4874c4f34b411b9a299e43的服务器Actions44278222918和Windows44278223027均成功。HTTPS复核同SHA、图像默认模板已启用、hasKey/encryptedStorage=true、budgetLimit=null；实际models重新读到11个文字模型、gptImageAvailable=false、图像生成POST为0。公开软件测试包新增一条other/prepared操作者记录，原bundle_7492d84509dcf3000bc7dd04f2852055 ZIP SHA256 d15e268141e90dd117bc7434c3f2f0c5e8a63a256b3113aba98cb6d2802e610f保持，无外部发布。SSH复验readlink同SHA、两服务active、原52文件/主密钥摘要保持。
+- Windows真实job134711730418安装后报告：win32/x64、无Key、2片段/2字幕、声音渐变首尾/中段RMS0.0673815915/0.2161063225；3.022秒H.264 1920×1080，1308580字节，MP4 SHA256 328e59bf6684be4b5b5c0c528c74b5db3195e7012ced7aa79562c83d5302d8c9。明确绿色PNG→5.022秒MP4→7文件资料包→两条人工记录及幂等通过，包SHA256 32a22f8bf65204768adbe4991f2a347fa53518c1fb29c84f77f4372192263ed2。artifact14415823254（258665850字节，GitHub SHA256 2498647bf96255ef46f53e11bd181c7c27a95d53c518b0c3ce4367d5f56afe9a）含NSIS/blockmap/JSON，保留至2026-11-25；此整包尚未本机下载，不把旧4a安装器当新版。物理Windows/原生窗口、真实模型质量和签名仍未验收。
+
 ## 2026-11-18：人工发布记录
 
 - TypeScript105/Python99/Go7包、editor/workflow/httpapi race、生产构建通过。复用真实MP4/JPEG/ZIP测试人工记录幂等、冲突、并发仅一个提交、取消/落盘失败、坏记录/URL/符号链接/篡改ZIP拒绝和64条审计上限；原工程与成片字节保持。重启/ZIP描述记录恢复后完整审计相同。初次文件名与原publication模块冲突，已完整恢复原文件并另存manual_publication，全量重新通过。

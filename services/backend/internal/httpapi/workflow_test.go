@@ -32,6 +32,9 @@ func TestWorkflowRoutesSessionValidationAndUnavailableIsolation(t *testing.T) {
 		{"POST", "/production/tasks", `{"projectId":"../../private","workflowId":"project-readiness","version":1,"requestId":"unsafe"}`, "workflow-test", "", 422},
 		{"POST", "/production/tasks", `{"projectId":"x","workflowId":"project-readiness","version":1,"requestId":"unsafe","apiKey":"should-not-be-accepted"}`, "workflow-test", "", 422},
 		{"GET", "/production/tasks/missing", "", "workflow-test", "", 404},
+		{"POST", "/production/tasks/missing/narration", `{}`, "", "", 401},
+		{"POST", "/production/tasks/missing/narration", `{}`, "workflow-test", "", 404},
+		{"POST", "/production/tasks/missing/narration", `{"article":"unreviewed"}`, "workflow-test", "", 422},
 		{"POST", "/production/tasks/missing/control", `{"action":"approve","revision":1}`, "workflow-test", "", 404},
 	} {
 		r := httptest.NewRequest(item.method, "http://127.0.0.1:3792/api/v1"+item.route, bytes.NewBufferString(item.body))

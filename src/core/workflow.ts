@@ -103,6 +103,13 @@ export interface ProductionTask {
       targetSeconds: number;
       voice?: string;
       speed?: number;
+      scriptSource?: {
+        taskId: string;
+        revision: number;
+        nodeId: string;
+        receiptSha256: string;
+        textSha256: string;
+      };
     };
   };
   state: WorkflowState;

@@ -187,7 +187,7 @@ flowchart TB
   end
   subgraph Future[后续阶段：尚未交付]
     EditingAgent[Phase B：编辑工具 / 完整三模式权限]
-    Planning[Phase C剩余：脚本配音联动 / 时间戳字幕 / 可编辑成片]
+    Planning[Phase C剩余：时间戳字幕 / 完整可编辑成片编排]
     Analysis[Phase D/E：Blueprint / 场景 / 高光 / 多版本]
     Scenes[Phase F：Remotion / HyperFrames 评估与场景媒体]
     Series[Phase G：人物与场景设定 / 连续剧集状态]
@@ -203,6 +203,14 @@ flowchart TB
 
 - B：补齐编辑工具权限、完整三模式执行边界与 OperationPreview；条件分支与恢复策略明确支持后才开放。
 - C：接续已有文章→脚本/分镜，增加 TTS/ASR→EDL/OperationPreview→整体批准→原子执行→FFmpeg→质量检查→真实 MP4。
+
+### 已审核脚本到配音
+
+`POST /production/tasks/:id/narration`（Go内部有`/api/v1`前缀，App沿原`/api`适配）复用原Bearer保护，参数为`revision/nodeId/requestId/providerId/voice/speed`，拒绝未知字段与客户端正文。Go要求来源任务成功、目标为成功generate_script节点、输出Schema有效、直接审批checks与原回执语义相同且有对应操作者approve记录；JSON格式空白不影响比对。当前工程SHA必须仍匹配审批，超过3000字明确拒绝，不截断。
+
+返回原voice-narration v1的pending任务，不请求模型。其AgentSession.scriptSource保存来源taskId/revision/nodeId及receiptSha256/textSha256；创建幂等且参数变化冲突。旁白为完整已审核narration，非原始文章；服务独立选择，不复用原文字服务的能力假设。正常start时继续经唯一Gateway检查当前supportsSpeech/文字授权和预算，无自动重试/回退。失败、重启与试听/审核/OperationPreview入轨沿用既有实现；原策划和Project不变，无新增Project Store或EDL编辑旁路。
+
+界面在已完成脚本节点提供配音设置，创建后切到真实待开始任务，并支持返回来源策划。此子闭环仅衔接已审核旁白与独立配音，不声称时间戳字幕或全文章自动成片已完成。macOS及Windows包验收脚本加入本地计划/提示音→审核→预览取消/确认→真实H.264 MP4链路；夹具不代表真实TTS内容质量。
 - D/E：参考视频 Blueprint、场景/高光与长视频多版本、完整质检。
 - F：评估 Remotion/HyperFrames 许可证、跨平台及资源隔离；先生成登记媒体后进入现有 EDL，不替换编辑器。
 - G/H：连续剧集设定/状态/一致性与批量生产、预算和用量账本。

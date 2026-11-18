@@ -891,3 +891,116 @@ describe("App Agent and hosted encrypted credential integration", () => {
     expect(await fs.readFile(projectFile)).toEqual(before);
   });
 });
+
+it("continues approved script into a traceable pending voice task without repeating planning or bypassing budget", async () => {
+  const settings = (await call<{ settings: AppSettings }>("/bootstrap"))
+    .settings;
+  settings.budgetLimit = null;
+  settings.providers.find((p) => p.id === "openai")!.supportsSpeech = true;
+  await call("/settings", settings);
+  voiceFailure = false;
+  fail = false;
+  const project = await call<Project>("/projects", {
+    name: "Explicit reviewed script handoff fixture",
+    mode: "edit",
+    aspect: "16:9",
+  });
+  const before = await fs.readFile(
+    path.join(project.directory, "project.json"),
+  );
+  const originalCalls = calls,
+    originalVoice = voiceCalls;
+  let source = await call<ProductionTask>("/production/agents", {
+    projectId: project.id,
+    requestId: "script-handoff-source",
+    article:
+      "The original article is deliberately different from the approved narration.",
+    goal: "Explicit fixture handoff",
+    mode: "copilot",
+    providerId: "openai",
+    targetSeconds: 10,
+  });
+  source = await call<ProductionTask>(
+    `/production/tasks/${source.id}/control`,
+    { action: "start", revision: source.revision },
+  );
+  source = await wait(source, "waiting_approval");
+  const route = `/production/tasks/${source.id}/narration`;
+  const body = {
+    revision: source.revision,
+    nodeId: "script",
+    requestId: "script-handoff-voice",
+    providerId: "openai",
+    voice: "fixture_voice",
+    speed: 1,
+  };
+  await expect(call(route, body)).rejects.toThrow("审核");
+  source = await call<ProductionTask>(
+    `/production/tasks/${source.id}/control`,
+    { action: "approve", nodeId: "review", revision: source.revision },
+  );
+  source = await wait(source, "succeeded");
+  body.revision = source.revision;
+  const unauthenticated = await fetch(service.url + "/api" + route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(unauthenticated.status).toBe(401);
+  await expect(
+    call(route, { ...body, article: "Injected unreviewed text" }),
+  ).rejects.toThrow();
+  let derived = await call<ProductionTask>(route, body);
+  expect(derived.state).toBe("pending");
+  expect(derived.input.agent?.article).toBe(script.narration);
+  expect(derived.input.agent?.scriptSource).toMatchObject({
+    taskId: source.id,
+    revision: source.revision,
+    nodeId: "script",
+    textSha256: createHash("sha256").update(script.narration).digest("hex"),
+  });
+  expect(calls - originalCalls).toBe(2);
+  expect(voiceCalls - originalVoice).toBe(0);
+  expect((await call<ProductionTask>(route, body)).id).toBe(derived.id);
+  await expect(call(route, { ...body, speed: 2 })).rejects.toThrow("请求 ID");
+  await close();
+  await connect();
+  derived = await call<ProductionTask>(`/production/tasks/${derived.id}`);
+  expect(derived.input.agent?.scriptSource?.taskId).toBe(source.id);
+  expect(voiceCalls - originalVoice).toBe(0);
+  settings.budgetLimit = 1;
+  await call("/settings", settings);
+  derived = await call<ProductionTask>(
+    `/production/tasks/${derived.id}/control`,
+    { action: "start", revision: derived.revision },
+  );
+  derived = await wait(derived, "paused");
+  expect(derived.error).toContain("预算");
+  expect(voiceCalls - originalVoice).toBe(0);
+  settings.budgetLimit = null;
+  await call("/settings", settings);
+  derived = await call<ProductionTask>(
+    `/production/tasks/${derived.id}/control`,
+    { action: "retry", revision: derived.revision },
+  );
+  derived = await wait(derived, "waiting_approval");
+  derived = await call<ProductionTask>(
+    `/production/tasks/${derived.id}/control`,
+    { action: "approve", nodeId: "review", revision: derived.revision },
+  );
+  derived = await wait(derived, "succeeded");
+  const audio = await fetch(
+    service.url + `/api/production/tasks/${derived.id}/audio/voice`,
+    { headers: { Authorization: "Bearer " + token } },
+  );
+  expect(audio.status).toBe(200);
+  expect(Buffer.from(await audio.arrayBuffer())).toEqual(voiceBytes);
+  expect(calls - originalCalls).toBe(2);
+  expect(voiceCalls - originalVoice).toBe(1);
+  expect(
+    await fs.readFile(path.join(project.directory, "project.json")),
+  ).toEqual(before);
+  expect(
+    (await call<ProductionTask>(`/production/tasks/${source.id}`)).revision,
+  ).toBe(source.revision);
+}, 60000);

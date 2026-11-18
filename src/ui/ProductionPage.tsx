@@ -32,6 +32,7 @@ import {
 import { api, apiBlob, type Bootstrap } from "./api";
 import { providerPermissions } from "../core/permissions";
 import { GeneratedImageReview } from "./GeneratedImageReview";
+import { ScriptNarration } from "./ScriptNarration";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -380,7 +381,7 @@ export function ProductionPage({
                   usesImage
                     ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
                     : usesVoice
-                      ? "输入要朗读的正文，最多3000字。也可以粘贴已审核脚本中的旁白。"
+                      ? "输入要朗读的正文，最多3000字。已审核脚本也可在其结果节点直接创建配音任务。"
                       : usesPublication
                         ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
                         : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
@@ -720,6 +721,20 @@ export function ProductionPage({
                             : `${task.input.agent.targetSeconds} 秒`}{" "}
                       · {task.input.agent.mode}
                     </p>
+                    {task.input.agent.scriptSource && (
+                      <p className="mt-2 break-all">
+                        来自已审核脚本 · {task.input.agent.scriptSource.nodeId}{" "}
+                        · 来源版本 {task.input.agent.scriptSource.revision}
+                        <button
+                          className="button ml-2"
+                          onClick={() =>
+                            setSelected(task.input.agent!.scriptSource!.taskId)
+                          }
+                        >
+                          查看来源策划
+                        </button>
+                      </p>
+                    )}
                     {task.state === "paused" && requiresRetry && (
                       <p className="mt-2">
                         模型调用已停止，已完成结果保留。重试可能再次产生费用；可在上方选择已绑定服务后明确重试，或取消任务。
@@ -798,7 +813,25 @@ export function ProductionPage({
                         n.kind === "tool" &&
                         n.toolId !== "generate_voice" &&
                         n.toolId !== "generate_image" && (
-                          <PlanningResult output={s.output} />
+                          <>
+                            <PlanningResult output={s.output} />
+                            {n.toolId === "generate_script" &&
+                              task.state === "succeeded" && (
+                                <ScriptNarration
+                                  key={task.id + n.id}
+                                  task={task}
+                                  nodeId={n.id}
+                                  bootstrap={bootstrap.data}
+                                  disabled={
+                                    busy || project?.id !== task.projectId
+                                  }
+                                  onCreated={async (next) => {
+                                    await query.refetch();
+                                    setSelected(next.id);
+                                  }}
+                                />
+                              )}
+                          </>
                         )}
                       {s.output !== undefined &&
                         n.kind === "inspect_export" && (
@@ -922,7 +955,7 @@ export function ProductionPage({
                         : publicationTask
                           ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
                           : task.input.agent
-                            ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
+                            ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可从脚本节点继续创建配音任务；字幕与完整成片串联仍待接入。"
                             : task.input.inspectExport
                               ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
                               : task.input.detectScenes

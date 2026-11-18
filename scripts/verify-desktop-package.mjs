@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import ffmpeg from "ffmpeg-static";
 import ffprobe from "ffprobe-static";
 import { verifyImagePackage } from "./verify-image-package.mjs";
+import { verifyScriptNarrationPackage } from "./verify-script-narration-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -274,6 +275,13 @@ try {
     token,
     directory,
   });
+  const scriptNarrationFixture = await verifyScriptNarrationPackage({
+    call,
+    base,
+    token,
+    directory,
+    projectId: imageFixture.publicationFixture.projectId,
+  });
   const result = {
     platform: process.platform,
     architecture: process.arch,
@@ -284,6 +292,7 @@ try {
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,
     imageFixture,
+    scriptNarrationFixture,
     codec: video.codec_name,
     width: video.width,
     height: video.height,

@@ -123,6 +123,9 @@ func Open(directory string) (*Engine, error) {
 					return nil, err
 				}
 				if s := t.Input.Agent; s != nil {
+					if !validScriptSource(s) {
+						return nil, errors.New("脚本来源记录与配音正文不一致")
+					}
 					if !identifier.MatchString(s.ID) || !identifier.MatchString(s.ProviderID) || (s.Mode != "assistant" && s.Mode != "copilot" && s.Mode != "auto") || len(s.Article) == 0 || utf8.RuneCountInString(s.Article) > 50000 || utf8.RuneCountInString(s.Goal) > 2000 || s.TargetSeconds < 10 || s.TargetSeconds > 300 {
 						return nil, errors.New("Agent 会话格式无效")
 					}
@@ -297,6 +300,9 @@ func (e *Engine) Create(req CreateRequest) (Task, error) {
 	return e.create(req, nil)
 }
 func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) {
+	return e.createAtBaseline(req, session, "")
+}
+func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expectedSHA string) (Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.available(); err != nil {
@@ -328,6 +334,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 	_, input, err := readProject(e.directory, req.ProjectID)
 	if err != nil {
 		return Task{}, err
+	}
+	if expectedSHA != "" && input.ProjectSHA256 != expectedSHA {
+		return Task{}, problem("workflow_stale", "工程已变化，请重新审核脚本后生成配音")
 	}
 	toolCount := 0
 	for _, n := range d.Nodes {

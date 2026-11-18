@@ -25,14 +25,15 @@ type Tool struct {
 	input, output *jsonschema.Schema
 }
 type AgentSession struct {
-	ID            string  `json:"id"`
-	Mode          string  `json:"mode"`
-	Goal          string  `json:"goal"`
-	Article       string  `json:"article"`
-	ProviderID    string  `json:"providerId"`
-	TargetSeconds int     `json:"targetSeconds"`
-	Voice         string  `json:"voice,omitempty"`
-	Speed         float64 `json:"speed,omitempty"`
+	ID            string        `json:"id"`
+	Mode          string        `json:"mode"`
+	Goal          string        `json:"goal"`
+	Article       string        `json:"article"`
+	ProviderID    string        `json:"providerId"`
+	TargetSeconds int           `json:"targetSeconds"`
+	Voice         string        `json:"voice,omitempty"`
+	Speed         float64       `json:"speed,omitempty"`
+	ScriptSource  *ScriptSource `json:"scriptSource,omitempty"`
 }
 type AgentRequest struct {
 	WorkflowID    string  `json:"workflowId,omitempty"`

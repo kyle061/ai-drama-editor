@@ -119,6 +119,15 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		v, err := engine.CreateAgent(body)
 		respond(w, v, err)
 	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/narration", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.NarrationRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.CreateNarration(r.PathValue("id"), body)
+		respond(w, value, err)
+	}))
 	mux.HandleFunc("GET /api/v1/production/tasks/{id}/image/{node}", guard(func(w http.ResponseWriter, r *http.Request) {
 		image, err := engine.ImageMedia(r.PathValue("id"), r.PathValue("node"))
 		if err != nil {
