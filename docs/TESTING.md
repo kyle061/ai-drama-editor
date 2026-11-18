@@ -22,3 +22,11 @@ CI 在 .github/workflows/verify.yml，包含类型生成漂移检查、三种语
 字幕回归包括真实 FFmpeg 分段/预览/烧录、缓存及授权撤销、Go 源时间到裁切片段映射、原子样式与撤销、ASS/路径转义、解码 PCM 音量比。ASR 集成使用明确标注的本机模拟供应商和真实音频，不等于识别质量验收。Web Audio 用浏览器 OfflineAudioContext 样本验证，不以 Node 模拟 DOM 代替。可额外执行 `node scripts/go.mjs test -race ./internal/editor ./internal/httpapi`。
 
 恢复回归直接调用真实 App → Go HTTP 链路，覆盖 @1/2.0 审阅取消/确认幂等、撤销重做、旧无 profile 快照、远程任务/费用不回滚和损坏栈拒绝。Go operation 预览通过 JPEG 解码检查真实尺寸/黑场，验证缺失媒体与取消清理；这不等于动态代理或原生窗口验收。
+
+## Windows安装包与真实本地编辑
+
+`.github/workflows/desktop-windows.yml`在可信代码分支相关变更时独立运行，复用锁定依赖和现有Go/Python构建；不影响服务器发布的权限或接收器。Windows runner先校验共享协议，构建未签名x64 NSIS，在该临时VM静默安装到独立目录，再用`scripts/verify-desktop-package.mjs <installed exe>`验证安装后进程/包内服务。固定PyInstaller6.16.0，运行时仍只有Electron壳、Go业务和Python Gateway；不携带用户Key。
+
+验收创建唯一userData与明确的3秒测试素材，走App上传/OperationPreview确认、字幕、Go原子分割、无Key导出/受保护下载，FFprobe检查实际1920×1080 H.264/AAC/时长、EDL2.0和源文件未改。结果写`.tools/desktop-verification.json`，安装包/结果作为私有Actions artifact保留7天。脚本只终止自身启动的应用进程树。此项是Windows VM实际安装及服务/API验收，不代替Windows人工窗口点击、GPU/专业编码、真实设备质量或签名/SmartScreen/正式分发验收。
+
+同一脚本可在macOS目录包的`Contents/MacOS/AI Auto Studio`运行；已在独立userData实际通过。Windows流水线未成功前，不因有配置文件而宣称已经完成Windows构建。

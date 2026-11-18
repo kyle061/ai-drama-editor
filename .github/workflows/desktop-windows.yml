@@ -1,0 +1,66 @@
+name: Windows desktop package
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/protocol-foundation, main]
+    paths:
+      - '.github/workflows/desktop-windows.yml'
+      - 'electron-builder.yml'
+      - 'electron/**'
+      - 'src/**'
+      - 'packages/**'
+      - 'scripts/**'
+      - 'services/**'
+      - 'package*.json'
+      - '*config*'
+permissions:
+  contents: read
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/backend/go.mod
+          cache-dependency-path: services/backend/go.sum
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Install isolated worker and build dependencies
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m pip install -r services/ai-service/requirements.txt pyinstaller==6.16.0
+      - name: Check shared protocol on Windows
+        run: |
+          node scripts/go.mjs test ./internal/edl
+          node scripts/python.mjs -m pytest -c services/ai-service/pytest.ini services/ai-service/tests/test_protocol.py
+      - name: Build unsigned Windows installer
+        run: npm run package:win -- --x64 --publish never
+      - name: Install and verify real local editing
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem release -Filter '*.exe' -File)
+          if ($installer.Count -ne 1) { throw 'Expected one installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'AutoStudioInstalled'
+          $installed = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S', "/D=$target" -PassThru -Wait
+          if ($installed.ExitCode -ne 0) { throw "Installer failed: $($installed.ExitCode)" }
+          node scripts/verify-desktop-package.mjs (Join-Path $target 'AI Auto Studio.exe')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed application verification failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-unsigned-${{ github.sha }}
+          path: |
+            release/*.exe
+            release/*.blockmap
+            .tools/desktop-verification.json
+          if-no-files-found: error
+          retention-days: 7
