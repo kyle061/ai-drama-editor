@@ -73,3 +73,7 @@ openssl x509 -in /etc/ai-auto-studio/tls.crt -noout -fingerprint -sha256 -dates
 ```
 
 备份 `/var/lib/ai-auto-studio` 及 `/etc/ai-auto-studio`，备份文件同样按私密凭据保护。更新只替换 release，不覆盖数据。回滚时切回旧 `current`，同步 `editor.env` 后端路径，再重启两个服务。当前仍是单操作者共享工程；不向不可信用户开放账号，不与另一 Go Store 同时编辑相同数据。
+
+### 纯文档更新
+
+verify工作流忽略仅涉及docs/、AGENTS.md、README.md的push，因此验收记录更新不重复重启生产服务；PR仍执行验证。其余代码push、workflow_dispatch以及可信分支/测试成功/固定接收器的部署约束保持。Windows安装包使用独立无Secret构建流水线，只上传显式安装包/blockmap/夹具验收JSON，保留7天，不生成公开Release或改变服务器账号。

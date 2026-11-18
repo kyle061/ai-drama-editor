@@ -10,6 +10,7 @@
 - [x] GitHub 加密 Secret、固定主机密钥和服务器受限公钥已配置；实测专用 Key 请求普通 shell 被拒绝，不修改原管理员登录。
 - [x] 本地TypeScript93项、Python69项、Go7包及editor/workflow/httpapi race、生产构建通过；部署策略现15项，新增SSH握手最多3次、部署提交只执行一次及未知状态不重放回归。
 - [x] 真实 Actions run 44235515835 的验证及部署均成功，服务器运行a584bc3；两个服务active，发布前52个原文件及主密钥摘要不变，已绑定Key恢复、预算null保留。
+- [x] 纯文档push不触发重建/生产重启，PR仍验证；代码发布规则与受限接收器保持。Windows artifact只显式包含安装包/blockmap/无Key夹具测量JSON，7天保留。
 - [ ] 历史发布保留策略与磁盘容量预警；不自动删除当前或上一发布。
 
 ## Windows桌面交付（2026-11-18）

@@ -63,4 +63,6 @@ jobs:
             release/*.blockmap
             .tools/desktop-verification.json
           if-no-files-found: error
+          # This exact .tools JSON contains fixture measurements only.
+          include-hidden-files: true
           retention-days: 7
