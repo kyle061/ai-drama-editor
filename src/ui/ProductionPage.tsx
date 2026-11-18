@@ -263,7 +263,7 @@ export function ProductionPage({
                 : usesModels
                   ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
                   : checksExport
-                    ? "读取最近成片 → 完整解码与画面检查 → 人工复核 → 保存报告"
+                    ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
                     : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
@@ -782,7 +782,7 @@ export function ProductionPage({
                       : task.input.agent
                         ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
                         : task.input.inspectExport
-                          ? "包含成片 SHA-256、实际测量、黑场与冻结候选及复核记录。没有自动修复视频，字幕、音频削波及内容准确性仍需另行检查。"
+                          ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
                           : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
@@ -819,6 +819,14 @@ function QualityResult({ output }: { output: unknown }) {
   const report = output as Record<string, unknown>;
   if (report.type !== "export-quality") return null;
   const findings = Array.isArray(report.findings) ? report.findings : [];
+  const audio =
+    report.audio && typeof report.audio === "object"
+      ? (report.audio as Record<string, unknown>)
+      : undefined;
+  const level = (value: unknown, unit: string) =>
+    typeof value === "number" && Number.isFinite(value)
+      ? value.toFixed(1) + " " + unit
+      : "未测得";
   const seconds = (value: unknown) =>
     typeof value === "number" ? (value / 1000).toFixed(2) + " 秒" : "未知";
   return (
@@ -834,6 +842,35 @@ function QualityResult({ output }: { output: unknown }) {
         {typeof report.height === "number" ? report.height : "?"} ·{" "}
         {report.hasAudio === true ? "含音轨" : "无音轨"}
       </p>
+      {audio && (
+        <div className="rounded-lg border border-[var(--line)] bg-[var(--panel)] p-3">
+          <p className="mb-3 text-xs text-[var(--muted)]">
+            音频实测 ·{" "}
+            {typeof audio.channels === "number" ? audio.channels : "?"} 声道 ·{" "}
+            {typeof audio.sampleRate === "number"
+              ? audio.sampleRate + " Hz"
+              : "采样率未知"}
+            {audio.silent === true ? " · 接近静音" : ""}
+          </p>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              ["综合响度", level(audio.integratedLufs, "LUFS")],
+              ["真峰值", level(audio.truePeakDbtp, "dBTP")],
+              ["样本峰值", level(audio.peakDbfs, "dBFS")],
+              ["均方根电平", level(audio.rmsDbfs, "dBFS")],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-xs text-[var(--muted)]">{label}</dt>
+                <dd className="mt-1 font-mono text-sm">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs leading-6 text-[var(--muted)]">
+            综合响度采用 EBU
+            R128；静音或低于门限时不显示数值。削波候选需试听确认，检查不会修改声音。
+          </p>
+        </div>
+      )}
       {findings.length === 0 && (
         <p>本轮检查未发现候选问题；请继续检查字幕、声音和内容。</p>
       )}

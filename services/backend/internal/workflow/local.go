@@ -113,7 +113,7 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 			output = map[string]any{"type": "voice-narration", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "已生成并完整解码的配音及人工试听审核；导入时间线仍需操作预览确认，未自动生成视频"}
 		}
 		if input.InspectExport {
-			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场及冻结候选；未覆盖字幕、音频削波或语义质量，不自动修复"}
+			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场/冻结、音频电平/响度与削波候选；未覆盖字幕或语义质量，不自动修复"}
 		}
 	default:
 		return nil, errors.New("当前工作流节点未开放")

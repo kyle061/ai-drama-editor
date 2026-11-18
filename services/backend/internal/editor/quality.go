@@ -34,6 +34,7 @@ type QualityReport struct {
 	Width              int              `json:"width"`
 	Height             int              `json:"height"`
 	HasAudio           bool             `json:"hasAudio"`
+	Audio              *AudioQuality    `json:"audio,omitempty"`
 	Decodable          bool             `json:"decodable"`
 	Findings           []QualityFinding `json:"findings"`
 	FindingsTruncated  bool             `json:"findingsTruncated"`
@@ -45,7 +46,7 @@ var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:
 // InspectLatestExport reuses the media toolchain and reads only a registered,
 // completed export. It neither opens an editor Store nor repairs project data.
 func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) {
-	report := QualityReport{Type: "export-quality", Findings: []QualityFinding{}, Scope: "完整解码、当前工程时长/画幅比对、黑场≥0.5秒与冻结≥1秒候选；静态图片/有意黑场也会标记。未检查字幕安全区/语音同步、音频削波或语义内容。"}
+	report := QualityReport{Type: "export-quality", Findings: []QualityFinding{}, Scope: "完整解码、当前工程时长/画幅比对、黑场≥0.5秒与冻结≥1秒候选；音频含原声道样本峰值/RMS、EBU R128综合响度与真峰值。同声道连续≥3个接近满幅样本为削波候选，有意失真也可能触发，需试听。未检查字幕安全区/语音同步或语义内容。"}
 	var job *Job
 	for i := len(p.Jobs) - 1; i >= 0; i-- {
 		if j := &p.Jobs[i]; j.Kind == "export" && j.State == "completed" && j.OutputPath != "" {
@@ -173,6 +174,27 @@ func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) 
 	}
 	if freeze != nil {
 		event("freeze", *freeze, asset.DurationMS/1000)
+	}
+	if asset.HasAudio {
+		audio, err := inspectAudio(ctx, real)
+		if err != nil {
+			return report, err
+		}
+		report.Audio = &audio.AudioQuality
+		for _, candidate := range audio.ranges {
+			s, e := math.Max(0, candidate.start+audio.StartMS), math.Max(0, candidate.end+audio.StartMS)
+			if e <= s {
+				continue
+			}
+			add(QualityFinding{Code: "audio_clipping", Severity: "warning", Message: "检测到连续接近满幅的音频样本，可能存在削波或有意失真，请试听该范围", StartMS: &s, EndMS: &e})
+		}
+		report.FindingsTruncated = report.FindingsTruncated || audio.truncated
+		if audio.TruePeakDBTP != nil && *audio.TruePeakDBTP > 0 {
+			add(QualityFinding{Code: "audio_true_peak", Severity: "warning", Message: "音频真峰值超过 0 dBTP，重建波形可能过载；请试听并核对混音电平"})
+		}
+		if audio.Silent {
+			add(QualityFinding{Code: "audio_silent", Severity: "warning", Message: "音轨峰值不高于 -100 dBFS，接近静音，请确认声音是否符合预期"})
+		}
 	}
 	after, err := qualityHash(ctx, real)
 	if err != nil || after != digest {
