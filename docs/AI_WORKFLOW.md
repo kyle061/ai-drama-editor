@@ -122,6 +122,14 @@ ZIP含video.mp4、subtitles.srt、cover.jpg、publication.txt、publication.json
 
 先发布识别工具/回执/配置字段的兼容代码，再单独seed默认模板，保证紧邻上一版可读取新任务并回滚。当前服务器Key的models返回11个文字模型，无gpt-image；未发送真实图像生成请求。明确本地PNG夹具验证了协议/权限/保存/审核/入轨/MP4，不代表GPT画质或完整自动成片验收。
 
+## 人工发布状态与审计
+
+已有资料包可记录抖音、快手、哔哩哔哩、小红书、视频号、YouTube、TikTok或其他平台的prepared/published/failed/withdrawn状态。状态全部由操作者申报，未经平台核验；选填HTTPS链接与备注，不自动打开链接、登录账号、发布或请求模型。保存按钮是此元数据更新的用户手势，不修改时间线，不新增编辑确认弹窗。
+
+Go workflow是唯一写入权威。每包的`production/publications/<bundleId>.json`绑定taskId/projectId/bundleId/bundleSha256，0700目录/0600原子文件；读写均核对原真实ZIP完整摘要与归属，拒绝符号链接、损坏/不符身份和不支持字段。文件与ZIP描述记录分开保存，因此已有ZIP的元数据恢复不丢操作者审计；不把记录注入ZIP、Project或第二个工程Store。上一版忽略这个派生目录，可回滚；坏文件只使本包人工记录不可用，不阻断专业编辑器。
+
+更新携带revision和requestId；同ID同参数幂等、同ID不同参数/旧revision返回409，并发只提交一个版本。最多64条追加历史，不自动删旧记录；保存失败返回错误，不发布假状态。取消或响应未知后先重读，页面不自动重放。事件保留时间/操作者、原提交revision、平台/状态/链接/备注，页面显示各平台最后一次申报、完整审计并可下载JSON。Bearer保护，不允许资料包Cookie扩展到这些元数据端点；HTTPS链接禁止内嵌用户名/密码。
+
 ## 接口
 
 App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名私有端点仅独立本机服务会话可用，拒绝浏览器 Origin/跨站/外部 Host。
@@ -136,6 +144,8 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
 | GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
 | GET `/production/tasks/:id/image/:node` | 从成功generate_image回执读取已完整解码的PNG；Bearer保护、Range/摘要校验，不接受路径或查询Token |
+| GET `/production/tasks/:id/packages/:bundle/publications` | 返回绑定真实资料包的人工发布记录及revision；无记录时revision=0、events=[] |
+| POST `/production/tasks/:id/packages/:bundle/publications` | `{requestId,revision,platform,status,url,note}`追加操作者申报，不执行外部发布；HTTPS链接≤2000字节、备注≤1000字 |
 | POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?,publishCopy?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
 kind 开放 project_summary / validate_edl / check_assets / inspect_export / detect_scenes / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。

@@ -25,6 +25,25 @@ export interface DeliveryRecord {
   size: number;
   sha256: string;
 }
+export interface PublicationEvent {
+  requestId: string;
+  revision: number;
+  platform: string;
+  status: "prepared" | "published" | "failed" | "withdrawn";
+  url: string;
+  note: string;
+  recordedAt: string;
+  operatorId: string;
+}
+export interface PublicationRecord {
+  formatVersion: 1;
+  taskId: string;
+  projectId: string;
+  bundleId: string;
+  bundleSha256: string;
+  revision: number;
+  events: PublicationEvent[];
+}
 export interface WorkflowNode {
   id: string;
   label: string;

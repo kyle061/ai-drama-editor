@@ -6,6 +6,7 @@ import type {
   DeliveryRecord,
 } from "../core/workflow";
 import { api } from "./api";
+import { PublicationJournal } from "./PublicationJournal";
 
 export function publicationValue(value: unknown): PublishCopy | null {
   if (!value || typeof value !== "object") return null;
@@ -327,6 +328,7 @@ function DeliveryExport({
             <Download size={16} />
             下载发布资料包
           </a>
+          <PublicationJournal key={record.id} taskId={taskId} bundle={record} />
         </>
       )}
     </div>

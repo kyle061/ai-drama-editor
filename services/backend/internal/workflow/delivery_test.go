@@ -123,6 +123,7 @@ func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
 	if err != nil || same.SHA256 != record.SHA256 || same.CreatedAt != record.CreatedAt {
 		t.Fatal("repeated request regenerated artifact", err)
 	}
+	publication := verifyPublicationJournal(t, e, root, task, record)
 	after, _ := os.ReadFile(projectFile)
 	afterVideo, _ := os.ReadFile(video)
 	if string(after) != string(data) || string(afterVideo) != string(beforeVideo) {
@@ -158,6 +159,12 @@ func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].SHA256 != record.SHA256 || listed[0].CreatedAt != record.CreatedAt {
 		t.Fatal("crash archive was not recovered exactly", err, listed)
 	}
+	retained, err := reopened.Publications(context.Background(), task.ID, record.ID)
+	auditBefore, _ := json.Marshal(publication)
+	auditAfter, _ := json.Marshal(retained)
+	if err != nil || string(auditBefore) != string(auditAfter) {
+		t.Fatal("ZIP descriptor recovery lost manual publication audit", err)
+	}
 	if _, err := os.Lstat(staleTemp); !os.IsNotExist(err) {
 		t.Fatal("expired application scratch was not collected")
 	}
@@ -191,6 +198,9 @@ func TestRealDeliveryArchiveUsesExportedFilesAndReviewedCopy(t *testing.T) {
 	os.WriteFile(archiveFile, make([]byte, record.Size), 0600)
 	if _, err = reopened.DeliveryArchive(context.Background(), task.ID, record.ID); err == nil {
 		t.Fatal("tampered zip accepted")
+	}
+	if _, err = reopened.Publications(context.Background(), task.ID, record.ID); err == nil {
+		t.Fatal("tampered package journal accepted")
 	}
 	os.Remove(recordFile)
 	if _, err := reopened.Deliveries(context.Background(), task.ID); err == nil {

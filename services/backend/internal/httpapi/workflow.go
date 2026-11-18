@@ -81,6 +81,19 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		w.Header().Set("Content-Disposition", `attachment; filename="publication-package.zip"`)
 		http.ServeContent(w, r, "publication-package.zip", info.ModTime(), archive)
 	}))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/packages/{bundle}/publications", guard(func(w http.ResponseWriter, r *http.Request) {
+		value, err := engine.Publications(r.Context(), r.PathValue("id"), r.PathValue("bundle"))
+		respond(w, value, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/packages/{bundle}/publications", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.PublicationUpdate
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.RecordPublication(r.Context(), r.PathValue("id"), r.PathValue("bundle"), body)
+		respond(w, value, err)
+	}))
 	mux.HandleFunc("GET /api/v1/production/tasks/{id}/audio/{node}", guard(func(w http.ResponseWriter, r *http.Request) {
 		audio, err := engine.VoiceAudio(r.PathValue("id"), r.PathValue("node"))
 		if err != nil {

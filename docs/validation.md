@@ -1,5 +1,12 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-18：人工发布记录
+
+- TypeScript105/Python99/Go7包、editor/workflow/httpapi race、生产构建通过。复用真实MP4/JPEG/ZIP测试人工记录幂等、冲突、并发仅一个提交、取消/落盘失败、坏记录/URL/符号链接/篡改ZIP拒绝和64条审计上限；原工程与成片字节保持。重启/ZIP描述记录恢复后完整审计相同。初次文件名与原publication模块冲突，已完整恢复原文件并另存manual_publication，全量重新通过。
+- 浏览器实际保存哔哩哔哩失败原因，保留此前抖音申报；重新读取仍为3条，真实下载JSON的events=3、最后failed与备注一致；1280px scrollWidth1280、700px scrollWidth685、最小可见字号12px、console无warn/error。截图docs/screenshots/manual-publication-record.jpg为明确软件夹具的操作者申报，未实际访问或发布到平台。
+- 最终macOS arm64未签名目录包release/publication-journal-verified实际启动，包内API通过原无Key编辑/字幕/声音渐变及本地PNG夹具→5.022秒H.264→文案审核→7文件ZIP→两条人工记录与幂等/ZIP摘要不变。包bundle_767245add38644023472ca3a5faf90c4、SHA256 e2f038d8e1d73e581d0d3e5f6490c46f39fd384ad9c73300f7c76bc107fc03d0；没有实际GPT质量、外部发布、原生窗口点击或正式签名验收。
+- 图像默认入口42a5ddb的Actions44274287836和Windows44274287692均成功，Windows job134698337390实际安装后图像/Go MP4验证通过，artifact14413559915可下载；线上readlink同SHA/两服务active、原52文件/主密钥/Key恢复/预算null保持。本机再次读models时TLS连接中断，未生成图像；上一实际列表11个文字模型，不能把失败请求记为最新列表已核对。
+
 2026-11-18声音渐变：TypeScript104/Python83/Go7包、editor/workflow/httpapi race、部署策略15项、生产构建通过；原声/视频替换音频/延迟背景轨三条真实FFmpeg解码曲线测试、App取消/确认/撤销重做/重开/原子批次失败/真实MP4测量与源文件摘要保持。macOS `release/audio-fades-verified/mac-arm64/AI Auto Studio.app`实际启动，独立userData无Key通过2片段/2字幕/Go渐变导出，3.022秒H.264/AAC 1920×1080，首尾/中段RMS0.0672519/0.1734474，包内Go摘要与本次构建核对。页面CUA初始化超时，本次不声称实际控件点击通过。兼容后端392671c已通过Actions44265740806，先上线兼容再发布控件。
 
 Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真实媒体、2片段/2字幕、H.264/AAC 1920×1080、3.022秒、1307244字节、MP4 SHA256 `10ea1d4f3c9c58fb1cbf9972ceffbd13b556fe490b9865896e3e02ab85f34445`。完整258589427字节ZIP已下载并核对GitHub整包SHA-256 `b5eacb11b883758016c7aecd5d609c6a292c3616fdf6004d66d7f513eaeb7cc3`，NSIS/blockmap/JSON已提取到outputs/ai-auto-studio-windows-2026-11-18；该基线包早于声音渐变和图像功能。

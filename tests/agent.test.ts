@@ -10,6 +10,7 @@ import type {
   ProductionTask,
   ProductionOverview,
   DeliveryRecord,
+  PublicationRecord,
 } from "../src/core/workflow";
 import { withProviderPermissions } from "../src/core/permissions";
 import { binaries, run } from "../src/server/media";
@@ -797,6 +798,71 @@ describe("App Agent and hosted encrypted credential integration", () => {
     );
     expect(same.id).toBe(record.id);
     expect(same.sha256).toBe(record.sha256);
+    const publicationRoute =
+      "/production/tasks/" +
+      task.id +
+      "/packages/" +
+      record.id +
+      "/publications";
+    expect((await fetch(service.url + "/api" + publicationRoute)).status).toBe(
+      401,
+    );
+    expect(
+      (
+        await fetch(service.url + "/api" + publicationRoute, {
+          headers: { Cookie: cookie },
+        })
+      ).status,
+    ).toBe(401);
+    const initial = await call<PublicationRecord>(publicationRoute);
+    expect(initial.events).toEqual([]);
+    const declaration = {
+      requestId: "manual-publication-fixture",
+      revision: 0,
+      platform: "douyin",
+      status: "published",
+      url: "https://example.invalid/software-fixture",
+      note: "明确测试申报，未经平台核验",
+    };
+    const journal = await call<PublicationRecord>(
+      publicationRoute,
+      declaration,
+    );
+    expect(journal).toMatchObject({
+      revision: 1,
+      bundleSha256: record.sha256,
+      projectId: project.id,
+    });
+    expect(journal.events[0]).toMatchObject({
+      ...declaration,
+      operatorId: "local-operator",
+    });
+    expect(await call(publicationRoute, declaration)).toEqual(journal);
+    await expect(
+      call(publicationRoute, { ...declaration, note: "changed" }),
+    ).rejects.toThrow();
+    await expect(
+      call(publicationRoute, { ...declaration, requestId: "stale" }),
+    ).rejects.toThrow();
+    await expect(
+      call(publicationRoute, {
+        ...declaration,
+        requestId: "invalid-url",
+        revision: 1,
+        url: "javascript:alert(1)",
+      }),
+    ).rejects.toThrow();
+    const savedJournal = await call<PublicationRecord>(publicationRoute, {
+      ...declaration,
+      requestId: "manual-failure-fixture",
+      revision: 1,
+      status: "failed",
+      url: "",
+      note: "明确测试失败原因",
+    });
+    expect(savedJournal.revision).toBe(2);
+    expect(savedJournal.events[0].status).toBe("published");
+    expect(savedJournal.events[1].status).toBe("failed");
     await close();
     // Emulate a crash between the already verified ZIP and its metadata save.
     await fs.unlink(
@@ -811,6 +877,9 @@ describe("App Agent and hosted encrypted credential integration", () => {
       "/production/tasks/" + task.id + "/packages",
     );
     expect(listed).toEqual([record]);
+    expect(await call<PublicationRecord>(publicationRoute)).toEqual(
+      savedJournal,
+    );
     expect(
       (
         await fetch(
