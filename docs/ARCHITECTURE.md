@@ -4,7 +4,7 @@
 
 服务器部署复用原有 UI / 本机协调器和单一 Project 保存权威，新增独立 Go `cmd/access-gateway` 仅提供 HTTPS、登录会话和受保护反向代理。网关校验公网 Host / Origin 后转换为内部 loopback 请求，保留原协调器校验、App Bearer、媒体 Cookie 与 Range；不执行编辑、不访问工程 Store、不实现供应商协议。
 
-systemd 以专用非登录账号运行程序，发布与数据目录分离。协调器仍是迁移期 TypeScript，Go 执行编辑 / 恢复 / 渲染，Python 是唯一 Model Gateway；没有借部署重复建立业务后端。服务器可通过环境配置系统 FFmpeg / FFprobe，Electron 默认路径不变。浏览器没有桌面钥匙串，API Key 只在进程内存，未声称持久加密保存。配置、证书及回滚见 [SERVER_DEPLOYMENT.md](SERVER_DEPLOYMENT.md)。
+systemd 以专用非登录账号运行程序，发布与数据目录分离。协调器仍是迁移期 TypeScript，Go 执行编辑 / 恢复 / 渲染，Python 是唯一 Model Gateway；没有借部署重复建立业务后端。服务器可通过环境配置系统 FFmpeg / FFprobe，Electron 默认路径不变。浏览器没有桌面钥匙串，托管API Key改由Go credentials.Vault以独立主密钥AES-256-GCM原子持久化，落盘成功才激活；未配置主密钥的开发模式仍仅内存。配置、证书及回滚见 [SERVER_DEPLOYMENT.md](SERVER_DEPLOYMENT.md)。
 
 ## 当前目录与边界
 
@@ -23,7 +23,7 @@ systemd 以专用非登录账号运行程序，发布与数据目录分离。协
 
 ## 数据权威
 
-AI Auto Production Phase A 新增 Go `internal/workflow`，只拥有不可变版本模板、生产任务/步骤、输入输出、审批和日志，JSON 原子持久化于 workspace/production。它只读工程与素材并复用 editor.ProjectEDL，不打开第二个工程 Store，不执行内容编辑或供应商请求。新生产页经原会话/传输调用 Go；重启、并发和审核边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。SQL/Redis 等仍未接入实际工作流。
+AI Auto Production Phase A 新增 Go `internal/workflow`，只拥有不可变版本模板、生产任务/步骤、输入输出、审批和日志，JSON 原子持久化于 workspace/production。它只读工程与素材并复用 editor.ProjectEDL，不打开第二个工程 Store，不直接执行内容编辑；模型工具经私有桥接唯一Python Gateway，执行与恢复边界见AI_WORKFLOW.md。新生产页经原会话/传输调用 Go；重启、并发和审核边界见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。SQL/Redis 等仍未接入实际工作流。
 
 当前 Project formatVersion 1 和工程目录仍为已保存数据权威。协议 2.0 是经过校验的标准编辑交换与渲染输入，通过单一 adapter 从 Project 派生、恢复；不能在数据库和 EDL 中分别修改出两套状态。
 

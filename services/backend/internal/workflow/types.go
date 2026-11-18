@@ -44,6 +44,7 @@ type Input struct {
 	ProjectRevision int64         `json:"projectRevision"`
 	Agent           *AgentSession `json:"agent,omitempty"`
 	InspectExport   bool          `json:"inspectExport,omitempty"`
+	DetectScenes    bool          `json:"detectScenes,omitempty"`
 }
 type Attempt struct {
 	Number     int             `json:"number"`
@@ -117,7 +118,7 @@ func (e *Error) Error() string           { return e.Message }
 func problem(code, message string) error { return &Error{code, message} }
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,100}$`)
-var kinds = map[string]bool{"project_summary": true, "validate_edl": true, "check_assets": true, "inspect_export": true, "approval": true, "report": true}
+var kinds = map[string]bool{"project_summary": true, "validate_edl": true, "check_assets": true, "inspect_export": true, "detect_scenes": true, "approval": true, "report": true}
 
 func validState(state State) bool {
 	switch state {
@@ -209,5 +210,14 @@ func qualityDefinition() Definition {
 		{ID: "inspect", Label: "解码与检查成片", Kind: "inspect_export", Needs: []string{"project"}, TimeoutMS: 120000},
 		{ID: "review", Label: "复核检查结果", Kind: "approval", Needs: []string{"inspect"}, TimeoutMS: 10000},
 		{ID: "report", Label: "保存成片检查报告", Kind: "report", Needs: []string{"review"}, TimeoutMS: 10000},
+	}}
+}
+
+func scenesDefinition() Definition {
+	return Definition{ID: "source-scenes", Version: 1, Name: "源视频场景切换检测", Description: "本地逐帧检测视频画面切换候选，保存源时间和素材哈希，经人工审核后形成报告。不调用模型，不修改时间线，不等同剧情理解。", Nodes: []Node{
+		{ID: "project", Label: "读取工程", Kind: "project_summary", Needs: []string{}, TimeoutMS: 10000},
+		{ID: "scenes", Label: "检测源视频切换", Kind: "detect_scenes", Needs: []string{"project"}, TimeoutMS: 120000},
+		{ID: "review", Label: "复核场景候选", Kind: "approval", Needs: []string{"scenes"}, TimeoutMS: 10000},
+		{ID: "report", Label: "保存场景报告", Kind: "report", Needs: []string{"review"}, TimeoutMS: 10000},
 	}}
 }

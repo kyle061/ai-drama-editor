@@ -94,6 +94,9 @@ export function ProductionPage({
   const checksExport = !!template?.nodes.some(
     (n) => n.kind === "inspect_export",
   );
+  const checksScenes = !!template?.nodes.some(
+    (n) => n.kind === "detect_scenes",
+  );
   const selectedProvider =
     provider || bootstrap.data?.settings.assignments.script || "";
   const providerConfig = bootstrap.data?.settings.providers.find(
@@ -255,7 +258,9 @@ export function ProductionPage({
                   ? "把文章整理成可制作的脚本"
                   : checksExport
                     ? "交付之前，再检查一遍成片"
-                    : "从工程就绪检查开始"}
+                    : checksScenes
+                      ? "先看清素材的画面切换"
+                      : "从工程就绪检查开始"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {usesVoice
@@ -264,7 +269,9 @@ export function ProductionPage({
                   ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
                   : checksExport
                     ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
-                    : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
+                    : checksScenes
+                      ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
+                      : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
@@ -706,6 +713,14 @@ export function ProductionPage({
                         n.kind === "inspect_export" && (
                           <QualityResult output={s.output} />
                         )}
+                      {s.output !== undefined && n.kind === "detect_scenes" && (
+                        <SceneResult
+                          output={s.output}
+                          project={
+                            project?.id === task.projectId ? project : null
+                          }
+                        />
+                      )}
                       {(s.output !== undefined ||
                         s.error ||
                         s.attempts.length > 0) && (
@@ -738,7 +753,9 @@ export function ProductionPage({
                                   ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
                                   : task.input.inspectExport
                                     ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
-                                    : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
+                                    : task.input.detectScenes
+                                      ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
+                                      : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
                             <div className="flex flex-wrap gap-2">
                               <button
@@ -774,7 +791,9 @@ export function ProductionPage({
                         ? "策划报告已保存"
                         : task.input.inspectExport
                           ? "成片检查报告已保存"
-                          : "检查报告已保存"}
+                          : task.input.detectScenes
+                            ? "场景切换报告已保存"
+                            : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
                     {task.input.agent?.voice
@@ -783,7 +802,9 @@ export function ProductionPage({
                         ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
                         : task.input.inspectExport
                           ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
-                          : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
+                          : task.input.detectScenes
+                            ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
+                            : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}
@@ -810,6 +831,91 @@ export function ProductionPage({
           )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function SceneResult({
+  output,
+  project,
+}: {
+  output: unknown;
+  project: Project | null;
+}) {
+  if (!output || typeof output !== "object") return null;
+  const report = output as Record<string, unknown>;
+  if (report.type !== "source-scenes" || !Array.isArray(report.sources))
+    return null;
+  return (
+    <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-4 text-sm">
+      <p className="font-semibold">
+        已检测 {report.sources.length} 份源视频 · 画面切换候选
+      </p>
+      {report.sources.map((value: unknown, index: number) => {
+        if (!value || typeof value !== "object") return null;
+        const source = value as Record<string, unknown>;
+        const cuts = Array.isArray(source.cuts) ? source.cuts : [];
+        const name =
+          project?.assets.find((a) => a.id === source.assetId)?.name ||
+          String(source.assetId || "源视频");
+        return (
+          <details
+            key={index}
+            className="rounded-lg border border-[var(--line)] p-3"
+          >
+            <summary className="cursor-pointer break-all font-medium">
+              {name} · {cuts.length} 个候选
+              {source.truncated === true ? "（已截断）" : ""}
+            </summary>
+            <p className="mt-3 text-xs text-[var(--muted)]">
+              源时长{" "}
+              {typeof source.durationMs === "number"
+                ? (source.durationMs / 1000).toFixed(3)
+                : "未知"}{" "}
+              秒 · 分数反映画面变化，不代表精彩程度
+            </p>
+            {cuts.length === 0 ? (
+              <p className="mt-3">
+                未发现超过阈值的切换；这不代表视频只有一个叙事场景。
+              </p>
+            ) : (
+              <ol className="mt-3 max-h-60 space-y-2 overflow-auto">
+                {cuts.map((value: unknown, cutIndex: number) => {
+                  if (!value || typeof value !== "object") return null;
+                  const cut = value as Record<string, unknown>;
+                  return (
+                    <li
+                      key={cutIndex}
+                      className="flex flex-wrap justify-between gap-2 font-mono text-xs"
+                    >
+                      <span>
+                        源时间{" "}
+                        {typeof cut.sourceMs === "number"
+                          ? (cut.sourceMs / 1000).toFixed(3)
+                          : "未知"}{" "}
+                        秒
+                      </span>
+                      <span className="text-[var(--muted)]">
+                        变化分数{" "}
+                        {typeof cut.score === "number"
+                          ? cut.score.toFixed(3)
+                          : "未知"}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            <p className="mt-3 break-all font-mono text-xs text-[var(--muted)]">
+              SHA-256:{" "}
+              {typeof source.sha256 === "string" ? source.sha256 : "未知"}
+            </p>
+          </details>
+        );
+      })}
+      <p className="text-xs leading-6 text-[var(--muted)]">
+        {typeof report.scope === "string" ? report.scope : ""}
+      </p>
     </div>
   );
 }

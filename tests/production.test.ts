@@ -104,6 +104,124 @@ afterAll(async () => {
 });
 
 describe("App 持久化生产工作流", () => {
+  it("真实源视频切换检测到人工审核，重启保留结果且不改工程", async () => {
+    const file = path.join(directory, "explicit-scene-cuts.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=160x90:r=30:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=white:s=160x90:r=30:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=160x90:r=30:d=1",
+      "-filter_complex",
+      "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map",
+      "[v]",
+      "-c:v",
+      "libx264",
+      file,
+    ]);
+    let source = await call<Project>("/projects", {
+      name: "场景检测（黑白切换测试夹具）",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + source.id;
+    const preview = await call<OperationPreview>(
+      route + "/upload?name=explicit-scene-cuts.mp4",
+      undefined,
+      await fs.readFile(file),
+    );
+    source = await call<Project>(route + "/confirm-operation", {
+      previewId: preview.id,
+    });
+    const projectFile = path.join(source.directory, "project.json");
+    const before = await fs.readFile(projectFile);
+    const overview = await call<ProductionOverview>("/production");
+    if (!overview.templates.some((item) => item.id === "source-scenes")) {
+      await call("/production/templates", {
+        id: "source-scenes",
+        version: 1,
+        name: "源视频场景切换检测",
+        description: "本地检测切换候选，不修改工程",
+        nodes: [
+          {
+            id: "project",
+            label: "读取工程",
+            kind: "project_summary",
+            needs: [],
+            timeoutMs: 10000,
+          },
+          {
+            id: "scenes",
+            label: "检测源视频切换",
+            kind: "detect_scenes",
+            needs: ["project"],
+            timeoutMs: 120000,
+          },
+          {
+            id: "review",
+            label: "复核场景候选",
+            kind: "approval",
+            needs: ["scenes"],
+            timeoutMs: 10000,
+          },
+          {
+            id: "report",
+            label: "保存场景报告",
+            kind: "report",
+            needs: ["review"],
+            timeoutMs: 10000,
+          },
+        ],
+      });
+    }
+    let task = await call<ProductionTask>("/production/tasks", {
+      projectId: source.id,
+      workflowId: "source-scenes",
+      version: 1,
+      requestId: "real-source-scenes-fixture",
+    });
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "start", revision: task.revision },
+    );
+    task = await wait(task, "waiting_approval");
+    expect(task.input.detectScenes).toBe(true);
+    expect(task.steps[1].output).toMatchObject({
+      type: "source-scenes",
+      algorithm: "ffmpeg-scene-v1",
+      sources: [
+        {
+          assetId: source.assets[0].id,
+          sha256: source.assets[0].contentSha256,
+          durationMs: 3000,
+          cuts: [{ sourceMs: 1000 }, { sourceMs: 2000 }],
+          truncated: false,
+        },
+      ],
+    });
+    await close();
+    await connect();
+    task = await call<ProductionTask>("/production/tasks/" + task.id);
+    expect(task.state).toBe("waiting_approval");
+    task = await call<ProductionTask>(
+      "/production/tasks/" + task.id + "/control",
+      { action: "approve", nodeId: "review", revision: task.revision },
+    );
+    task = await wait(task, "succeeded");
+    expect(task.steps[3].output).toMatchObject({ type: "source-scenes" });
+    expect(await fs.readFile(projectFile)).toEqual(before);
+  });
   it("真实 Go 导出后执行本地成片检查、复核和报告，工程及视频不变", async () => {
     await call("/projects/" + project.id + "/export", {});
     const projectFile = path.join(project.directory, "project.json");

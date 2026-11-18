@@ -86,6 +86,14 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		if _, err = e.checkInput(input); err != nil {
 			return nil, err
 		}
+	case "detect_scenes":
+		output, err = editor.DetectSourceScenes(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = e.checkInput(input); err != nil {
+			return nil, err
+		}
 	case "check_assets":
 		issues := []map[string]string{}
 		for _, asset := range p.Assets {
@@ -114,6 +122,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		}
 		if input.InspectExport {
 			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场/冻结、音频电平/响度与削波候选；未覆盖字幕或语义质量，不自动修复"}
+		}
+		if input.DetectScenes {
+			output = map[string]any{"type": "source-scenes", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地画面切换候选与源时间/素材哈希；未分析剧情、人物、高光，不修改工程"}
 		}
 	default:
 		return nil, errors.New("当前工作流节点未开放")

@@ -155,6 +155,8 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
+	// Install the new runner before persisting its default template, so the
+	// immediately previous production release can read it during rollback.
 	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
@@ -330,6 +332,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 		}
 		if n.Kind == "inspect_export" {
 			input.InspectExport = true
+		}
+		if n.Kind == "detect_scenes" {
+			input.DetectScenes = true
 		}
 		if n.Kind == "tool" {
 			toolCount++

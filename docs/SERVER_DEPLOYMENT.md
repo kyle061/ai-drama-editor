@@ -53,7 +53,7 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 `.github/workflows/verify.yml` 对所有 push / PR 运行协议漂移、TypeScript / Go / Python 及部署策略测试，再构建 Linux amd64 归档。只有 `codex/protocol-foundation`、`main` 的 push 或手动触发允许部署；PR 和其他分支不使用部署凭据。deploy job 依赖验证成功，从同一 run 下载 `server-<SHA>` artifact（保留 7 天），使用统一生产 concurrency 串行执行，不中断在途发布。
 
-仓库 Actions 配置：Secret `STUDIO_DEPLOY_SSH_KEY`；Variables `STUDIO_DEPLOY_HOST`、`STUDIO_DEPLOY_KNOWN_HOSTS`。私钥使用 GitHub 公钥加密提交；主机密钥来自已核验 SSH 记录，客户端强制校验。仓库不保存 root 密码、AI Key 或登录凭据。
+仓库 Actions 配置：Secret `STUDIO_DEPLOY_SSH_KEY`；Variables `STUDIO_DEPLOY_HOST`、`STUDIO_DEPLOY_KNOWN_HOSTS`。私钥使用 GitHub 公钥加密提交；主机密钥来自已核验 SSH 记录，客户端强制校验。先建立不执行远程命令的SSH控制连接，握手/认证失败仅重试连接最多3次（等待5/10秒），不放宽服务端SSH规则；部署命令只提交一次，提交后断连或状态未知不自动重放，应查真实版本/服务/日志再人工决定。仓库不保存 root 密码、AI Key 或登录凭据。
 
 服务器 `/root/.ssh/authorized_keys` 中仅为这个专用公钥设置 `restrict,command="/usr/bin/python3 /usr/local/lib/ai-auto-studio/deploy.py"`。固定接收器及 `healthcheck.py` 为 root-owned，不从上传包执行安装脚本。只接受 `deploy <40位SHA> <64位归档SHA256>`，stdin 上传归档，拒绝路径穿越、链接、特殊文件、重复路径、超限及不匹配版本。npm 禁用生命周期脚本；npm/pip 以不能读取生产数据和密钥的 `auto-studio-build` 非登录用户安装，随后发布目录归 root。
 

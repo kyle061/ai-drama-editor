@@ -82,6 +82,14 @@ FFmpeg blackdetect（黑像素阈值0.10、画面比例0.98、≥0.5秒）及 fr
 
 报告持久化在原任务记录内，不另建质量数据库或工程副本。无 AI Key 可用；没有已完成 MP4 时给出先导出的错误，不造检测结果。
 
+## 源视频场景切换检测
+
+本地 `detect_scenes` 节点复用 `editor.DetectSourceScenes`，读取当前工程的1～16份ready视频，每份≤1GB。真实FFprobe后，FFmpeg完整解码首个视频轨，将画面缩放至320像素宽，`select=gt(scene\,0.30),metadata=print`提供实测源时间和变化分数。全任务最多保存300候选，更多结果明确标记truncated；零候选不编造场景。报告记录assetId、SHA-256、实测时长、源时间及分数，检测前后摘要一致且与已登记hash匹配才保存。源文件/工程只读，拒绝外部路径、工程内部符号链接、缺失/损坏、超时和取消；允许macOS工作区根目录自身的/var别名。
+
+`source-scenes` v1模板：读取工程→detect_scenes→人工复核→保存报告。结果展示、队列、暂停/取消/人工重试、重启恢复和工程版本校验均复用现有实现，无模型和Token依赖。它只检测画面变化，不理解叙事场景、人物、精彩程度，不切时间线，尚未登记为Agent可调用工具；关键帧/Video Blueprint/高光仍待后续。
+
+新kind持久化会影响旧版模板校验，因此分两次发布：先上线识别并执行detect_scenes的兼容代码，不自动seed默认模板；验证线上后再启用scenesDefinition。第二次失败时上一版已能读取模板和任务，避免回滚使生产中心不可用。只读节点失败仍保留已完成结果，人工决定重试。
+
 ## 接口
 
 App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名私有端点仅独立本机服务会话可用，拒绝浏览器 Origin/跨站/外部 Host。
@@ -97,7 +105,7 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
 | POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
-kind 开放 project_summary / validate_edl / check_assets / inspect_export / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
+kind 开放 project_summary / validate_edl / check_assets / inspect_export / detect_scenes / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。
 
 ## 后续阶段
 
