@@ -248,6 +248,9 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 ## 2026-11-18：双平台 Release 分发
 
 - 本机 TypeScript 106 项、Python 99 项、Go 7 个测试包、生产构建通过；新增发布完整性 3 项测试通过，覆盖草稿分页发现/读失败保留、混合 SHA / 错架构 / 失败回执、名单排除、安装格式、资产数量 / 大小 / GitHub 摘要校验。`git diff --check` 通过。
-- 原 Windows NSIS 构建/安装验收复用，新增 macOS 15 ARM 原生 DMG 构建、hdiutil 校验/挂载及同一包内 API / 真实媒体验收；发布前等待同 SHA 完整测试、六个显式文件先草稿上传校验再发布。远程首次运行和实际下载结果待完成后记录，不能用配置存在声称已可下载。
+- 原 Windows NSIS 构建/安装验收复用，新增 macOS 15 ARM 原生 DMG 构建、hdiutil 校验/挂载及同一包内 API / 真实媒体验收；发布前等待同 SHA 完整测试、六个显式文件先草稿上传校验再发布。
 - 首轮 fa8b432 的完整验证/服务器部署 44292611111 成功；桌面 44292599858 的 Windows 安装与 macOS DMG/包内验证均通过，6 文件成功上传草稿。发布前按标签读取无 Git tag 的草稿返回 404，流程安全停止，没有发布不完整资产。已改为认证 Release 列表分页查找，并加入回归，后续同 SHA 重建发布另记。
+- 最终代码 70ab552d42b1eefca01f2111bf1e96def45bf1cf 的完整测试/部署 [44294238318](https://github.com/kyle061/ai-drama-editor/actions/runs/44294238318) 成功；桌面 [44294238418](https://github.com/kyle061/ai-drama-editor/actions/runs/44294238418) 的 Windows 安装、macOS DMG 只读挂载/包内真实 MP4、3 项发布检查及发布 job 全部成功。[desktop-v0.3.0-70ab552d42b1](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-70ab552d42b1) 为常规 Release，标题/正文明确标记未签名开发预览，以支持 GitHub latest/download；源码精确 SHA、两个报告、摘要和安装包均保留。
+- 六个 Release 资产已通过认证 GitHub 下载完整取得，大小 / SHA-256 与 GitHub 一致：DMG 252146845 字节，`55d5d2c01c8495f4e118a8757c900b8239a35312f2a442fcf02d92c6825da33c`；Windows EXE 258370687 字节，`4491acc21e9c56fa322880fcd05b753629b64a6dc639a893e247a4e066411532`。本机证据在 outputs/ai-auto-studio-release-2026-11-18/desktop-v0.3.0-70ab552d42b1/download-verification.json，不将安装包提交源码。默认分支仅 README 更新 a37e268，让仓库首页展示同一双平台下载入口，未合并旧主分支业务代码。
+- 两平台均无 Key 通过 2 片段 / 2 字幕 / 声音渐变 / 1920×1080 H.264/AAC、3.022 秒真实导出，以及明确 PNG/策划/提示音夹具的 5 秒 MP4、资料包/人工记录。macOS 为 ARM，Windows 为 x64；不代表 Intel Mac、原生窗口/物理设备、签名公证或真实模型内容质量验收，完整文章自动成片清单仍待完成。
 
