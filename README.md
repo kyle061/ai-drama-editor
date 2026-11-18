@@ -1,69 +1,25 @@
-# 镜叙 · AI 短剧工作台
+# AI Auto Studio · 视频剪辑工作台
 
-面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**：React + TypeScript + Electron + 本机 HTTP 服务 + FFmpeg。
+## 下载安装
 
-![macOS 桌面版剪辑工作台，空工程](docs/screenshots/workspace.jpg)
+| 系统 | 安装包 |
+| --- | --- |
+| macOS · Apple Silicon（M 系列芯片） | [下载 DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) |
+| Windows · x64 | [下载安装程序 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe) |
 
-界面采用素材库、播放器、AI／片段属性、三轨时间线布局。图为实际运行的 macOS 应用；验证范围见 [开发验收记录](docs/validation.md)。
+[全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DESKTOP_DISTRIBUTION.md)
 
-## 启动
+当前为未签名的开发预览版，系统可能显示应用信任提示。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
 
-需要 Node.js 22.22+、npm、用于首次下载依赖和 Electron 的网络连接。
+## 项目与开发文档
 
-```bash
-npm ci
-npm run desktop
-```
+这是软件下载入口。最新安装包从同一源码版本原生构建，分别完成 Windows 安装后和 macOS DMG 挂载后进程/API、无 Key 编辑及真实 MP4 导出验证，通过全量测试后一起发布。每个 Release 提供完整源码 SHA、两个验收报告、文件大小和 SHA-256 校验清单。
 
-浏览器开发：`npm run dev`，访问 http://localhost:5173 。生产界面预览：`npm run build` 后 `npm run preview`，访问 http://127.0.0.1:3789 。服务仅监听本机。
+最新开发代码和详细说明请查看 [codex/protocol-foundation 分支](https://github.com/kyle061/ai-drama-editor/tree/codex/protocol-foundation)。默认分支仍保留早期代码；安装包对应的准确源码以 Release 的 SHA 和标签为准。
 
-```bash
-npm test             # 核心逻辑 + 真实本地媒体 + 模拟服务协议测试
-npm run build        # 类型检查、前端及服务端编译
-npm run package:dir  # 本机可运行的未签名应用目录
-npm run package:mac  # macOS DMG，需在对应平台验收与签名
-npm run package:win  # Windows NSIS，建议在 Windows 构建验收
-```
+- [开发清单](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DEVELOPMENT_PLAN.md)
+- [实际验收记录](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/validation.md)
+- [架构和迁移边界](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ARCHITECTURE.md)
+- [双平台构建与发布流水线](https://github.com/kyle061/ai-drama-editor/actions/workflows/desktop-windows.yml)
 
-Windows 必须安装对应平台依赖，不能复制 macOS 的 node_modules。FFmpeg / ffprobe 随 npm 依赖下载；桌面打包后从 asar 外加载二进制。Electron 首次安装失败时可重试 `node node_modules/electron/install.js`。
-
-## 已实现
-
-- 创建、自动保存、重开本地工程，横屏／竖屏／方形画幅。
-- 导入真实视频、音频、图片、SRT，读取媒体信息和缩略图；文件复制进工程，保留原文件。单文件上限 1GB。
-- 紧凑暗色剪辑工作台：素材库、居中播放器、AI 助手／片段属性、底部视频／音频／字幕时间线；首页显示真实工程缩略图。
-- 基于 Media Chrome 的播放器：逐帧、倍速、全屏、循环、预览音量、安全参考线、字幕开关；播放头控制完整时间线。
-- 时间线显示视频缩略图和 FFmpeg 生成的真实音频波形，支持缩放、定位、拖拽重排、边缘裁切、分割、复制、删除、轨道锁定／静音、撤销／重做。关联字幕随片段分割、复制及裁切。
-- 片段属性支持精确入出点、画面焦点、音量、淡入、锁定与 AI 必留；提供快捷键说明及导出确认。
-- 本地静音检测与目标时长粗剪；可选在线 AI 根据素材元信息、已有字幕规划剪辑。方案整体确认后连续执行，显示未来三步、步骤高亮，支持暂停后继续。
-- 剧本按段落拆分，或由 AI 生成可编辑分镜；编辑角色设定和台词。独立视频服务提交、轮询、下载、探测真实视频后入轨。
-- 中英默认字幕，支持选择其他目标语言、在线翻译和人工校对，保留已校对的译文；修改原文会提示译文过期。
-- FFmpeg 实际渲染 1080p H.264 / AAC MP4，混合背景音轨，另存 SRT；任务进度、取消、下载。
-- 热点链接手动记录、搜索、引用到工程。
-- OpenAI / Claude / Gemini / DeepSeek / 兼容服务配置、获取模型、连接测试、按任务分配服务。模型名由用户从服务实际可用列表选择或填写。
-
-## AI 配置
-
-在「AI 设置」填写服务地址、Key 与模型，保存后允许服务接收所需文字。视频生成还需要独立的「视频生成」服务、视频生成授权、每秒估算单价、预算上限。**不配置在线服务也可使用本地剪辑、字幕校对与导出。**
-
-视频适配器目前使用 OpenAI 风格 Videos 协议：`POST /videos`（multipart model / prompt / seconds / size），`GET /videos/:id`，`GET /videos/:id/content`。具体模型支持的时长与画幅以服务方为准；不匹配此协议的供应商需要额外适配。方形项目默认请求横屏生成后按方形裁切。
-
-预算仅按用户填写单价估算，不能查询或保证实际账单。提交状态不确定时不自动重发；已提交的远程任务可能在本地暂停后继续计费。失败任务须检查原因、重新生成并确认方案后才能再次提交。撤销本地编辑不会撤销已产生的远程任务或费用。
-
-## 数据位置
-
-- 浏览器开发／预览：项目根目录下 `workspace-data/`，可用 `JINGXU_DATA_DIR` 更改。
-- 桌面端：Electron `userData/workspace`（macOS 通常在 `~/Library/Application Support/jingxu/workspace`）。
-- 工程由 `project.json`、导入／生成媒体、缩略图及导出文件组成。工程记录下载只包含 JSON，迁移时应复制整个工程目录；暂不提供工程包导入和素材重定位。
-- 桌面凭据经 Electron safeStorage 系统加密后保存；系统加密不可用或浏览器模式时仅留在本机服务内存中。工程和 Git 仓库不包含密钥。
-
-## 当前边界
-
-- 自动语音转写、画面理解、人物识别、剧情语义分析、自动抓取国内平台热榜、配音、角色参考图上传尚未接入。本地规则只根据静音和时长处理。
-- MP4 暂不烧录字幕，字幕以独立 SRT 输出；预览叠加字幕。
-- 暂不提供复杂转场库、专业音量包络、多机位、调色节点和特效插件。片段音量超过 100% 的增强在导出时生效，预览最高为原始音量。
-- 部分 MOV / MKV 编码无法直接在 Chromium 播放，但可由 FFmpeg 处理；不保证所有媒体格式。
-- 在线模型及视频供应商的真实账号调用、计费和生成质量尚未验收。协议测试使用本地模拟服务。
-- Windows 安装及运行尚未在真实 Windows 机器验收；未签名开发包不等于可正式发布的安装包。
-
-需求依据见 [v0.2 产品需求](docs/ai-drama-editor-prd-v0.2.md)。未来需求不代表当前版本已完成。
+已安装的应用无需开发环境；没有 AI Key 也可手动剪辑、校对字幕和导出视频。在线模型按绑定服务的授权使用，AI 重要编辑结果保留预览确认。完整 AI 自动成片仍在开发，安装包交付不代表全部需求已完成。
