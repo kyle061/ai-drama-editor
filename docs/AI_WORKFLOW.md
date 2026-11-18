@@ -112,6 +112,16 @@ ZIP含video.mp4、subtitles.srt、cover.jpg、publication.txt、publication.json
 
 页面在已审核文案下选择截图时间、创建/下载并展示大小/摘要，原工程和素材不变。先导出后创建文案任务；工程变化须创建新任务。生产中心按页加载，避免初始JS超过500kB。没有Key时已有工程编辑与本地导出保持可用；新文案生成依然必须走绑定服务及Gateway。
 
+## GPT图像素材
+
+`generate_image`复用原Agent Session/Tool Registry/任务落盘/唯一Gateway，权限为`model_text_image`。设置增加可选`supportsImageGeneration`和独立`imageModel`，旧配置缺省关闭；文字模型不被替换。只向已授权OpenAI兼容服务发送图像描述。发送前复核Go `generate-image`文字授权/能力/预算，模型发现后再次复核，未知价格且有预算上限时不发送，不记假账单。
+
+每次先GET当前Key的真实模型列表，显式imageModel必须在列表且为gpt-image系列；自动选择优先gpt-image-2.5、gpt-image-2，再取列表中其他gpt-image模型。没有可用项则暂停，生成POST为0。只调用同服务`images/generations`，单张1024×1024 PNG；不切换供应商、不重试、不跟随重定向或下载URL回执。响应≤24MB/内嵌图像≤16MB，实际Token若服务未提供为null、费用为null。Go先校验尺寸再完整PNG解码，按已持久callId原子写production/media并保存SHA-256、尺寸和真实模型回执；迟到结果丢弃。
+
+`gpt-image` v1：读取工程→生成/解码图像→人工审核→保存图像报告。Assistant拒绝执行，Copilot/Auto同样停在图像审核；暂停、中断、重启不重发，人工retry最多3次。页面从已保存回执受保护读取/预览/下载，审核后可预览加入视频轨：原上传→Go PrepareImport→真实OperationPreview→confirm，不直接写Project或EDL。取消不入轨，确认可撤销重做，已生成图像与实际用量不随撤销删除。图像任务不展示视频时长或脚本报告。
+
+先发布识别工具/回执/配置字段的兼容代码，再单独seed默认模板，保证紧邻上一版可读取新任务并回滚。当前服务器Key的models返回11个文字模型，无gpt-image；未发送真实图像生成请求。明确本地PNG夹具验证了协议/权限/保存/审核/入轨/MP4，不代表GPT画质或完整自动成片验收。
+
 ## 接口
 
 App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名私有端点仅独立本机服务会话可用，拒绝浏览器 Origin/跨站/外部 Host。
@@ -121,10 +131,11 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | GET `/production?projectId=...` | 所有模板版本和该工程最近任务；省略工程返回最近全部任务 |
 | POST `/production/templates` | `{id,version,name,description,nodes:[{id,label,kind,needs,timeoutMs}]}`；id 为空复制/新建 v1，修改保存新版本 |
 | POST `/production/tasks` | `{projectId,workflowId,version,requestId}`，保存 pending，不直接开始 |
-| GET `/production/tools` | 四个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
+| GET `/production/tools` | 五个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
 | POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode,voice?,speed?}`，保存 pending Agent 任务 |
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
 | GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
+| GET `/production/tasks/:id/image/:node` | 从成功generate_image回执读取已完整解码的PNG；Bearer保护、Range/摘要校验，不接受路径或查询Token |
 | POST `/production/tasks/:id/control` | `{action,revision,nodeId?,providerId?,publishCopy?}`；start/pause/resume/retry/cancel/approve/reject，审批须指定 nodeId；providerId 仅 retry 用于明确更换模型服务 |
 
 kind 开放 project_summary / validate_edl / check_assets / inspect_export / detect_scenes / approval / report，以及已登记 toolId 的 tool。未知字段、任意路径、Shell/URL/编辑命令及未实现工具拒绝；2MB 请求上限。输入/图错误 422（过大 413），missing 404，conflict/state/stale 409，storage/unavailable 503。UI 错误后刷新状态，不重放；start 响应失败仍可在列表查已创建任务。内部 `/production/runtime` 仅用于注入本机传输配置，不向页面代理。

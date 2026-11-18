@@ -155,6 +155,11 @@ export async function startBackend(directory: string) {
         encodeURIComponent(id) + "/audio/" + encodeURIComponent(node),
         range,
       ),
+    productionImage: (id: string, node: string, range?: string) =>
+      productionFile(
+        encodeURIComponent(id) + "/image/" + encodeURIComponent(node),
+        range,
+      ),
     productionDelivery: (id: string, bundle: string, range?: string) =>
       productionFile(
         encodeURIComponent(id) + "/packages/" + encodeURIComponent(bundle),

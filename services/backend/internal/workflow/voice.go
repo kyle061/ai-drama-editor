@@ -20,7 +20,7 @@ import (
 
 const maxVoiceBytes = 16 << 20
 
-type voiceCallKey struct{}
+type mediaCallKey struct{}
 
 var voiceID = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,100}$`)
 var artifactID = regexp.MustCompile(`^call_[a-f0-9]{32}$`)
@@ -67,24 +67,24 @@ func voiceDefinition() Definition {
 		{ID: "report", Label: "保存配音报告", Kind: "report", Needs: []string{"review"}, TimeoutMS: 10000},
 	}}
 }
-func (e *Engine) voiceDirectory() (string, error) {
+func (e *Engine) mediaDirectory() (string, error) {
 	dir := filepath.Join(e.directory, "production", "media")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
 	real, err := filepath.EvalSymlinks(dir)
 	if err != nil || real != dir {
-		return "", errors.New("配音目录不能是符号链接")
+		return "", errors.New("生成素材目录不能是符号链接")
 	}
 	return dir, nil
 }
 func (e *Engine) receiveVoice(ctx context.Context, response *http.Response, session *AgentSession) (json.RawMessage, error) {
-	call, _ := ctx.Value(voiceCallKey{}).(string)
+	call, _ := ctx.Value(mediaCallKey{}).(string)
 	model, err := url.PathUnescape(response.Header.Get("X-Auto-Studio-Model"))
 	if !artifactID.MatchString(call) || err != nil || model == "" || utf8.RuneCountInString(model) > 200 || response.Header.Get("X-Auto-Studio-Provider") != session.ProviderID || !strings.HasPrefix(response.Header.Get("Content-Type"), "audio/wav") {
 		return nil, errors.New("配音回执缺少有效模型身份或WAV格式")
 	}
-	dir, err := e.voiceDirectory()
+	dir, err := e.mediaDirectory()
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (e *Engine) receiveVoice(ctx context.Context, response *http.Response, sess
 func (e *Engine) discardVoice(output json.RawMessage) {
 	var receipt voiceReceipt
 	if json.Unmarshal(output, &receipt) == nil && artifactID.MatchString(receipt.Result.ArtifactID) {
-		if dir, err := e.voiceDirectory(); err == nil {
+		if dir, err := e.mediaDirectory(); err == nil {
 			_ = os.Remove(filepath.Join(dir, receipt.Result.ArtifactID+".wav"))
 		}
 	}
@@ -157,7 +157,7 @@ func (e *Engine) VoiceAudio(taskID, nodeID string) (*os.File, error) {
 		if json.Unmarshal(task.Steps[i].Output, &receipt) != nil || !artifactID.MatchString(receipt.Result.ArtifactID) {
 			break
 		}
-		dir, err := e.voiceDirectory()
+		dir, err := e.mediaDirectory()
 		if err != nil {
 			return nil, err
 		}

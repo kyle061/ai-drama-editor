@@ -31,6 +31,7 @@ import {
 } from "./PublicationReview";
 import { api, apiBlob, type Bootstrap } from "./api";
 import { providerPermissions } from "../core/permissions";
+import { GeneratedImageReview } from "./GeneratedImageReview";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -55,9 +56,11 @@ function StateIcon({ state }: { state: WorkflowState }) {
 export function ProductionPage({
   project,
   onImportVoice,
+  onImportImage,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
+  onImportImage: (image: Blob, name: string) => Promise<void>;
 }) {
   const [article, setArticle] = useState("");
   const [goal, setGoal] = useState(
@@ -103,6 +106,12 @@ export function ProductionPage({
   const usesVoice = !!template?.nodes.some(
     (n) => n.toolId === "generate_voice",
   );
+  const usesImage = !!template?.nodes.some(
+    (n) => n.toolId === "generate_image",
+  );
+  const imageTask = !!task?.workflow.nodes.some(
+    (n) => n.toolId === "generate_image",
+  );
   const checksExport = !!template?.nodes.some(
     (n) => n.kind === "inspect_export",
   );
@@ -116,7 +125,7 @@ export function ProductionPage({
   );
   const modelReady = !!(
     providerConfig?.enabled &&
-    providerConfig.model &&
+    (usesImage || providerConfig.model) &&
     bootstrap.data &&
     (bootstrap.data.hasKeys[selectedProvider] ||
       /^http:\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(
@@ -124,7 +133,10 @@ export function ProductionPage({
       )) &&
     providerPermissions(bootstrap.data.settings.dataScope, selectedProvider)
       .text &&
-    (!usesVoice || providerConfig.supportsSpeech)
+    (!usesVoice || providerConfig.supportsSpeech) &&
+    (!usesImage ||
+      (providerConfig.supportsImageGeneration &&
+        ["openai", "compatible", "local"].includes(providerConfig.kind)))
   );
   const requiresRetry = task?.steps.some((s) => s.requiresRetry);
   const perform = async (fn: () => Promise<void>) => {
@@ -156,9 +168,9 @@ export function ProductionPage({
             ? {
                 article,
                 goal: usesVoice ? "将正文合成配音并试听审核" : goal,
-                mode: usesVoice ? "copilot" : mode,
+                mode: usesVoice || usesImage ? "copilot" : mode,
                 providerId: selectedProvider,
-                targetSeconds: usesVoice ? 10 : seconds,
+                targetSeconds: usesVoice || usesImage ? 10 : seconds,
                 ...(usesVoice ? { voice, speed } : {}),
               }
             : {}),
@@ -269,30 +281,34 @@ export function ProductionPage({
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h2 className="mb-1 text-base font-semibold">
-              {usesVoice
-                ? "把正文变成可以试听的配音"
-                : usesPublication
-                  ? "让发布文案与内容保持一致"
-                  : usesModels
-                    ? "把文章整理成可制作的脚本"
-                    : checksExport
-                      ? "交付之前，再检查一遍成片"
-                      : checksScenes
-                        ? "先看清素材的画面切换"
-                        : "从工程就绪检查开始"}
+              {usesImage
+                ? "让描述变成可编辑的图像素材"
+                : usesVoice
+                  ? "把正文变成可以试听的配音"
+                  : usesPublication
+                    ? "让发布文案与内容保持一致"
+                    : usesModels
+                      ? "把文章整理成可制作的脚本"
+                      : checksExport
+                        ? "交付之前，再检查一遍成片"
+                        : checksScenes
+                          ? "先看清素材的画面切换"
+                          : "从工程就绪检查开始"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
-              {usesVoice
-                ? "正文 → 语音合成 → 完整解码 → 试听审核 → 预览加入音频轨"
-                : usesPublication
-                  ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
-                  : usesModels
-                    ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
-                    : checksExport
-                      ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
-                      : checksScenes
-                        ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
-                        : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
+              {usesImage
+                ? "描述 → 可用模型核对 → 生成PNG → 解码校验 → 人工审核 → 预览加入视频轨"
+                : usesVoice
+                  ? "正文 → 语音合成 → 完整解码 → 试听审核 → 预览加入音频轨"
+                  : usesPublication
+                    ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
+                    : usesModels
+                      ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
+                      : checksExport
+                        ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
+                        : checksScenes
+                          ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
+                          : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
@@ -348,22 +364,26 @@ export function ProductionPage({
         {usesModels && (
           <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
             <label className="grid gap-2 text-sm">
-              {usesVoice
-                ? "配音正文"
-                : usesPublication
-                  ? "视频脚本或内容说明"
-                  : "文章内容"}
+              {usesImage
+                ? "图像描述"
+                : usesVoice
+                  ? "配音正文"
+                  : usesPublication
+                    ? "视频脚本或内容说明"
+                    : "文章内容"}
               <textarea
                 className="min-h-40 w-full"
-                maxLength={usesVoice ? 3000 : 50000}
+                maxLength={usesImage ? 5900 : usesVoice ? 3000 : 50000}
                 value={article}
                 onChange={(e) => setArticle(e.target.value)}
                 placeholder={
-                  usesVoice
-                    ? "输入要朗读的正文，最多3000字。也可以粘贴已审核脚本中的旁白。"
-                    : usesPublication
-                      ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
-                      : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
+                  usesImage
+                    ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
+                    : usesVoice
+                      ? "输入要朗读的正文，最多3000字。也可以粘贴已审核脚本中的旁白。"
+                      : usesPublication
+                        ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
+                        : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
                 }
                 disabled={busy}
               />
@@ -394,17 +414,24 @@ export function ProductionPage({
                     .filter(
                       (p) =>
                         p.kind !== "video" &&
-                        (!usesVoice ||
+                        (!(usesVoice || usesImage) ||
                           ["openai", "compatible", "local"].includes(p.kind)),
                     )
                     .map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} · {p.model || "未选择模型"}
+                        {p.name} ·{" "}
+                        {usesImage
+                          ? p.imageModel || "自动核对GPT图像模型"
+                          : p.model || "未选择模型"}
                       </option>
                     ))}
                 </select>
               </label>
-              {usesVoice ? (
+              {usesImage ? (
+                <p className="text-xs text-[var(--muted)]">
+                  Copilot · 图像审核后，通过操作预览加入视频轨
+                </p>
+              ) : usesVoice ? (
                 <label className="grid gap-2 text-xs">
                   音色ID
                   <input
@@ -431,7 +458,11 @@ export function ProductionPage({
                   </select>
                 </label>
               )}
-              {usesVoice ? (
+              {usesImage ? (
+                <p className="text-xs text-[var(--muted)]">
+                  输出：1024 × 1024 PNG · 每次1张
+                </p>
+              ) : usesVoice ? (
                 <label className="grid gap-2 text-xs">
                   语速
                   <input
@@ -463,13 +494,15 @@ export function ProductionPage({
               )}
             </div>
             <p className="text-xs text-[var(--muted)]">
-              {usesVoice
-                ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
-                : usesPublication && modelReady
-                  ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
-                  : modelReady
-                    ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
-                    : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
+              {usesImage
+                ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
+                : usesVoice
+                  ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
+                  : usesPublication && modelReady
+                    ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
+                    : modelReady
+                      ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
+                      : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
             </p>
           </div>
         )}
@@ -677,11 +710,14 @@ export function ProductionPage({
                       任务目标：{task.input.agent.goal} ·{" "}
                       {task.input.agent.voice
                         ? `${task.input.agent.voice} · ${task.input.agent.speed}倍语速`
-                        : task.workflow.nodes.some(
-                              (node) => node.toolId === "generate_publish_copy",
-                            )
-                          ? "发布文案"
-                          : `${task.input.agent.targetSeconds} 秒`}{" "}
+                        : imageTask
+                          ? "1024×1024 PNG"
+                          : task.workflow.nodes.some(
+                                (node) =>
+                                  node.toolId === "generate_publish_copy",
+                              )
+                            ? "发布文案"
+                            : `${task.input.agent.targetSeconds} 秒`}{" "}
                       · {task.input.agent.mode}
                     </p>
                     {task.state === "paused" && requiresRetry && (
@@ -746,8 +782,22 @@ export function ProductionPage({
                           />
                         )}
                       {s.output !== undefined &&
+                        n.toolId === "generate_image" && (
+                          <GeneratedImageReview
+                            task={task}
+                            nodeId={n.id}
+                            output={s.output}
+                            onImport={onImportImage}
+                            canImport={
+                              project?.id === task.projectId &&
+                              task.state === "succeeded"
+                            }
+                          />
+                        )}
+                      {s.output !== undefined &&
                         n.kind === "tool" &&
-                        n.toolId !== "generate_voice" && (
+                        n.toolId !== "generate_voice" &&
+                        n.toolId !== "generate_image" && (
                           <PlanningResult output={s.output} />
                         )}
                       {s.output !== undefined &&
@@ -798,15 +848,17 @@ export function ProductionPage({
                             <p className="mb-3 text-sm">
                               {task.input.agent?.voice
                                 ? "请试听完整配音并核对正文。批准后保存报告；加入音频轨仍会显示编辑预览，不会自动修改工程。"
-                                : publication
-                                  ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
-                                  : task.input.agent
-                                    ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
-                                    : task.input.inspectExport
-                                      ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
-                                      : task.input.detectScenes
-                                        ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
-                                        : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
+                                : imageTask
+                                  ? "请核对已生成图像。批准后保存图像报告；加入视频轨仍会显示编辑预览，不会自动修改工程。"
+                                  : publication
+                                    ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
+                                    : task.input.agent
+                                      ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
+                                      : task.input.inspectExport
+                                        ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
+                                        : task.input.detectScenes
+                                          ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
+                                          : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
                             {publication && (
                               <PublicationReview
@@ -850,28 +902,32 @@ export function ProductionPage({
                     <CheckCircle2 size={17} />
                     {task.input.agent?.voice
                       ? "配音报告已保存"
-                      : publicationTask
-                        ? "已审核发布文案已保存"
-                        : task.input.agent
-                          ? "策划报告已保存"
-                          : task.input.inspectExport
-                            ? "成片检查报告已保存"
-                            : task.input.detectScenes
-                              ? "场景切换报告已保存"
-                              : "检查报告已保存"}
+                      : imageTask
+                        ? "图像报告已保存"
+                        : publicationTask
+                          ? "已审核发布文案已保存"
+                          : task.input.agent
+                            ? "策划报告已保存"
+                            : task.input.inspectExport
+                              ? "成片检查报告已保存"
+                              : task.input.detectScenes
+                                ? "场景切换报告已保存"
+                                : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
                     {task.input.agent?.voice
                       ? "配音已保存，可在合成节点试听、下载或预览加入音频轨。已有视频可在专业编辑器继续调整和导出。此报告不代表已自动生成视频或字幕。"
-                      : publicationTask
-                        ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
-                        : task.input.agent
-                          ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
-                          : task.input.inspectExport
-                            ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
-                            : task.input.detectScenes
-                              ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
-                              : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
+                      : imageTask
+                        ? "图像已保存，可在生成节点预览、下载PNG或预览加入视频轨。模型回执、实际用量和审核记录保留；此报告不代表已生成视频。"
+                        : publicationTask
+                          ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
+                          : task.input.agent
+                            ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可下载完整记录，配音与成片生产仍待接入。"
+                            : task.input.inspectExport
+                              ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
+                              : task.input.detectScenes
+                                ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
+                                : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}

@@ -68,6 +68,9 @@ async def execute(gateway,request):
     if request.toolId == 'generate_voice':
         from .speech import synthesize
         return await synthesize(gateway, request)
+    if request.toolId == 'generate_image':
+        from .image_generation import generate
+        return await generate(gateway, request)
     try:
         value=PlanningInput.model_validate(request.toolInput)
     except ValidationError as error:

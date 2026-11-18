@@ -1871,6 +1871,22 @@ export default function App() {
                     true,
                   );
                 }}
+                onImportImage={async (image, name) => {
+                  if (!project) return;
+                  await performProjectAction(
+                    "预览加入生成图像",
+                    () =>
+                      api<Project | OperationPreview>(
+                        "/projects/" +
+                          project.id +
+                          "/upload?name=" +
+                          encodeURIComponent(name),
+                        undefined,
+                        image,
+                      ),
+                    true,
+                  );
+                }}
               />
             </Suspense>
           )}
@@ -2716,6 +2732,47 @@ function SettingsPage({
               <p className="hint">
                 请依据服务方文档确认语音模型和音色ID，并授权发送文字。此勾选为能力声明，实际合成后才验证结果；不会将普通文字模型自动视为配音模型。
               </p>
+            )}
+            {["openai", "compatible", "local"].includes(p.kind) && (
+              <>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={!!p.supportsImageGeneration}
+                    onChange={(e) =>
+                      patch({ supportsImageGeneration: e.target.checked })
+                    }
+                  />
+                  此服务支持GPT图像生成（images/generations）
+                </label>
+                {p.supportsImageGeneration && (
+                  <label>
+                    图像模型（独立于文字模型）
+                    <select
+                      aria-label="GPT图像模型"
+                      value={p.imageModel || ""}
+                      onChange={(e) => patch({ imageModel: e.target.value })}
+                    >
+                      <option value="">从当前可用列表自动选择</option>
+                      {p.imageModel && !models.includes(p.imageModel) && (
+                        <option value={p.imageModel}>
+                          {p.imageModel}（尚未重新核对）
+                        </option>
+                      )}
+                      {models
+                        .filter((m) => m.startsWith("gpt-image-"))
+                        .map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                    </select>
+                    <span className="hint">
+                      生成前会重新获取模型列表；未找到GPT图像模型则暂停。只发送图像描述，结果审核后通过操作预览入轨。
+                    </span>
+                  </label>
+                )}
+              </>
             )}
             {models.length > 0 && (
               <label>

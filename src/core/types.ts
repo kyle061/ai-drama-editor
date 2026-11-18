@@ -550,6 +550,8 @@ export interface ProviderConfig {
   enabled: boolean;
   pricePerSecond?: number;
   supportsSpeech?: boolean;
+  supportsImageGeneration?: boolean;
+  imageModel?: string;
 }
 
 export interface CapabilityReport {

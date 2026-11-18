@@ -195,17 +195,19 @@ func New(options ...Options) http.Handler {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的授权检查"})
 				return
 			}
-			if body.Operation != "" && ((body.Operation != "production-planning" && body.Operation != "generate-voice") || body.Kind != "text") {
+			if body.Operation != "" && ((body.Operation != "production-planning" && body.Operation != "generate-voice" && body.Operation != "generate-image") || body.Kind != "text") {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的模型操作检查"})
 				return
 			}
 			snapshot := config.Settings.Snapshot()
 			registered := false
 			speech := false
+			imageGeneration := false
 			for _, provider := range snapshot.Providers {
 				if provider.ID == body.ProviderID && provider.Enabled {
 					registered = true
 					speech = provider.SupportsSpeech && (provider.Kind == "openai" || provider.Kind == "compatible" || provider.Kind == "local")
+					imageGeneration = provider.SupportsImageGeneration && (provider.Kind == "openai" || provider.Kind == "compatible" || provider.Kind == "local")
 					break
 				}
 			}
@@ -220,6 +222,10 @@ func New(options ...Options) http.Handler {
 			// A finite user budget must fail closed, even when it has room left.
 			if body.Operation == "generate-voice" && !speech {
 				write(w, 403, map[string]string{"code": "speech_capability", "error": "请配置支持 audio/speech 的配音服务，并按服务方文档启用语音合成能力"})
+				return
+			}
+			if body.Operation == "generate-image" && !imageGeneration {
+				write(w, 403, map[string]string{"code": "image_capability", "error": "请在AI设置启用支持GPT图像生成协议的服务"})
 				return
 			}
 			if body.Operation != "" && snapshot.BudgetLimit != nil {

@@ -98,13 +98,18 @@ func toolRegistry() (map[string]Tool, error) {
 		return nil, err
 	}
 	out[voice.ID] = voice
+	image, err := imageTool()
+	if err != nil {
+		return nil, err
+	}
+	out[image.ID] = image
 	return out, nil
 }
 func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image"} {
 		out = append(out, e.tools[id])
 	}
 	return out
@@ -162,6 +167,12 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if tool.ID == "generate_voice" {
 		params = map[string]any{"text": session.Article, "voice": session.Voice, "speed": session.Speed}
 	}
+	if tool.ID == "generate_image" {
+		if !validImageSession(session) {
+			return nil, errors.New("图像生成需要Copilot/Auto模式及不超过8000字的描述与要求")
+		}
+		params = map[string]any{"prompt": strings.TrimSpace(session.Article + "\n" + session.Goal)}
+	}
 	encoded, _ := json.Marshal(params)
 	var normalized any
 	_ = json.Unmarshal(encoded, &normalized)
@@ -189,6 +200,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	defer response.Body.Close()
 	if tool.ID == "generate_voice" && response.StatusCode == 200 {
 		return e.receiveVoice(ctx, response, session)
+	}
+	if tool.ID == "generate_image" && response.StatusCode == 200 {
+		return e.receiveImage(ctx, response, session)
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, (64<<10)+1))
 	if err != nil || len(data) > 64<<10 {

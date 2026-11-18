@@ -2,10 +2,16 @@
 
 2026-11-18声音渐变：TypeScript104/Python83/Go7包、editor/workflow/httpapi race、部署策略15项、生产构建通过；原声/视频替换音频/延迟背景轨三条真实FFmpeg解码曲线测试、App取消/确认/撤销重做/重开/原子批次失败/真实MP4测量与源文件摘要保持。macOS `release/audio-fades-verified/mac-arm64/AI Auto Studio.app`实际启动，独立userData无Key通过2片段/2字幕/Go渐变导出，3.022秒H.264/AAC 1920×1080，首尾/中段RMS0.0672519/0.1734474，包内Go摘要与本次构建核对。页面CUA初始化超时，本次不声称实际控件点击通过。兼容后端392671c已通过Actions44265740806，先上线兼容再发布控件。
 
-Windows4a186cc真实报告已从artifact14407703343提取并通过该ZIP条目CRC：win32/x64、无Key、真实媒体、2片段/2字幕、H.264/AAC 1920×1080、3.022秒、1307244字节、MP4 SHA256 `10ea1d4f3c9c58fb1cbf9972ceffbd13b556fe490b9865896e3e02ab85f34445`。报告已交付outputs/ai-auto-studio-windows-2026-11-18/windows-verification.json；完整258589427字节ZIP网络下载中断，整包SHA和本机安装器提取尚未通过，不将半成品ZIP当可安装产物。
+Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真实媒体、2片段/2字幕、H.264/AAC 1920×1080、3.022秒、1307244字节、MP4 SHA256 `10ea1d4f3c9c58fb1cbf9972ceffbd13b556fe490b9865896e3e02ab85f34445`。完整258589427字节ZIP已下载并核对GitHub整包SHA-256 `b5eacb11b883758016c7aecd5d609c6a292c3616fdf6004d66d7f513eaeb7cc3`，NSIS/blockmap/JSON已提取到outputs/ai-auto-studio-windows-2026-11-18；该基线包早于声音渐变和图像功能。
 
 
-2026-11-18追加：4a186cc服务器Actions44260135462成功，线上readlink核对同SHA，两服务active，原52文件/主密钥/Key恢复/预算null保持。Windows Actions44260135190的构建/安装/实际服务导出全部成功，artifact14407703343含NSIS、blockmap和验收JSON；本机大文件下载网络中断，完整ZIP摘要/文件内容尚待核对。Windows物理设备/原生窗口点击与正式签名仍未验收。
+2026-11-18追加：4a186cc服务器Actions44260135462成功，线上readlink核对同SHA，两服务active，原52文件/主密钥/Key恢复/预算null保持。Windows Actions44260135190的构建/安装/实际服务导出全部成功。最终声音渐变ffe7e6e的服务器Actions44266907293与Windows44266907135均成功；Windows真实安装/解码测得head/middle=0.06738159149079065、tail/middle=0.21610632254801218，成片1307211字节、SHA256 e5d896a32c03d1b32cb626e09b490d8d1276792cfee0221d23b836c8b0962080；实际日志报告保存为windows-audio-fades-verification.json。artifact14410478862的258594683字节新版ZIP尚未本机下载。Windows物理设备/原生窗口点击与正式签名仍未验收。
+
+## 2026-11-18：GPT图像素材
+
+- TypeScript105/Python99/Go7包、editor/workflow/httpapi race与生产构建通过。Schema/授权/预算/撤销授权/缺模型无POST、发现后撤销、限量/格式/超时/外部URL拒绝和脱敏；PNG完整解码/尺寸/摘要、读取401/206、审核/重启不重发、导入取消/确认/撤销重做/真实Go H.264导出和原文件不变均通过。
+- 浏览器实际新建图像任务→已保存PNG预览→批准4/4报告→真实前后预览取消（0片段）→确认（1片段）→撤销（0）→重做（1）。1280px scrollWidth1280、700px scrollWidth685，可见字号最小12px，console无warn/error。截图docs/screenshots/generated-image-operation-preview.jpg与generated-image-review.jpg；单色绿色PNG来自明确本地模拟供应商，不是真实GPT生成画质验收。
+- 当前服务器Key的models实际返回11个文字模型，无gpt-image；未向不支持模型发送图像生成请求。兼容代码先部署、后启用默认模板，最终安装包/线上状态另行记录，不宣称完整文章自动成片。
 
 
 ## 2026-11-18：资料包恢复及线上真实模型

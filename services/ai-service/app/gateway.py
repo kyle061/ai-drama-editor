@@ -27,6 +27,8 @@ class Provider(BaseModel):
     timeoutMs: int = Field(ge=1000, le=300000)
     enabled: StrictBool
     supportsSpeech: StrictBool = False
+    supportsImageGeneration: StrictBool = False
+    imageModel: str = Field(default="", max_length=200)
 
 
 class Grant(BaseModel):
@@ -76,7 +78,7 @@ class ModelGateway:
             try:
                 check = {"providerId":request.provider.id,"kind":kind}
                 if request.action == "production":
-                    check["operation"] = "generate-voice" if request.toolId == "generate_voice" else "production-planning"
+                    check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image"}.get(request.toolId,"production-planning")
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
                     if response.status_code == 409:
@@ -93,6 +95,8 @@ class ModelGateway:
                             failure = {}
                         if isinstance(failure, dict) and failure.get("code") == "speech_capability":
                             raise GatewayError("speech_capability", "此服务尚未授权语音合成能力，请检查配音服务设置", 403)
+                        if isinstance(failure, dict) and failure.get("code") == "image_capability":
+                            raise GatewayError("image_capability", "此服务尚未启用图像生成能力，请检查图像服务设置", 403)
                     raise GatewayError("data_scope", "此服务的内容授权已撤销或不可用，请检查 AI 设置",403)
             except httpx.HTTPError as error:
                 raise GatewayError("data_scope", "无法核实 Go 当前授权，已停止发送内容") from error

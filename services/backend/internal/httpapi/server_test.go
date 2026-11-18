@@ -198,4 +198,30 @@ func TestSettingsAreAuthenticatedAndPermissionChecked(t *testing.T) {
 	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{}
 	update()
 	checkVoice(403)
+	// Image capability is explicit and shares the current text grant/budget gate.
+	imageBody := []byte(`{"providerId":"compatible","kind":"text","operation":"generate-image"}`)
+	checkImage := func(status int) {
+		if got := call("POST", "/permissions/check", imageBody, "test-only-session-token", ""); got.Code != status {
+			t.Fatal("image permission", got.Code, got.Body.String())
+		}
+	}
+	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{Text: true}
+	update()
+	checkImage(403)
+	for i := range next.Providers {
+		if next.Providers[i].ID == "compatible" {
+			next.Providers[i].SupportsImageGeneration = true
+			next.Providers[i].ImageModel = "gpt-image-2"
+		}
+	}
+	update()
+	checkImage(200)
+	next.BudgetLimit = &budget
+	update()
+	checkImage(409)
+	next.BudgetLimit = nil
+	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{}
+	update()
+	checkImage(403)
+
 }

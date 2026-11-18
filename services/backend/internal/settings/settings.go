@@ -116,16 +116,18 @@ func merge(current, incoming Scope, providers []Provider) Scope {
 }
 
 type Provider struct {
-	ID             string   `json:"id"`
-	Kind           string   `json:"kind"`
-	Name           string   `json:"name"`
-	BaseURL        string   `json:"baseUrl"`
-	Model          string   `json:"model"`
-	TimeoutMS      int      `json:"timeoutMs"`
-	Concurrency    int      `json:"concurrency"`
-	Enabled        bool     `json:"enabled"`
-	SupportsSpeech bool     `json:"supportsSpeech,omitempty"`
-	PricePerSecond *float64 `json:"pricePerSecond,omitempty"`
+	ID                      string   `json:"id"`
+	Kind                    string   `json:"kind"`
+	Name                    string   `json:"name"`
+	BaseURL                 string   `json:"baseUrl"`
+	Model                   string   `json:"model"`
+	TimeoutMS               int      `json:"timeoutMs"`
+	Concurrency             int      `json:"concurrency"`
+	Enabled                 bool     `json:"enabled"`
+	SupportsSpeech          bool     `json:"supportsSpeech,omitempty"`
+	SupportsImageGeneration bool     `json:"supportsImageGeneration,omitempty"`
+	ImageModel              string   `json:"imageModel,omitempty"`
+	PricePerSecond          *float64 `json:"pricePerSecond,omitempty"`
 }
 
 type Settings struct {
@@ -204,7 +206,7 @@ func validate(s Settings) error {
 	ids := map[string]bool{}
 	kinds := map[string]bool{"openai": true, "anthropic": true, "gemini": true, "deepseek": true, "compatible": true, "video": true, "local": true}
 	for _, p := range s.Providers {
-		if !providerID.MatchString(p.ID) || ids[p.ID] || !kinds[p.Kind] || len(p.Name) > 100 || len(p.BaseURL) > 2000 || len(p.Model) > 200 || p.TimeoutMS < 1000 || p.TimeoutMS > 300000 || p.Concurrency < 1 || p.Concurrency > 4 || (p.PricePerSecond != nil && *p.PricePerSecond < 0) {
+		if !providerID.MatchString(p.ID) || ids[p.ID] || !kinds[p.Kind] || len(p.Name) > 100 || len(p.BaseURL) > 2000 || len(p.Model) > 200 || len(p.ImageModel) > 200 || p.TimeoutMS < 1000 || p.TimeoutMS > 300000 || p.Concurrency < 1 || p.Concurrency > 4 || (p.PricePerSecond != nil && *p.PricePerSecond < 0) {
 			return errors.New("无效或重复的 AI 服务配置")
 		}
 		ids[p.ID] = true

@@ -131,6 +131,9 @@ func Open(directory string) (*Engine, error) {
 					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
 						return nil, errors.New("配音会话格式无效")
 					}
+					if t.Workflow.Nodes[i].ToolID == "generate_image" && !validImageSession(t.Input.Agent) {
+						return nil, errors.New("图像生成会话格式无效")
+					}
 					if t.Workflow.Nodes[i].Kind == "tool" && t.Input.Agent == nil {
 						return nil, errors.New("工具任务缺少 Agent 会话")
 					}
@@ -330,6 +333,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 	for _, n := range d.Nodes {
 		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
 			return Task{}, problem("workflow_input", "配音需提供不超过3000字正文、有效音色ID和0.25～4倍语速")
+		}
+		if n.ToolID == "generate_image" && !validImageSession(session) {
+			return Task{}, problem("workflow_input", "图像生成需Copilot/Auto模式及描述与要求合计不超过8000字")
 		}
 		if n.Kind == "inspect_export" {
 			input.InspectExport = true
@@ -654,7 +660,7 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				deadline, stop := context.WithTimeout(wave, time.Duration(node.TimeoutMS)*time.Millisecond)
 				defer stop()
 				if tool := t.Steps[i].Attempts[len(t.Steps[i].Attempts)-1].Tool; tool != nil {
-					deadline = context.WithValue(deadline, voiceCallKey{}, tool.ID)
+					deadline = context.WithValue(deadline, mediaCallKey{}, tool.ID)
 				}
 				out, err := e.runner(deadline, node, t.Input, deps)
 				if err == nil && deadline.Err() != nil {
@@ -681,6 +687,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				interrupt(step, state, "执行中止，未发布此节点结果")
 				if node.ToolID == "generate_voice" {
 					e.discardVoice(result.output)
+				}
+				if node.ToolID == "generate_image" {
+					e.discardImage(result.output)
 				}
 				step.RequiresRetry = node.Kind == "tool"
 			} else if result.err != nil {

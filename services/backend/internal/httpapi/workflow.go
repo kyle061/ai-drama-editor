@@ -106,6 +106,22 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		v, err := engine.CreateAgent(body)
 		respond(w, v, err)
 	}))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/image/{node}", guard(func(w http.ResponseWriter, r *http.Request) {
+		image, err := engine.ImageMedia(r.PathValue("id"), r.PathValue("node"))
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		defer image.Close()
+		info, err := image.Stat()
+		if err != nil {
+			respond(w, nil, err)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Content-Disposition", `inline; filename="generated.png"`)
+		http.ServeContent(w, r, "generated.png", info.ModTime(), image)
+	}))
 	mux.HandleFunc("POST /api/v1/production/runtime", guard(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			URL   string `json:"url"`

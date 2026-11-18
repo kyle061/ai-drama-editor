@@ -149,6 +149,7 @@ export async function startServer(
           "content-length",
           "x-auto-studio-model",
           "x-auto-studio-provider",
+          "x-auto-studio-usage",
         ]) {
           const value = result.headers.get(header);
           if (value) res.setHeader(header, value);
@@ -230,18 +231,30 @@ export async function startServer(
         const deliveryRoute = url.pathname.match(
           /^\/api\/production\/tasks\/([a-zA-Z0-9_-]+)\/packages\/(bundle_[a-f0-9]{32})$/,
         );
-        if ((audioRoute || deliveryRoute) && req.method === "GET") {
+        const imageRoute = url.pathname.match(
+          /^\/api\/production\/tasks\/([a-zA-Z0-9_-]+)\/image\/([a-zA-Z0-9_-]+)$/,
+        );
+        if (
+          (audioRoute || deliveryRoute || imageRoute) &&
+          req.method === "GET"
+        ) {
           const result = audioRoute
             ? await backend.productionAudio(
                 audioRoute[1],
                 audioRoute[2],
                 req.headers.range,
               )
-            : await backend.productionDelivery(
-                deliveryRoute![1],
-                deliveryRoute![2],
-                req.headers.range,
-              );
+            : imageRoute
+              ? await backend.productionImage(
+                  imageRoute[1],
+                  imageRoute[2],
+                  req.headers.range,
+                )
+              : await backend.productionDelivery(
+                  deliveryRoute![1],
+                  deliveryRoute![2],
+                  req.headers.range,
+                );
           res.statusCode = result.status;
           for (const header of [
             "content-type",
