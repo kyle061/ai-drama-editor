@@ -334,3 +334,11 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - 最终同SHA双平台[44511984701](https://github.com/kyle061/ai-drama-editor/actions/runs/44511984701)与完整验证/部署[44511927640](https://github.com/kyle061/ai-drama-editor/actions/runs/44511927640)全部成功。macOS job135518305810 DMG挂载后、Windows job135518306788 NSIS安装后进程/API验收PASS；两报告精确f8f331313b2909e6b07a7921bfb331745b697598、adminFixture全部true、noKey=true、3.022秒H.264导出。原ASR1次/文字4次完整/只读/截断拒绝及取消确认撤销重做保持，明确本地夹具，不代表真实供应商或物理设备验收。macOS完整ad-hoc seal PASS/未公证。
 - [Release desktop-v0.3.0-f8f331313b29](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-f8f331313b29)已发布6资产。两报告、manifest和SHA256SUMS已实际下载，字节数/摘要与GitHub一致；清单中两安装包元数据与GitHub一致：Windows EXE258570173字节/SHA256 13952bb9e3ee8c3eef5884a624ddfb3cdba13a2c251b0a9b8dfb03f3df35e070；macOS DMG254179613字节/SHA256 ef770fe590800a00b3ba5e1f28e6bb6bf260ae70fea1a2c78e1f28707243d129。未本机重复下载两个完整CI安装包，不将元数据核对当作本机整包校验。证据github-runs.json及Release标签目录/download-verification.json/github-asset-metadata.json。
 - 默认main软件下载页7496a08已推送，增加后台入口/App配置边界/剪辑前流程和实际截图；latest/download两平台链接保持，默认分支早期代码与实际源码分支/SHA区别仍明确。本轮隔离浏览器服务已停止，DMG已卸载。
+
+## 2026-11-19：参考效果产品基准 R00
+
+- 本次用户先要产品文档，再按文档出清单并顺序实施。检查基线768da43，当前实际业务/安装包仍f8f3313；本轮仅更新产品/任务/验收文档，不把目标当作新功能交付。
+- 通过浏览器打开用户短链并跳转到douyin.com/video/7709319202280181007，查看实际可访问画面和播放器时长；登录提示后未登录/绕过。补充查看作者README直接链接的57秒官方介绍，模板/镜头编排/代码场景/修改撤回分别记录为另一来源。作者公开仓库固定2923e4680530f5e0d271e2bdef618172d279a7e3，明确结构示例没有完整运行代码、品牌与素材许可独立；未执行外部代码或复制其品牌/运行资源。
+- PRD V1.1定义FR-01～FR-20；既有DEVELOPMENT_PLAN顶部为唯一R00～R15顺序，AC-01～AC-21为业务用例。R00文档交付完成，R01～R15均待开发/验收；保留此前计划全文和原矩阵缺口，增量规则未改变现有架构，因此AGENTS/EDL技术协议不改。
+- 文档一致性检查PASS：20项需求全部映射开发任务/用例，16任务依赖只指向前置任务、无环，21用例编号完整，62个本地链接存在，旧计划历史完整保留，git diff --check通过。研究截图与product-baseline-validation.json保存在outputs/ai-auto-studio-reference-2026-11-19。
+- 本轮未变更业务代码，未把上一轮116应用/114Python/Go/安装包通过记录当作参考效果验收；新业务用例尚未执行。纯文档提交不触发服务器或新安装包，下一项按R01实施。
