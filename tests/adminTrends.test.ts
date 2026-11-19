@@ -11,7 +11,13 @@ it("keeps admin sources separate from AI settings and uses persisted Go records 
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "auto-admin-fixture-"),
   );
-  let service = await startServer({ port: 0, directory });
+  // HTTP routing fixture only; the built UI is exercised separately in browser
+  // and installed-package acceptance. npm test runs before Vite in a clean CI.
+  const uiDir = path.join(directory, "explicit-routing-fixture");
+  const index = "<!doctype html><main>Explicit admin route fixture</main>";
+  await fs.mkdir(uiDir);
+  await fs.writeFile(path.join(uiDir, "index.html"), index);
+  let service = await startServer({ port: 0, directory, uiDir });
   const session = async () => {
     const response = await fetch(service.url + "/api/session", {
       headers: { "X-Jingxu-Client": "desktop-v1" },
@@ -36,7 +42,9 @@ it("keeps admin sources separate from AI settings and uses persisted Go records 
     return value;
   };
   try {
-    expect((await fetch(service.url + "/admin")).status).toBe(200);
+    const page = await fetch(service.url + "/admin");
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe(index);
     expect(
       (await request("/api/admin/trends", undefined, false)).response.status,
     ).toBe(401);
@@ -157,7 +165,7 @@ it("keeps admin sources separate from AI settings and uses persisted Go records 
     expect(after.hasKeys).toEqual(before.hasKeys);
     service.engine.shutdown();
     await new Promise<void>((resolve) => service.server.close(() => resolve()));
-    service = await startServer({ port: 0, directory });
+    service = await startServer({ port: 0, directory, uiDir });
     token = await session();
     expect((await call<TrendLibrary>("/admin/trends")).items[0].archived).toBe(
       true,
