@@ -19,7 +19,9 @@
 
 自动剪辑文字方案会保存为任务，直接在AI面板查看模型、实际Token、步骤和完整结果，可暂停/取消、手动换服务重试、恢复目标。重开及确认不会重复请求模型。自动字幕组合目前仍沿用原整体预览流程。[本轮实际验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/EDITOR_PLANNING_ACCEPTANCE.md)。
 
-![编辑器内持久剪辑任务与完整方案，彩条为明确验收素材](docs/screenshots/editor-task.jpg)
+![单一原视频自动拆为两段并入轨字幕，彩条和文字为明确验收夹具](docs/screenshots/automatic-cut-result.jpg)
+
+当前还支持同一未分割原视频的多范围选取：AI可选多个不重叠源片段，整体确认后真实分割、删除中间范围、重排并映射字幕，不要求先手动预切片。参考视频中的自动B-roll、动态图文与视觉模板成片、新AI入口逐步执行高亮、逐处逻辑撤回仍未交付。[实际执行与剩余范围](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/AUTOMATIC_CUT_EXECUTION.md)。
 
 ## 剪辑前与后台管理
 
