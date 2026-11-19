@@ -19,6 +19,14 @@
 
 ![编辑器内集成 AI 剪辑与字幕，彩条为明确验收素材](docs/screenshots/integrated-editor.jpg)
 
+## 剪辑前与后台管理
+
+未导入视频也可以先做策划、配音或整理参考资料。App 会提供选择/新建工程入口，之后在原工作台继续；缺少素材或模型配置会说明原因并提供对应入口。文章等生产输入在当前会话按工程保留，返回 AI 设置不会丢失；刷新或重启尚不保证保留。
+
+[打开管理后台](https://177.0.143.62/admin)：配置公开 RSS/Atom 来源，显式采集，人工校对、收藏、归档/恢复及查看资料操作记录。App 负责浏览与引用，**API Key、模型与发送授权仍在 App 配置**。后台沿用原单操作者登录，桌面与服务器资料不自动同步；订阅资料不冒充平台实时热榜。详见[管理说明](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ADMINISTRATION.md)。
+
+![实际后台来源配置与真实订阅采集](docs/screenshots/admin-sources.jpg)
+
 ## 项目与开发文档
 
 这是软件下载入口。最新安装包从同一源码版本原生构建，分别完成 Windows 安装后和 macOS DMG 挂载后进程/API、无 Key 编辑及真实 MP4 导出验证，通过全量测试后一起发布。每个 Release 提供完整源码 SHA、两个验收报告、文件大小和 SHA-256 校验清单。
