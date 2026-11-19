@@ -382,7 +382,7 @@ export async function startServer(
           // Go workflows read the saved project; do not expose a terminal job
           // state while its existing Store save is still in flight.
           await store.flush(p.id);
-          return apiJson(res, p);
+          return apiJson(res, store.get(p.id));
         }
         if (action === "preview-frames" && req.method === "POST") {
           const b = z
