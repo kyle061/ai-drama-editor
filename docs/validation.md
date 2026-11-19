@@ -1,5 +1,14 @@
 # AI Auto Studio 开发验收记录
 
+## 2026-11-20：M1.1连续对话、实际画面与原子剪辑
+
+- 代码`ced411ecd2d88dc7191d8810fb3c42310604f7ce`：编辑器新增连续对话与原Go工作流会话，最多12轮历史+当前工程；Python从本工程SHA匹配素材实际抽最多8张JPEG，经唯一Gateway按text/frames和预算复核发送。问答只读，方案仍经原OperationPreview/confirm，未扩EDL或另建Store。接口/边界见AI_WORKFLOW和EDITING_PROTOCOL，详细证据见[EDITOR_CONVERSATION_ACCEPTANCE.md](EDITOR_CONVERSATION_ACCEPTANCE.md)。
+- 本轮最终完整执行：App18文件118项、Go8测试包及editor/workflow/httpapi race、Python126项、生产构建、发布门禁3项全部通过。新增真实FFmpeg抽帧/三类协议/授权预算负例/历史持久恢复/实际裁切和MP4；模型夹具与真实调用分开记录。初轮Schema类型规范化与只读预览错误提示已修复后全量重测，没有跳过失败。
+- 实际浏览器连续消息→抽帧→第二轮方案→取消→重开→确认→真实两段时间线/播放；刷新保留消息/结果，设置往返保留未发送草稿，1024/700px无横向溢出、最小12px、控制台无错误。右侧对话贯穿桌面工作区；截图是明确彩条/模拟回复夹具，非参考效果成片。
+- 真实服务器gpt-6.1-sol使用MDN CC0公开视频，8张实际抽帧正确描述红花、紫边叶和后期开放，人工比对源帧；第二轮按指定0～2秒、3～5秒生成真实方案。两任务各1次请求，输入/输出分别5982/123、1055/307 Token，costUSD=null。取消/重开/确认/导出无额外模型请求；完整解码4.022秒1920×1080 H.264/AAC MP4，1550361字节。不是自主语义高光验收。
+- GitHub完整验证/部署44586496881、双平台安装后/发布44586496056全成功；Release desktop-v0.3.0-ced411ecd2d8已发布6资产。两报告同SHA、新对话夹具各2次请求与完整操作/导出PASS，原无Key/ASR/字幕/多范围回归保持；macOS ad-hoc完整seal PASS/未公证，Windows未签名。已下载报告/manifest/SHA256SUMS并核对GitHub摘要；安装包仅核对元数据，未本机重下整包。DMG254238523字节/SHA40bdac3c37a65186208bc2ad4599341bd85ebf53f0b30cdadad47f2b46c8c953；EXE258620021字节/SHA28d9ad7e39efc7796c4ddc2b9f5f47bc25a56ff6bf518b8b67491cbd8dd78ee1。
+- 原11工程完整摘要、加密Key/绑定与预算保持，额外新建一个明确公开样片验收工程。两个服务器服务active，剩余814718976字节。隔离浏览器服务已停止，证据保存在`../outputs/ai-auto-studio-conversation-2026-11-20`。M1.1限定闭环关闭；M1.2字幕组合、M1.3三步执行、M1.4长素材与M2/M3视觉成片继续未完成，不宣称达到完整参考效果。
+
 ## 2026-11-19：分镜组合
 
 - Go新增来源链、当前基线、手动字幕保留、两镜头实测比例、锁定/必保/未选画面/关联字幕/图片附加音频/时间冲突、图片摘要与符号链接、重启零重发测试；workflow/httpapi race通过。App集成扩展原脚本衔接，实际上传WAV/PNG、审核ASR、真实前后帧、预览取消/确认幂等、撤销/重做、重启、烧录MP4及完整解码/音频质检。
