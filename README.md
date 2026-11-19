@@ -15,11 +15,15 @@
 
 导入视频后，在右侧勾选“启用AI”，直接发送分析或剪辑要求。可选择“分析实际画面”，模型接收本工程实际抽帧，返回内容说明和可选剪辑方案；先整体预览，确认后才实际分割、删减或重排，继续使用同一播放器/时间线修改、撤销和导出。主编辑器连续对话和任务结果可重开，设置往返保留未发送草稿。
 
-桌面对话面板贯穿右侧工作区，原播放器、素材工具与时间线保持。字幕/翻译、创作配音、任务导出和参考仍可在同一工程展开。字幕识别需独立语音模型，文字Key不能代替；对话内持久字幕组合仍待接齐。当前画面仅最多8张抽样，明确未发送音频，不代表完整视频/语义高光识别。
+桌面对话面板贯穿右侧工作区，原播放器、素材工具与时间线保持。勾选“自动字幕”后，在同一持久任务识别原声、保存真实时间戳、生成剪辑建议，字幕与裁切整体预览确认，再直接校对、撤销重做和导出。ASR需支持的语音模型；规划失败和重启不重发已完成识别，失败节点人工选择重试/换服务。画面仅最多8张抽样，不代表完整视频/语义高光识别；只有选择原声识别并授权ASR服务才发送必要音频。
 
 对话与高级剪辑方案都保存为原工作流任务，可查看模型、实际Token、抽样源时间和步骤，暂停/取消或人工换服务重试；查看、重开和确认不重发模型。原剪辑+字幕表单保留在高级工具。[本轮真实模型与双平台验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/EDITOR_CONVERSATION_ACCEPTANCE.md)。
 
 ![集成对话确认后实际保留两段，彩条与回复为明确界面验收夹具](docs/screenshots/conversation-workbench.jpg)
+
+同一面板的“外部AI批量指令”支持复制去路径/凭据的工程上下文，导入基础MEP cut/move/remove/set.at/time/volume/add，Go整批校验后统一预览确认，一步撤销。未知字段、旧版本、任意路径/代码页和额外轨道整批拒绝。这不是完整MEP文件宿主或MotionGit模板运行时。[本轮范围和验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/MOTIONGIT_INTEGRATION.md)。
+
+![基础MEP音量批次的实际预览；彩条/字幕为明确验收夹具](docs/screenshots/mep-batch-preview.jpg)
 
 当前还支持同一未分割原视频的多范围选取：AI可选多个不重叠源片段，整体确认后真实分割、删除中间范围、重排并映射字幕，不要求先手动预切片。参考视频中的自动B-roll、动态图文与视觉模板成片、新AI入口逐步执行高亮、逐处逻辑撤回仍未交付。[实际执行与剩余范围](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/AUTOMATIC_CUT_EXECUTION.md)。
 
@@ -33,7 +37,7 @@
 
 ## 项目与开发文档
 
-产品需求V1.2按指定原作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的合同。当前发布ced411e完成M1.1限定闭环，并已用真实gpt-6.1-sol与公开CC0视频验证画面分析、第二轮指定范围剪辑和4.022秒1080p MP4；双平台安装后检查通过。清单按M0～M6推进，下一项M1.2字幕组合；三步真实执行、多图层/B-roll、动态图文模板与完整参考成片仍未完成。
+产品需求V1.2按指定作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的合同。运行版4c50499补齐M1.2对话字幕工程闭环与基础MEP ops桥接，服务器及双平台安装后验证通过。此前M1.1已用真实gpt-6.1-sol与公开CC0视频验证画面及指定范围剪辑；本轮ASR使用明确模拟供应商，不冒充真实识别质量。服务器另以公开CC0视频真实完成4操作与3.022秒1080p H.264/AAC导出，完整解码通过，模型请求0次。下一项M1.3/M1.4；完整三步自动执行、多图层/B-roll、动态图文模板与完整参考成片仍未完成。
 
 - [产品需求 V1.2](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
 - [参考视频与官方资料核对](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/REFERENCE_VIDEO_REVIEW.md)
