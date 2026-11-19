@@ -17,7 +17,9 @@
 
 字幕与翻译、创作与配音、任务与导出、参考素材和AI设置复用左侧素材栏，桌面窗口下独立滚动，播放器与底部时间线同时保持可见。字幕按成片顺序显示，可高亮并跟随播放；正在校对时保持输入焦点和滚动位置。900px及以下使用上下排列。AI显示真实处理阶段、完整说明和全部片段源范围；无需修改的方案也会正常返回。准备可停止，截断或失败会说明原因，不将半份结果应用到工程；已确认方案可从原编辑历史查看。
 
-![编辑器内集成 AI 剪辑与字幕，彩条为明确验收素材](docs/screenshots/integrated-editor.jpg)
+自动剪辑文字方案会保存为任务，直接在AI面板查看模型、实际Token、步骤和完整结果，可暂停/取消、手动换服务重试、恢复目标。重开及确认不会重复请求模型。自动字幕组合目前仍沿用原整体预览流程。[本轮实际验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/EDITOR_PLANNING_ACCEPTANCE.md)。
+
+![编辑器内持久剪辑任务与完整方案，彩条为明确验收素材](docs/screenshots/editor-task.jpg)
 
 ## 剪辑前与后台管理
 
@@ -29,7 +31,7 @@
 
 ## 项目与开发文档
 
-新版目标以用户指定参考效果为基准：模板化成片、图文动效、集成对话和改动追溯。产品文档、执行清单与验收分开记录，当前完成文档基准R00，后续能力按顺序开发，不能视为已在安装包中实现。
+新版目标以用户指定参考效果为基准：模板化成片、图文动效、集成对话和改动追溯。产品文档、执行清单与验收分开记录，R00文档基准已完成，R01已完成自动剪辑文字方案持久化子闭环，自动字幕组合持久化仍待完成。其余能力按清单顺序开发，不提前写成已交付。
 
 - [产品需求 V1.1](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
 - [参考视频与官方资料核对](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/REFERENCE_VIDEO_REVIEW.md)
