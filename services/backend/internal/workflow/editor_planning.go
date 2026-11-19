@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// Ship read/execute compatibility before enabling creation in the next release.
-const editorTasksDefault = false
+// Compatibility shipped first; enable only after both installers and deploy pass.
+const editorTasksDefault = true
 
 func EditorTasksEnabled() bool {
 	return editorTasksDefault || os.Getenv("AUTO_STUDIO_EDITOR_TASKS") == "1"
