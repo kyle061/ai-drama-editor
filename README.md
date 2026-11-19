@@ -33,9 +33,9 @@
 
 ## 项目与开发文档
 
-新版目标以用户指定参考效果为基准：模板化成片、图文动效、集成对话和改动追溯。产品文档、执行清单与验收分开记录，R00文档基准已完成，R01已完成自动剪辑文字方案持久化子闭环，自动字幕组合持久化仍待完成。其余能力按清单顺序开发，不提前写成已交付。
+产品需求V1.2按指定原作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的操作合同。唯一清单改按M0～M6业务闭环推进，R00～R15保留能力追溯。M0文档基准已修订，下一闭环M1先完成集成对话、真实分析与实际剪辑，M2交付首套视觉模板成片。当前d5f032d仍只有文字方案持久化与同源多范围裁切，连续对话、画面分析和参考视觉效果尚未交付。
 
-- [产品需求 V1.1](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
+- [产品需求 V1.2](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
 - [参考视频与官方资料核对](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/REFERENCE_VIDEO_REVIEW.md)
 - [业务验收用例](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ACCEPTANCE_CASES.md)
 
@@ -43,7 +43,7 @@
 
 最新开发代码和详细说明请查看 [codex/protocol-foundation 分支](https://github.com/kyle061/ai-drama-editor/tree/codex/protocol-foundation)。默认分支仍保留早期代码；安装包对应的准确源码以 Release 的 SHA 和标签为准。
 
-- [开发清单](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DEVELOPMENT_PLAN.md)
+- [唯一执行清单 M0～M6](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DEVELOPMENT_PLAN.md)
 - [实际验收记录](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/validation.md)
 - [架构和迁移边界](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ARCHITECTURE.md)
 - [双平台构建与发布流水线](https://github.com/kyle061/ai-drama-editor/actions/workflows/desktop-windows.yml)
