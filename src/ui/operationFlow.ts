@@ -6,6 +6,7 @@ export function needsOperationReview(route: string, body: unknown): boolean {
     route === "restore-edl" ||
     route === "translate" ||
     route === "transcribe" ||
+    route === "production-captions" ||
     (route === "storyboard" &&
       typeof body === "object" &&
       body !== null &&

@@ -187,4 +187,25 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		v, err := engine.Control(r.PathValue("id"), body)
 		respond(w, v, err)
 	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/transcription", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.TranscriptionRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.CreateTranscription(r.Context(), r.PathValue("id"), body)
+		respond(w, value, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/prepare-captions", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ProjectID string `json:"projectId"`
+			NodeID    string `json:"nodeId"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.PrepareTranscript(r.Context(), r.PathValue("id"), body.NodeID, body.ProjectID)
+		respond(w, value, err)
+	}))
 }

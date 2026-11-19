@@ -89,6 +89,11 @@ export class Engine {
       style: CueStyle,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public recovery?: RecoveryExecutor,
+    public productionCaptionMapper?: (
+      p: Project,
+      taskId: string,
+      nodeId: string,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -225,6 +230,24 @@ export class Engine {
       at: new Date().toISOString(),
       label: "应用语音转写字幕",
       impact: `真实转写 ${result.chunks} 段，复用 ${result.cachedChunks} 段缓存；字幕需人工校对`,
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async productionCaptions(p: Project, taskId: string, nodeId: string) {
+    this.assertIdle(p);
+    if (!this.productionCaptionMapper)
+      throw new AppError("backend", "缺少已审核字幕执行服务");
+    const mapped = await this.productionCaptionMapper(p, taskId, nodeId);
+    this.snapshot(p);
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "应用已审核配音字幕",
+      impact: "复用已保存的真实时间戳；确认不会重新转写",
       operations: mapped.operations,
     });
     await this.store.save(p);

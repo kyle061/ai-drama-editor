@@ -34,6 +34,7 @@ type AgentSession struct {
 	Voice         string        `json:"voice,omitempty"`
 	Speed         float64       `json:"speed,omitempty"`
 	ScriptSource  *ScriptSource `json:"scriptSource,omitempty"`
+	VoiceSource   *VoiceSource  `json:"voiceSource,omitempty"`
 }
 type AgentRequest struct {
 	WorkflowID    string  `json:"workflowId,omitempty"`
@@ -104,13 +105,18 @@ func toolRegistry() (map[string]Tool, error) {
 		return nil, err
 	}
 	out[image.ID] = image
+	transcript, err := transcriptionTool()
+	if err != nil {
+		return nil, err
+	}
+	out[transcript.ID] = transcript
 	return out, nil
 }
 func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image", "transcribe_audio"} {
 		out = append(out, e.tools[id])
 	}
 	return out
@@ -168,6 +174,20 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if tool.ID == "generate_voice" {
 		params = map[string]any{"text": session.Article, "voice": session.Voice, "speed": session.Speed}
 	}
+	if tool.ID == "transcribe_audio" {
+		if !validVoiceSource(session) {
+			return nil, errors.New("转写任务缺少有效配音来源")
+		}
+		p, err := e.checkInput(input)
+		if err != nil {
+			return nil, err
+		}
+		asset, err := e.transcriptionAsset(ctx, p, session.VoiceSource)
+		if err != nil {
+			return nil, err
+		}
+		params = map[string]any{"projectId": p.ID, "assetId": asset.ID, "mediaPath": asset.Path, "sourceHash": asset.ContentSHA256, "language": session.VoiceSource.Language}
+	}
 	if tool.ID == "generate_image" {
 		if !validImageSession(session) {
 			return nil, errors.New("图像生成需要Copilot/Auto模式及不超过8000字的描述与要求")
@@ -222,6 +242,26 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	var value any
 	if json.Unmarshal(data, &value) != nil || tool.output.Validate(value) != nil {
 		return data, errors.New("模型结果不符合工具输出 Schema；已保留回执，请人工检查后选择是否重试")
+	}
+	if tool.ID == "transcribe_audio" {
+		var receipt transcriptReceipt
+		_ = json.Unmarshal(data, &receipt)
+		if receipt.Result.AssetID != session.VoiceSource.AssetID || receipt.Result.SourceHash != session.VoiceSource.AudioSHA256 {
+			return data, errors.New("转写结果与已保存的配音来源不符")
+		}
+		p, err := e.checkInput(input)
+		if err != nil {
+			return data, err
+		}
+		asset, err := e.transcriptionAsset(ctx, p, session.VoiceSource)
+		if err != nil {
+			return data, err
+		}
+		for _, segment := range receipt.Result.Segments {
+			if segment.EndMS <= segment.StartMS || segment.EndMS > asset.DurationMS+1 || !transcriptLanguage.MatchString(segment.Language) || strings.TrimSpace(segment.Text) == "" {
+				return data, errors.New("转写字幕时间戳、语言或正文无效")
+			}
+		}
 	}
 	return data, nil
 }

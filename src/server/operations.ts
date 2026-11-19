@@ -93,6 +93,7 @@ export const PREVIEW_ACTIONS = new Set([
   "cite",
   "restore-edl",
   "transcribe",
+  "production-captions",
   "caption-style",
 ]);
 
@@ -104,6 +105,14 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "production-captions": {
+      const b = z
+        .object({ taskId: z.string(), nodeId: z.string() })
+        .strict()
+        .parse(body);
+      await engine.productionCaptions(p, b.taskId, b.nodeId);
+      break;
+    }
     case "caption-style": {
       const b = z
         .object({
@@ -384,6 +393,7 @@ const labels: Record<string, string> = {
   "add-cue": "添加字幕",
   translate: "应用字幕译文",
   transcribe: "应用语音转写字幕",
+  "production-captions": "应用已审核配音字幕",
   "caption-style": "统一字幕样式",
   cite: "引用参考信息",
   "restore-edl": "恢复时间线 EDL",
@@ -466,6 +476,7 @@ export class OperationService {
         this.engine.captionMapper,
         this.engine.captionStyler,
         this.engine.recovery,
+        this.engine.productionCaptionMapper,
       );
     try {
       this.engine.assertIdle(p);

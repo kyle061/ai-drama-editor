@@ -254,3 +254,12 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - 六个 Release 资产已通过认证 GitHub 下载完整取得，大小 / SHA-256 与 GitHub 一致：DMG 252146845 字节，`55d5d2c01c8495f4e118a8757c900b8239a35312f2a442fcf02d92c6825da33c`；Windows EXE 258370687 字节，`4491acc21e9c56fa322880fcd05b753629b64a6dc639a893e247a4e066411532`。本机证据在 outputs/ai-auto-studio-release-2026-11-18/desktop-v0.3.0-70ab552d42b1/download-verification.json，不将安装包提交源码。默认分支仅 README 更新 a37e268，让仓库首页展示同一双平台下载入口，未合并旧主分支业务代码。
 - 两平台均无 Key 通过 2 片段 / 2 字幕 / 声音渐变 / 1920×1080 H.264/AAC、3.022 秒真实导出，以及明确 PNG/策划/提示音夹具的 5 秒 MP4、资料包/人工记录。macOS 为 ARM，Windows 为 x64；不代表 Intel Mac、原生窗口/物理设备、签名公证或真实模型内容质量验收，完整文章自动成片清单仍待完成。
 
+
+## 2026-11-19：配音到持久字幕
+
+- `npm test`：11文件/106项；`npm run test:go`：7包；`npm run test:python`：109项；`npm run build`；Go workflow/httpapi/editor race均通过。
+- Python新增10项：真实WAV/FFmpeg准备、明确模拟ASR返回的125～875ms字幕、源摘要/路径/注入拒绝、独立音频授权/预算拦截、缓存复用、无时间戳/越界/空/超长结果不编造不重试。Go新增来源/当前基线/直接审核/幂等/参数冲突/裁切分割映射/跨工程/损坏和符号链接拒绝/重启无重发回归。
+- App HTTP：完整配音→预览导入→ASR待开始→有限预算零发送→明确重试→审批→字幕预览取消/确认→原撤销/重做→重启保留→烧录H.264 MP4和真实音频测量。客户端不能传字幕正文/路径，确认不调用模型。
+- macOS arm64实际Electron目录包：原无Key编辑、SRT、声音渐变、PNG→MP4/ZIP保持；脚本→配音→ASR→审核→预览取消/确认→5.034秒H.264字幕烧录通过。两次策划、一次TTS、一次ASR请求，报告保存在.tools/desktop-verification.json。模型均为明确夹具，不代表真实供应商质量。
+- 浏览器真实点击新字幕设置/创建/start/审核/预览取消与确认/人工校对。1280/700px无横向溢出，字号12/13px，console warn/error为0；一次ASR请求，重载及人工校对不重发。截图在outputs/ai-auto-studio-transcription-2026-11-19，夹具明确标注；测试后复位窗口覆盖。
+- 新工具遵循先兼容识别再启用默认模板发布，部署与Windows新版包另记。真实ASR/TTS/GPT图像内容质量、全文章画面编排/自动渲染质检、物理设备/签名仍未验收。

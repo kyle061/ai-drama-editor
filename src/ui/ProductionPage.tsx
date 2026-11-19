@@ -33,6 +33,7 @@ import { api, apiBlob, type Bootstrap } from "./api";
 import { providerPermissions } from "../core/permissions";
 import { GeneratedImageReview } from "./GeneratedImageReview";
 import { ScriptNarration } from "./ScriptNarration";
+import { VoiceTranscription, TranscriptionResult } from "./VoiceTranscription";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -58,10 +59,12 @@ export function ProductionPage({
   project,
   onImportVoice,
   onImportImage,
+  onImportCaptions,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
+  onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
 }) {
   const [article, setArticle] = useState("");
   const [goal, setGoal] = useState(
@@ -93,10 +96,35 @@ export function ProductionPage({
     refetchInterval: 1500,
   });
   const data = query.data;
+  // Timestamped captions must originate from a reviewed, imported voice task.
+  const creatableTemplates = data?.templates.filter(
+    (d) => !d.nodes.some((n) => n.toolId === "transcribe_audio"),
+  );
   const template =
-    data?.templates.find((d) => d.id + ":" + d.version === templateKey) ||
-    data?.templates[0];
+    creatableTemplates?.find((d) => d.id + ":" + d.version === templateKey) ||
+    creatableTemplates?.[0];
   const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
+  const [retryProvider, setRetryProvider] = useState("");
+  useEffect(() => setRetryProvider(""), [task?.id]);
+  const transcribesVoice = !!task?.input.agent?.voiceSource;
+  const retryProviders =
+    bootstrap.data?.settings.providers.filter((p) => {
+      if (!p.enabled || !p.model || !bootstrap.data) return false;
+      const grants = providerPermissions(
+        bootstrap.data.settings.dataScope,
+        p.id,
+      );
+      if (transcribesVoice)
+        return (
+          grants.audio && ["openai", "compatible", "local"].includes(p.kind)
+        );
+      if (!grants.text) return false;
+      if (task?.workflow.nodes.some((n) => n.toolId === "generate_voice"))
+        return p.supportsSpeech;
+      if (task?.workflow.nodes.some((n) => n.toolId === "generate_image"))
+        return p.supportsImageGeneration;
+      return p.kind !== "video";
+    }) || [];
   const usesModels = !!template?.nodes.some((n) => n.kind === "tool");
   const usesPublication = !!template?.nodes.some(
     (n) => n.toolId === "generate_publish_copy",
@@ -195,8 +223,8 @@ export function ProductionPage({
         revision: task.revision,
         ...(nodeId ? { nodeId } : {}),
         ...(publishCopy ? { publishCopy } : {}),
-        ...(action === "retry" && task.input.agent && provider
-          ? { providerId: provider }
+        ...(action === "retry" && task.input.agent && retryProvider
+          ? { providerId: retryProvider }
           : {}),
       });
     });
@@ -329,7 +357,7 @@ export function ProductionPage({
               disabled={busy || !data}
               onChange={(e) => setTemplateKey(e.target.value)}
             >
-              {data?.templates.map((d) => (
+              {creatableTemplates?.map((d) => (
                 <option
                   key={d.id + ":" + d.version}
                   value={d.id + ":" + d.version}
@@ -711,15 +739,23 @@ export function ProductionPage({
                       任务目标：{task.input.agent.goal} ·{" "}
                       {task.input.agent.voice
                         ? `${task.input.agent.voice} · ${task.input.agent.speed}倍语速`
-                        : imageTask
-                          ? "1024×1024 PNG"
-                          : task.workflow.nodes.some(
-                                (node) =>
-                                  node.toolId === "generate_publish_copy",
-                              )
-                            ? "发布文案"
-                            : `${task.input.agent.targetSeconds} 秒`}{" "}
+                        : transcribesVoice
+                          ? "配音时间戳转写"
+                          : imageTask
+                            ? "1024×1024 PNG"
+                            : task.workflow.nodes.some(
+                                  (node) =>
+                                    node.toolId === "generate_publish_copy",
+                                )
+                              ? "发布文案"
+                              : `${task.input.agent.targetSeconds} 秒`}{" "}
                       · {task.input.agent.mode}
+                    </p>
+                    <p className="mt-2 break-all">
+                      服务：{task.input.agent.providerId} · 当前模型：
+                      {bootstrap.data?.settings.providers.find(
+                        (p) => p.id === task.input.agent?.providerId,
+                      )?.model || "未配置"}
                     </p>
                     {task.input.agent.scriptSource && (
                       <p className="mt-2 break-all">
@@ -735,10 +771,44 @@ export function ProductionPage({
                         </button>
                       </p>
                     )}
-                    {task.state === "paused" && requiresRetry && (
-                      <p className="mt-2">
-                        模型调用已停止，已完成结果保留。重试可能再次产生费用；可在上方选择已绑定服务后明确重试，或取消任务。
+                    {task.input.agent.voiceSource && (
+                      <p className="mt-2 break-all">
+                        来自已审核配音 · 来源版本{" "}
+                        {task.input.agent.voiceSource.revision}
+                        <button
+                          className="button ml-2"
+                          onClick={() =>
+                            setSelected(task.input.agent!.voiceSource!.taskId)
+                          }
+                        >
+                          查看来源配音
+                        </button>
                       </p>
+                    )}
+                    {task.state === "paused" && requiresRetry && (
+                      <div className="mt-3 space-y-2">
+                        <p>
+                          模型调用已停止，已完成结果保留。请选择保留当前服务或更换服务，再明确重试，也可取消任务。
+                        </p>
+                        <label className="grid max-w-lg gap-2 text-xs">
+                          本任务重试服务
+                          <select
+                            aria-label="任务重试服务"
+                            value={retryProvider}
+                            disabled={busy}
+                            onChange={(e) => setRetryProvider(e.target.value)}
+                          >
+                            <option value="">
+                              保留当前服务 · {task.input.agent.providerId}
+                            </option>
+                            {retryProviders.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} · {p.model}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                     )}
                   </div>
                 )}
@@ -797,6 +867,42 @@ export function ProductionPage({
                           />
                         )}
                       {s.output !== undefined &&
+                        n.toolId === "generate_voice" &&
+                        task.state === "succeeded" &&
+                        data?.templates.some(
+                          (d) => d.id === "voice-transcription",
+                        ) && (
+                          <VoiceTranscription
+                            key={task.id + n.id}
+                            task={task}
+                            nodeId={n.id}
+                            sha256={
+                              (s.output as { result?: { sha256?: string } })
+                                .result?.sha256 || ""
+                            }
+                            project={project}
+                            bootstrap={bootstrap.data}
+                            disabled={busy || project?.id !== task.projectId}
+                            onCreated={async (next) => {
+                              await query.refetch();
+                              setSelected(next.id);
+                            }}
+                          />
+                        )}
+                      {s.output !== undefined &&
+                        n.toolId === "transcribe_audio" && (
+                          <TranscriptionResult
+                            key={task.id + n.id}
+                            output={s.output}
+                            canImport={
+                              project?.id === task.projectId &&
+                              task.state === "succeeded" &&
+                              !busy
+                            }
+                            onImport={() => onImportCaptions(task.id, n.id)}
+                          />
+                        )}
+                      {s.output !== undefined &&
                         n.toolId === "generate_image" && (
                           <GeneratedImageReview
                             task={task}
@@ -812,6 +918,7 @@ export function ProductionPage({
                       {s.output !== undefined &&
                         n.kind === "tool" &&
                         n.toolId !== "generate_voice" &&
+                        n.toolId !== "transcribe_audio" &&
                         n.toolId !== "generate_image" && (
                           <>
                             <PlanningResult output={s.output} />
@@ -881,17 +988,19 @@ export function ProductionPage({
                             <p className="mb-3 text-sm">
                               {task.input.agent?.voice
                                 ? "请试听完整配音并核对正文。批准后保存报告；加入音频轨仍会显示编辑预览，不会自动修改工程。"
-                                : imageTask
-                                  ? "请核对已生成图像。批准后保存图像报告；加入视频轨仍会显示编辑预览，不会自动修改工程。"
-                                  : publication
-                                    ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
-                                    : task.input.agent
-                                      ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
-                                      : task.input.inspectExport
-                                        ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
-                                        : task.input.detectScenes
-                                          ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
-                                          : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
+                                : transcribesVoice
+                                  ? "请对照配音核对逐句正文和源时间戳。批准后保存字幕报告；加入字幕轨仍需操作预览确认，可在字幕页继续校对。"
+                                  : imageTask
+                                    ? "请核对已生成图像。批准后保存图像报告；加入视频轨仍会显示编辑预览，不会自动修改工程。"
+                                    : publication
+                                      ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
+                                      : task.input.agent
+                                        ? "请审核已生成的脚本与分镜。批准后保存策划报告，尚不会修改时间线或渲染视频。"
+                                        : task.input.inspectExport
+                                          ? "请复核成片检查结果及候选时间范围。确认仅保存已复核报告，不代表全部质量合格，也不会修改成片。"
+                                          : task.input.detectScenes
+                                            ? "请核对画面切换候选及源时间。批准仅保存检测报告，不切割时间线，也不代表剧情或高光分析已经完成。"
+                                            : "请展开前置节点检查结果，审核后继续。批准只保存本次工程检查报告，不修改工程。"}
                             </p>
                             {publication && (
                               <PublicationReview
@@ -935,32 +1044,36 @@ export function ProductionPage({
                     <CheckCircle2 size={17} />
                     {task.input.agent?.voice
                       ? "配音报告已保存"
-                      : imageTask
-                        ? "图像报告已保存"
-                        : publicationTask
-                          ? "已审核发布文案已保存"
-                          : task.input.agent
-                            ? "策划报告已保存"
-                            : task.input.inspectExport
-                              ? "成片检查报告已保存"
-                              : task.input.detectScenes
-                                ? "场景切换报告已保存"
-                                : "检查报告已保存"}
+                      : transcribesVoice
+                        ? "字幕报告已保存"
+                        : imageTask
+                          ? "图像报告已保存"
+                          : publicationTask
+                            ? "已审核发布文案已保存"
+                            : task.input.agent
+                              ? "策划报告已保存"
+                              : task.input.inspectExport
+                                ? "成片检查报告已保存"
+                                : task.input.detectScenes
+                                  ? "场景切换报告已保存"
+                                  : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
                     {task.input.agent?.voice
-                      ? "配音已保存，可在合成节点试听、下载或预览加入音频轨。已有视频可在专业编辑器继续调整和导出。此报告不代表已自动生成视频或字幕。"
-                      : imageTask
-                        ? "图像已保存，可在生成节点预览、下载PNG或预览加入视频轨。模型回执、实际用量和审核记录保留；此报告不代表已生成视频。"
-                        : publicationTask
-                          ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
-                          : task.input.agent
-                            ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可从脚本节点继续创建配音任务；字幕与完整成片串联仍待接入。"
-                            : task.input.inspectExport
-                              ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
-                              : task.input.detectScenes
-                                ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
-                                : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
+                      ? "配音已保存，可试听、下载或预览加入音频轨；确认导入后可继续制作时间戳字幕。已有视频可在专业编辑器继续调整和导出。"
+                      : transcribesVoice
+                        ? "真实时间戳、配音来源和审核记录已保存。可在识别节点预览加入字幕轨，随后在字幕页校对、翻译并导出；确认不会重新请求转写。"
+                        : imageTask
+                          ? "图像已保存，可在生成节点预览、下载PNG或预览加入视频轨。模型回执、实际用量和审核记录保留；此报告不代表已生成视频。"
+                          : publicationTask
+                            ? "在校对节点下载最终文案；完整记录包含模型原稿、实际用量、人工校对内容与审批。不代表已生成封面图片或发布到外部平台。"
+                            : task.input.agent
+                              ? "包含文章任务、脚本、分镜、实际模型回执和审核记录。可继续创建配音和字幕任务；完整自动成片编排仍待接入。"
+                              : task.input.inspectExport
+                                ? "包含成片 SHA-256、执行时的实际测量和复核记录；具体检查范围见节点输出。没有自动修复视频，字幕同步和内容准确性仍需人工核对。"
+                                : task.input.detectScenes
+                                  ? "包含源素材ID、内容SHA-256、实测切换时间和审核记录。可下载记录继续制作方案；没有自动修改时间线或生成成片。"
+                                  : "包含当前工程版本、EDL 校验、素材检查和审核记录。检查完成不代表已生成视频或通过成片质量验收。"}
                   </p>
                 </div>
               )}

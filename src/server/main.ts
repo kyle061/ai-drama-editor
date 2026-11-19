@@ -86,6 +86,7 @@ export async function startServer(
     backend.captions,
     backend.captionStyler,
     backend.recovery,
+    backend.productionCaptions,
   );
   const operations = new OperationService(
     store,
@@ -271,7 +272,7 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";

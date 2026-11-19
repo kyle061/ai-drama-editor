@@ -17,7 +17,7 @@ export async function verifyScriptNarrationPackage({
 }) {
   const narration =
     "Explicit package fixture narration. This tone is not real speech quality.";
-  const waveFile = path.join(directory,"explicit-script-voice-fixture.wav");
+  const waveFile = path.join(directory, "explicit-script-voice-fixture.wav");
   execFileSync(ffmpeg, [
     "-v",
     "error",
@@ -37,12 +37,26 @@ export async function verifyScriptNarrationPackage({
   const wav = await fs.readFile(waveFile);
   let textRequests = 0,
     voiceRequests = 0,
+    transcriptionRequests = 0,
     supplierError;
   const supplier = createServer(async (req, res) => {
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString());
+      const raw = Buffer.concat(chunks).toString();
+      if (req.url === "/v1/audio/transcriptions") {
+        transcriptionRequests++;
+        assert(raw.includes("verbose_json") && raw.includes("WAVE"));
+        res.setHeader("Content-Type", "application/json");
+        res.end(
+          JSON.stringify({
+            language: "en",
+            segments: [{ start: 0.125, end: 0.875, text: "Caption fixture." }],
+          }),
+        );
+        return;
+      }
+      const body = JSON.parse(raw);
       if (req.url === "/v1/audio/speech") {
         voiceRequests++;
         assert.equal(body.input, narration);
@@ -114,7 +128,7 @@ export async function verifyScriptNarrationPackage({
     });
     settings.dataScope.providerPermissions = {
       ...settings.dataScope.providerPermissions,
-      [providerId]: { text: true, audio: false, frames: false, video: false },
+      [providerId]: { text: true, audio: true, frames: false, video: false },
     };
     settings.budgetLimit = null;
     await call("/settings", settings);
@@ -201,7 +215,94 @@ export async function verifyScriptNarrationPackage({
       previewId: preview.id,
     });
     assert.equal(project.clips.length, projectBefore.clips.length + 1);
-    await call(`/projects/${projectId}/export`, {});
+    // Isolated acceptance workspace: explicitly install the new template while
+    // the first compatible release still keeps it disabled for user workspaces.
+    const overview = await call("/production");
+    if (!overview.templates.some((d) => d.id === "voice-transcription")) {
+      await call("/production/templates", {
+        id: "voice-transcription",
+        version: 1,
+        name: "配音时间戳字幕",
+        description: "Explicit package ASR fixture",
+        nodes: [
+          {
+            id: "project",
+            label: "读取当前工程",
+            kind: "project_summary",
+            needs: [],
+            timeoutMs: 10000,
+          },
+          {
+            id: "transcript",
+            label: "识别配音与时间戳",
+            kind: "tool",
+            toolId: "transcribe_audio",
+            needs: ["project"],
+            timeoutMs: 120000,
+          },
+          {
+            id: "review",
+            label: "核对转写字幕",
+            kind: "approval",
+            needs: ["transcript"],
+            timeoutMs: 10000,
+          },
+          {
+            id: "report",
+            label: "保存字幕报告",
+            kind: "report",
+            needs: ["review"],
+            timeoutMs: 10000,
+          },
+        ],
+      });
+    }
+    const asset = project.assets.find(
+      (a) => a.contentSha256 === derived.steps[1].output.result.sha256,
+    );
+    assert(asset, "Imported voice asset missing");
+    let transcription = await call(
+      `/production/tasks/${derived.id}/transcription`,
+      {
+        revision: derived.revision,
+        nodeId: "voice",
+        assetId: asset.id,
+        providerId,
+        language: "en",
+        requestId: "package-voice-transcript",
+      },
+    );
+    assert.equal(transcription.state, "pending");
+    assert.equal(transcriptionRequests, 0);
+    transcription = await wait(
+      await control(transcription, "start"),
+      "waiting_approval",
+    );
+    assert.equal(transcriptionRequests, 1);
+    transcription = await wait(
+      await control(transcription, "approve"),
+      "succeeded",
+    );
+    assert.equal(transcription.input.agent.voiceSource.taskId, derived.id);
+    const captionsRoute = `/projects/${projectId}/production-captions`;
+    const captionBody = { taskId: transcription.id, nodeId: "transcript" };
+    let captionPreview = await call(captionsRoute, captionBody);
+    assert.equal(captionPreview.after.cues.length, project.cues.length + 1);
+    await call(`/projects/${projectId}/discard-operation`, {
+      previewId: captionPreview.id,
+    });
+    assert.deepEqual(await call(`/projects/${projectId}`), project);
+    captionPreview = await call(captionsRoute, captionBody);
+    const captioned = await call(`/projects/${projectId}/confirm-operation`, {
+      previewId: captionPreview.id,
+    });
+    assert(
+      captioned.cues.some(
+        (c) => c.text === "Caption fixture." && c.durationMs === 750,
+      ),
+    );
+    assert.equal(transcriptionRequests, 1);
+    await call(`/projects/${projectId}/export`, { subtitleMode: "burn-in" });
     let exported = await call(`/projects/${projectId}`);
     for (let i = 0; i < 1200; i++) {
       assert.notEqual(
@@ -242,11 +343,15 @@ export async function verifyScriptNarrationPackage({
     assert.equal(sourceAfter.revision, source.revision);
     assert.equal(textRequests, 2);
     assert.equal(voiceRequests, 1);
+    assert.equal(transcriptionRequests, 1);
     return {
-      supplier: "explicit local plan and tone fixtures; not real TTS quality",
+      supplier:
+        "explicit local plan, tone and ASR fixtures; not real supplier quality",
       projectId,
       sourceTaskId: source.id,
       voiceTaskId: derived.id,
+      transcriptionTaskId: transcription.id,
+      transcriptionRequests,
       sourceTextSHA256: derived.input.agent.scriptSource.textSha256,
       planningRequests: textRequests,
       voiceRequests,

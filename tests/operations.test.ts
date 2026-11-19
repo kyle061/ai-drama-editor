@@ -143,6 +143,7 @@ describe("EDL 与原子操作预览", () => {
     expect(needsOperationReview("restore-edl", {})).toBe(true);
     expect(needsOperationReview("translate", {})).toBe(true);
     expect(needsOperationReview("transcribe", {})).toBe(true);
+    expect(needsOperationReview("production-captions", {})).toBe(true);
     expect(needsOperationReview("caption-style", {})).toBe(false);
     expect(needsOperationReview("storyboard", { useAI: true })).toBe(true);
     expect(needsOperationReview("storyboard", { useAI: false })).toBe(false);

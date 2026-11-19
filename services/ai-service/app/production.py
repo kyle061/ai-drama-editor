@@ -65,6 +65,9 @@ def usage_record(raw):
 
 async def execute(gateway,request):
     from .gateway import GatewayError
+    if request.toolId == 'transcribe_audio':
+        from .production_transcription import execute as transcribe_production
+        return await transcribe_production(gateway, request)
     if request.toolId == 'generate_voice':
         from .speech import synthesize
         return await synthesize(gateway, request)

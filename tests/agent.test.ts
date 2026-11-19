@@ -25,6 +25,7 @@ let beforeReply: (() => Promise<void>) | undefined;
 let voiceBytes: Buffer;
 let voiceCalls = 0;
 let voiceFailure = false;
+let transcriptionCalls = 0;
 const script = {
   title: "Fixture script",
   summary: "Explicit test planning",
@@ -114,6 +115,25 @@ beforeAll(async () => {
   supplier = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (req.url === "/v1/audio/transcriptions") {
+      transcriptionCalls++;
+      expect(raw).toContain("verbose_json");
+      expect(raw).toContain("WAVE");
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify({
+          language: "en",
+          segments: [
+            {
+              start: 0.125,
+              end: 0.875,
+              text: "Explicit timestamped subtitle fixture.",
+            },
+          ],
+        }),
+      );
+      return;
+    }
     if (req.url === "/v1/audio/speech") {
       voiceCalls++;
       expect(JSON.parse(raw)).toMatchObject({
@@ -528,7 +548,166 @@ describe("App Agent and hosted encrypted credential integration", () => {
       previewId: redo.id,
     });
     expect(project.clips.some((c) => c.track === "audio")).toBe(true);
-    await call(projectRoute + "/export", {});
+    // Compatibility release does not seed the template in production yet.
+    const overview = await call<ProductionOverview>("/production");
+    if (!overview.templates.some((d) => d.id === "voice-transcription")) {
+      await call("/production/templates", {
+        id: "voice-transcription",
+        version: 1,
+        name: "配音时间戳字幕",
+        description: "Explicit ASR integration fixture",
+        nodes: [
+          {
+            id: "project",
+            label: "读取当前工程",
+            kind: "project_summary",
+            needs: [],
+            timeoutMs: 10000,
+          },
+          {
+            id: "transcript",
+            label: "识别配音与时间戳",
+            kind: "tool",
+            toolId: "transcribe_audio",
+            needs: ["project"],
+            timeoutMs: 120000,
+          },
+          {
+            id: "review",
+            label: "核对转写字幕",
+            kind: "approval",
+            needs: ["transcript"],
+            timeoutMs: 10000,
+          },
+          {
+            id: "report",
+            label: "保存字幕报告",
+            kind: "report",
+            needs: ["review"],
+            timeoutMs: 10000,
+          },
+        ],
+      });
+    }
+    settings.dataScope = withProviderPermissions(settings.dataScope, {
+      ...settings.dataScope.providerPermissions,
+      openai: { text: true, audio: true, frames: false, video: false },
+    });
+    await call("/settings", settings);
+    const voiceAsset = project.assets.find((a) => a.kind === "audio")!;
+    const transcriptionRoute = `/production/tasks/${task.id}/transcription`;
+    const body = {
+      revision: task.revision,
+      nodeId: "voice",
+      assetId: voiceAsset.id,
+      providerId: "openai",
+      language: "en",
+      requestId: "voice-transcript-integration",
+    };
+    await expect(
+      call(transcriptionRoute, { ...body, mediaPath: voiceAsset.path }),
+    ).rejects.toThrow();
+    let transcription = await call<ProductionTask>(transcriptionRoute, body);
+    expect(transcription.state).toBe("pending");
+    expect(transcription.input.agent?.voiceSource).toMatchObject({
+      taskId: task.id,
+      assetId: voiceAsset.id,
+      audioSha256: voiceAsset.contentSha256,
+    });
+    expect(transcriptionCalls).toBe(0);
+    expect((await call<ProductionTask>(transcriptionRoute, body)).id).toBe(
+      transcription.id,
+    );
+    settings.budgetLimit = 1000;
+    await call("/settings", settings);
+    transcription = await call<ProductionTask>(
+      `/production/tasks/${transcription.id}/control`,
+      { action: "start", revision: transcription.revision },
+    );
+    transcription = await wait(transcription, "paused");
+    expect(transcription.error).toContain("预算");
+    expect(transcriptionCalls).toBe(0);
+    await expect(
+      call(`/production/tasks/${transcription.id}/control`, {
+        action: "resume",
+        revision: transcription.revision,
+      }),
+    ).rejects.toThrow();
+    settings.budgetLimit = null;
+    await call("/settings", settings);
+    transcription = await call<ProductionTask>(
+      `/production/tasks/${transcription.id}/control`,
+      { action: "retry", revision: transcription.revision },
+    );
+    transcription = await wait(transcription, "waiting_approval");
+    expect(transcriptionCalls).toBe(1);
+    expect(transcription.steps[1].output).toMatchObject({
+      result: {
+        segments: [
+          {
+            startMs: 125,
+            endMs: 875,
+            text: "Explicit timestamped subtitle fixture.",
+            language: "en",
+          },
+        ],
+      },
+      costUSD: null,
+      usage: null,
+    });
+    const captionRoute = projectRoute + "/production-captions";
+    const captions = { taskId: transcription.id, nodeId: "transcript" };
+    await expect(call(captionRoute, captions)).rejects.toThrow("审核");
+    transcription = await call<ProductionTask>(
+      `/production/tasks/${transcription.id}/control`,
+      { action: "approve", nodeId: "review", revision: transcription.revision },
+    );
+    transcription = await wait(transcription, "succeeded");
+    const beforeCaptions = await fs.readFile(projectFile);
+    let captionPreview = await call<OperationPreview>(captionRoute, captions);
+    expect(captionPreview.after.cues).toHaveLength(1);
+    expect(await fs.readFile(projectFile)).toEqual(beforeCaptions);
+    await call(projectRoute + "/discard-operation", {
+      previewId: captionPreview.id,
+    });
+    expect(await fs.readFile(projectFile)).toEqual(beforeCaptions);
+    await expect(
+      call(captionRoute, { ...captions, segments: [] }),
+    ).rejects.toThrow();
+    captionPreview = await call<OperationPreview>(captionRoute, captions);
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: captionPreview.id,
+    });
+    expect(project.cues[0]).toMatchObject({
+      text: "Explicit timestamped subtitle fixture.",
+      offsetInClipMs: 125,
+      durationMs: 750,
+      origin: "auto",
+    });
+    const undoCaptions = await call<OperationPreview>(
+      projectRoute + "/undo",
+      {},
+    );
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: undoCaptions.id,
+    });
+    expect(project.cues).toHaveLength(0);
+    const redoCaptions = await call<OperationPreview>(
+      projectRoute + "/redo",
+      {},
+    );
+    project = await call<Project>(projectRoute + "/confirm-operation", {
+      previewId: redoCaptions.id,
+    });
+    expect(project.cues).toHaveLength(1);
+    await close();
+    await connect();
+    expect(
+      (await call<ProductionTask>(`/production/tasks/${transcription.id}`))
+        .state,
+    ).toBe("succeeded");
+    expect(transcriptionCalls).toBe(1);
+    await call(projectRoute + "/export", { subtitleMode: "burn-in" });
     for (let i = 0; i < 300; i++) {
       project = await call<Project>(projectRoute);
       if (project.jobs.at(-1)?.state === "completed") break;

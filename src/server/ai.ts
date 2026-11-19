@@ -222,8 +222,9 @@ export class ModelGateway {
   ) {
     const provider = this.getProvider(providerId);
     this.connection(provider);
-    this.authorize(provider, "text");
-    await this.permissionService?.authorize(provider.id, "text");
+    const kind = toolId === "transcribe_audio" ? "audio" : "text";
+    this.authorize(provider, kind);
+    await this.permissionService?.authorize(provider.id, kind);
     return this.request(
       provider,
       "production",

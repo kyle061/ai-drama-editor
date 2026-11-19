@@ -152,7 +152,7 @@ func validate(d Definition) error {
 		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || (!kinds[n.Kind] && n.Kind != "tool") || n.TimeoutMS < 100 || n.TimeoutMS > 120000 {
 			return problem("workflow_input", "无效节点或未开放的执行能力")
 		}
-		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image") || (n.Kind != "tool" && n.ToolID != "") {
+		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio") || (n.Kind != "tool" && n.ToolID != "") {
 			return problem("workflow_input", "工具未登记或节点配置无效")
 		}
 		if _, ok := index[n.ID]; ok {

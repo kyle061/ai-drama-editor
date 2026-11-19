@@ -110,6 +110,15 @@ export interface ProductionTask {
         receiptSha256: string;
         textSha256: string;
       };
+      voiceSource?: {
+        taskId: string;
+        revision: number;
+        nodeId: string;
+        receiptSha256: string;
+        audioSha256: string;
+        assetId: string;
+        language: string;
+      };
     };
   };
   state: WorkflowState;

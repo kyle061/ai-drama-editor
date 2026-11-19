@@ -210,9 +210,22 @@ flowchart TB
 
 返回原voice-narration v1的pending任务，不请求模型。其AgentSession.scriptSource保存来源taskId/revision/nodeId及receiptSha256/textSha256；创建幂等且参数变化冲突。旁白为完整已审核narration，非原始文章；服务独立选择，不复用原文字服务的能力假设。正常start时继续经唯一Gateway检查当前supportsSpeech/文字授权和预算，无自动重试/回退。失败、重启与试听/审核/OperationPreview入轨沿用既有实现；原策划和Project不变，无新增Project Store或EDL编辑旁路。
 
-界面在已完成脚本节点提供配音设置，创建后切到真实待开始任务，并支持返回来源策划。此子闭环仅衔接已审核旁白与独立配音，不声称时间戳字幕或全文章自动成片已完成。macOS及Windows包验收脚本加入本地计划/提示音→审核→预览取消/确认→真实H.264 MP4链路；夹具不代表真实TTS内容质量。
+界面在已完成脚本节点提供配音设置，创建后切到真实待开始任务，并支持返回来源策划。此子闭环衔接已审核旁白与独立配音；配音字幕衔接见下节，完整文章自动成片编排仍未完成。macOS及Windows包验收脚本加入本地计划/提示音→审核→预览取消/确认→真实H.264 MP4链路；夹具不代表真实TTS内容质量。
 - D/E：参考视频 Blueprint、场景/高光与长视频多版本、完整质检。
 - F：评估 Remotion/HyperFrames 许可证、跨平台及资源隔离；先生成登记媒体后进入现有 EDL，不替换编辑器。
 - G/H：连续剧集设定/状态/一致性与批量生产、预算和用量账本。
 
 最新产品规则优先：绑定授权后不逐任务询问费用，但不得突破预算；模型失败暂停由操作者选择，不自动重试或切换；模型只走 Gateway。重要内容修改沿用 EDL / 原子操作 / OperationPreview 的整体批准，不新增逐次手动弹窗。删除源文件、覆盖工程、外部账号和对外发布均不在本轮执行能力中。
+
+
+### 已审核配音到持久时间戳字幕（2026-11-19）
+
+依赖：已审核 generate_voice 原回执 → 原上传/Go PrepareImport/OperationPreview 确认导入 → 当前工程音频资产 → 原 workflow.Engine/transcribe_audio → Python transcription/唯一 Gateway → 人工审核 → 原 Go TranscriptCommands → 原 OperationService 预览/确认。没有新增时间线 Store 或供应商协议。
+
+- `POST /api/production/tasks/:voiceTaskId/transcription`：`revision/nodeId/requestId/providerId/assetId/language`。仅使用成功配音节点与直接审批，核对原 WAV、工程内常规音频副本的完整 SHA；限制16MB/300秒，拒绝外部路径、符号链接、错来源、过期版本和未知字段。创建只保存 pending，不发送模型请求。新任务绑定导入后的当前工程 SHA，保留 `agent.voiceSource` 的来源任务/版本/节点/回执摘要/音频摘要/素材/语言。请求幂等且参数变化冲突。
+- `transcribe_audio`：独立 `model_audio` 权限，只支持明确选择的 OpenAI/compatible/local 音频协议与 verbose_json 分段时间戳；复用原 FFprobe/FFmpeg、300秒分段、缓存、语言及时间戳校验。每次发送和缓存读取前复核当前 Go 音频授权及 `operation:transcribe-audio` 预算。有未知价格预算上限则暂停且零发送；不推算时间戳、不虚报 Token 或费用。结果最多500句/每句2000字/60KB，失败暂停、最多三次人工重试，重启不重放；重试服务在本任务内独立选择。
+- 已审核后 `POST /api/projects/:projectId/production-captions` 仅收 `taskId/nodeId`。Go 私有 `/api/v1/production/tasks/:id/prepare-captions` 验证项目归属、当前基线、音频摘要与直接审批，再从原回执调用 TranscriptCommands；不写工程。App 暂存原子结果，真实预览取消不落盘，确认才保存；按已裁切/分割音轨映射，保留人工字幕，支持原撤销/重做、EDL/SRT/烧录 MP4。确认与重试预览都不会重发 ASR。私有 prepare-captions 不进入公网传输白名单。
+- 页面仅从已完成配音节点派生任务，新建模板列表隐藏此专用模板。显示配音素材、服务/模型、语言、真实逐句源时间、审批与来源链接；无服务/未导入有明确引导。专业编辑器不依赖 ASR 或 Token。
+- 兼容发布先登记工具、来源字段和执行/读取能力，暂不 seed 默认模板；确认兼容版本已部署后，下一代码发布启用默认模板，保证紧邻版本可回滚。隔离测试工作区可显式保存模板验收，不影响操作者数据。
+
+此闭环使用已有素材画面和已审核配音，非完整文章自动配图/批量生产或自动渲染质检编排。真实供应商识别质量仍需单独验收；本地计划/提示音/ASR回执夹具只验软件协议和真实媒体验收。

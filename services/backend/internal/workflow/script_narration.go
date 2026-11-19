@@ -65,42 +65,17 @@ func (e *Engine) CreateNarration(sourceID string, req NarrationRequest) (Task, e
 	if source.State != Succeeded {
 		return Task{}, problem("workflow_state", "请先完成脚本审核和策划报告")
 	}
-	var raw json.RawMessage
-	for i, node := range source.Workflow.Nodes {
-		if node.ID == req.NodeID && node.ToolID == "generate_script" && source.Steps[i].State == Succeeded {
-			raw = source.Steps[i].Output
-		}
+	raw, err := e.reviewedReceipt(source, req.NodeID, "generate_script")
+	if err != nil {
+		return Task{}, err
 	}
 	var receipt struct {
 		Result struct {
 			Narration string `json:"narration"`
 		} `json:"result"`
 	}
-	var normalized any
-	if len(raw) == 0 || json.Unmarshal(raw, &normalized) != nil || e.tools["generate_script"].output.Validate(normalized) != nil || json.Unmarshal(raw, &receipt) != nil {
-		return Task{}, problem("workflow_input", "未找到有效的视频脚本回执")
-	}
-	reviewed := false
-	for i, node := range source.Workflow.Nodes {
-		if node.Kind != "approval" || source.Steps[i].State != Succeeded {
-			continue
-		}
-		var approval struct {
-			Approved      bool                       `json:"approved"`
-			ProjectSHA256 string                     `json:"projectSha256"`
-			Checks        map[string]json.RawMessage `json:"checks"`
-		}
-		if json.Unmarshal(source.Steps[i].Output, &approval) != nil || !approval.Approved || approval.ProjectSHA256 != source.Input.ProjectSHA256 || !sameReceipt(approval.Checks[req.NodeID], raw) {
-			continue
-		}
-		for _, record := range source.Approvals {
-			if record.NodeID == node.ID && record.Decision == "approve" && record.OperatorID == source.OperatorID {
-				reviewed = true
-			}
-		}
-	}
-	if !reviewed {
-		return Task{}, problem("workflow_state", "该脚本没有与原回执匹配的人工审批")
+	if json.Unmarshal(raw, &receipt) != nil {
+		return Task{}, problem("workflow_input", "无效脚本回执")
 	}
 	text := receipt.Result.Narration
 	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > 3000 {

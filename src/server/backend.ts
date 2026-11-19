@@ -176,6 +176,11 @@ export async function startBackend(directory: string) {
     saveCredential: (id: string, key: string) =>
       request("/credentials/" + encodeURIComponent(id), { key }),
     // Only transport: task validation, scheduling and persistence belong to Go.
+    productionCaptions: (project: Project, taskId: string, nodeId: string) =>
+      request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-captions",
+        { projectId: project.id, nodeId },
+      ),
     production: (route: string, data?: unknown, signal?: AbortSignal) =>
       request<unknown>("/production" + route, data, 125000, signal),
     prepareImport: (

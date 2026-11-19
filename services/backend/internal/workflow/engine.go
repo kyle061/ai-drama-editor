@@ -126,11 +126,17 @@ func Open(directory string) (*Engine, error) {
 					if !validScriptSource(s) {
 						return nil, errors.New("脚本来源记录与配音正文不一致")
 					}
+					if s.VoiceSource != nil && !validVoiceSource(s) {
+						return nil, errors.New("配音转写来源无效")
+					}
 					if !identifier.MatchString(s.ID) || !identifier.MatchString(s.ProviderID) || (s.Mode != "assistant" && s.Mode != "copilot" && s.Mode != "auto") || len(s.Article) == 0 || utf8.RuneCountInString(s.Article) > 50000 || utf8.RuneCountInString(s.Goal) > 2000 || s.TargetSeconds < 10 || s.TargetSeconds > 300 {
 						return nil, errors.New("Agent 会话格式无效")
 					}
 				}
 				for i, s := range t.Steps {
+					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) {
+						return nil, errors.New("转写会话缺少配音来源")
+					}
 					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
 						return nil, errors.New("配音会话格式无效")
 					}
@@ -340,6 +346,9 @@ func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expe
 	}
 	toolCount := 0
 	for _, n := range d.Nodes {
+		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) {
+			return Task{}, problem("workflow_input", "请从已审核并导入的配音创建转写任务")
+		}
 		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
 			return Task{}, problem("workflow_input", "配音需提供不超过3000字正文、有效音色ID和0.25～4倍语速")
 		}

@@ -146,6 +146,8 @@ func TestSettingsAreAuthenticatedAndPermissionChecked(t *testing.T) {
 		{`{"providerId":"compatible","kind":"text","operation":"production-planning"}`, 409},
 		{`{"providerId":"compatible","kind":"text","operation":"arbitrary"}`, 422},
 		{`{"providerId":"openai","kind":"audio","operation":"production-planning"}`, 422},
+		{`{"providerId":"openai","kind":"audio","operation":"transcribe-audio"}`, 409},
+		{`{"providerId":"compatible","kind":"text","operation":"transcribe-audio"}`, 422},
 		{`{"providerId":"openai","kind":"audio"}`, 200},
 	} {
 		if got := call("POST", "/permissions/check", []byte(item.body), "test-only-session-token", ""); got.Code != item.status {
@@ -159,6 +161,12 @@ func TestSettingsAreAuthenticatedAndPermissionChecked(t *testing.T) {
 	}
 	if got := call("POST", "/permissions/check", []byte(`{"providerId":"compatible","kind":"text","operation":"production-planning"}`), "test-only-session-token", ""); got.Code != 200 {
 		t.Fatal(got.Code, got.Body.String())
+	}
+	if got := call("POST", "/permissions/check", []byte(`{"providerId":"openai","kind":"audio","operation":"transcribe-audio"}`), "test-only-session-token", ""); got.Code != 200 {
+		t.Fatal("ASR audio-only authorization", got.Code, got.Body.String())
+	}
+	if got := call("POST", "/permissions/check", []byte(`{"providerId":"compatible","kind":"audio","operation":"transcribe-audio"}`), "test-only-session-token", ""); got.Code != 403 {
+		t.Fatal("text grant authorized audio", got.Code)
 	}
 	next.DataScope.ProviderPermissions["compatible"] = settings.Grant{}
 	body, _ = json.Marshal(next)

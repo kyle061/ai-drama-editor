@@ -1855,6 +1855,18 @@ export default function App() {
             <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
               <ProductionPage
                 project={project}
+                onImportCaptions={async (taskId, nodeId) => {
+                  if (!project) return;
+                  await performProjectAction(
+                    "预览加入配音字幕",
+                    () =>
+                      api<Project | OperationPreview>(
+                        "/projects/" + project.id + "/production-captions",
+                        { taskId, nodeId },
+                      ),
+                    true,
+                  );
+                }}
                 onImportVoice={async (audio, name) => {
                   if (!project) return;
                   await performProjectAction(

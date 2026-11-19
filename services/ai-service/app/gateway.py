@@ -78,7 +78,7 @@ class ModelGateway:
             try:
                 check = {"providerId":request.provider.id,"kind":kind}
                 if request.action == "production":
-                    check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image"}.get(request.toolId,"production-planning")
+                    check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image", "transcribe_audio":"transcribe-audio"}.get(request.toolId,"production-planning")
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
                     if response.status_code == 409:

@@ -195,7 +195,9 @@ func New(options ...Options) http.Handler {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的授权检查"})
 				return
 			}
-			if body.Operation != "" && ((body.Operation != "production-planning" && body.Operation != "generate-voice" && body.Operation != "generate-image") || body.Kind != "text") {
+			textOperation := body.Kind == "text" && (body.Operation == "production-planning" || body.Operation == "generate-voice" || body.Operation == "generate-image")
+			audioOperation := body.Kind == "audio" && body.Operation == "transcribe-audio"
+			if body.Operation != "" && !textOperation && !audioOperation {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的模型操作检查"})
 				return
 			}
