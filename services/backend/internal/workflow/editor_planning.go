@@ -36,7 +36,7 @@ type EditorTranscription struct {
 }
 
 // Roll out readers before enabling new persistent DAGs in the default UI.
-const editorTranscriptionDefault = false
+const editorTranscriptionDefault = true
 
 func EditorTranscriptionEnabled() bool {
 	return editorTranscriptionDefault || os.Getenv("AUTO_STUDIO_EDITOR_TRANSCRIPTION") == "1"

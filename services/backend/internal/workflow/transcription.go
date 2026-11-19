@@ -114,7 +114,7 @@ func transcriptionTool() (Tool, error) {
 	if err != nil {
 		return Tool{}, err
 	}
-	return Tool{"transcribe_audio", "从已审核配音的工程副本生成真实时间戳字幕", "model_audio", input, output, 120000, "manual-only; maximum 3 task retries; no automatic fallback", in, out}, nil
+	return Tool{"transcribe_audio", "从当前工程原声或已审核配音副本生成真实时间戳字幕", "model_audio", input, output, 120000, "manual-only; maximum 3 task retries; no automatic fallback", in, out}, nil
 }
 
 func (e *Engine) transcriptionAsset(ctx context.Context, p editor.Project, source *VoiceSource) (editor.Asset, error) {
