@@ -9,7 +9,13 @@
 
 [全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DESKTOP_DISTRIBUTION.md)
 
-当前为未签名的开发预览版，系统可能显示应用信任提示。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
+当前为开发预览版：macOS已校验完整ad-hoc资源签名，但尚无Apple Developer ID和公证，Gatekeeper仍可能阻止启动；Windows尚未签名。旧macOS包的无效资源签名已修复，正式免拦截安装仍待完成，处理方式见安装说明。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
+
+## 在剪辑中使用 AI
+
+导入视频后，在右侧剪辑面板勾选“启用 AI”，选择“AI 自动剪辑”“自动字幕”，输入目标和时长，点击“生成整体预览”。确认后直接应用到当前时间线，可继续编辑、校对、撤销或导出。自动字幕需独立配置支持时间戳的语音识别服务；文字模型Key不能代替ASR。当前剪辑依据字幕与素材信息，不分析画面。
+
+![编辑器内集成 AI 剪辑与字幕，彩条为明确验收素材](docs/screenshots/integrated-editor.jpg)
 
 ## 项目与开发文档
 
