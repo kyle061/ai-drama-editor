@@ -29,6 +29,12 @@
 
 ## 项目与开发文档
 
+新版目标以用户指定参考效果为基准：模板化成片、图文动效、集成对话和改动追溯。产品文档、执行清单与验收分开记录，当前完成文档基准R00，后续能力按顺序开发，不能视为已在安装包中实现。
+
+- [产品需求 V1.1](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
+- [参考视频与官方资料核对](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/REFERENCE_VIDEO_REVIEW.md)
+- [业务验收用例](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ACCEPTANCE_CASES.md)
+
 这是软件下载入口。最新安装包从同一源码版本原生构建，分别完成 Windows 安装后和 macOS DMG 挂载后进程/API、无 Key 编辑及真实 MP4 导出验证，通过全量测试后一起发布。每个 Release 提供完整源码 SHA、两个验收报告、文件大小和 SHA-256 校验清单。
 
 最新开发代码和详细说明请查看 [codex/protocol-foundation 分支](https://github.com/kyle061/ai-drama-editor/tree/codex/protocol-foundation)。默认分支仍保留早期代码；安装包对应的准确源码以 Release 的 SHA 和标签为准。
