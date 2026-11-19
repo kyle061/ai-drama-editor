@@ -82,3 +82,12 @@ Go在分割前对原始字幕/转写映射校验断句；按源时间倒序调�
 ### 2026-11-20：对话建议的确认边界
 
 `POST /api/production/editor-conversation`只创建持久对话任务，不直接编辑工程；只读回复不产生可确认预览。对话的proposal经Go原范围校验，沿用`POST /api/projects/:id/saved-ai-edit`→OperationPreview→confirm。确认不请求模型，原工程/源摘要保护、整批历史/撤销重做保持。私有prepare-editor不加入公开白名单，Project/EDL格式未变。抽样画面/发送授权合同见[AI_WORKFLOW.md](AI_WORKFLOW.md)。
+
+
+## 基础 MEP ops 转换
+
+GET `/api/projects/:id/batch-context`返回去路径/凭据的素材与片段视图、秒单位、完整base和能力边界。POST同工程`/batch-edit`接`{base,ops}`，仅传原OperationService给私有Go`/editor/batch/prepare`，不会直接保存工程。Go严格拒绝未知字段/不支持操作/缺失或冲突base/锁定/越界/最终重叠；同批临时重叠可由后续move解决，不发布中间状态。
+
+支持cut（成片秒；右ID old-cutN）、move、remove（默认不波纹）、set.at/time/volume（最大2），以及仅引用已登记asset://的add。move/trim/addClip使用原Command可选ripple=false，缺省仍是既有波纹行为；所有差异和AtomicOperationRecord来自同一次执行。源码不执行file/page/JS/HTML，不导入任意路径，不改速度或额外轨道。与完整MEP在add.src、本机文件单/密钥/心跳/look/整单撤回等方面仍有差距，不能宣称MEP1符合。
+
+所有批次整体预览确认，一次历史/撤销；确认幂等、取消不修改。UI每组三项展示实际记录/参数/定位，区分待确认与已保存；翻页只是审阅，不是模拟逐步执行。无AI Token也可用此本地桥接；外部模型是否真实执行/费用仍由其自身服务负责，本App不代为发送复制的上下文。

@@ -156,8 +156,10 @@ func apply(p *Project, cmd Command) error {
 				}
 			}
 		}
-		if err := shift(p, c.Track, c.TimelineInMS, c.Duration(), ""); err != nil {
-			return err
+		if cmd.Ripple == nil || *cmd.Ripple {
+			if err := shift(p, c.Track, c.TimelineInMS, c.Duration(), ""); err != nil {
+				return err
+			}
 		}
 		p.Clips = append(p.Clips, c)
 		return nil
@@ -314,8 +316,10 @@ func apply(p *Project, cmd Command) error {
 		p.Cues = kept
 		p.Clips[i].SourceInMS = start
 		p.Clips[i].SourceOutMS = end
-		if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
-			return err
+		if cmd.Ripple == nil || *cmd.Ripple {
+			if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
+				return err
+			}
 		}
 	case "delete":
 		if c.MustKeep && !cmd.ReleaseMustKeep {
@@ -335,6 +339,13 @@ func apply(p *Project, cmd Command) error {
 			}
 		}
 	case "move":
+		if cmd.Ripple != nil && !*cmd.Ripple {
+			if cmd.TimelineInMS == nil || *cmd.TimelineInMS < 0 {
+				return errors.New("缺少有效移动位置")
+			}
+			p.Clips[i].TimelineInMS = *cmd.TimelineInMS
+			return nil
+		}
 		if cmd.TimelineInMS == nil {
 			return errors.New("缺少移动位置")
 		}
@@ -434,12 +445,20 @@ func ApplyCommands(p Project, commands []Command) (CommandResult, error) {
 	if len(commands) == 0 || len(commands) > 200 {
 		return CommandResult{}, errors.New("编辑批次需为 1～200 个操作")
 	}
+	return applyCompiled(p, len(commands), func(_ Project, i int) (Command, error) { return commands[i], nil })
+}
+
+func applyCompiled(p Project, count int, compile func(Project, int) (Command, error)) (CommandResult, error) {
 	next, err := clone(p)
 	if err != nil {
 		return CommandResult{}, err
 	}
 	records := []AtomicRecord{}
-	for _, cmd := range commands {
+	for i := 0; i < count; i++ {
+		cmd, err := compile(next, i)
+		if err != nil {
+			return CommandResult{}, err
+		}
 		old, err := clone(next)
 		if err != nil {
 			return CommandResult{}, err

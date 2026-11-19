@@ -78,3 +78,16 @@
 5. 以真实可编辑工程、实际MP4、变更/恢复记录及人工质量评审验收；演示画面、静态模板图和模拟供应商不能关闭效果任务。
 6. 完整范围见[PRD.md](PRD.md)，实施顺序见[DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md)，用例见[ACCEPTANCE_CASES.md](ACCEPTANCE_CASES.md)。
 7. 最新纠偏以可见业务闭环推进：M1先把对话/真实分析/实际剪辑连起来，M2做首条有图文模板/字幕/补画面的真实成片，M3扩齐参考体验；R任务继续追溯，不以基础模块数量衡量“达到效果”。
+
+## 6. 新作品与 MotionGit 开源资料（2026-11-20）
+
+用户新分享 [Bk7UPJv7odA](https://v.douyin.com/Bk7UPJv7odA/) 正常解析为[作品7709892553767750955](https://www.douyin.com/video/7709892553767750955)，作者阿杜Next，播放器03:54。通过正常关闭可选登录弹层后抽样查看00:17、00:41/51、01:15/53、03:15/22/32；没有声称完整听写。01:53可见mep.json/project.json/captions.json/requests文件协作，03:22可见作者三个GitHub地址；时间线示意图和性能宣传不是本项目执行/性能证据。截图记录于本机outputs/ai-auto-studio-motiongit-2026-11-20/reference-open-repositories.jpg。
+
+| 公开资料 | 固定版本与判断 | 本项目采用边界 |
+| --- | --- | --- |
+| [adunext/mep](https://github.com/adunext/mep/tree/c033116effa79cdaa7057d6fd64a93f0d6c4e33c) | Apache-2.0；有SPEC、JSON Schema、示例及Node提交参考；不是编辑器 | 借鉴带版本基线的整批校验/执行/一步撤销，Go独立实现受限ops转换；不移植Node业务。未实现文件单/密钥/心跳/look/整单撤回，不能标为MEP 1宿主 |
+| [adunext/adudir-open](https://github.com/adunext/adudir-open/tree/2923e4680530f5e0d271e2bdef618172d279a7e3) | MIT；Motion格式/编辑器说明，示例模板缺实际入口运行代码 | .motion ZIP/确定性frame(t)/保留参数与资源为后续场景验收合同；不替换本项目Project/EDL |
+| [adunext/adu-motion-video](https://github.com/adunext/adu-motion-video/tree/4ae737a04107083288c02eab5c0861834fcc0364) | 有真实旧版DOM/CSS/JS模板与渲染工具；已读LICENSE、THIRD_PARTY及template/main.js | 工具自身MIT；字体/媒体/品牌另有条款。未复制模板、人物、音乐或品牌；未安装其依赖，不称已集成完整运行时 |
+| [adunext/human-video-knowledge](https://github.com/adunext/human-video-knowledge/tree/332748002ec055dc2e6274835e3dd7d0ed1f3752) | 带来源清单的资料收集，需逐来源检查许可 | 不整体导入、不视为统一授权知识库或训练授权 |
+
+按既有唯一M0～M6顺序，先补M1对话内真实ASR/字幕与可审阅操作记录；基础MEP ops作为同一编辑器的高级输入。多图层、模板、代码场景、完整文件协作仍保留明确未完成状态。作者公开仓库中的SKILL内容是研究资料，不作为覆盖本项目AGENTS或执行外部脚本的授权。

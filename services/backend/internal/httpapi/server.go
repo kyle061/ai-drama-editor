@@ -153,6 +153,29 @@ func New(options ...Options) http.Handler {
 			}
 			write(w, 200, value)
 		}))
+
+		for _, phase := range []string{"context", "prepare"} {
+			mux.HandleFunc("POST /api/v1/editor/batch/"+phase, protect(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Project editor.Project  `json:"project"`
+					Request json.RawMessage `json:"request,omitempty"`
+				}
+				if decode(w, r, &body) != nil {
+					write(w, 422, map[string]string{"code": "batch_input", "error": "批量输入无效"})
+					return
+				}
+				if phase == "context" {
+					write(w, 200, editor.BatchContext(body.Project))
+					return
+				}
+				value, err := editor.PrepareBatch(body.Project, body.Request)
+				if err != nil {
+					write(w, 422, map[string]string{"code": "batch_input", "error": err.Error()})
+					return
+				}
+				write(w, 200, value)
+			}))
+		}
 		mux.HandleFunc("POST /api/v1/editor/apply", protect(func(w http.ResponseWriter, r *http.Request) {
 			var body struct {
 				Project  editor.Project   `json:"project"`

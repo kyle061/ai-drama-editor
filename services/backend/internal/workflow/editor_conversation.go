@@ -69,10 +69,14 @@ func editorFrameSamples(p editor.Project, s *EditorSession) ([]EditorFrame, erro
 }
 
 func (e *Engine) editorContext(p editor.Project, s *EditorSession) (editor.AssistantContext, error) {
+	return e.editorContextTranscripts(p, s, nil)
+}
+
+func (e *Engine) editorContextTranscripts(p editor.Project, s *EditorSession, transcripts []editor.AssistantTranscript) (editor.AssistantContext, error) {
 	if !s.Conversation {
-		return editor.AssistantContextFor(p, s.Input, nil)
+		return editor.AssistantContextFor(p, s.Input, transcripts)
 	}
-	ctx, err := editor.ConversationContextFor(p, s.Input)
+	ctx, err := editor.ConversationContextTranscripts(p, s.Input, transcripts)
 	if err != nil {
 		return ctx, err
 	}

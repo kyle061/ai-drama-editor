@@ -165,7 +165,10 @@ func articleDefinition() Definition {
 }
 func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps map[string]json.RawMessage) (json.RawMessage, error) {
 	if input.Editor != nil {
-		return e.executeEditorPlanning(ctx, node, input)
+		if node.ToolID == "transcribe_audio" {
+			return e.executeEditorTranscription(ctx, node, input)
+		}
+		return e.executeEditorPlanning(ctx, node, input, deps)
 	}
 	tool, ok := e.tools[node.ToolID]
 	if !ok || input.Agent == nil {

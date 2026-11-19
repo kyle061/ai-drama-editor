@@ -26,6 +26,7 @@ const cmdSchema = z.discriminatedUnion("type", [
     clipId: text,
     sourceInMs: number.nonnegative().optional(),
     sourceOutMs: number.nonnegative().optional(),
+    ripple: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("delete"),
@@ -36,6 +37,7 @@ const cmdSchema = z.discriminatedUnion("type", [
     type: z.literal("move"),
     clipId: text,
     timelineInMs: number.nonnegative(),
+    ripple: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("setVolume"),
@@ -99,6 +101,7 @@ export const PREVIEW_ACTIONS = new Set([
   "ai-edit",
   "saved-ai-edit",
   "caption-style",
+  "batch-edit",
 ]);
 
 async function applyAction(
@@ -109,6 +112,10 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "batch-edit": {
+      await engine.batchEdit(p, body);
+      break;
+    }
     case "saved-ai-edit": {
       const b = z.object({ taskId: z.string() }).strict().parse(body);
       await engine.savedAssistant(p, b.taskId);
@@ -450,6 +457,7 @@ const labels: Record<string, string> = {
   "production-captions": "应用已审核配音字幕",
   "production-assembly": "组合分镜画面、配音和字幕",
   "caption-style": "统一字幕样式",
+  "batch-edit": "批量编辑指令",
   cite: "引用参考信息",
   "restore-edl": "恢复时间线 EDL",
 };
@@ -539,6 +547,7 @@ export class OperationService {
         this.engine.productionCaptionMapper,
         this.engine.productionAssembler,
         this.engine.assistant,
+        this.engine.batchExecutor,
       );
     try {
       this.engine.assertIdle(p);

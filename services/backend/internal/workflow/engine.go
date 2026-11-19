@@ -138,7 +138,7 @@ func Open(directory string) (*Engine, error) {
 					return nil, errors.New("已保存的剪辑任务输入无效")
 				}
 				for i, s := range t.Steps {
-					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) {
+					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) && !validEditorTranscription(t.Input.Editor) {
 						return nil, errors.New("转写会话缺少配音来源")
 					}
 					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
@@ -365,7 +365,7 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 	input.Editor = editSession
 	toolCount := 0
 	for _, n := range d.Nodes {
-		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) {
+		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) && !validEditorTranscription(editSession) {
 			return Task{}, problem("workflow_input", "请从已审核并导入的配音创建转写任务")
 		}
 		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
@@ -474,9 +474,30 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 				return invalid()
 			}
 			if t.Input.Editor != nil {
-				t.Input.Editor.ProviderID = control.ProviderID
-				if control.ProviderModel != "" {
-					t.Input.Editor.ProviderModel = control.ProviderModel
+				asrFailed := false
+				for i, step := range t.Steps {
+					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && step.State != Succeeded && (step.State == Paused || step.State == Failed) {
+						asrFailed = true
+					}
+				}
+				if asrFailed && validEditorTranscription(t.Input.Editor) {
+					if control.ProviderModel == "" {
+						return invalid()
+					}
+					if t.Input.Editor.Transcription.Overrides == nil {
+						t.Input.Editor.Transcription.Overrides = map[string]EditorModel{}
+					}
+					for i, step := range t.Steps {
+						n := t.Workflow.Nodes[i]
+						if n.ToolID == "transcribe_audio" && step.State != Succeeded {
+							t.Input.Editor.Transcription.Overrides[n.ID] = EditorModel{control.ProviderID, control.ProviderModel}
+						}
+					}
+				} else {
+					t.Input.Editor.ProviderID = control.ProviderID
+					if control.ProviderModel != "" {
+						t.Input.Editor.ProviderModel = control.ProviderModel
+					}
 				}
 			} else {
 				t.Input.Agent.ProviderID = control.ProviderID
@@ -647,9 +668,13 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				step.Input[dep] = outputs[dep]
 			}
 			inputBytes, _ := json.Marshal(step.Input)
-			if len(inputBytes) > 128<<10 {
+			inputLimit := 128 << 10
+			if t.Input.Editor != nil {
+				inputLimit = 1 << 20
+			}
+			if len(inputBytes) > inputLimit {
 				step.State = Failed
-				step.Error = "依赖结果超过 128KB，请拆分工作流"
+				step.Error = fmt.Sprintf("依赖结果超过 %dKB，请拆分工作流", inputLimit>>10)
 				t.State = Failed
 				t.Error = step.Error
 				logEvent(&t, n.ID, step.Error)

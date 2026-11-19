@@ -122,6 +122,14 @@ export interface ProductionTask {
     projectRevision: number;
     inspectExport?: boolean;
     editor?: {
+      transcription?: {
+        providerId: string;
+        providerModel: string;
+        overrides?: Record<
+          string,
+          { providerId: string; providerModel: string }
+        >;
+      };
       conversation?: boolean;
       inspectFrames?: boolean;
       parentTaskId?: string;

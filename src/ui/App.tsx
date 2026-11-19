@@ -195,7 +195,10 @@ export default function App() {
   const [savedTaskBusy, setSavedTaskBusy] = useState(false);
   const editorTaskCapability = useQuery({
     queryKey: ["editor-planning-availability"],
-    queryFn: () => api<{ enabled: boolean }>("/production/editor-planning"),
+    queryFn: () =>
+      api<{ enabled: boolean; transcription?: boolean }>(
+        "/production/editor-planning",
+      ),
     enabled: !!boot,
     staleTime: 30000,
   });
@@ -2141,6 +2144,10 @@ export default function App() {
                               project={project}
                               busy={blocked}
                               status={boot.aiTextTasks.plan}
+                              speechStatus={boot.aiSpeechTask}
+                              transcriptionEnabled={
+                                !!editorTaskCapability.data?.transcription
+                              }
                               providers={boot.settings.providers}
                               framesAllowed={
                                 providerPermissions(
@@ -2149,6 +2156,13 @@ export default function App() {
                                 ).frames
                               }
                               onPreview={previewSavedEditorTask}
+                              onBatch={(request) =>
+                                action("batch-edit", request, "预览批量指令")
+                              }
+                              onLocate={(clipId, atMs) => {
+                                setSelected(clipId);
+                                seek(atMs);
+                              }}
                               onSettings={() => {
                                 setSettingsProvider(planModel?.providerId);
                                 openEditorTool("settings");
@@ -2760,6 +2774,10 @@ export default function App() {
           error={operationError}
           invalid={operationInvalid}
           onCancel={() => void finishOperation(false)}
+          onLocate={(clipId, atMs) => {
+            setSelected(clipId);
+            seek(atMs);
+          }}
           onConfirm={() => void finishOperation(true)}
         />
       )}

@@ -169,6 +169,13 @@ export async function startBackend(directory: string) {
           reply,
         }),
     } satisfies AssistantExecutor,
+    batchContext: (project: Project) =>
+      request<unknown>("/editor/batch/context", { project }),
+    batchPrepare: (project: Project, batch: unknown) =>
+      request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/editor/batch/prepare",
+        { project, request: batch },
+      ),
     productionAudio: (id: string, node: string, range?: string) =>
       productionFile(
         encodeURIComponent(id) + "/audio/" + encodeURIComponent(node),

@@ -48,7 +48,7 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 	}))
 	mux.HandleFunc("GET /api/v1/production/tools", guard(func(w http.ResponseWriter, r *http.Request) { respond(w, engine.Tools(), nil) }))
 	mux.HandleFunc("GET /api/v1/production/editor-planning", guard(func(w http.ResponseWriter, r *http.Request) {
-		respond(w, map[string]bool{"enabled": workflow.EditorTasksEnabled()}, nil)
+		respond(w, map[string]bool{"enabled": workflow.EditorTasksEnabled(), "transcription": workflow.EditorTranscriptionEnabled()}, nil)
 	}))
 	mux.HandleFunc("POST /api/v1/production/editor-planning", guard(func(w http.ResponseWriter, r *http.Request) {
 		var body workflow.EditorRequest

@@ -1,3 +1,7 @@
+import {
+  verifyEditorSubtitlesPackage,
+  verifyBatchEditingPackage,
+} from "./verify-editor-subtitles-package.mjs";
 // Package acceptance tooling only. Exercise the installed application API;
 // no business logic or model protocol lives in this script.
 import { spawn, execFileSync } from "node:child_process";
@@ -46,6 +50,7 @@ const child = spawn(executable, ["--disable-gpu"], {
     // Compatibility release keeps creation off by default; acceptance enables
     // it only in this isolated workspace before the subsequent activation.
     AUTO_STUDIO_EDITOR_TASKS: "1",
+    AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
   },
   stdio: ["ignore", fd, fd],
 });
@@ -306,6 +311,16 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    editorSubtitlesFixture: await verifyEditorSubtitlesPackage({
+      call,
+      context: () => ({ base, token }),
+      source: original,
+    }),
+    batchEditingFixture: await verifyBatchEditingPackage({
+      call,
+      context: () => ({ base, token }),
+      source: original,
+    }),
     editorConversationFixture: await verifyEditorConversationPackage({
       call,
       context: () => ({ base, token }),

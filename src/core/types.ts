@@ -98,7 +98,7 @@ export interface Cue {
 }
 
 export type Command =
-  | { type: "addClip"; clip: Clip; overrideLock?: boolean }
+  | { type: "addClip"; clip: Clip; ripple?: boolean; overrideLock?: boolean }
   | {
       type: "split";
       clipId: string;
@@ -112,12 +112,14 @@ export type Command =
       clipId: string;
       sourceInMs?: number;
       sourceOutMs?: number;
+      ripple?: boolean;
       overrideLock?: boolean;
     }
   | {
       type: "move";
       clipId: string;
       timelineInMs: number;
+      ripple?: boolean;
       overrideLock?: boolean;
     }
   | {

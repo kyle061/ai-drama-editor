@@ -29,7 +29,7 @@
 
 - AI的keep允许同一原片段出现多个互不重叠的源范围；Go先对未分割字幕校验完整句边界，再复用原split/trim/delete/move编译成真实原子批次。派生片段ID由原片段与源范围稳定推导，重开方案不重发模型。锁定/必留、独立音轨、绝对时间字幕及声音渐变约束保持；不能通过先分割来绕过完整句校验。仍须整体OperationPreview确认，不新增EDL字段或第二个Store。
 
-- 主编辑器持久剪辑方案复用Go workflow的`input.editor`与`plan_editor_edit`；快照包含目标/功能、服务/模型、工程及源素材SHA-256。Python唯一Gateway请求完整文字回执，Go校验并保存，不另建队列或Project Store。已保存方案经私有detached prepare重建原OperationPreview，确认前再验源文件，确认不发模型；历史保留assistantTaskId。失败/在途暂停/重启不得自动重放，换服务或模型必须明确人工retry。当前仅自动剪辑文字方案持久化，自动字幕组合仍沿用原流程；不据此关闭整个R01。新工具先兼容发布，后启用默认入口。
+- 主编辑器持久剪辑方案复用Go workflow的`input.editor`与`plan_editor_edit`；快照包含目标/功能、服务/模型、工程及源素材SHA-256。Python唯一Gateway请求完整文字回执，Go校验并保存，不另建队列或Project Store。已保存方案经私有detached prepare重建原OperationPreview，确认前再验源文件，确认不发模型；历史保留assistantTaskId。失败/在途暂停/重启不得自动重放，换服务或模型必须明确人工retry。后续M1.2已把对话字幕组合接到同一持久工作流，仍按兼容发布/显式开关启用；真实长素材验收未完成，不据此关闭整个R01。新工具先兼容发布，后启用默认入口。
 
 - 编辑器统一 `ai-edit` 入口复用原 OperationService：Go 生成脱离 Store 的上下文与原子裁切/排序/字幕命令，TypeScript 只协调已有 ASR 和文字请求；所有模型仍走唯一 Python Gateway，按所选功能分别复核文字/音频授权与当前预算。确认只提交预览 ID，不重发模型；取消不写工程，确认后整批撤销/重做。仅依据字幕/素材信息，不声称视觉理解；无法保留完整台词或锁定/必留内容时让操作者调整。结构改动遇独立音轨或绝对时间字幕须明确拒绝，不能静默失同步；字幕可单独处理。
 - `ai-edit` 返回 Go 校验后的完整方案说明、片段源范围/顺序/原因和字幕数量。无实际变化也是有效的只读方案，关闭即可，服务端必须拒绝将其确认写入工程。仅接受完整JSON或整体JSON代码围栏，不能补齐/截取损坏片段；Python Gateway识别供应商长度截断/拒绝，不将半份内容交给执行器。可选NDJSON仅为现有预览请求的阶段传输，心跳不是进度，客户端停止/断开取消在途准备；不自动重发，也不是持久任务队列。已确认方案随原历史保存，未确认结果不写第二个Store。
@@ -72,6 +72,9 @@
 - 上传只操作工程中的副本，取消、过期、正常关闭清理未确认副本，源文件保持完整。
 - App 前后画面通过同一 Go Renderer 的 operation 模式从暂存 EDL 生成真实 JPEG，保留裁切/淡入、独立字幕元信息；该模式允许空时间线/结果之外的黑场，导出模式仍拒绝无视频。TypeScript 仅传输与保存临时回执文件，不执行桌面预览 FFmpeg。前后画面只能由实际暂存时间线与 FFmpeg 生成；空时间线显示黑场，缺失素材报错。确认/取消先终止并等待画面任务再删临时文件；字幕叠加不代表 MP4 已烧录字幕。
 - 协议细节及 API 兼容性变更见 `docs/EDITING_PROTOCOL.md`。
+
+- 基础MEP ops转换由Go editor.PrepareBatch负责，只接完整{base,ops}和已登记asset://，1～100项，Go工程摘要匹配后一次真实执行/记录/最终EDL校验；未支持操作整批拒绝。该入口复用原batch-edit→OperationPreview→confirm，不声称完整MEP文件宿主或.motion运行时。Command的可选ripple=false只扩move/trim/addClip的非波纹语义，旧缺省沿用原波纹；仍同批最终校验、一步撤销，不允许外部代码/路径。
+- 对话可选transcription服务快照，复用transcribe_audio节点、Python原ASR分段缓存和Go原字幕映射；项目只在原整体预览确认后修改。新持久DAG先兼容发布、双平台验证后再默认启用；失败节点人工retry可显式更新未完成ASR节点服务快照，已完成节点保持原服务/回执。原音频授权/预算逐段复核，无Token本地编辑不受影响。细节及容量界限见AI_WORKFLOW.md。
 
 ## 产品真实性与验证
 

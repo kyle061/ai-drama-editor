@@ -32,3 +32,5 @@ README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-dram
 持久剪辑方案新增包内`editorPlanningFixture`门禁：实际任务创建/预算拦截/手动换服务重试、保存回执、预览取消/确认、撤销重做、只读/截断/在途暂停和真实MP4。兼容发布的隔离验收进程显式开启`AUTO_STUDIO_EDITOR_TASKS=1`，报告标记`testEnabled`；该测试开关不代表用户默认入口已启用。重启恢复由App集成测试另验，包内报告`restartVerified:false`如实保留。
 
 `node --test scripts/desktop-release.test.mjs` 覆盖未创建 Git tag 的草稿分页查找/读取失败保留、混合 SHA / 错架构 / 未通过验收拒绝、显式名单、真实摘要、上传缺失 / 额外文件 / 摘要篡改拒绝与安装格式错误。包内报告验证真实进程/API和媒体输出；其中 AI 供应商响应为明确本地夹具，不代表真实图像、ASR 或 TTS 内容质量，也不替代人工原生窗口和物理设备验收。
+
+本轮安装后验收新增editorSubtitlesFixture（ASR1次+规划1次，撤权/预算零发送、整体字幕/裁切预览确认、撤销重做与真实烧录MP4）和batchEditingFixture（基础MEP ops、零模型、版本/代码拒绝与一步撤销）。均须同SHA报告PASS后才能发布，明确模拟供应商不抵扣真实识别质量。

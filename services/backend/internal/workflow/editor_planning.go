@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -24,7 +25,44 @@ func EditorTasksEnabled() bool {
 }
 
 // A saved proposal is immutable task output, never another editable project.
+type EditorModel struct {
+	ProviderID    string `json:"providerId"`
+	ProviderModel string `json:"providerModel"`
+}
+type EditorTranscription struct {
+	Overrides     map[string]EditorModel `json:"overrides,omitempty"`
+	ProviderID    string                 `json:"providerId"`
+	ProviderModel string                 `json:"providerModel"`
+}
+
+// Roll out readers before enabling new persistent DAGs in the default UI.
+const editorTranscriptionDefault = false
+
+func EditorTranscriptionEnabled() bool {
+	return editorTranscriptionDefault || os.Getenv("AUTO_STUDIO_EDITOR_TRANSCRIPTION") == "1"
+}
+func editorASRModel(s *EditorSession, node string) EditorModel {
+	if v, ok := s.Transcription.Overrides[node]; ok {
+		return v
+	}
+	return EditorModel{s.Transcription.ProviderID, s.Transcription.ProviderModel}
+}
+func validEditorTranscription(s *EditorSession) bool {
+	if s != nil && s.Transcription != nil {
+		if len(s.Transcription.Overrides) > 16 {
+			return false
+		}
+		for node, v := range s.Transcription.Overrides {
+			if !strings.HasPrefix(node, "asr_") || !identifier.MatchString(node) || !identifier.MatchString(v.ProviderID) || strings.TrimSpace(v.ProviderModel) == "" || len(v.ProviderModel) > 200 {
+				return false
+			}
+		}
+	}
+	return s != nil && s.Conversation && s.Input.Subtitles && s.Transcription != nil && identifier.MatchString(s.Transcription.ProviderID) && strings.TrimSpace(s.Transcription.ProviderModel) != "" && len(s.Transcription.ProviderModel) <= 200
+}
+
 type EditorSession struct {
+	Transcription *EditorTranscription  `json:"transcription,omitempty"`
 	Conversation  bool                  `json:"conversation,omitempty"`
 	InspectFrames bool                  `json:"inspectFrames,omitempty"`
 	ParentTaskID  string                `json:"parentTaskId,omitempty"`
@@ -52,7 +90,7 @@ type editorReceipt struct {
 }
 
 func validEditorSession(s *EditorSession) bool {
-	return s != nil && (!s.InspectFrames || s.Conversation) && (s.ParentTaskID == "" || s.Conversation && identifier.MatchString(s.ParentTaskID)) && identifier.MatchString(s.ProviderID) && strings.TrimSpace(s.ProviderModel) != "" && len(s.ProviderModel) <= 200 && s.Input.AutoCut && !s.Input.Subtitles && strings.TrimSpace(s.Input.Goal) != "" && len(s.Input.Goal) <= 30000 && !math.IsNaN(s.Input.DurationMS) && !math.IsInf(s.Input.DurationMS, 0) && s.Input.DurationMS >= 1000 && s.Input.DurationMS <= 3600000 && transcriptLanguage.MatchString(s.Input.Language)
+	return s != nil && (!s.InspectFrames || s.Conversation) && (s.ParentTaskID == "" || s.Conversation && identifier.MatchString(s.ParentTaskID)) && identifier.MatchString(s.ProviderID) && strings.TrimSpace(s.ProviderModel) != "" && len(s.ProviderModel) <= 200 && s.Input.AutoCut && (!s.Input.Subtitles && s.Transcription == nil || validEditorTranscription(s)) && strings.TrimSpace(s.Input.Goal) != "" && len(s.Input.Goal) <= 30000 && !math.IsNaN(s.Input.DurationMS) && !math.IsInf(s.Input.DurationMS, 0) && s.Input.DurationMS >= 1000 && s.Input.DurationMS <= 3600000 && transcriptLanguage.MatchString(s.Input.Language)
 }
 func editorPlanningTool() (Tool, error) {
 	in := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["system","context","expectedModel"],"properties":{"system":{"type":"string","minLength":1,"maxLength":100000},"context":{"type":"string","minLength":1,"maxLength":1000000},"expectedModel":{"type":"string","minLength":1,"maxLength":200},"conversation":{"type":"boolean"},"projectId":{"type":"string","minLength":1},"frames":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["assetId","mediaPath","sourceHash","sourceMs"],"properties":{"assetId":{"type":"string"},"mediaPath":{"type":"string","maxLength":10000},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceMs":{"type":"number","minimum":0}}}}}}`)
@@ -77,8 +115,14 @@ func (e *Engine) createEditorPlanning(req EditorRequest) (Task, error) {
 	if !EditorTasksEnabled() {
 		return Task{}, problem("workflow_unavailable", "剪辑持久任务尚未启用；原剪辑与字幕仍可使用")
 	}
+	if req.Input.Subtitles && !EditorTranscriptionEnabled() {
+		return Task{}, problem("workflow_unavailable", "对话字幕组合尚未启用，原字幕识别仍可使用")
+	}
+	if req.Transcription != nil && len(req.Transcription.Overrides) > 0 {
+		return Task{}, problem("workflow_input", "转写节点服务只能由操作者重试更新")
+	}
 	if !validEditorSession(&req.EditorSession) {
-		return Task{}, problem("workflow_input", "持久方案目前支持AI自动剪辑；自动字幕组合请使用原整体预览入口")
+		return Task{}, problem("workflow_input", "请填写有效的剪辑目标；对话字幕需选择已绑定的ASR服务与模型")
 	}
 	p, baseline, err := readProject(e.directory, req.ProjectID)
 	if err != nil {
@@ -105,9 +149,27 @@ func (e *Engine) createEditorPlanning(req EditorRequest) (Task, error) {
 			d.Nodes[1].Label = "提取实际关键帧并分析视频"
 		}
 	}
+	if req.Input.Subtitles {
+		c, err := editor.AssistantContextFor(p, req.Input, nil)
+		if err != nil {
+			return Task{}, problem("workflow_input", err.Error())
+		}
+		prior := "project"
+		needs := []string{"project"}
+		nodes := []Node{d.Nodes[0]}
+		for i, asset := range c.Assets {
+			name := fmt.Sprintf("asr_%d", i)
+			nodes = append(nodes, Node{ID: name, Label: "识别原声 · " + asset.Name, Kind: "tool", ToolID: "transcribe_audio", Needs: []string{prior}, TimeoutMS: 120000})
+			prior = name
+			needs = append(needs, name)
+		}
+		plan := d.Nodes[1]
+		plan.Needs = needs
+		d.Nodes = append(nodes, plan)
+	}
 	return e.createConfigured(CreateRequest{req.ProjectID, d.ID, d.Version, req.RequestID}, nil, baseline.ProjectSHA256, &req.EditorSession, &d)
 }
-func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Input) (json.RawMessage, error) {
+func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Input, deps map[string]json.RawMessage) (json.RawMessage, error) {
 	if node.ToolID != "plan_editor_edit" || !validEditorSession(input.Editor) || input.Agent != nil {
 		return nil, errors.New("剪辑工具与会话不匹配")
 	}
@@ -115,7 +177,11 @@ func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Inp
 	if err != nil {
 		return nil, err
 	}
-	contextValue, err := e.editorContext(p, input.Editor)
+	transcripts, err := e.editorTranscripts(p, input.Editor, deps)
+	if err != nil {
+		return nil, err
+	}
+	contextValue, err := e.editorContextTranscripts(p, input.Editor, transcripts)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +243,7 @@ func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Inp
 		if !validateFrameEvidence(frames, receipt.Evidence) {
 			return data, errors.New("关键帧回执与实际输入不一致")
 		}
-		reply, proposal, err := editor.PrepareConversation(p, input.Editor.Input, receipt.Result.Reply)
+		reply, proposal, err := editor.PrepareConversationTranscripts(p, input.Editor.Input, transcripts, receipt.Result.Reply)
 		if err != nil {
 			return data, err
 		}
@@ -228,9 +294,19 @@ func (e *Engine) PrepareEditorPlanning(ctx context.Context, id, projectID string
 		if err = json.Unmarshal(t.Steps[i].Output, &value); err != nil || tool.output.Validate(value) != nil || json.Unmarshal(t.Steps[i].Output, &receipt) != nil || receipt.ProviderID != t.Input.Editor.ProviderID || receipt.Model != t.Input.Editor.ProviderModel {
 			return editor.AssistantResult{}, problem("workflow_input", "已保存剪辑回执不可用")
 		}
+		deps := map[string]json.RawMessage{}
+		for _, step := range t.Steps {
+			if step.State == Succeeded {
+				deps[step.NodeID] = step.Output
+			}
+		}
+		transcripts, transcriptErr := e.editorTranscripts(p, t.Input.Editor, deps)
+		if transcriptErr != nil {
+			return editor.AssistantResult{}, transcriptErr
+		}
 		var result editor.AssistantResult
 		if t.Input.Editor.Conversation {
-			_, proposal, prepareErr := editor.PrepareConversation(p, t.Input.Editor.Input, receipt.Result.Reply)
+			_, proposal, prepareErr := editor.PrepareConversationTranscripts(p, t.Input.Editor.Input, transcripts, receipt.Result.Reply)
 			if prepareErr != nil {
 				return result, prepareErr
 			}

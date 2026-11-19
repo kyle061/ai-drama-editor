@@ -1,3 +1,5 @@
+import { BatchEditor } from "./BatchEditor";
+import { OperationTrace } from "./OperationTrace";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Send, Settings2, Video, Captions } from "lucide-react";
@@ -36,27 +38,37 @@ export function EditorConversation({
   project,
   busy,
   status,
+  speechStatus,
+  transcriptionEnabled,
   framesAllowed,
   providers,
   onPreview,
   onSettings,
   onSeek,
   onCaptions,
+  onBatch,
+  onLocate,
 }: {
   project: Project;
   busy: boolean;
   status: Bootstrap["aiTextTasks"]["plan"];
+  speechStatus: Bootstrap["aiSpeechTask"];
+  transcriptionEnabled: boolean;
   framesAllowed: boolean;
   providers: ProviderConfig[];
   onPreview: (id: string) => void;
   onSettings: () => void;
   onSeek: (assetId: string, sourceMs: number) => void;
   onCaptions: () => void;
+  onBatch: (request: unknown) => Promise<Project | undefined>;
+  onLocate: (clipId: string, atMs: number) => void;
 }) {
   const hasVisual = project.clips.some((c) => c.track === "video");
   const draft = useEditorState((s) => s.conversationDrafts[project.id] || "");
   const setDraft = useEditorState((s) => s.setConversationDraft);
   const [frames, setFrames] = useState(framesAllowed);
+  const [subtitles, setSubtitles] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [seconds, setSeconds] = useState(60);
   const [sending, setSending] = useState(false),
     [error, setError] = useState("");
@@ -85,17 +97,22 @@ export function EditorConversation({
     setSending(true);
     setError("");
     try {
+      const node = task.steps.find((s) => s.requiresRetry)?.nodeId;
+      const speech = node?.startsWith("asr_")
+        ? task.input.editor!.transcription
+        : undefined;
+      const binding =
+        speech?.overrides?.[node!] || speech || task.input.editor!;
       const provider = providers.find(
-        (p) => p.id === (retryProvider || task.input.editor!.providerId),
+        (p) => p.id === (retryProvider || binding.providerId),
       );
       await api("/production/tasks/" + task.id + "/control", {
         action,
         revision: task.revision,
         ...(action === "retry"
           ? {
-              providerId: provider?.id || task.input.editor!.providerId,
-              providerModel:
-                provider?.model || task.input.editor!.providerModel,
+              providerId: provider?.id || binding.providerId,
+              providerModel: provider?.model || binding.providerModel,
             }
           : {}),
       });
@@ -114,6 +131,12 @@ export function EditorConversation({
       onSettings();
       return;
     }
+    if (subtitles && !speechStatus.ready) {
+      setError(
+        "请在App的AI设置中绑定并分配支持真实时间戳的语音识别服务，再生成字幕。",
+      );
+      return;
+    }
     setSending(true);
     setError("");
     try {
@@ -126,9 +149,17 @@ export function EditorConversation({
           providerModel: status.model,
           parentTaskId: latest?.id || "",
           inspectFrames: frames && framesAllowed && hasVisual,
+          ...(subtitles
+            ? {
+                transcription: {
+                  providerId: speechStatus.providerId,
+                  providerModel: speechStatus.model,
+                },
+              }
+            : {}),
           input: {
             autoCut: true,
-            subtitles: false,
+            subtitles,
             goal: draft,
             durationMs: seconds * 1000,
             language: "",
@@ -206,8 +237,18 @@ export function EditorConversation({
         {tasks.map((task) => {
           const result = task.steps.find((s) => s.nodeId === "plan")?.output as
             Receipt | undefined;
-          const attempts =
-            task.steps.find((s) => s.nodeId === "plan")?.attempts || [];
+          const attempts = task.steps.flatMap((s) =>
+            s.attempts.map((a) => ({ ...a, nodeId: s.nodeId })),
+          );
+          const current = task.steps.find(
+            (s) =>
+              s.state === "running" ||
+              (s.state === "paused" && s.requiresRetry),
+          );
+          const currentLabel = task.workflow.nodes.find(
+            (n) => n.id === current?.nodeId,
+          )?.label;
+          const asr = task.steps.filter((s) => s.nodeId.startsWith("asr_"));
           const applied = project.history.some(
             (h) => h.assistantTaskId === task.id,
           );
@@ -222,7 +263,11 @@ export function EditorConversation({
                 {task.input.editor!.input.goal}
               </p>
               <p role="status" className="mb-2 text-xs text-[var(--muted)]">
-                {applied ? "方案曾应用，当前以时间线为准" : states[task.state]}
+                {applied
+                  ? "方案曾应用，当前以时间线为准"
+                  : currentLabel
+                    ? `${states[task.state]} · ${currentLabel}`
+                    : states[task.state]}
               </p>
               {result?.message && (
                 <p className="whitespace-pre-wrap break-words leading-6">
@@ -235,8 +280,10 @@ export function EditorConversation({
                 <details className="mt-3 text-xs text-[var(--muted)]">
                   <summary className="cursor-pointer">
                     {result.evidence.frames.length
-                      ? `实际分析 ${result.evidence.frames.length} 张抽样画面 · 未发送音频`
-                      : "仅依据文字与已有字幕 · 未分析画面/音频"}
+                      ? `实际分析 ${result.evidence.frames.length} 张抽样画面${asr.length ? " · 原声另经ASR识别" : " · 未发送音频"}`
+                      : asr.length
+                        ? "依据真实ASR与文字 · 未分析画面"
+                        : "仅依据文字与已有字幕 · 未分析画面/音频"}
                   </summary>
                   <p className="mt-2 leading-5">
                     抽样不能覆盖所有事件。以下时间来自源素材，点击定位当前时间线中的对应画面。
@@ -252,6 +299,93 @@ export function EditorConversation({
                       </button>
                     ))}
                   </div>
+                </details>
+              )}
+              {asr.length > 0 && (
+                <details className="mt-3 text-xs text-[var(--muted)]">
+                  <summary className="cursor-pointer">
+                    原声识别与字幕 ·{" "}
+                    {asr.filter((s) => s.state === "succeeded").length}/
+                    {asr.length} 份
+                  </summary>
+                  <p className="mt-2 leading-5">
+                    {applied
+                      ? "这些是原始识别结果；已确认的字幕随裁切映射，当前以字幕轨和人工校对为准。"
+                      : "识别结果尚未写入工程。确认整体方案后映射到保留片段，已校对字幕继续保留。"}
+                  </p>
+                  {asr.map((step) => {
+                    const receipt = step.output as
+                      | {
+                          providerId: string;
+                          model: string;
+                          result: {
+                            assetId: string;
+                            segments: {
+                              startMs: number;
+                              endMs: number;
+                              text: string;
+                            }[];
+                            chunks: number;
+                            cachedChunks: number;
+                          };
+                        }
+                      | undefined;
+                    return (
+                      <div key={step.nodeId} className="mt-3">
+                        <p>
+                          {
+                            task.workflow.nodes.find(
+                              (n) => n.id === step.nodeId,
+                            )?.label
+                          }{" "}
+                          ·{" "}
+                          {step.state === "succeeded"
+                            ? "识别结果已保存"
+                            : states[step.state]}
+                        </p>
+                        {receipt && (
+                          <>
+                            <p className="my-2">
+                              {receipt.providerId} · {receipt.model} ·{" "}
+                              {receipt.result.chunks} 段，复用缓存{" "}
+                              {receipt.result.cachedChunks}{" "}
+                              段；Token与费用未返回。
+                            </p>
+                            <div
+                              className="max-h-48 overflow-auto space-y-2"
+                              aria-label="真实转写字幕"
+                            >
+                              {receipt.result.segments.map((s, i) => (
+                                <button
+                                  key={i}
+                                  className="block w-full text-left leading-5 hover:text-[var(--text)]"
+                                  onClick={() =>
+                                    onSeek(receipt.result.assetId, s.startMs)
+                                  }
+                                >
+                                  {formatTimecode(s.startMs)}–
+                                  {formatTimecode(s.endMs)} {s.text}
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })}
+                </details>
+              )}
+              {applied && (
+                <details className="mt-3 text-xs text-[var(--muted)]">
+                  <summary className="cursor-pointer">已保存的原子操作</summary>
+                  <OperationTrace
+                    operations={
+                      project.history.find((h) => h.assistantTaskId === task.id)
+                        ?.operations || []
+                    }
+                    saved
+                    onLocate={onLocate}
+                  />
                 </details>
               )}
               {result?.report && task.state === "succeeded" && !applied && (
@@ -301,8 +435,12 @@ export function EditorConversation({
                     (Receipt & { receipt?: Receipt }) | undefined;
                   const usage = (raw?.receipt || raw)?.usage;
                   return (
-                    <p key={attempt.number} className="mt-2 leading-5">
-                      第{attempt.number}次：{attempt.error || "已完成"}；
+                    <p
+                      key={attempt.nodeId + attempt.number}
+                      className="mt-2 leading-5"
+                    >
+                      {attempt.nodeId} · 第{attempt.number}次：
+                      {attempt.error || "已完成"}；
                       {usage
                         ? `输入 ${usage.inputTokens ?? "未返回"} / 输出 ${usage.outputTokens ?? "未返回"} Token`
                         : "未取得用量回执"}
@@ -374,98 +512,126 @@ export function EditorConversation({
           );
         })}
       </div>
-      <form
-        className="mt-1 flex flex-col gap-3 border-t border-[var(--line)] pt-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <div className="conversation-options">
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={frames && framesAllowed && hasVisual}
-              disabled={!framesAllowed || !hasVisual || sending || working}
-              onChange={(e) => setFrames(e.target.checked)}
-            />
-            <Video size={14} />
-            分析实际画面
+      {!batchOpen && (
+        <form
+          className="mt-1 flex flex-col gap-3 border-t border-[var(--line)] pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+        >
+          <div className="conversation-options">
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={frames && framesAllowed && hasVisual}
+                disabled={!framesAllowed || !hasVisual || sending || working}
+                onChange={(e) => setFrames(e.target.checked)}
+              />
+              <Video size={14} />
+              分析实际画面
+            </label>
+            {transcriptionEnabled && (
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={subtitles}
+                  disabled={sending || working}
+                  onChange={(e) => setSubtitles(e.target.checked)}
+                />
+                <Captions size={14} /> 自动字幕
+              </label>
+            )}
+            {subtitles && (
+              <p className="text-xs leading-5 text-[var(--muted)]">
+                {speechStatus.ready
+                  ? `原声识别：${speechStatus.providerName} · ${speechStatus.model}`
+                  : speechStatus.message}
+              </p>
+            )}
+            {!framesAllowed && (
+              <p className="text-xs leading-5 text-[var(--muted)]">
+                需要在App设置授权当前服务接收视频关键帧；也可先进行文字对话。
+              </p>
+            )}
+            <label className="flex items-center justify-between gap-2 text-xs">
+              时长（秒）
+              <input
+                aria-label="对话剪辑目标时长"
+                className="w-20"
+                type="number"
+                min={1}
+                max={3600}
+                value={seconds}
+                onChange={(e) => setSeconds(Number(e.target.value))}
+              />
+            </label>
+          </div>
+          <label className="sr-only" htmlFor="editor-chat-message">
+            向AI说明剪辑要求
           </label>
-          {!framesAllowed && (
-            <p className="text-xs leading-5 text-[var(--muted)]">
-              需要在App设置授权当前服务接收视频关键帧；也可先进行文字对话。
+          <textarea
+            id="editor-chat-message"
+            className="resize-y text-[13px] leading-6"
+            rows={3}
+            value={draft}
+            maxLength={10000}
+            onChange={(e) => setDraft(project.id, e.target.value)}
+            placeholder="例如：分析视频，保留制作过程，去掉重复片段…"
+            disabled={sending}
+          />
+          {error && (
+            <p className="warning" role="alert">
+              {error}
             </p>
           )}
-          <label className="flex items-center justify-between gap-2 text-xs">
-            时长（秒）
-            <input
-              aria-label="对话剪辑目标时长"
-              className="w-20"
-              type="number"
-              min={1}
-              max={3600}
-              value={seconds}
-              onChange={(e) => setSeconds(Number(e.target.value))}
-            />
-          </label>
-        </div>
-        <label className="sr-only" htmlFor="editor-chat-message">
-          向AI说明剪辑要求
-        </label>
-        <textarea
-          id="editor-chat-message"
-          className="resize-y text-[13px] leading-6"
-          rows={3}
-          value={draft}
-          maxLength={10000}
-          onChange={(e) => setDraft(project.id, e.target.value)}
-          placeholder="例如：分析视频，保留制作过程，去掉重复片段…"
-          disabled={sending}
-        />
-        {error && (
-          <p className="warning" role="alert">
-            {error}
+          <div className="conversation-actions">
+            <button
+              className="button primary"
+              type="submit"
+              disabled={
+                sending ||
+                working ||
+                busy ||
+                query.isPending ||
+                !!query.error ||
+                !draft.trim() ||
+                !Number.isFinite(seconds) ||
+                seconds < 1 ||
+                seconds > 3600
+              }
+            >
+              <Send size={14} />
+              {sending
+                ? "正在保存…"
+                : working
+                  ? "正在处理已保存消息"
+                  : status.ready
+                    ? "发送给 AI"
+                    : "配置 AI 服务"}
+            </button>
+            <button
+              className="button"
+              type="button"
+              aria-label="字幕识别与校对"
+              onClick={onCaptions}
+            >
+              <Captions size={16} />
+            </button>
+          </div>
+          <p className="text-xs leading-5 text-[var(--muted)]">
+            {transcriptionEnabled
+              ? "分析、原声识别和裁切在同一任务中保存，整体确认后应用。"
+              : "支持抽样分析与裁切重排；字幕需ASR服务。"}
           </p>
-        )}
-        <div className="conversation-actions">
-          <button
-            className="button primary"
-            type="submit"
-            disabled={
-              sending ||
-              working ||
-              busy ||
-              query.isPending ||
-              !!query.error ||
-              !draft.trim() ||
-              !Number.isFinite(seconds) ||
-              seconds < 1 ||
-              seconds > 3600
-            }
-          >
-            <Send size={14} />
-            {sending
-              ? "正在保存…"
-              : working
-                ? "正在处理已保存消息"
-                : status.ready
-                  ? "发送给 AI"
-                  : "配置 AI 服务"}
-          </button>
-          <button
-            className="button"
-            type="button"
-            aria-label="字幕识别与校对"
-            onClick={onCaptions}
-          >
-            <Captions size={16} />
-          </button>
-        </div>
-        <p className="text-xs leading-5 text-[var(--muted)]">
-          支持抽样分析与裁切重排；字幕需ASR服务。
-        </p>
-      </form>
+        </form>
+      )}
+      <BatchEditor
+        project={project}
+        busy={busy || sending || working}
+        onPrepare={onBatch}
+        onOpenChange={setBatchOpen}
+      />
     </section>
   );
 }

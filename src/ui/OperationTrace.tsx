@@ -1,0 +1,143 @@
+import { useState } from "react";
+import { ChevronLeft, ChevronRight, Crosshair } from "lucide-react";
+import type { AtomicOperationRecord, Clip } from "../core/types";
+import { formatTimecode } from "../core/time";
+const names: Record<string, string> = {
+  split: "切割片段",
+  trim: "裁切源范围",
+  move: "移动片段",
+  delete: "删除片段",
+  addClip: "添加片段",
+  setVolume: "调整音量",
+  addCue: "映射字幕",
+  updateCue: "修改字幕",
+  deleteCue: "删除字幕",
+  setCrop: "调整画面焦点",
+  setAudioFades: "声音淡入淡出",
+};
+export function OperationTrace({
+  operations,
+  saved = false,
+  onLocate,
+  clips = [],
+}: {
+  operations: AtomicOperationRecord[];
+  saved?: boolean;
+  clips?: Clip[];
+  onLocate?: (clipId: string, atMs: number) => void;
+}) {
+  const [cursor, setCursor] = useState(0);
+  if (!operations.length) return null;
+  const start = Math.min(cursor, Math.max(0, operations.length - 1));
+  return (
+    <section
+      className="mt-3 text-xs"
+      aria-label={saved ? "已保存原子操作" : "待确认原子操作"}
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-[var(--muted)]">
+          {saved ? "实际保存的操作" : "已校验，等待整体确认"} · {start + 1}–
+          {Math.min(start + 3, operations.length)} / {operations.length}
+        </span>
+        <div className="flex gap-1">
+          <button
+            className="button"
+            aria-label="前三项操作"
+            disabled={start === 0}
+            onClick={() => setCursor(Math.max(0, start - 3))}
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <button
+            className="button"
+            aria-label="后三项操作"
+            disabled={start + 3 >= operations.length}
+            onClick={() => setCursor(start + 3)}
+          >
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      </div>
+      <ol start={start + 1} className="list-none space-y-2">
+        {operations.slice(start, start + 3).map((op, i) => {
+          const before =
+            op.before.clips.find((c) => c.id === op.targetId) ||
+            op.before.clips[0];
+          const after =
+            op.after.clips.find((c) => c.id === op.targetId) ||
+            op.after.clips[0];
+          const cue =
+            op.after.cues.find((c) => c.id === op.targetId) ||
+            op.before.cues.find((c) => c.id === op.targetId);
+          const clip =
+            (saved ? after || before : before || after) ||
+            clips.find((c) => c.id === cue?.clipId);
+          const params =
+            typeof op.parameters === "object" && op.parameters !== null
+              ? (op.parameters as Record<string, unknown>)
+              : {};
+          let at =
+            cue?.absoluteInMs ??
+            (clip ? clip.timelineInMs + (cue?.offsetInClipMs || 0) : undefined);
+          if (op.operationType === "split" && clip) {
+            if (typeof params.atMs === "number") at = params.atMs;
+            else if (typeof params.atSourceMs === "number")
+              at = clip.timelineInMs + params.atSourceMs - clip.sourceInMs;
+          }
+          return (
+            <li
+              key={op.operationId}
+              className="border-b border-[var(--line)] pb-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <strong>
+                  {start + i + 1}. {names[op.operationType] || op.operationType}
+                </strong>
+                {onLocate && at !== undefined && (
+                  <button
+                    className="button"
+                    onClick={() => onLocate(clip?.id || cue?.clipId || "", at)}
+                    aria-label={`定位第${start + i + 1}项操作`}
+                  >
+                    <Crosshair size={13} />
+                    {formatTimecode(at)}
+                  </button>
+                )}
+              </div>
+              {clip && (
+                <p className="mt-1 break-words leading-5 text-[var(--muted)]">
+                  源 {formatTimecode(clip.sourceInMs)}–
+                  {formatTimecode(clip.sourceOutMs)}
+                  {before &&
+                  after &&
+                  (before.sourceInMs !== after.sourceInMs ||
+                    before.sourceOutMs !== after.sourceOutMs)
+                    ? ` → ${formatTimecode(after.sourceInMs)}–${formatTimecode(after.sourceOutMs)}`
+                    : ""}{" "}
+                  · 时间线 {formatTimecode(clip.timelineInMs)}
+                </p>
+              )}
+              {cue && <p className="mt-1 break-words leading-5">{cue.text}</p>}
+              <details className="mt-1 text-[var(--muted)]">
+                <summary className="cursor-pointer">真实操作参数</summary>
+                <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all text-xs">
+                  {JSON.stringify(op.parameters, null, 2)}
+                </pre>
+              </details>
+            </li>
+          );
+        })}
+      </ol>
+      {saved && (
+        <p className="mt-2 leading-5 text-[var(--muted)]">
+          这是同批操作的执行记录，部分中间结果可能被后续操作调整；当前以时间线为准。
+        </p>
+      )}
+      {!saved && (
+        <p className="mt-2 leading-5 text-[var(--muted)]">
+          这里只审阅真实暂存记录；工程尚未修改。确认时整批保存，取消或关闭则不提交。
+        </p>
+      )}
+    </section>
+  );
+}

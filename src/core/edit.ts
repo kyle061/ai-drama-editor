@@ -71,7 +71,7 @@ export function applyCommands(
 function applyOne(project: Project, command: Command, impact: Impact): void {
   switch (command.type) {
     case "addClip":
-      return addClip(project, command.clip, impact);
+      return addClip(project, command.clip, impact, command.ripple);
     case "split":
       return splitClip(project, command, impact);
     case "trim":
@@ -181,7 +181,12 @@ function shiftFollowers(
   }
 }
 
-function addClip(project: Project, clip: Clip, impact: Impact): void {
+function addClip(
+  project: Project,
+  clip: Clip,
+  impact: Impact,
+  ripple = true,
+): void {
   if (project.clips.some((item) => item.id === clip.id)) return;
   if (!project.assets.some((asset) => asset.id === clip.assetId)) {
     throw new AppError(
@@ -214,7 +219,7 @@ function addClip(project: Project, clip: Clip, impact: Impact): void {
         0,
       );
   }
-  shiftFollowers(project, next.track, next.timelineInMs, duration);
+  if (ripple) shiftFollowers(project, next.track, next.timelineInMs, duration);
   project.clips.push(next);
   impact.createdIds.push(next.id);
 }
@@ -329,13 +334,14 @@ function trimClip(
     else if (cue.offsetInClipMs + cue.durationMs > newDuration)
       cue.durationMs = newDuration - cue.offsetInClipMs;
   }
-  shiftFollowers(
-    project,
-    clip.track,
-    clip.timelineInMs + oldDuration,
-    newDuration - oldDuration,
-    clip.id,
-  );
+  if (command.ripple !== false)
+    shiftFollowers(
+      project,
+      clip.track,
+      clip.timelineInMs + oldDuration,
+      newDuration - oldDuration,
+      clip.id,
+    );
 }
 
 function moveClip(
@@ -345,6 +351,10 @@ function moveClip(
 ): void {
   const clip = clipById(project, command.clipId);
   assertMutable(clip, "移动", command.overrideLock ?? false);
+  if (command.ripple === false) {
+    clip.timelineInMs = command.timelineInMs;
+    return;
+  }
   const duration = clipDurationMs(clip);
   const oldStart = clip.timelineInMs;
   project.clips = project.clips.filter((item) => item.id !== clip.id);

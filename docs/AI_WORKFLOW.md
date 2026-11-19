@@ -4,7 +4,17 @@
 
 ## 依赖和数据权威
 
-2026-11-20 M1.1：主编辑器连续对话复用本Engine的`input.editor`、`project_summary`/`plan_editor_edit`、原私有传输和Python唯一Gateway；没有新增队列、节点kind或可编辑Store。软件与真实供应商验证分开记录，见[对话验收](EDITOR_CONVERSATION_ACCEPTANCE.md)。对话内ASR组合、三步逐项执行、多图层和模板仍未交付。
+2026-11-20 M1.1：主编辑器连续对话复用本Engine的`input.editor`、`project_summary`/`plan_editor_edit`、原私有传输和Python唯一Gateway；没有新增队列、节点kind或可编辑Store。软件与真实供应商验证分开记录，见[对话验收](EDITOR_CONVERSATION_ACCEPTANCE.md)。后续M1.2已接入对话内ASR组合，见下节；三步自动逐项执行、多图层和模板仍未交付。
+
+### 对话内原声字幕组合（M1.2）
+
+EditorRequest可选`transcription:{providerId,providerModel}`并选择`input.subtitles=true`。Go仅从当前视频轨派生有原声素材，串行`project→asr_0→…→asr_n→plan`，复用已登记`transcribe_audio`而非新队列/工具；plan依赖全部识别回执。素材最多16份，1GB常规工程副本，既有ASR按300秒切段，最多60段；单工具回执60KB、任务依赖1MB、节点120秒，越限明确停止，已有分段缓存保留。这些是防护上限，不是长素材质量/性能承诺。
+
+Python的editor分支复核expectedModel/工程内路径/前后SHA，调用原transcribe→唯一Gateway。每段重查当前音频授权和ASR预算，结果保留真实语言/句段时间、chunks/cachedChunks，未返回的Token/费用标未知。Go核对服务、模型、资产/摘要及原字幕映射；文本规划收到真实transcripts，画面证据仍不声称规划模型收到原始音频。无proposal且选字幕时也返回纯字幕整体预览，不强迫裁切；没有选择时拒绝附加ASR。
+
+已完成ASR节点持久保存，规划失败/重启后手动retry不重发ASR；失败或在途ASR暂停，不能用resume重放。操作者retry可改未完成ASR节点服务，Overrides由Go记录，已完成节点保留各自绑定。确认前重验工程/源摘要和完整回执；取消、重建预览、确认均不发模型。人工校对保留，跨分割片段映射复用原算法，最终一次Store提交/一次撤销。
+
+兼容发布默认关闭创建，仅隔离验收用AUTO_STUDIO_EDITOR_TRANSCRIPTION=1；部署及两平台包验证完成后在后续提交启用。旧M1.1版不能读取这类新DAG，必须先安装支持读取的新版本再启用，不能将“旧工具ID”误当完整向后兼容。
 
 ### 编辑器对话合同
 

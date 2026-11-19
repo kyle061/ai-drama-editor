@@ -1,0 +1,33 @@
+# MotionGit参考接入验收
+
+本轮基于用户的新视频和固定公开仓库版本，来源与许可见[REFERENCE_VIDEO_REVIEW.md](REFERENCE_VIDEO_REVIEW.md)第6节。继续原Project/EDL、Go原子命令、Python Gateway、Go持久任务及原OperationPreview，不替换专业编辑器。
+
+## 已实现的代码
+
+- 对话勾选自动字幕后，原Workflow的project→逐素材ASR→plan；真实时间戳成为模型选段依据，字幕与裁切一次预览确认。没有proposal时允许仅添加字幕，问答未选字幕时仍只读。
+- 复用Python原300秒分段ASR/按源摘要和服务模型隔离缓存、逐段Go音频授权/预算及Go TranscriptCommands。规划失败、重启和重开预览不重复成功识别；在途/失败人工retry，不能resume重发。失败ASR节点可手动换服务，完成节点保存各自原绑定。
+- Go PrepareBatch独立转换基础MEP ops，严格版本基线、秒数、100项/2MB、已登记asset://、锁定/必留、最终EDL。cut稳定右ID，move/trim/add不波纹，remove可显式波纹，音量上限2。整批暂存、取消、确认、一次撤销/重做和确认幂等。
+- 同一编辑器提供上下文复制/可手动复制回退和批量JSON预览；外部指令是数据。操作记录每组三项来自真实AtomicOperationRecord，包含范围/参数/时间定位，区分待确认与已保存；没有定时假进度。
+- 新增只读GET `/api/projects/:id/batch-context`、原预览动作POST `batch-edit`；原editor-conversation增加可选transcription快照，原能力GET增加transcription布尔。Go私有`/editor/batch/context|prepare`不直接写项目。
+
+## 实际验证
+
+本机：App 19文件119项；Python127项；Go8个业务测试包、editor/workflow/httpapi race；生产构建；发布门禁3项通过。之后新增的多ASR换服务/必留与null时间负例定向回归通过；最终CI再次完整执行。
+
+明确模拟供应商验收：真实媒体→FFmpeg抽样/音频→Python Gateway→真实ASR句段格式→Go选段与字幕映射→取消/重开/确认/幂等/撤销重做→真实烧录MP4。正常路径ASR1次、规划1次；音频撤权/预算阻止时请求0。规划失败后的ASR成功回执可重启复用；另测第二ASR失败换服务，第一份不重发。模型语义/识别质量不由模拟供应商证明。
+
+浏览器实际点击：勾自动字幕并发送→保存回复/原始ASR→取消后1片段0字幕不变→刷新重开原结果→确认后2片段2字幕→人工改第一句，直接落盘且无新增弹窗→复制上下文/受限ops音量预览→确认后属性面板实测60%。源测试媒体为明确彩条/音调夹具。截图在本机`outputs/ai-auto-studio-motiongit-2026-11-20`，不作为真实语义质量证据。
+
+安装包脚本新增editorSubtitlesFixture与batchEditingFixture，并进入发布门禁；实际GitHub/服务器结果在完成后补记，不用本机测试代替双平台安装。
+
+## 兼容与容量
+
+先兼容发布，默认关闭新字幕DAG创建，隔离安装验收启用AUTO_STUDIO_EDITOR_TRANSCRIPTION=1；同SHA服务器和双平台通过后，后续提交启用默认。旧M1.1工作流读取器不认识此会话，不能提前在其工作区创建。工程格式/EDL字段无变化，普通剪辑无Token仍可用。
+
+当前ASR工具每回执60KB、依赖输入1MB、单节点120秒，最多16素材/每素材1GB/ASR最多60×300秒；超过上限明确失败，不能按这些上限宣称长视频质量/性能已验收。原声不等于替换/混音音轨，相关高级对齐仍待补充。
+
+本次部署前磁盘仅814718976字节；在独占部署锁下仅删除6个最旧已完成历史发布的可重建node_modules。当前ced411e与上一可回滚d5f032d程序/依赖保持，全部工程/素材/凭据保持，释放后3363373056字节。不是自动保留策略，也未删除历史源码。
+
+## 未完成
+
+完整MEP1文件目录、单密钥/心跳、look/roughcut/template/整单依赖撤回尚未实现；本桥接不能称为符合MEP1。未安装或复制MotionGit运行时/模板。多图层、确定性代码场景、三套视觉模板、真正的三步自动执行/暂停接管、真实ASR供应商及三类长素材/原生设备验收仍在原M1.3/M1.4与M2～M6，不以本次通过抵扣。下项优先完成真实执行反馈及同一工作台业务验收，再推进可编辑图层/模板。

@@ -107,6 +107,10 @@ export class Engine {
       input: AssemblyInput,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public assistant?: AssistantExecutor,
+    public batchExecutor?: (
+      project: Project,
+      request: unknown,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -277,6 +281,25 @@ export class Engine {
     const result = await this.assistant.prepare(p, input, transcripts, reply);
     signal?.throwIfAborted();
     return this.applyAssistantResult(p, result);
+  }
+  async batchEdit(p: Project, request: unknown) {
+    this.assertIdle(p);
+    if (!this.batchExecutor)
+      throw new AppError("backend", "缺少Go批量编辑服务");
+    const result = await this.batchExecutor(p, request);
+    this.snapshot(p);
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "批量编辑",
+      impact: "基础MEP ops转换；整体预览后提交",
+      operations: result.operations,
+    });
+    await this.store.save(p);
+    return p;
   }
   async savedAssistant(p: Project, taskId: string) {
     this.assertIdle(p);

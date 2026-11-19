@@ -1,3 +1,4 @@
+import { OperationTrace } from "./OperationTrace";
 import { Check, ArrowRight, AlertCircle } from "lucide-react";
 import type { OperationPreview } from "../core/edl";
 import { formatTimecode } from "../core/time";
@@ -14,6 +15,7 @@ export function OperationPreviewDialog({
   invalid,
   onCancel,
   onConfirm,
+  onLocate,
 }: {
   preview: OperationPreview;
   busy: boolean;
@@ -21,6 +23,7 @@ export function OperationPreviewDialog({
   invalid: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  onLocate: (clipId: string, atMs: number) => void;
 }) {
   const frames = useQuery({
     queryKey: ["operation-frames", preview.projectId, preview.id],
@@ -118,14 +121,11 @@ export function OperationPreviewDialog({
               })}
           </div>
         )}
-        <details className="operation-steps">
-          <summary>执行步骤 · {preview.steps.length}</summary>
-          <ol>
-            {preview.steps.map((step) => (
-              <li key={step.order}>{step.title}</li>
-            ))}
-          </ol>
-        </details>
+        <OperationTrace
+          operations={preview.operations}
+          clips={[...preview.before.clips, ...preview.after.clips]}
+          onLocate={onLocate}
+        />
         <div className="operation-changes" aria-label="编辑变化明细">
           {preview.changes.map((change, i) => (
             <section key={i}>

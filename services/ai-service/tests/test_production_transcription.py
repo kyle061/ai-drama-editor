@@ -72,3 +72,20 @@ def test_invalid_asr_never_fabricates_or_retries(production_audio, response):
     with pytest.raises(GatewayError):
         asyncio.run(ModelGateway(httpx.MockTransport(supplier), authorizer=granted).execute(production_audio))
     assert len(calls) == 1
+
+
+def test_editor_asr_reuses_real_media_pipeline_and_expected_model(production_audio):
+    production_audio.toolInput.update({"editor": True, "expectedModel": production_audio.provider.model})
+    calls = []
+    def supplier(request):
+        calls.append(request)
+        return httpx.Response(200, json={"language": "zh", "segments": [{"start": 0.1, "end": 0.9, "text": "明确的对话转写夹具"}]})
+    gateway = ModelGateway(httpx.MockTransport(supplier), authorizer=granted)
+    first = asyncio.run(gateway.execute(production_audio))
+    repeated = asyncio.run(gateway.execute(production_audio))
+    assert first["result"]["segments"][0]["startMs"] == 100
+    assert repeated["result"]["cachedChunks"] == 1 and len(calls) == 1
+    production_audio.toolInput["expectedModel"] = "changed-model"
+    with pytest.raises(GatewayError, match="模型配置已变化"):
+        asyncio.run(gateway.execute(production_audio))
+    assert len(calls) == 1

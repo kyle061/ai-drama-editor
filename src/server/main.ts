@@ -88,6 +88,7 @@ export async function startServer(
     backend.productionCaptions,
     backend.productionAssembly,
     backend.assistant,
+    backend.batchPrepare,
   );
   const operations = new OperationService(
     store,
@@ -384,6 +385,8 @@ export async function startServer(
           await store.flush(p.id);
           return apiJson(res, store.get(p.id));
         }
+        if (action === "batch-context" && req.method === "GET")
+          return apiJson(res, await backend.batchContext(p));
         if (action === "preview-frames" && req.method === "POST") {
           const b = z
             .object({ previewId: z.string() })

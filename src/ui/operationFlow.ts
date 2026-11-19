@@ -3,6 +3,7 @@ import type { Project } from "../core/types";
 
 export function needsOperationReview(route: string, body: unknown): boolean {
   return (
+    route === "batch-edit" ||
     route === "restore-edl" ||
     route === "translate" ||
     route === "transcribe" ||
