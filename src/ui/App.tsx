@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useCallback,
+  useMemo,
   type ReactNode,
   type ChangeEvent,
 } from "react";
@@ -106,6 +107,13 @@ type Page =
   | "settings"
   | "tasks"
   | "production";
+const editorToolNames: Partial<Record<Page, string>> = {
+  captions: "字幕与翻译",
+  production: "创作与配音",
+  tasks: "任务与导出",
+  trends: "参考素材",
+  settings: "AI 设置",
+};
 const shortTime = (ms: number) =>
   formatTimecode(ms).replace(/^00:/, "").slice(0, -1);
 const phaseLabels: Record<string, string> = {
@@ -295,7 +303,7 @@ export default function App() {
   ]);
   useEffect(() => () => assistantAbort.current?.abort(), []);
   useEffect(() => {
-    if (editorTool) toolDock.current?.scrollIntoView({ block: "nearest" });
+    if (editorTool) toolDock.current?.focus({ preventScroll: true });
   }, [editorTool]);
   const [script, setScript] = useState("");
   const [name, setName] = useState("我的视频");
@@ -974,6 +982,7 @@ export default function App() {
           importSrt={pickMedia}
           embedded={page === "editor"}
           onSeek={seek}
+          playhead={playhead}
         />
       )}
       {(page === "settings" ||
@@ -1521,7 +1530,33 @@ export default function App() {
                   </div>
                 </div>
                 <div className="editor-grid">
-                  <aside className="library">
+                  {editorTool && (
+                    <section
+                      ref={toolDock}
+                      className="workspace-tool-panel"
+                      tabIndex={-1}
+                      aria-labelledby="workspace-tool-heading"
+                    >
+                      <div className="workspace-tool-heading">
+                        <h2 id="workspace-tool-heading">
+                          {editorToolNames[editorTool]}
+                        </h2>
+                        <button
+                          className="button subtle"
+                          onClick={() => setEditorTool("")}
+                        >
+                          <ChevronLeft size={15} />
+                          返回素材
+                        </button>
+                      </div>
+                      <div className="workspace-tool-content" key={editorTool}>
+                        <WorkbenchToolBoundary key={editorTool}>
+                          {toolContent}
+                        </WorkbenchToolBoundary>
+                      </div>
+                    </section>
+                  )}
+                  <aside className="library" hidden={!!editorTool}>
                     <div className="section-heading">
                       <h2>
                         {project.mode === "edit" ? "项目素材" : "剧本与分镜"}
@@ -2293,7 +2328,7 @@ export default function App() {
                               className="ml-1 underline underline-offset-4"
                               onClick={() => openEditorTool("captions")}
                             >
-                              在下方校对与翻译字幕
+                              校对与翻译字幕
                             </button>
                           </p>
                         )}
@@ -2388,7 +2423,6 @@ export default function App() {
                   </aside>
                 </div>
                 <section
-                  ref={toolDock}
                   className="workspace-tool-dock"
                   aria-label="集成工具区"
                 >
@@ -2421,22 +2455,7 @@ export default function App() {
                         {title}
                       </button>
                     ))}
-                    {editorTool && (
-                      <button
-                        className="button"
-                        onClick={() => setEditorTool("")}
-                      >
-                        收起工具
-                      </button>
-                    )}
                   </div>
-                  {editorTool && (
-                    <div className="workspace-tool-content">
-                      <WorkbenchToolBoundary key={editorTool}>
-                        {toolContent}
-                      </WorkbenchToolBoundary>
-                    </div>
-                  )}
                 </section>
                 <Timeline
                   project={project}
@@ -2743,9 +2762,11 @@ function CaptionsPage({
   importSrt,
   embedded = false,
   onSeek,
+  playhead = 0,
 }: {
   embedded?: boolean;
   onSeek?: (atMs: number) => void;
+  playhead?: number;
   project: Project | null;
   busy: boolean;
   onAction: ProjectAction;
@@ -2756,6 +2777,9 @@ function CaptionsPage({
   const [start, setStart] = useState(0);
   const [speechAssetId, setSpeechAssetId] = useState("");
   const [speechLanguage, setSpeechLanguage] = useState("");
+  const [followPlayback, setFollowPlayback] = useState(true);
+  const captionsRoot = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLDivElement>(null);
   const speechAssets =
     project?.assets.filter(
       (a) =>
@@ -2765,7 +2789,44 @@ function CaptionsPage({
     ) || [];
   const speechAsset =
     speechAssets.find((a) => a.id === speechAssetId) || speechAssets[0];
-  const sources = project?.cues.filter((c) => c.role === "source") || [];
+  const timedSources = useMemo(
+    () =>
+      (project?.cues || [])
+        .filter((c) => c.role === "source")
+        .map((cue) => ({ cue, range: cueRange(cue, project?.clips || []) }))
+        .sort((a, b) => (a.range?.inMs || 0) - (b.range?.inMs || 0)),
+    [project?.cues, project?.clips],
+  );
+  const activeCueId = timedSources.find(
+    ({ range }) => range && playhead >= range.inMs && playhead < range.outMs,
+  )?.cue.id;
+  useEffect(() => {
+    if (!embedded || !followPlayback || !activeCueId) return;
+    const root = captionsRoot.current;
+    const row = activeRow.current;
+    const scroller = root?.closest<HTMLElement>(".workspace-tool-content");
+    if (!root || !row || !scroller) return;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      root.contains(focused) &&
+      (focused.matches("input, textarea, select") || focused.isContentEditable)
+    )
+      return;
+    const bounds = scroller.getBoundingClientRect();
+    const target = row.getBoundingClientRect();
+    const toolbarHeight =
+      root.querySelector(".caption-follow-toolbar")?.getBoundingClientRect()
+        .height || 0;
+    const visibleTop = bounds.top + toolbarHeight + 8;
+    if (
+      target.top < visibleTop ||
+      target.height > bounds.bottom - 12 - visibleTop
+    )
+      scroller.scrollTop += target.top - visibleTop;
+    else if (target.bottom > bounds.bottom - 12)
+      scroller.scrollTop += target.bottom - bounds.bottom + 12;
+  }, [activeCueId, embedded, followPlayback]);
   const speechControls = (
     <section className="mb-5 rounded-xl border border-white/10 bg-white/[0.025] p-4">
       <h2 className="mb-2 text-base font-semibold">从声音生成字幕</h2>
@@ -2830,31 +2891,8 @@ function CaptionsPage({
       </p>
     </section>
   );
-  return (
-    <div className={"content-page" + (embedded ? " embedded-captions" : "")}>
-      <div className="page-heading">
-        <div>
-          <h1>字幕与翻译</h1>
-          <p className="muted">对照校对每一句，让表达准确抵达。</p>
-        </div>
-        <div className="row wrap">
-          <Button disabled={busy || !project} onClick={importSrt}>
-            <Upload />
-            导入 SRT / VTT
-          </Button>
-          {project && (
-            <a
-              className="button"
-              href={"/api/projects/" + project.id + "/srt"}
-              download
-            >
-              <Download />
-              导出 SRT
-            </a>
-          )}
-        </div>
-      </div>
-      {!embedded && speechControls}
+  const captionOptions = (
+    <>
       {project && (
         <CaptionStyleEditor
           key={project.id}
@@ -2882,7 +2920,7 @@ function CaptionsPage({
         </label>
         <Button
           primary
-          disabled={busy || !sources.length}
+          disabled={busy || !timedSources.length}
           onClick={() => void onAction("translate", { language }, "翻译字幕")}
         >
           <Sparkles />
@@ -2892,15 +2930,69 @@ function CaptionsPage({
           需要配置在线翻译模型；保留已人工校对译文。
         </span>
       </div>
-      {sources.length ? (
+    </>
+  );
+  return (
+    <div
+      ref={captionsRoot}
+      className={"content-page" + (embedded ? " embedded-captions" : "")}
+    >
+      <div className="page-heading">
+        <div>
+          <h1>字幕与翻译</h1>
+          <p className="muted">对照校对每一句，让表达准确抵达。</p>
+        </div>
+        <div className="row wrap">
+          <Button disabled={busy || !project} onClick={importSrt}>
+            <Upload />
+            导入 SRT / VTT
+          </Button>
+          {project && (
+            <a
+              className="button"
+              href={"/api/projects/" + project.id + "/srt"}
+              download
+            >
+              <Download />
+              导出 SRT
+            </a>
+          )}
+        </div>
+      </div>
+      {!embedded && speechControls}
+      {embedded ? (
+        <details className="caption-extra-options">
+          <summary>字幕样式与翻译</summary>
+          {captionOptions}
+        </details>
+      ) : (
+        captionOptions
+      )}
+      {embedded && timedSources.length > 0 && (
+        <div className="caption-follow-toolbar">
+          <span className="muted small">
+            {activeCueId
+              ? `当前第 ${timedSources.findIndex(({ cue }) => cue.id === activeCueId) + 1} / ${timedSources.length} 句`
+              : `${timedSources.length} 句字幕`}
+          </span>
+          <button
+            className="button subtle"
+            aria-pressed={followPlayback}
+            onClick={() => setFollowPlayback(!followPlayback)}
+          >
+            <MonitorPlay size={15} />
+            跟随播放
+          </button>
+        </div>
+      )}
+      {timedSources.length ? (
         <div className="caption-table">
           <div className="caption-header">
             <span>时间</span>
             <span>原文</span>
             <span>译文</span>
           </div>
-          {sources.map((c) => {
-            const r = cueRange(c, project!.clips);
+          {timedSources.map(({ cue: c, range: r }) => {
             const translated = project!.cues.find(
               (x) =>
                 x.groupId === c.groupId &&
@@ -2908,7 +3000,14 @@ function CaptionsPage({
                 x.role === "translation",
             );
             return (
-              <div className="caption-row" key={c.id}>
+              <div
+                className="caption-row"
+                key={c.id}
+                ref={activeCueId === c.id ? activeRow : undefined}
+                aria-current={
+                  embedded && activeCueId === c.id ? "true" : undefined
+                }
+              >
                 <time className="mono small">
                   {onSeek && (
                     <button
@@ -2923,6 +3022,9 @@ function CaptionsPage({
                   <span className="muted">{shortTime(r?.outMs || 0)}</span>
                 </time>
                 <div>
+                  {embedded && (
+                    <span className="caption-field-label">原文</span>
+                  )}
                   <textarea
                     aria-label="字幕原文"
                     key={c.id + c.text}
@@ -2954,6 +3056,9 @@ function CaptionsPage({
                 <div>
                   {translated ? (
                     <>
+                      {embedded && (
+                        <span className="caption-field-label">译文</span>
+                      )}
                       <textarea
                         aria-label="字幕译文"
                         key={translated.id + translated.text}

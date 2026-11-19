@@ -184,6 +184,9 @@ export class Store {
       throw e;
     }
   }
+  async flush(projectId: string) {
+    while (this.saves.has(projectId)) await this.saves.get(projectId);
+  }
   async saveTrends() {
     await writeJson(path.join(this.directory, "trends.json"), this.trends);
   }

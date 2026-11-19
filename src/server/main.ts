@@ -378,7 +378,12 @@ export async function startServer(
         if (!route) throw new AppError("not_found", "接口不存在");
         const p = store.get(route[1]);
         const action = route[2];
-        if (!action && req.method === "GET") return apiJson(res, p);
+        if (!action && req.method === "GET") {
+          // Go workflows read the saved project; do not expose a terminal job
+          // state while its existing Store save is still in flight.
+          await store.flush(p.id);
+          return apiJson(res, p);
+        }
         if (action === "preview-frames" && req.method === "POST") {
           const b = z
             .object({ previewId: z.string() })

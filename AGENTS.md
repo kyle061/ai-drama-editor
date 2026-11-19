@@ -13,6 +13,7 @@
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；App 撤销/重做与 EDL 恢复通过 Go 无 Store 执行器复用既有内容快照。已提交生成任务、生成素材、导出记录与已发生预算不随撤销丢失。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
+- 工程GET响应先等待该工程已排队的Store保存完成，再发布任务状态，保证紧接的Go文件读取使用已落盘基线；等待屏障不新增保存或重发任务，保存失败继续返回真实错误。
 - App 的成片导出已迁至 Go `editor.Renderer`：仅接收已校验 EDL 2.0 与本地素材登记的不可变快照，复用既有 FFmpeg 渲染器，不打开/保存第二个 Project Store。Go 负责真实进度、任务 ID 幂等、取消等待与半成品清理；TypeScript 仅传输和把结果记入原工程，禁止回退 Node 渲染。导出目录由 Go 推导，拒绝外部素材/输出路径。桌面仍关闭实验 Go 编辑标志。
 - `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
 - `services/backend/internal/settings` 是服务配置、细分授权合并与 settings.json 的唯一写入权威；迁移适配层只在 Go 保存成功后更新内存镜像，不再自行写设置。Go 本机 API 需要独立随机服务会话并拒绝浏览器来源请求。

@@ -2,6 +2,8 @@
 
 2026-11-17 引入。保留现有 Project、Command、Engine、Store 和 formatVersion 1；新增的是服务端暂存与确认边界。
 
+`GET /api/projects/:id` 等待原Store中该工程已排队的保存完成后才响应。导出结束后的状态不能先于工程落盘对外发布，否则立即创建Go成片检查会读取旧基线并误报workflow_stale。该屏障只等待原保存队列，不写入工程、不重试任务；真实磁盘错误继续失败。
+
 ## 权威数据与 EDL
 
 `Project` 是唯一权威。`toEdl(project)` 返回 `ai-auto-studio/edl@1`：工程 ID、单调递增 revision、画幅、fps、总时长、素材摘要、原始 Clip 与 Cue。单位全部为毫秒。clip 的源入出点和时间线起点保留，字幕继续通过 clipId / offsetInClipMs 或 absoluteInMs 绑定。素材摘要不暴露本机路径。

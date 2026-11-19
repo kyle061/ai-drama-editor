@@ -4187,9 +4187,11 @@ kbd {
 .workspace-tool-content {
   --text-xs: 12px;
   --text-sm: 13px;
-  max-height: 46vh;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
   overflow: auto;
-  border-top: 1px solid #343a44;
+  overscroll-behavior: contain;
 }
 .workspace-tool-content .content-page,
 .workspace-tool-content .production-page {
@@ -4202,13 +4204,6 @@ kbd {
 }
 .workspace-tool-content .page-heading h1 {
   font-size: 19px;
-}
-.editor-main.tool-open {
-  overflow: auto;
-}
-.editor-main.tool-open .editor-grid {
-  min-height: 300px;
-  flex: 1 0 300px;
 }
 .caption-seek {
   display: block;
@@ -4264,21 +4259,12 @@ kbd {
   overflow: auto;
 }
 @media (max-width: 900px) {
-  .workspace-tool-content {
-    max-height: 65vh;
-  }
-  .editor-main.tool-open .editor-grid {
-    flex: none;
-  }
   .workspace-tools {
     padding: 10px;
     gap: 6px;
   }
   .workspace-tools .button {
     flex: 1 1 auto;
-  }
-  .workspace-tool-content .caption-row {
-    grid-template-columns: 80px minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 .assistant-primary-action {
@@ -4448,4 +4434,192 @@ kbd {
   .monitor-controls {
     flex: 1 1 auto;
   }
+}
+
+/* Editing tools share the media pane; opening them never adds a workspace row. */
+.editor-grid > .library[hidden] {
+  display: none;
+}
+.workspace-tool-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+}
+.workspace-tool-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  min-height: 45px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.workspace-tool-heading h2 {
+  margin: 0;
+  font-size: 13px;
+}
+.workspace-tool-heading .button {
+  min-height: 30px;
+  padding: 5px 8px;
+}
+.workspace-tool-panel .content-page,
+.workspace-tool-panel .production-page {
+  padding: 16px;
+}
+.workspace-tool-panel .page-heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.workspace-tool-panel .page-heading h1 {
+  font-size: 17px;
+}
+.workspace-tool-panel .page-heading p {
+  display: none;
+}
+.workspace-tool-panel .production-layout,
+.workspace-tool-panel .settings-layout,
+.workspace-tool-panel .settings-form,
+.workspace-tool-panel .assignment-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.workspace-tool-panel .production-history {
+  max-height: 180px;
+  overflow-y: auto;
+}
+.workspace-tool-panel .provider-nav {
+  display: flex;
+  flex-wrap: wrap;
+  flex-direction: row;
+  width: auto;
+  gap: 4px;
+}
+.workspace-tool-panel .provider-nav button {
+  width: auto;
+}
+.workspace-tool-panel .caption-header {
+  display: none;
+}
+.workspace-tool-panel .caption-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
+}
+.workspace-tool-panel .caption-row > time {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  grid-column: auto;
+  padding: 0;
+}
+.workspace-tool-panel .caption-row > time br {
+  display: none;
+}
+.workspace-tool-panel .caption-seek {
+  margin: 0;
+}
+.workspace-tool-panel .caption-row textarea {
+  min-height: 56px;
+  resize: vertical;
+}
+.workspace-tool-panel .caption-row[aria-current="true"] {
+  background: #b8efda0b;
+  box-shadow: inset 0 0 0 1px #b8efda55;
+}
+.caption-follow-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+  padding-block: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.caption-follow-toolbar [aria-pressed="true"] {
+  color: var(--mint);
+  border-color: #718b86;
+  background: #273b36;
+}
+.workspace-tool-panel .add-caption .row,
+.workspace-tool-panel .trend-form {
+  flex-wrap: wrap;
+}
+.workspace-tool-panel .production-page .sm\:grid-cols-3,
+.workspace-tool-panel .production-page .sm\:grid-cols-4 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.preview-column {
+  container-type: inline-size;
+}
+@container (max-width: 520px) {
+  .player-controls .transport {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .player-time {
+    flex: 1 0 100%;
+  }
+  .monitor-controls {
+    flex: 1 1 auto;
+  }
+  .player-stage {
+    padding-inline: 14px;
+  }
+}
+@media (min-width: 901px) {
+  .editor-main.tool-open {
+    overflow: hidden;
+  }
+  .editor-main.tool-open .editor-grid {
+    grid-template-columns: minmax(340px, 0.95fr) minmax(0, 1fr) 276px;
+    min-height: 0;
+    flex: 1 1 0;
+  }
+}
+@media (max-width: 900px) {
+  .editor-main.tool-open .editor-grid {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor-main.tool-open .preview-column {
+    grid-row: 1;
+  }
+  .workspace-tool-panel {
+    grid-row: 2;
+    height: 520px;
+    max-height: 70vh;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+.workspace-tool-panel .embedded-captions > .page-heading > div:first-child {
+  display: none;
+}
+.caption-extra-options {
+  margin-block: 8px 12px;
+}
+.caption-extra-options > summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 12px;
+  padding-block: 7px;
+}
+.caption-field-label {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 5px;
 }
