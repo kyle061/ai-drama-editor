@@ -288,3 +288,6 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - 本机ad-hoc变化会触发系统钥匙串检查；移除打开无Key编辑器时的无条件钥匙串探测，实际保存/读取Key仍严格使用系统加密，无明文降级。
 - Impeccable复核唯一文字对比度问题已修复，最终评分为resolved/ship（6.02:1），保留既有DESIGN.md体系。
 - 最终 `release/integrated-ai-final/AI Auto Studio-0.3.0-arm64.dmg` 校验和有效、只读挂载后严格seal通过，真实Electron进程/API全套验收通过：原无Key2片段/2字幕/3.022秒1080p H.264/AAC、声音渐变、PNG/策划/配音/ASR/分镜组合/资料包保持；新增统一剪辑字幕预算零发送、取消/确认/撤销/重做与烧录导出通过（ASR1次、文字2次）。报告 `outputs/ai-auto-studio-integrated-2026-11-19/local-macos-verification.json`。GitHub/线上发布结果完成后补记，不把本机包或网页验收当作Windows、真实模型质量或物理设备验收。
+
+- 最终功能SHA `311d30457ec8e6ed2b32608c4e164c5b9245098a`：完整验证/自动部署 [44457889377](https://github.com/kyle061/ai-drama-editor/actions/runs/44457889377)、双平台/发布 [44457889375](https://github.com/kyle061/ai-drama-editor/actions/runs/44457889375) 全部成功。Windows job135337275205实际NSIS安装，macOS job135337275606只读挂载DMG；两份包内报告均PASS，统一AI取消/确认/撤销重做及真实导出通过，一次ASR、两次文字规划；macOS资源签名PASS/ad-hoc/notarized=false。Release `desktop-v0.3.0-311d30457ec8` 已发布6文件，报告/manifest/SHA256SUMS实际下载并核对GitHub大小及摘要；本机未重下两个完整CI安装包，不当作物理设备或真实模型质量验收。
+- 线上HTTPS精确同SHA，原8个工程字节摘要、加密Key绑定标记和预算保持；未选功能的ai-edit返回400且原工程不变。当前ASR任务配置为OpenAI/gpt-6.1-sol，ready只代表配置齐全，其真实语音能力尚未验收，需要实际ASR服务/模型。默认分支README `f2d530d` 已推送集成操作说明、开发包信任边界与真实截图。
