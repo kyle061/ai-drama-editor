@@ -154,6 +154,11 @@ export async function startBackend(directory: string) {
   };
   return {
     assistant: {
+      saved: (project, taskId) =>
+        request(
+          "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-editor",
+          { projectId: project.id },
+        ),
       context: (project, input, transcripts) =>
         request("/editor/assistant/context", { project, input, transcripts }),
       prepare: (project, input, transcripts, reply) =>

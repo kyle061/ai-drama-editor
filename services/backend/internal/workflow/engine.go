@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -133,6 +134,9 @@ func Open(directory string) (*Engine, error) {
 						return nil, errors.New("Agent 会话格式无效")
 					}
 				}
+				if t.Input.Editor != nil && !validEditorSession(t.Input.Editor) {
+					return nil, errors.New("已保存的剪辑任务输入无效")
+				}
 				for i, s := range t.Steps {
 					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) {
 						return nil, errors.New("转写会话缺少配音来源")
@@ -143,7 +147,7 @@ func Open(directory string) (*Engine, error) {
 					if t.Workflow.Nodes[i].ToolID == "generate_image" && !validImageSession(t.Input.Agent) {
 						return nil, errors.New("图像生成会话格式无效")
 					}
-					if t.Workflow.Nodes[i].Kind == "tool" && t.Input.Agent == nil {
+					if t.Workflow.Nodes[i].Kind == "tool" && t.Input.Agent == nil && t.Input.Editor == nil {
 						return nil, errors.New("工具任务缺少 Agent 会话")
 					}
 					if s.NodeID != t.Workflow.Nodes[i].ID || !validState(s.State) || s.State == Queued || s.State == Succeeded && !json.Valid(s.Output) || s.State == Waiting && t.Workflow.Nodes[i].Kind != "approval" {
@@ -309,6 +313,9 @@ func (e *Engine) create(req CreateRequest, session *AgentSession) (Task, error) 
 	return e.createAtBaseline(req, session, "")
 }
 func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expectedSHA string) (Task, error) {
+	return e.createConfigured(req, session, expectedSHA, nil, nil)
+}
+func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expectedSHA string, editSession *EditorSession, definition *Definition) (Task, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err := e.available(); err != nil {
@@ -328,12 +335,23 @@ func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expe
 		if string(a) != string(b) || t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
 			return Task{}, problem("workflow_conflict", "同一请求 ID 不能用于不同任务")
 		}
+		a, _ = json.Marshal(editSession)
+		b, _ = json.Marshal(t.Input.Editor)
+		if string(a) != string(b) {
+			return Task{}, problem("workflow_conflict", "同一请求ID不能用于不同剪辑目标")
+		}
 		return copyValue(t), nil
 	}
 	if len(e.tasks) >= 1000 {
 		return Task{}, problem("workflow_limit", "工作流任务已达 1000 条，请先归档工作区")
 	}
 	d, ok := e.templates[templateKey(req.WorkflowID, req.Version)]
+	if definition != nil {
+		d, ok = *definition, true
+		if err := validate(d); err != nil {
+			return Task{}, err
+		}
+	}
 	if !ok {
 		return Task{}, problem("workflow_input", "模板版本不存在")
 	}
@@ -344,6 +362,7 @@ func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expe
 	if expectedSHA != "" && input.ProjectSHA256 != expectedSHA {
 		return Task{}, problem("workflow_stale", "工程已变化，请重新审核脚本后生成配音")
 	}
+	input.Editor = editSession
 	toolCount := 0
 	for _, n := range d.Nodes {
 		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) {
@@ -364,7 +383,7 @@ func (e *Engine) createAtBaseline(req CreateRequest, session *AgentSession, expe
 		if n.Kind == "tool" {
 			toolCount++
 		}
-		if n.Kind == "tool" && session == nil {
+		if n.Kind == "tool" && session == nil && editSession == nil {
 			return Task{}, problem("workflow_input", "Agent 模板需要文章、目标与模型授权")
 		}
 	}
@@ -409,6 +428,10 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 		e.mu.Unlock()
 		return Task{}, problem("workflow_input", "校对文案只能随审核批准保存")
 	}
+	if control.ProviderModel != "" && (control.Action != "retry" || control.ProviderID == "" || t.Input.Editor == nil || strings.TrimSpace(control.ProviderModel) == "" || len(control.ProviderModel) > 200) {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_input", "模型快照只能随剪辑任务人工重试更新")
+	}
 	invalid := func() (Task, error) {
 		e.mu.Unlock()
 		return Task{}, problem("workflow_state", "当前状态不允许此操作")
@@ -447,10 +470,17 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			return invalid()
 		}
 		if control.ProviderID != "" {
-			if t.Input.Agent == nil || !identifier.MatchString(control.ProviderID) {
+			if (t.Input.Agent == nil && t.Input.Editor == nil) || !identifier.MatchString(control.ProviderID) {
 				return invalid()
 			}
-			t.Input.Agent.ProviderID = control.ProviderID
+			if t.Input.Editor != nil {
+				t.Input.Editor.ProviderID = control.ProviderID
+				if control.ProviderModel != "" {
+					t.Input.Editor.ProviderModel = control.ProviderModel
+				}
+			} else {
+				t.Input.Agent.ProviderID = control.ProviderID
+			}
 			logEvent(&t, "", "操作者选择模型服务："+control.ProviderID+"；已完成节点保留")
 		}
 		t.RetryCount++

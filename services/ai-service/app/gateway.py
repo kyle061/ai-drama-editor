@@ -271,7 +271,14 @@ class ModelGateway:
                     names = [row["name"].removeprefix("models/") for row in models if isinstance(row, dict) and isinstance(row.get("name"), str)]
                 return {"models": names[:200]}
             if request.action == "text":
-                text = complete_text(data, provider.kind)
+                try:
+                    text = complete_text(data, provider.kind)
+                except GatewayError as error:
+                    from .production import usage_record
+                    error.receipt = {"providerId": provider.id, "model": provider.model,
+                                     "usage": usage_record(data.get("usage", data.get("usageMetadata"))),
+                                     "costUSD": None, "resultValidation": "failed"}
+                    raise
                 return {"text": text, "usage": data.get("usage", data.get("usageMetadata"))}
             if not isinstance(data.get("id"), str) or not isinstance(data.get("status"), str):
                 raise GatewayError("bad_response", "视频服务返回缺少任务标识或状态")

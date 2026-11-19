@@ -9,6 +9,7 @@ export function needsOperationReview(route: string, body: unknown): boolean {
     route === "production-captions" ||
     route === "production-assembly" ||
     route === "ai-edit" ||
+    route === "saved-ai-edit" ||
     (route === "storyboard" &&
       typeof body === "object" &&
       body !== null &&

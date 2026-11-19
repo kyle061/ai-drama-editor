@@ -39,6 +39,18 @@ export function validateReport(report, target, revision) {
   assert.equal(report.scriptNarrationFixture?.result, "PASS");
   assert.equal(report.integratedAssistantFixture?.result, "PASS");
   assert.equal(report.adminFixture?.result, "PASS");
+  assert.equal(report.editorPlanningFixture?.result, "PASS");
+  for (const field of [
+    "originalProjectUnchanged",
+    "noModelReplay",
+    "budgetBlocked",
+    "manualProviderRetry",
+    "cancelConfirmUndoRedo",
+    "exported",
+    "readOnlyAndTruncation",
+    "pauseWithoutReplay",
+  ])
+    assert.equal(report.editorPlanningFixture?.[field], true);
   for (const field of [
     "credentialsUnchanged",
     "sourcePersisted",

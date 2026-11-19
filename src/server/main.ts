@@ -278,10 +278,15 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";
+          const body = req.method === "POST" ? await jsonBody(req) : undefined;
+          if (suffix === "/editor-planning" && body) {
+            const p = store.get(z.string().parse(body.projectId));
+            await store.flush(p.id);
+          }
           const productionQuery = new URLSearchParams();
           if (
             req.method === "GET" &&
@@ -304,7 +309,7 @@ export async function startServer(
             res,
             await backend.production(
               suffix + (productionQuery.size ? "?" + productionQuery : ""),
-              req.method === "POST" ? await jsonBody(req) : undefined,
+              body,
               controller?.signal,
             ),
           );
@@ -362,9 +367,13 @@ export async function startServer(
           /^\/api\/projects\/([^/]+)(?:\/([^/]+))?$/,
         );
         if (!route) throw new AppError("not_found", "接口不存在");
-        const p = store.get(route[1]);
+        let p = store.get(route[1]);
         const action = route[2];
         if (action === "cite") store.trends = await backend.trends();
+        if (action === "saved-ai-edit") {
+          await store.flush(p.id);
+          p = store.get(p.id);
+        }
         if (!action && req.method === "GET") {
           // Go workflows read the saved project; do not expose a terminal job
           // state while its existing Store save is still in flight.

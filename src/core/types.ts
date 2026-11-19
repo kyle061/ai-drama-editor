@@ -436,6 +436,7 @@ export interface Checkpoint {
 }
 
 export interface HistoryEntry {
+  assistantTaskId?: string;
   assistantReport?: import("./assistant.js").AssistantReport;
   id: string;
   at: string;

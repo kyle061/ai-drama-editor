@@ -13,6 +13,7 @@ import { verifyImagePackage } from "./verify-image-package.mjs";
 import { verifyScriptNarrationPackage } from "./verify-script-narration-package.mjs";
 import { verifyEditorAssistantPackage } from "./verify-editor-assistant-package.mjs";
 import { verifyAdminPackage } from "./verify-admin-package.mjs";
+import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -40,6 +41,9 @@ const child = spawn(executable, ["--disable-gpu"], {
   env: {
     ...process.env,
     AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
+    // Compatibility release keeps creation off by default; acceptance enables
+    // it only in this isolated workspace before the subsequent activation.
+    AUTO_STUDIO_EDITOR_TASKS: "1",
   },
   stdio: ["ignore", fd, fd],
 });
@@ -300,6 +304,11 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    editorPlanningFixture: await verifyEditorPlanningPackage({
+      call,
+      context: () => ({ base, token }),
+      source: original,
+    }),
     adminFixture: await verifyAdminPackage({ call, base, token }),
     integratedAssistantFixture: await verifyEditorAssistantPackage({
       call,

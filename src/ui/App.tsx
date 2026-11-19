@@ -68,6 +68,8 @@ import { WorkbenchToolBoundary } from "./WorkbenchToolBoundary";
 import { ProjectContextPicker } from "./ProjectContextPicker";
 import { useQuery } from "@tanstack/react-query";
 import { AssistantReportView } from "./AssistantReportView";
+import { EditorPlanningTasks } from "./EditorPlanningTasks";
+import type { ProductionTask } from "../core/workflow";
 import { assistantPreview } from "./api";
 import type { AssistantProgress } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
@@ -188,6 +190,14 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
+  const [requestedEditorTask, setRequestedEditorTask] = useState("");
+  const [savedTaskBusy, setSavedTaskBusy] = useState(false);
+  const editorTaskCapability = useQuery({
+    queryKey: ["editor-planning-availability"],
+    queryFn: () => api<{ enabled: boolean }>("/production/editor-planning"),
+    enabled: !!boot,
+    staleTime: 30000,
+  });
   const { selected, setSelected, playhead, setPlayhead, playing, setPlaying } =
     useEditorState();
   const [rightTab, setRightTab] = useState<"ai" | "properties">("ai");
@@ -234,6 +244,8 @@ export default function App() {
   const [aiSourceLanguage, setAiSourceLanguage] = useState("");
   useEffect(() => {
     assistantAbort.current?.abort();
+    setRequestedEditorTask("");
+    setSavedTaskBusy(false);
     setAssistantProgress([]);
     setAssistantError("");
     setAssistantProposal(null);
@@ -697,12 +709,36 @@ export default function App() {
     );
   };
   async function generateAssistant() {
-    if (!project || blocked) return;
-    const controller = new AbortController();
-    assistantAbort.current = controller;
+    if (!project || blocked || savedTaskBusy) return;
     setAssistantError("");
     setAssistantProgress([]);
     setAssistantProposal(null);
+    if (editorTaskCapability.data?.enabled && aiAutoCut && !aiSubtitles) {
+      await run("保存AI剪辑任务", async () => {
+        const task = await api<ProductionTask>("/production/editor-planning", {
+          projectId: project.id,
+          requestId: "editor_" + crypto.randomUUID(),
+          providerId: boot!.aiTextTasks.plan.providerId,
+          providerModel: boot!.aiTextTasks.plan.model,
+          input: {
+            autoCut: aiAutoCut,
+            subtitles: false,
+            goal,
+            durationMs: duration * 1000,
+            language: aiSourceLanguage,
+          },
+        });
+        setRequestedEditorTask(task.id);
+        setSavedTaskBusy(true);
+        await api("/production/tasks/" + task.id + "/control", {
+          action: "start",
+          revision: task.revision,
+        });
+      });
+      return;
+    }
+    const controller = new AbortController();
+    assistantAbort.current = controller;
     let prepared: OperationPreview | undefined;
     try {
       const next = await performProjectAction(
@@ -758,6 +794,10 @@ export default function App() {
       setPage("editor");
       setEditorTool(tool);
     } else setPage(tool);
+  }
+  function previewSavedEditorTask(taskId: string) {
+    setRequestedEditorTask("");
+    void action("saved-ai-edit", { taskId }, "预览已保存的AI剪辑方案");
   }
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
@@ -961,7 +1001,7 @@ export default function App() {
     <div className="row">
       <Button
         className="grow"
-        disabled={blocked}
+        disabled={blocked || savedTaskBusy}
         onClick={() => {
           if (project.mode === "edit" && !project.clips.length) {
             setNotice("请先导入视频、图片或音频，再生成当前时间线的方案。");
@@ -2078,6 +2118,27 @@ export default function App() {
                                 project.execution.phase}
                           </span>
                         </div>
+                        {project.mode === "edit" &&
+                          editorTaskCapability.data?.enabled && (
+                            <EditorPlanningTasks
+                              key={project.id}
+                              project={project}
+                              requestedTaskId={requestedEditorTask}
+                              busy={blocked}
+                              providers={boot?.settings.providers || []}
+                              onWorkingChange={setSavedTaskBusy}
+                              onPreview={previewSavedEditorTask}
+                              onReady={previewSavedEditorTask}
+                              onRestore={(input) => {
+                                setGoal(input.goal);
+                                setDuration(input.durationMs / 1000);
+                                setAiAutoCut(input.autoCut);
+                                setAiSubtitles(input.subtitles);
+                                setAiSourceLanguage(input.language);
+                                setUseAI(true);
+                              }}
+                            />
+                          )}
                         <p className="assistant-intro">
                           勾选功能，生成当前时间线的完整方案。
                         </p>
@@ -2407,6 +2468,11 @@ export default function App() {
                         )}
                         {useAI && project.mode === "edit" && (
                           <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
+                            {editorTaskCapability.data?.enabled && (
+                              <span className="block">
+                                自动剪辑方案会保存为任务，可暂停和重开；勾选自动字幕时使用当前整体预览流程。
+                              </span>
+                            )}
                             确认后可直接播放、手动修改或导出成片。
                             <button
                               className="ml-1 underline underline-offset-4"

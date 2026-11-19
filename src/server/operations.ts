@@ -97,6 +97,7 @@ export const PREVIEW_ACTIONS = new Set([
   "production-captions",
   "production-assembly",
   "ai-edit",
+  "saved-ai-edit",
   "caption-style",
 ]);
 
@@ -108,6 +109,11 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "saved-ai-edit": {
+      const b = z.object({ taskId: z.string() }).strict().parse(body);
+      await engine.savedAssistant(p, b.taskId);
+      break;
+    }
     case "ai-edit": {
       const b = z
         .object({
@@ -427,6 +433,7 @@ class PreviewStore extends Store {
   }
 }
 const labels: Record<string, string> = {
+  "saved-ai-edit": "预览已保存的AI剪辑方案",
   "ai-edit": "AI自动剪辑与字幕",
   append: "添加素材到时间线",
   duplicate: "复制片段与关联字幕",
@@ -449,6 +456,7 @@ const labels: Record<string, string> = {
 const revision = (p: Project) =>
   createHash("sha256").update(JSON.stringify(p)).digest("hex");
 type Staged = {
+  assistantTaskId?: string;
   preview: OperationPreview;
   project: Project;
   files: string[];
@@ -614,8 +622,12 @@ export class OperationService {
           },
         });
       // One confirmed batch is one history event, even if Engine records draft steps.
+      const assistantTaskId = draft.history
+        .slice(p.history.length)
+        .find((h) => h.assistantTaskId)?.assistantTaskId;
       draft.history = structuredClone(p.history);
       draft.history.push({
+        assistantTaskId,
         assistantReport: preview.assistantReport,
         id: preview.id,
         at: createdAt,
@@ -624,6 +636,7 @@ export class OperationService {
         operations: structuredClone(preview.operations),
       });
       this.staged.set(preview.id, {
+        assistantTaskId,
         preview,
         project: draft,
         files,
@@ -669,6 +682,8 @@ export class OperationService {
     // Disk first. The live project remains unchanged if serialization or rename fails.
     staged.committing = (async () => {
       try {
+        if (staged.assistantTaskId)
+          await this.engine.validateSavedAssistant(p, staged.assistantTaskId);
         await this.store.save(next);
         this.store.projects.set(p.id, next);
         staged.frameAbort?.abort();

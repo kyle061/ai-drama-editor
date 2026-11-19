@@ -76,4 +76,6 @@ openssl x509 -in /etc/ai-auto-studio/tls.crt -noout -fingerprint -sha256 -dates
 
 ### 纯文档更新
 
+2026-11-19运维记录：上线前剩余约0.8GB，持有部署锁后仅移除6个较旧成功GitHub发布中的可重建`node_modules`，恢复约3.34GB可用空间。按部署记录文件mtime保护当前和上一成功发布；全部源码/锁文件、工程、素材、任务和凭据保留。历史依赖如需恢复，须以隔离build用户按对应锁文件重新安装；自动接收器仍不自行清理历史版本。
+
 verify工作流忽略仅涉及docs/、AGENTS.md、README.md的push，因此验收记录更新不重复重启生产服务；PR仍执行验证。其余代码push、workflow_dispatch以及可信分支/测试成功/固定接收器的部署约束保持。Windows安装包使用独立无Secret构建流水线，只上传显式安装包/blockmap/夹具验收JSON，保留7天，不生成公开Release或改变服务器账号。

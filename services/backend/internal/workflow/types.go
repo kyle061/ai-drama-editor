@@ -39,12 +39,13 @@ type Definition struct {
 	Nodes       []Node `json:"nodes"`
 }
 type Input struct {
-	ProjectID       string        `json:"projectId"`
-	ProjectSHA256   string        `json:"projectSha256"`
-	ProjectRevision int64         `json:"projectRevision"`
-	Agent           *AgentSession `json:"agent,omitempty"`
-	InspectExport   bool          `json:"inspectExport,omitempty"`
-	DetectScenes    bool          `json:"detectScenes,omitempty"`
+	ProjectID       string         `json:"projectId"`
+	ProjectSHA256   string         `json:"projectSha256"`
+	ProjectRevision int64          `json:"projectRevision"`
+	Agent           *AgentSession  `json:"agent,omitempty"`
+	Editor          *EditorSession `json:"editor,omitempty"`
+	InspectExport   bool           `json:"inspectExport,omitempty"`
+	DetectScenes    bool           `json:"detectScenes,omitempty"`
 }
 type Attempt struct {
 	Number     int             `json:"number"`
@@ -100,11 +101,12 @@ type CreateRequest struct {
 	RequestID  string `json:"requestId"`
 }
 type Control struct {
-	Action      string       `json:"action"`
-	Revision    int          `json:"revision"`
-	NodeID      string       `json:"nodeId,omitempty"`
-	ProviderID  string       `json:"providerId,omitempty"`
-	PublishCopy *PublishCopy `json:"publishCopy,omitempty"`
+	Action        string       `json:"action"`
+	Revision      int          `json:"revision"`
+	NodeID        string       `json:"nodeId,omitempty"`
+	ProviderID    string       `json:"providerId,omitempty"`
+	ProviderModel string       `json:"providerModel,omitempty"`
+	PublishCopy   *PublishCopy `json:"publishCopy,omitempty"`
 }
 type Overview struct {
 	Templates []Definition `json:"templates"`
@@ -152,7 +154,7 @@ func validate(d Definition) error {
 		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || (!kinds[n.Kind] && n.Kind != "tool") || n.TimeoutMS < 100 || n.TimeoutMS > 120000 {
 			return problem("workflow_input", "无效节点或未开放的执行能力")
 		}
-		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio") || (n.Kind != "tool" && n.ToolID != "") {
+		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio" && n.ToolID != "plan_editor_edit") || (n.Kind != "tool" && n.ToolID != "") {
 			return problem("workflow_input", "工具未登记或节点配置无效")
 		}
 		if _, ok := index[n.ID]; ok {

@@ -48,6 +48,14 @@ export interface AssistantRun {
   onProgress?: (value: AssistantProgress) => void;
 }
 export interface AssistantExecutor {
+  saved?(
+    project: Project,
+    taskId: string,
+  ): Promise<{
+    project: Project;
+    operations: AtomicOperationRecord[];
+    report: AssistantReport;
+  }>;
   context(
     project: Project,
     input: AssistantInput,

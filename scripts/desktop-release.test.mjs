@@ -22,6 +22,17 @@ const report = (target) => ({
   realMedia: true,
   codec: "h264",
   imageFixture: { result: "PASS" },
+  editorPlanningFixture: {
+    result: "PASS",
+    originalProjectUnchanged: true,
+    noModelReplay: true,
+    budgetBlocked: true,
+    manualProviderRetry: true,
+    cancelConfirmUndoRedo: true,
+    exported: true,
+    readOnlyAndTruncation: true,
+    pauseWithoutReplay: true,
+  },
   adminFixture: {
     result: "PASS",
     credentialsUnchanged: true,
@@ -79,6 +90,14 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { adminFixture: null },
     { integratedAssistantFixture: null },
     { integratedAssistantFixture: { result: "FAIL" } },
+    { editorPlanningFixture: null },
+    { editorPlanningFixture: { result: "FAIL" } },
+    {
+      editorPlanningFixture: {
+        ...report(target).editorPlanningFixture,
+        noModelReplay: false,
+      },
+    },
   ]) {
     assert.throws(() =>
       validateReport({ ...report(target), ...change }, target, revision),

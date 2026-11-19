@@ -4,6 +4,8 @@
 
 ## 依赖和数据权威
 
+2026-11-19 R01子闭环：主编辑器的自动剪辑文字方案复用本Engine、状态/日志/工具调用和原OperationPreview，不再只保留未确认结果于内存。依赖、回执、恢复及范围详见[持久剪辑方案验收](EDITOR_PLANNING_ACCEPTANCE.md)。仅依据现有字幕/素材信息；勾选自动字幕时仍使用原组合流程，R01整体继续进行中。
+
 ```mermaid
 flowchart LR
   UI[生产中心 React] --> Session[既有会话及 HTTP 传输]

@@ -276,6 +276,29 @@ export class Engine {
     });
     const result = await this.assistant.prepare(p, input, transcripts, reply);
     signal?.throwIfAborted();
+    return this.applyAssistantResult(p, result);
+  }
+  async savedAssistant(p: Project, taskId: string) {
+    this.assertIdle(p);
+    if (!this.assistant?.saved)
+      throw new AppError("backend", "缺少已保存方案执行服务");
+    const result = await this.assistant.saved(p, taskId);
+    return this.applyAssistantResult(p, result, taskId);
+  }
+  async validateSavedAssistant(p: Project, taskId: string) {
+    if (!this.assistant?.saved)
+      throw new AppError("backend", "缺少已保存方案执行服务");
+    await this.assistant.saved(p, taskId);
+  }
+  private async applyAssistantResult(
+    p: Project,
+    result: {
+      project: Project;
+      operations: AtomicOperationRecord[];
+      report: AssistantReport;
+    },
+    taskId?: string,
+  ) {
     this.assistantReport = result.report;
     this.snapshot(p);
     p.clips = result.project.clips;
@@ -285,6 +308,7 @@ export class Engine {
       id: nid("history"),
       at: new Date().toISOString(),
       assistantReport: result.report,
+      assistantTaskId: taskId,
       label: "AI剪辑与字幕",
       impact: "使用真实模型结果生成整体操作预览；尚需确认",
       operations: result.operations,

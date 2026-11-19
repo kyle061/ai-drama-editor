@@ -110,13 +110,18 @@ func toolRegistry() (map[string]Tool, error) {
 		return nil, err
 	}
 	out[transcript.ID] = transcript
+	edit, err := editorPlanningTool()
+	if err != nil {
+		return nil, err
+	}
+	out[edit.ID] = edit
 	return out, nil
 }
 func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image", "transcribe_audio"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image", "transcribe_audio", "plan_editor_edit"} {
 		out = append(out, e.tools[id])
 	}
 	return out
@@ -159,6 +164,9 @@ func articleDefinition() Definition {
 	}}
 }
 func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps map[string]json.RawMessage) (json.RawMessage, error) {
+	if input.Editor != nil {
+		return e.executeEditorPlanning(ctx, node, input)
+	}
 	tool, ok := e.tools[node.ToolID]
 	if !ok || input.Agent == nil {
 		return nil, errors.New("未授权 Agent 工具调用")
@@ -200,23 +208,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if err := tool.input.Validate(normalized); err != nil {
 		return nil, errors.New("Agent 工具输入不符合 Schema")
 	}
-	e.mu.Lock()
-	transport := e.bridge
-	e.mu.Unlock()
-	if transport == nil {
-		return nil, errors.New("Agent 模型传输未就绪，请重新打开应用")
-	}
-	body, _ := json.Marshal(map[string]any{"toolId": tool.ID, "providerId": session.ProviderID, "input": params})
-	request, err := http.NewRequestWithContext(ctx, "POST", transport.URL, bytes.NewReader(body))
+	response, err := e.requestTool(ctx, tool.ID, session.ProviderID, params)
 	if err != nil {
 		return nil, err
-	}
-	request.Header.Set("Authorization", "Bearer "+transport.Token)
-	request.Header.Set("Content-Type", "application/json")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, errors.New("模型连接中断或任务已停止；响应状态未知，不会自动重发")
 	}
 	defer response.Body.Close()
 	if tool.ID == "generate_voice" && response.StatusCode == 200 {
@@ -264,4 +258,29 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		}
 	}
 	return data, nil
+}
+
+func (e *Engine) requestTool(ctx context.Context, toolID, providerID string, params any) (*http.Response, error) {
+	e.mu.Lock()
+	transport := e.bridge
+	e.mu.Unlock()
+	if transport == nil {
+		return nil, errors.New("Agent模型传输未就绪，请重新打开应用")
+	}
+	body, err := json.Marshal(map[string]any{"toolId": toolID, "providerId": providerID, "input": params})
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", transport.URL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+transport.Token)
+	request.Header.Set("Content-Type", "application/json")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, errors.New("模型连接中断或任务已停止；响应状态未知，不会自动重发")
+	}
+	return response, nil
 }

@@ -47,6 +47,30 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		respond(w, v, err)
 	}))
 	mux.HandleFunc("GET /api/v1/production/tools", guard(func(w http.ResponseWriter, r *http.Request) { respond(w, engine.Tools(), nil) }))
+	mux.HandleFunc("GET /api/v1/production/editor-planning", guard(func(w http.ResponseWriter, r *http.Request) {
+		respond(w, map[string]bool{"enabled": workflow.EditorTasksEnabled()}, nil)
+	}))
+	mux.HandleFunc("POST /api/v1/production/editor-planning", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.EditorRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.CreateEditorPlanning(body)
+		respond(w, value, err)
+	}))
+	// Detached preparation only; the App forwarding allowlist excludes it.
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/prepare-editor", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ProjectID string `json:"projectId"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.PrepareEditorPlanning(r.Context(), r.PathValue("id"), body.ProjectID)
+		respond(w, value, err)
+	}))
 	mux.HandleFunc("GET /api/v1/production/tasks/{id}/packages", guard(func(w http.ResponseWriter, r *http.Request) {
 		value, err := engine.Deliveries(r.Context(), r.PathValue("id"))
 		respond(w, value, err)

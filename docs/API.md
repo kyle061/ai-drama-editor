@@ -1,5 +1,7 @@
 # 当前 REST API 边界
 
+主编辑器持久方案：GET `/production/editor-planning`返回`enabled`；POST同路由接受严格`{projectId,requestId,providerId,providerModel,input:{autoCut:true,subtitles:false,goal,durationMs,language}}`，仅保存pending任务，使用原task control开始/暂停/取消/重试。重试可同时指定`providerId/providerModel`，不自动回退。POST `/projects/:id/saved-ai-edit`仅接受`{taskId}`，返回原OperationPreview或只读完整报告；确认仍只提交previewId。Go私有`/api/v1/production/tasks/:id/prepare-editor`不在App公开转发名单中，仅用于脱离Store的回执校验和方案重建，不请求模型、不保存工程。工程或源素材摘要变化拒绝。详见[本轮范围](EDITOR_PLANNING_ACCEPTANCE.md)。
+
 AI Auto Production：GET `/api/v1/production`、POST `/api/v1/production/templates`、POST `/api/v1/production/tasks`、GET `/api/v1/production/tasks/:id`、POST `/api/v1/production/tasks/:id/control`，兼容 `/api`。新增 GET `/production/tools` 及 POST `/production/agents`，接入文章→脚本→分镜→审核→策划报告。既有 App 会话保护，Go 同名内部接口仅独立本机 Bearer 可用。版本、输入/输出、幂等、revision 控制与状态详见 [AI_WORKFLOW.md](AI_WORKFLOW.md)。不是直接工程修改入口；独立文字配音已接入，完整文章成片生产仍未接入。
 
 桌面本机服务：默认 127.0.0.1:3789；开发 UI 5173。`/api/v1` 映射到原有 `/api` 处理器，保持会话、主机和跨站验证，不另外拥有工程状态。

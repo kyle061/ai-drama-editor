@@ -120,6 +120,12 @@ export interface ProductionTask {
     projectSha256: string;
     projectRevision: number;
     inspectExport?: boolean;
+    editor?: {
+      providerId: string;
+      providerModel: string;
+      sourceHashes?: Record<string, string>;
+      input: import("./assistant.js").AssistantInput;
+    };
     detectScenes?: boolean;
     agent?: {
       id: string;
