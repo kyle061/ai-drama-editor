@@ -88,6 +88,7 @@ export async function startServer(
     backend.recovery,
     backend.productionCaptions,
     backend.productionAssembly,
+    backend.assistant,
   );
   const operations = new OperationService(
     store,
@@ -213,6 +214,7 @@ export async function startServer(
               store.settings.providers.map((p) => [p.id, ai.hasKey(p.id)]),
             ),
             encryptedStorage: ai.encryptedStorage,
+            aiSpeechTask: ai.speechTaskStatus(),
             aiTextTasks: Object.fromEntries(
               (["plan", "script", "translate"] as const).map((task) => [
                 task,

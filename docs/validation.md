@@ -277,3 +277,14 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - 分阶段发布：9bbc94a兼容代码的Actions44447341840完整验证/部署成功，44447341755双平台安装及发布成功。8888cc6启用默认模板的Actions44447978911全测试/部署成功，HTTPS已确认精确SHA/新工具/默认模板；8个原Project字节SHA与绑定状态/预算均保持。读取当前Key模型列表仍只有11个文字模型，没有发送不支持的TTS/ASR/图像请求。
 
 - 最终双平台Actions44447978948所有job成功，Release desktop-v0.3.0-8888cc6626fa已发布6文件。Windows NSIS实际安装、macOS ARM DMG只读挂载后均通过无Key/真实编辑/配音→一次ASR→审核→字幕预览→烧录MP4；两份报告的revision精确等于8888cc6626fa30a7eea0d12be363355181a4ce5a，transcriptionRequests均为1。两份报告、manifest、SHA256SUMS已下载并核对GitHub大小/SHA，证据在outputs/ai-auto-studio-transcription-2026-11-19/desktop-v0.3.0-8888cc6626fa；本机未重复下载两个完整安装包。
+
+
+## 2026-11-19：编辑器统一 AI 剪辑/字幕及 macOS 资源签名
+
+- 复现旧应用 `codesign --verify --deep --strict` 失败：资源缺失但签名声明应存在。移除CI跳过签名配置，新包完整ad-hoc重签，DMG校验、只读挂载和严格资源seal检查通过。当前无Developer ID身份，ad-hoc的Gatekeeper评估仍拒绝；不计作正式签名/公证/Chrome免拦截验收。
+- 应用12文件/107项、Python110项、Go全量7个受测包及editor/httpapi race、生产构建、发布守卫3项通过。Go覆盖重复/越界/句中裁切/锁定必留/时长/音轨同步冲突、来源映射及入参不变；Python验证当前预算拦截为零请求。
+- HTTP真实3秒样片分割→ASR两句→裁切重排为2.6秒→一次统一预览取消/确认/幂等/撤销/重做→真实烧录MP4与受保护下载。预算上限未知价格时文字/ASR均零发送；再次明确生成复用一次ASR、两次规划。模型为明确本地夹具，不代表真实供应商质量。
+- 浏览器1280×720与700px真实操作，统一入口/两功能勾选/前后预览/取消/确认/撤销/重做已验证。700px scrollWidth685、可见文字至少12px，控制台warn/error为0。截图位于 `outputs/ai-auto-studio-integrated-2026-11-19`：integrated-editor.jpg、integrated-preview.jpg、integrated-narrow-full.jpg与integrated-narrow.jpg，彩条为明确测试素材。修正功能说明文字色以满足小字号对比度。
+- 本机ad-hoc变化会触发系统钥匙串检查；移除打开无Key编辑器时的无条件钥匙串探测，实际保存/读取Key仍严格使用系统加密，无明文降级。
+- Impeccable复核唯一文字对比度问题已修复，最终评分为resolved/ship（6.02:1），保留既有DESIGN.md体系。
+- 最终 `release/integrated-ai-final/AI Auto Studio-0.3.0-arm64.dmg` 校验和有效、只读挂载后严格seal通过，真实Electron进程/API全套验收通过：原无Key2片段/2字幕/3.022秒1080p H.264/AAC、声音渐变、PNG/策划/配音/ASR/分镜组合/资料包保持；新增统一剪辑字幕预算零发送、取消/确认/撤销/重做与烧录导出通过（ASR1次、文字2次）。报告 `outputs/ai-auto-studio-integrated-2026-11-19/local-macos-verification.json`。GitHub/线上发布结果完成后补记，不把本机包或网页验收当作Windows、真实模型质量或物理设备验收。

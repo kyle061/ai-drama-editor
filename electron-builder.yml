@@ -17,6 +17,11 @@ extraResources:
 mac:
   category: public.app-category.video
   target: [dmg]
+  # A null identity leaves Electron's old resource seal invalid after repacking.
+  # Development builds still need a complete ad-hoc seal; this is not notarization.
+  identity: '-'
+  hardenedRuntime: false
+  strictVerify: true
 win:
   target: [nsis]
 nsis:

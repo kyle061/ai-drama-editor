@@ -166,6 +166,32 @@ func New(options ...Options) http.Handler {
 			}
 			write(w, 200, value)
 		}))
+		for _, phase := range []string{"context", "prepare"} {
+			mux.HandleFunc("POST /api/v1/editor/assistant/"+phase, protect(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Project     editor.Project               `json:"project"`
+					Input       editor.AssistantInput        `json:"input"`
+					Transcripts []editor.AssistantTranscript `json:"transcripts"`
+					Reply       string                       `json:"reply"`
+				}
+				if err := decode(w, r, &body); err != nil {
+					write(w, 422, map[string]string{"code": "assistant_input", "error": "无效的AI剪辑请求"})
+					return
+				}
+				var value any
+				var err error
+				if phase == "context" {
+					value, err = editor.AssistantContextFor(body.Project, body.Input, body.Transcripts)
+				} else {
+					value, err = editor.PrepareAssistant(body.Project, body.Input, body.Transcripts, body.Reply)
+				}
+				if err != nil {
+					write(w, 422, map[string]string{"code": "assistant_input", "error": err.Error()})
+					return
+				}
+				write(w, 200, value)
+			}))
+		}
 		if config.Renderer != nil {
 			registerRenderer(mux, config.Renderer, protect)
 		}

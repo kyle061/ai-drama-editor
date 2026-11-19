@@ -9,6 +9,11 @@ import { AppError } from "../core/errors.js";
 import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
 import type { EdlRenderer } from "./renderEdl.js";
 import type { AssemblyInput } from "../core/workflow.js";
+import type {
+  AssistantInput,
+  AssistantTranscript,
+  AssistantExecutor,
+} from "../core/assistant.js";
 import {
   buildEditPlan,
   buildGeneratePlan,
@@ -99,6 +104,7 @@ export class Engine {
       p: Project,
       input: AssemblyInput,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public assistant?: AssistantExecutor,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -207,6 +213,43 @@ export class Engine {
       impact: result.warnings.length
         ? result.warnings.join("；")
         : "导入结果已通过 Go 与 EDL 校验",
+      operations: result.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async assistEdit(p: Project, input: AssistantInput) {
+    this.assertIdle(p);
+    if (!this.assistant)
+      throw new AppError("backend", "缺少AI剪辑执行服务，请重新启动应用");
+    let context = await this.assistant.context(p, input, []);
+    // Preflight all selected services before sending either kind of content.
+    this.ai.preflightAssistant(input);
+    const transcripts: AssistantTranscript[] = [];
+    for (const asset of context.assets) {
+      const value = await this.ai.transcribe(
+        p.id,
+        asset.id,
+        asset.path,
+        input.language,
+        true,
+      );
+      transcripts.push({ assetId: asset.id, segments: value.segments });
+    }
+    context = await this.assistant.context(p, input, transcripts);
+    const reply = input.autoCut
+      ? await this.ai.chat("plan", context.system, context.input, true)
+      : "";
+    const result = await this.assistant.prepare(p, input, transcripts, reply);
+    this.snapshot(p);
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "AI剪辑与字幕",
+      impact: "使用真实模型结果生成整体操作预览；尚需确认",
       operations: result.operations,
     });
     await this.store.save(p);

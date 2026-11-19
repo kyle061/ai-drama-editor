@@ -60,6 +60,21 @@ def test_denied_scope_never_contacts_supplier_and_grant_can_be_reused():
     assert len(calls) == 2
 
 
+def test_editor_assistant_rechecks_live_budget_before_text_send():
+    calls = []
+    checks = []
+    def supplier(req):
+        calls.append(req)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "fixture reply"}}]})
+    async def deny(req, kind):
+        checks.append((req.toolId, kind))
+        raise GatewayError("budget_unknown", "预算上限无法核实", 409)
+    gateway = ModelGateway(httpx.MockTransport(supplier), authorizer=deny)
+    with pytest.raises(GatewayError, match="预算"):
+        asyncio.run(gateway.execute(request(toolId="editor-assist")))
+    assert checks == [("editor-assist", "text")] and calls == []
+
+
 def test_failure_is_redacted_without_retry_or_fallback():
     calls = []
     def supplier(req):

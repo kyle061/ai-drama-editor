@@ -203,6 +203,9 @@ export default function App() {
   );
   const [duration, setDuration] = useState(90);
   const [useAI, setUseAI] = useState(false);
+  const [aiAutoCut, setAiAutoCut] = useState(true);
+  const [aiSubtitles, setAiSubtitles] = useState(false);
+  const [aiSourceLanguage, setAiSourceLanguage] = useState("");
   const [script, setScript] = useState("");
   const [name, setName] = useState("我的视频");
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
@@ -1523,15 +1526,84 @@ export default function App() {
                     ) : (
                       <div className="ai-panel">
                         <div className="section-heading">
-                          <h2 className="row">让剪辑，再轻松一点。</h2>
+                          <h2 className="row">剪辑与字幕</h2>
+                          {project.mode === "edit" && (
+                            <label className="editor-ai-enable">
+                              <input
+                                type="checkbox"
+                                disabled={blocked}
+                                checked={useAI}
+                                onChange={(e) => setUseAI(e.target.checked)}
+                              />
+                              启用 AI
+                            </label>
+                          )}
                           <span className="status-text">
-                            {phaseLabels[project.execution.phase] ||
-                              project.execution.phase}
+                            {useAI && project.mode === "edit"
+                              ? "当前时间线"
+                              : phaseLabels[project.execution.phase] ||
+                                project.execution.phase}
                           </span>
                         </div>
                         <p className="assistant-intro">
-                          说说你想怎么剪，先看方案，再交给 AI。
+                          选好素材，勾选需要的 AI 功能，在当前时间线里完成剪辑。
                         </p>
+                        {project.mode === "edit" && useAI && (
+                          <fieldset
+                            className="editor-ai-options my-4 space-y-3 border-y border-[var(--line)] py-4"
+                            disabled={blocked}
+                          >
+                            <legend className="sr-only">AI处理功能</legend>
+                            <label className="flex items-start gap-2 text-sm">
+                              <input
+                                className="mt-1"
+                                type="checkbox"
+                                checked={aiAutoCut}
+                                onChange={(e) => setAiAutoCut(e.target.checked)}
+                              />
+                              <span>
+                                <strong className="block">AI 自动剪辑</strong>
+                                <span className="mt-1 block text-xs leading-5 text-[var(--muted)]">
+                                  根据目标、字幕和素材信息裁切、排序。保留完整对白。
+                                </span>
+                              </span>
+                            </label>
+                            <label className="flex items-start gap-2 text-sm">
+                              <input
+                                className="mt-1"
+                                type="checkbox"
+                                checked={aiSubtitles}
+                                onChange={(e) =>
+                                  setAiSubtitles(e.target.checked)
+                                }
+                              />
+                              <span>
+                                <strong className="block">自动字幕</strong>
+                                <span className="mt-1 block text-xs leading-5 text-[var(--muted)]">
+                                  识别画面原声，字幕随剪辑同步。已有字幕保持，可继续校对。
+                                </span>
+                              </span>
+                            </label>
+                            {aiSubtitles && (
+                              <label className="flex items-center justify-between gap-3 text-xs">
+                                原声语言
+                                <select
+                                  aria-label="AI剪辑原声语言"
+                                  value={aiSourceLanguage}
+                                  onChange={(e) =>
+                                    setAiSourceLanguage(e.target.value)
+                                  }
+                                >
+                                  <option value="">自动识别</option>
+                                  <option value="zh">中文</option>
+                                  <option value="en">英语</option>
+                                  <option value="ja">日语</option>
+                                  <option value="ko">韩语</option>
+                                </select>
+                              </label>
+                            )}
+                          </fieldset>
+                        )}
                         <label className="sr-only" htmlFor="creative-goal">
                           剪辑目标
                         </label>
@@ -1588,16 +1660,6 @@ export default function App() {
                               秒
                             </span>
                           </label>
-                          {project.mode === "edit" && (
-                            <label className="check-label">
-                              <input
-                                type="checkbox"
-                                checked={useAI}
-                                onChange={(e) => setUseAI(e.target.checked)}
-                              />
-                              使用在线 AI 规划
-                            </label>
-                          )}
                         </div>
                         <div className="row">
                           <Button
@@ -1606,21 +1668,42 @@ export default function App() {
                               blocked ||
                               (project.mode === "edit" &&
                                 useAI &&
-                                !planModel?.ready) ||
+                                ((!aiAutoCut && !aiSubtitles) ||
+                                  (aiAutoCut && !planModel?.ready) ||
+                                  (aiSubtitles &&
+                                    !boot?.aiSpeechTask?.ready))) ||
                               (project.mode === "edit"
                                 ? !project.clips.length
                                 : !project.shots.length)
                             }
                             onClick={() =>
                               void action(
-                                "plan",
-                                { goal, durationMs: duration * 1000, useAI },
-                                "生成剪辑方案",
+                                project.mode === "edit" && useAI
+                                  ? "ai-edit"
+                                  : "plan",
+                                project.mode === "edit" && useAI
+                                  ? {
+                                      goal,
+                                      durationMs: duration * 1000,
+                                      autoCut: aiAutoCut,
+                                      subtitles: aiSubtitles,
+                                      language: aiSourceLanguage,
+                                    }
+                                  : {
+                                      goal,
+                                      durationMs: duration * 1000,
+                                      useAI,
+                                    },
+                                project.mode === "edit" && useAI
+                                  ? "正在分析素材，准备剪辑与字幕预览"
+                                  : "生成剪辑方案",
                               )
                             }
                           >
                             <WandSparkles />
-                            生成方案
+                            {project.mode === "edit" && useAI
+                              ? "生成整体预览"
+                              : "生成方案"}
                           </Button>
                           {project.mode === "edit" && (
                             <Button
@@ -1635,27 +1718,45 @@ export default function App() {
                             </Button>
                           )}
                         </div>
-                        {project.mode === "edit" && useAI && planModel && (
+                        {project.mode === "edit" && useAI && (
                           <div className="ai-model-status" role="status">
-                            <p>
-                              {planModel.ready
-                                ? "剪辑规划：" +
-                                  planModel.providerName +
-                                  " · " +
-                                  planModel.model
-                                : "剪辑规划 · " + planModel.message}
-                            </p>
+                            {aiAutoCut && planModel && (
+                              <p>
+                                {planModel.ready
+                                  ? "剪辑 · " +
+                                    planModel.providerName +
+                                    " · " +
+                                    planModel.model
+                                  : "剪辑 · " + planModel.message}
+                              </p>
+                            )}
+                            {aiSubtitles && (
+                              <p>
+                                {boot?.aiSpeechTask?.ready
+                                  ? "字幕 · " +
+                                    boot.aiSpeechTask.providerName +
+                                    " · " +
+                                    boot.aiSpeechTask.model
+                                  : "字幕 · " +
+                                    (boot?.aiSpeechTask?.message ||
+                                      "请配置语音识别服务")}
+                              </p>
+                            )}
                             <div className="row wrap">
                               <Button
                                 disabled={blocked}
                                 onClick={() => {
-                                  setSettingsProvider(planModel.providerId);
+                                  setSettingsProvider(
+                                    aiSubtitles && !boot?.aiSpeechTask?.ready
+                                      ? boot?.aiSpeechTask?.providerId
+                                      : planModel?.providerId,
+                                  );
                                   setPage("settings");
                                 }}
                               >
-                                配置剪辑规划
+                                AI 服务设置
                               </Button>
-                              {!planModel.ready && (
+                              {!planModel?.ready && (
                                 <Button
                                   disabled={blocked}
                                   onClick={() => setUseAI(false)}
@@ -1670,128 +1771,147 @@ export default function App() {
                           {project.mode === "generate"
                             ? "确认分镜、模型与预算后，连续生成视频。"
                             : useAI
-                              ? "向所选服务发送素材元信息与已有字幕。"
+                              ? "使用当前时间线的素材。所选内容经授权服务处理，结果一起预览，确认后才应用。未启用字幕时仅依据已有字幕与素材信息，不分析画面。"
                               : "本地规则按时长与静音粗剪，不理解剧情。"}
                         </p>
-                        {plan && (
-                          <div className="plan-summary">
-                            <strong>已保存方案</strong>
-                            <p>{plan.summary}</p>
-                            {plan.invalidated && (
-                              <p className="warning">
-                                工程已修改，请重新生成方案。
-                              </p>
-                            )}
-                            {plan.conflict && (
-                              <p className="warning">{plan.conflict.message}</p>
-                            )}
-                          </div>
-                        )}
-                        <div className="next-heading">
-                          <h3>接下来三步</h3>
-                          <span className="muted small">
-                            {plan
-                              ? plan.steps.filter((s) => s.status === "done")
-                                  .length +
-                                "/" +
-                                plan.steps.length
-                              : "等待方案"}
-                          </span>
-                        </div>
-                        <ol className="steps">
-                          {(
-                            plan?.steps
-                              .filter(
-                                (s) => !["done", "skipped"].includes(s.status),
-                              )
-                              .slice(0, 3) || []
-                          ).map((s) => (
-                            <li
-                              key={s.id}
-                              className={
-                                s.status === "running"
-                                  ? "current"
-                                  : s.status === "failed"
-                                    ? "failed"
-                                    : ""
-                              }
-                            >
-                              <span className="step-number">
-                                {s.status === "running" ? (
-                                  <Loader2 className="spin" />
-                                ) : (
-                                  s.index
+                        {(!useAI || project.mode !== "edit") && (
+                          <>
+                            {plan && (
+                              <div className="plan-summary">
+                                <strong>已保存方案</strong>
+                                <p>{plan.summary}</p>
+                                {plan.invalidated && (
+                                  <p className="warning">
+                                    工程已修改，请重新生成方案。
+                                  </p>
                                 )}
-                              </span>
-                              <div>
-                                <strong>{s.action}</strong>
-                                <span className="small muted">
-                                  {s.timeLabel}
-                                </span>
-                                <p>{s.purpose}</p>
-                                {s.error && (
-                                  <p className="warning">{s.error}</p>
+                                {plan.conflict && (
+                                  <p className="warning">
+                                    {plan.conflict.message}
+                                  </p>
                                 )}
                               </div>
-                            </li>
-                          ))}
-                        </ol>
-                        {!plan && (
-                          <div className="plan-empty">
-                            <div className="step-ghost-stack">
-                              <span>1</span>
-                              <span>2</span>
-                              <span>3</span>
+                            )}
+                            <div className="next-heading">
+                              <h3>接下来三步</h3>
+                              <span className="muted small">
+                                {plan
+                                  ? plan.steps.filter(
+                                      (s) => s.status === "done",
+                                    ).length +
+                                    "/" +
+                                    plan.steps.length
+                                  : "等待方案"}
+                              </span>
                             </div>
-                            <strong>每一步，都心中有数</strong>
-                            <p>
-                              操作位置、剪辑目的、影响范围
-                              <br />
-                              执行前先看到，随时可暂停。
-                            </p>
-                          </div>
+                            <ol className="steps">
+                              {(
+                                plan?.steps
+                                  .filter(
+                                    (s) =>
+                                      !["done", "skipped"].includes(s.status),
+                                  )
+                                  .slice(0, 3) || []
+                              ).map((s) => (
+                                <li
+                                  key={s.id}
+                                  className={
+                                    s.status === "running"
+                                      ? "current"
+                                      : s.status === "failed"
+                                        ? "failed"
+                                        : ""
+                                  }
+                                >
+                                  <span className="step-number">
+                                    {s.status === "running" ? (
+                                      <Loader2 className="spin" />
+                                    ) : (
+                                      s.index
+                                    )}
+                                  </span>
+                                  <div>
+                                    <strong>{s.action}</strong>
+                                    <span className="small muted">
+                                      {s.timeLabel}
+                                    </span>
+                                    <p>{s.purpose}</p>
+                                    {s.error && (
+                                      <p className="warning">{s.error}</p>
+                                    )}
+                                  </div>
+                                </li>
+                              ))}
+                            </ol>
+                            {!plan && (
+                              <div className="plan-empty">
+                                <div className="step-ghost-stack">
+                                  <span>1</span>
+                                  <span>2</span>
+                                  <span>3</span>
+                                </div>
+                                <strong>每一步，都心中有数</strong>
+                                <p>
+                                  操作位置、剪辑目的、影响范围
+                                  <br />
+                                  执行前先看到，随时可暂停。
+                                </p>
+                              </div>
+                            )}
+                            {project.execution.lastError && (
+                              <p className="warning">
+                                {project.execution.lastError}
+                              </p>
+                            )}
+                            <div className="ai-bottom">
+                              {remoteBusy ? (
+                                <Button
+                                  className="full"
+                                  onClick={() =>
+                                    void action("pause", {}, "暂停执行")
+                                  }
+                                >
+                                  <Pause />
+                                  暂停并接管
+                                </Button>
+                              ) : (
+                                <Button
+                                  className="full"
+                                  primary
+                                  disabled={
+                                    blocked ||
+                                    !plan ||
+                                    plan.invalidated ||
+                                    !!plan.conflict ||
+                                    project.execution.phase === "completed"
+                                  }
+                                  onClick={() =>
+                                    void action("start", {}, "启动执行")
+                                  }
+                                >
+                                  <Play />
+                                  {plan?.approved
+                                    ? "继续未完成步骤"
+                                    : "确认方案并执行"}
+                                </Button>
+                              )}
+                              <p className="hint">
+                                执行前先展示操作预告，完成后记录真实结果。
+                              </p>
+                            </div>
+                          </>
                         )}
-                        {project.execution.lastError && (
-                          <p className="warning">
-                            {project.execution.lastError}
+                        {useAI && project.mode === "edit" && (
+                          <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
+                            确认后可直接播放、手动修改或导出成片。
+                            <button
+                              className="ml-1 underline underline-offset-4"
+                              onClick={() => setPage("captions")}
+                            >
+                              打开字幕校对与翻译
+                            </button>
                           </p>
                         )}
-                        <div className="ai-bottom">
-                          {remoteBusy ? (
-                            <Button
-                              className="full"
-                              onClick={() =>
-                                void action("pause", {}, "暂停执行")
-                              }
-                            >
-                              <Pause />
-                              暂停并接管
-                            </Button>
-                          ) : (
-                            <Button
-                              className="full"
-                              primary
-                              disabled={
-                                blocked ||
-                                !plan ||
-                                plan.invalidated ||
-                                !!plan.conflict ||
-                                project.execution.phase === "completed"
-                              }
-                              onClick={() =>
-                                void action("start", {}, "启动执行")
-                              }
-                            >
-                              <Play />
-                              {plan?.approved
-                                ? "继续未完成步骤"
-                                : "确认方案并执行"}
-                            </Button>
-                          )}
-                          <p className="hint">
-                            执行前先展示操作预告，完成后记录真实结果。
-                          </p>
-                        </div>
                         {!!project.history.length && (
                           <details className="history">
                             <summary>

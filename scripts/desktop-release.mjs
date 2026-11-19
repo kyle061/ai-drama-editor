@@ -37,6 +37,13 @@ export function validateReport(report, target, revision) {
   assert.equal(report.codec, "h264");
   assert.equal(report.imageFixture?.result, "PASS");
   assert.equal(report.scriptNarrationFixture?.result, "PASS");
+  assert.equal(report.integratedAssistantFixture?.result, "PASS");
+  if (target.platform === "darwin")
+    assert.equal(
+      report.macSignature?.integrity,
+      "PASS",
+      "macOS resource seal was not verified",
+    );
 }
 
 async function describeFile(directory, name) {
@@ -86,9 +93,12 @@ export async function prepareRelease(directory, revision, version) {
       {
         version,
         revision,
-        unsigned: true,
+        signing: {
+          macOS: { identity: "ad-hoc", notarized: false, integrity: "PASS" },
+          windows: { signed: false },
+        },
         scope:
-          "Installed process/API with explicit local fixtures; not native UI, real AI quality or signing",
+          "Installed process/API and macOS resource seal with explicit local fixtures; not native UI, real AI quality or Apple notarization",
         assets,
       },
       null,
@@ -229,13 +239,13 @@ async function main() {
   const notes = path.join(directory, "release-notes.md");
   await fs.writeFile(
     notes,
-    `AI Auto Studio ${version} 开发预览版（未签名）\n\n` +
+    `AI Auto Studio ${version} 开发预览版\n\n` +
       `- [macOS Apple Silicon · DMG](${root}/${packages[1].installer})\n` +
       `- [Windows x64 · 安装程序](${root}/${packages[0].installer})\n` +
       `- [SHA-256 校验清单](${root}/SHA256SUMS.txt)\n\n` +
       `源码：${revision}\n\n[完整测试](${verification})；两个平台均在安装介质内启动，验证无 Key 编辑、字幕、声音渐变、真实 MP4 与明确的本地 AI 协议夹具。\n\n` +
-      `不等于真实模型内容质量、原生窗口/物理设备或签名公证验收。macOS 仅 Apple Silicon；Windows 仅 x64。\n\n` +
-      `仓库私有，下载需登录有仓库权限的 GitHub 账号。安装时可能出现系统的未签名应用提示。无需安装 Go、Python 或 Node.js。\n`,
+      `macOS 仅 Apple Silicon，完整 ad-hoc 资源签名已校验，但尚无 Developer ID 签名与 Apple 公证，Gatekeeper 仍可能拦截；Windows 仅 x64，尚未签名。\n\n` +
+      `不等于真实模型内容质量或原生窗口/物理设备验收。仓库私有，下载需登录有仓库权限的 GitHub 账号。无需安装 Go、Python 或 Node.js。\n`,
   );
   if (!existing)
     gh(

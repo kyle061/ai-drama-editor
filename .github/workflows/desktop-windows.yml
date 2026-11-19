@@ -98,8 +98,8 @@ jobs:
         run: |
           node scripts/go.mjs test ./internal/edl
           node scripts/python.mjs -m pytest -c services/ai-service/pytest.ini services/ai-service/tests/test_protocol.py
-      - name: Build unsigned macOS disk image
-        run: npm run package:mac -- --arm64 --publish never -c.mac.identity=null
+      - name: Build ad-hoc sealed macOS disk image
+        run: npm run package:mac -- --arm64 --publish never
       - name: Verify disk image and its bundled application
         shell: bash
         run: |
@@ -110,6 +110,7 @@ jobs:
           mkdir -p "$mount"
           hdiutil attach "${images[0]}" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount/AI Auto Studio.app"
           node scripts/verify-desktop-package.mjs "$mount/AI Auto Studio.app/Contents/MacOS/AI Auto Studio"
           mkdir -p .tools/desktop-release
           cp "${images[0]}" .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg

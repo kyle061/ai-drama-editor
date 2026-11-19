@@ -79,6 +79,8 @@ class ModelGateway:
                 check = {"providerId":request.provider.id,"kind":kind}
                 if request.action == "production":
                     check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image", "transcribe_audio":"transcribe-audio"}.get(request.toolId,"production-planning")
+                elif request.toolId == "editor-assist":
+                    check["operation"] = "transcribe-audio" if kind == "audio" else "production-planning"
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
                     if response.status_code == 409:
@@ -164,6 +166,8 @@ class ModelGateway:
                 raise GatewayError("model", "尚未选择模型，请选择模型并保存")
         if request.action == "text" and provider.kind == "video":
             raise GatewayError("provider", "文字任务需要选择文字模型服务")
+        if request.action == "text" and request.toolId == "editor-assist":
+            await self.authorize_live(request, "text")
         if request.action == "transcribe":
             self.authorize(request, "audio")
             if provider.kind not in {"openai", "compatible", "local"}:

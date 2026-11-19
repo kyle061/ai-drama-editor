@@ -21,6 +21,7 @@ export interface Bootstrap {
   hasKeys: Record<string, boolean>;
   encryptedStorage: boolean;
   aiTextTasks: Record<AITextTask, AITextTaskStatus>;
+  aiSpeechTask: AITextTaskStatus;
 }
 export async function api<T>(
   route: string,

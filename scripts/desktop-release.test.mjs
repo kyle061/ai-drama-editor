@@ -23,6 +23,10 @@ const report = (target) => ({
   codec: "h264",
   imageFixture: { result: "PASS" },
   scriptNarrationFixture: { result: "PASS" },
+  integratedAssistantFixture: { result: "PASS" },
+  ...(target.platform === "darwin"
+    ? { macSignature: { integrity: "PASS" } }
+    : {}),
 });
 
 test("finds unpublished drafts without a Git tag and paginates without masking read failures", async () => {
@@ -61,11 +65,17 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { result: "FAIL" },
     { noKey: false },
     { scriptNarrationFixture: null },
+    { integratedAssistantFixture: null },
+    { integratedAssistantFixture: { result: "FAIL" } },
   ]) {
     assert.throws(() =>
       validateReport({ ...report(target), ...change }, target, revision),
     );
   }
+  const mac = packages.find((p) => p.platform === "darwin");
+  assert.throws(() =>
+    validateReport({ ...report(mac), macSignature: undefined }, mac, revision),
+  );
 });
 
 test("only explicit installers/reports enter manifest; checksums match uploaded bytes", async () => {

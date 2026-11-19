@@ -30,14 +30,23 @@ async function openWindow() {
     const { startServer } = await import(
       pathToFileURL(path.join(__dirname, "../dist/server/server/main.js")).href
     );
-    const cipher = safeStorage.isEncryptionAvailable()
-      ? {
-          encrypt: (value) =>
-            safeStorage.encryptString(value).toString("base64"),
-          decrypt: (value) =>
-            safeStorage.decryptString(Buffer.from(value, "base64")),
-        }
-      : undefined;
+    // macOS may ask for Keychain access after an ad-hoc build changes identity.
+    // Do not touch the keychain merely to open an editor with no saved keys.
+    // Key operations still require OS encryption; never fall back to plaintext.
+    const requireEncryption = () => {
+      if (!safeStorage.isEncryptionAvailable())
+        throw new Error("系统安全存储不可用，请解锁系统钥匙串后重试");
+    };
+    const cipher = {
+      encrypt: (value) => {
+        requireEncryption();
+        return safeStorage.encryptString(value).toString("base64");
+      },
+      decrypt: (value) => {
+        requireEncryption();
+        return safeStorage.decryptString(Buffer.from(value, "base64"));
+      },
+    };
     service = await startServer({
       port: 0,
       directory: path.join(app.getPath("userData"), "workspace"),

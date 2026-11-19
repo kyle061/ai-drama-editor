@@ -9,7 +9,7 @@
 
 [全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](docs/DESKTOP_DISTRIBUTION.md)
 
-当前为未签名的开发预览版，系统可能显示应用信任提示。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
+当前为开发预览版：macOS完整ad-hoc资源签名已校验，尚无Apple Developer ID和公证，系统仍可能阻止启动；Windows尚未签名。旧macOS包的无效资源签名已修复，正式免拦截安装仍待完成，处理方式见安装说明。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
 
 面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**，最终桌面框架使用 Electron，保留当前 React 界面。业务按文档迁移至 Go，模型适配与 AI 工作流使用 Python/FastAPI，FFmpeg 处理真实媒体。**迁移尚未全部完成：当前 App 的项目/编辑协调仍有 TypeScript 实现，不把它写成已经完成 Go 接管。**
 
@@ -19,9 +19,11 @@
 
 也可通过独立 Go HTTPS 登录入口在 Linux 服务器托管现有编辑器，保留单操作者及同一工程权威，部署 / 验收 / 回滚见 [服务器部署文档](docs/SERVER_DEPLOYMENT.md)。
 
-![手动编辑直接保存的剪辑工作台](docs/screenshots/direct-edit-workspace.jpg)
+![编辑器内集成 AI 剪辑与字幕](docs/screenshots/integrated-editor.jpg)
 
 界面采用素材库、播放器、AI／片段属性、视频／音频／字幕时间线布局。手动编辑直接生效并自动保存，保留撤销重做；AI 结果和 EDL 恢复保留整体审阅。图中彩条是明确的本地验证样片；验证范围见 [开发验收记录](docs/validation.md)。
+
+编辑时可在右侧勾选“启用 AI”，选择“AI 自动剪辑”“自动字幕”，填写目标及目标时长，点击“生成整体预览”。确认后直接应用到同一时间线，可继续手动精修、校对字幕、撤销或导出。自动字幕需独立分配支持时间戳的语音识别服务；只有文字模型Key不能代替ASR。剪辑依据字幕和素材信息，目前不分析画面；完整内容无法放入目标时长时提示操作者调整，不硬截台词。
 
 ## 启动
 

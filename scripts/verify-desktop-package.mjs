@@ -11,9 +11,25 @@ import ffmpeg from "ffmpeg-static";
 import ffprobe from "ffprobe-static";
 import { verifyImagePackage } from "./verify-image-package.mjs";
 import { verifyScriptNarrationPackage } from "./verify-script-narration-package.mjs";
+import { verifyEditorAssistantPackage } from "./verify-editor-assistant-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
+// Direct process startup alone does not prove the packaged macOS resource seal.
+if (process.platform === "darwin") {
+  assert(executable.endsWith(".app/Contents/MacOS/AI Auto Studio"));
+  execFileSync(
+    "codesign",
+    [
+      "--verify",
+      "--deep",
+      "--strict",
+      "--verbose=2",
+      path.resolve(executable, "../../.."),
+    ],
+    { stdio: "pipe" },
+  );
+}
 const directory = await fs.mkdtemp(
   path.join(os.tmpdir(), "auto-studio-package-"),
 );
@@ -283,8 +299,23 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    integratedAssistantFixture: await verifyEditorAssistantPackage({
+      call,
+      base,
+      token,
+      source: original,
+    }),
     platform: process.platform,
     architecture: process.arch,
+    ...(process.platform === "darwin"
+      ? {
+          macSignature: {
+            integrity: "PASS",
+            identity: "ad-hoc",
+            notarized: false,
+          },
+        }
+      : {}),
     revision: process.env.GITHUB_SHA ?? null,
     noKey: true,
     realMedia: true,
@@ -301,7 +332,7 @@ try {
     sha256: digest(bytes),
     result: "PASS",
     scope:
-      "Installed process and API; not native window interaction or signing",
+      "Installed process/API and macOS resource seal; not native window interaction, Developer ID or Apple notarization",
   };
   await fs.mkdir(".tools", { recursive: true });
   await fs.writeFile(

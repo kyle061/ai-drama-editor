@@ -17,6 +17,7 @@ import type {
 } from "../core/types.js";
 import type { Edl } from "@auto-studio/edl";
 import type { AssemblyInput } from "../core/workflow.js";
+import type { AssistantExecutor } from "../core/assistant.js";
 import { AppError } from "../core/errors.js";
 import { binaries } from "./media.js";
 import { createEdlRenderer } from "./renderEdl.js";
@@ -151,6 +152,17 @@ export async function startBackend(directory: string) {
     return response;
   };
   return {
+    assistant: {
+      context: (project, input, transcripts) =>
+        request("/editor/assistant/context", { project, input, transcripts }),
+      prepare: (project, input, transcripts, reply) =>
+        request("/editor/assistant/prepare", {
+          project,
+          input,
+          transcripts,
+          reply,
+        }),
+    } satisfies AssistantExecutor,
     productionAudio: (id: string, node: string, range?: string) =>
       productionFile(
         encodeURIComponent(id) + "/audio/" + encodeURIComponent(node),

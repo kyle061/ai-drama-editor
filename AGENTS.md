@@ -22,6 +22,8 @@
 
 ## 编辑协议
 
+- 编辑器统一 `ai-edit` 入口复用原 OperationService：Go 生成脱离 Store 的上下文与原子裁切/排序/字幕命令，TypeScript 只协调已有 ASR 和文字请求；所有模型仍走唯一 Python Gateway，按所选功能分别复核文字/音频授权与当前预算。确认只提交预览 ID，不重发模型；取消不写工程，确认后整批撤销/重做。仅依据字幕/素材信息，不声称视觉理解；无法保留完整台词或锁定/必留内容时让操作者调整。结构改动遇独立音轨或绝对时间字幕须明确拒绝，不能静默失同步；字幕可单独处理。
+
 - `services/backend/internal/workflow` 是 AI Auto Production 任务/模板/Agent 会话元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。在本地检查之外，已登记 generate_script / generate_storyboard 策划工具及 generate_voice 配音工具及generate_publish_copy发布文案工具，输入/输出均校验 Schema，经私有本机传输接 Python 唯一 Gateway，每次发送复核 Go 文字授权。策划三种模式均需审核；配音默认 Copilot 并试听审核，音轨导入复用原 OperationPreview，不声称已交付完整三模式编辑工具与自动成片。状态/调用 ID/权限/输入先落盘，再调用；实际回执/Token/未知价格及审批持久保存。最多两任务×两节点并发；模型失败或中断暂停且 requiresRetry，resume 不得重放，必须明确 retry（最多三次）或取消。新编辑工具仍须接现有 OperationPreview，禁止把只读恢复语义用于远程提交。工作流及凭据故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
 
 - 配音仅由 Python Gateway 的 OpenAI 兼容 audio/speech 适配调用：服务需显式 supportsSpeech 和当前文字授权，发送前复核 Go 预算；未知价格且有上限则阻止发送，不重试或自动切换。正文≤3000字、PCM WAV≤16MB/300秒；Go 完整解码/测量/SHA-256 后保存 production/media/<已落盘callId>.wav，仅从已成功任务回执解析下载，不接外部路径。任务中断不重放；迟到结果丢弃。音频导入仍走原上传→Go PrepareImport(audioRole=narration)→OperationPreview→confirm，按音频轨末尾追加、音量100%，可撤销重做；不得直接写工程或把提示音夹具当作真实供应商质量验收。
@@ -61,6 +63,8 @@
 - 协议细节及 API 兼容性变更见 `docs/EDITING_PROTOCOL.md`。
 
 ## 产品真实性与验证
+
+- macOS 开发包须重新完整 ad-hoc 签名，DMG 挂载后和包内启动前均运行 `codesign --verify --deep --strict`，失败不得发布。资源完整性不代表 Developer ID 或 Apple 公证；缺正式证书时必须如实说明 Gatekeeper 仍可能拦截，不关闭安全机制。两平台发布报告还须包含统一 AI 剪辑/字幕的包内预览、取消/确认、撤销重做及真实 MP4 验收。
 
 - 桌面分发复用 `.github/workflows/desktop-windows.yml`：Windows x64 原生 NSIS 安装、macOS arm64 原生 DMG 挂载后均须通过包内验收，并等待同 SHA 的完整验证。仅发布 job 拥有 contents:write；只允许显式列出的安装包/无密钥报告/摘要清单进入 Release，不上传整个工作区。先上传草稿并核对 GitHub 资产 SHA-256，再一起发布；已发布版本不可覆盖，较旧/分叉构建不替换最新入口。README 使用稳定的 latest/download 链接，私有仓库、平台架构及未签名状态须如实标注，详见 docs/DESKTOP_DISTRIBUTION.md。
 - 没有 AI Token 时本地导入、专业编辑、字幕校对、EDL / SRT 下载和 MP4 导出必须可用。

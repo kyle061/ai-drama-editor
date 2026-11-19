@@ -10,6 +10,7 @@ import type {
   AITextTaskStatus,
   ProviderDataKind,
 } from "../core/types.js";
+import type { AssistantInput } from "../core/assistant.js";
 import { providerPermissions } from "../core/permissions.js";
 import { startAIService } from "./aiService.js";
 import type { Store } from "./store.js";
@@ -158,6 +159,50 @@ export class ModelGateway {
       };
     }
   }
+  speechTaskStatus(): AITextTaskStatus {
+    const providerId = this.store.settings.assignments.transcribe;
+    const p = this.store.settings.providers.find((v) => v.id === providerId);
+    const status = {
+      providerId,
+      providerName: p?.name || providerId || "未分配服务",
+      model: p?.model || "",
+    };
+    try {
+      const provider = this.getProvider(providerId);
+      this.connection(provider);
+      this.authorize(provider, "audio");
+      if (
+        !["openai", "compatible", "local"].includes(provider.kind) ||
+        !provider.model.trim()
+      )
+        throw new AppError(
+          "speech_provider",
+          "请配置支持时间戳的语音识别服务与模型",
+        );
+      return {
+        ...status,
+        ready: true,
+        message: "已配置；语音识别能力以真实请求为准",
+      };
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return {
+        ...status,
+        ready: false,
+        code: error.code,
+        message: error.message,
+      };
+    }
+  }
+  preflightAssistant(input: AssistantInput) {
+    for (const status of [
+      input.autoCut ? this.textTaskStatus("plan") : undefined,
+      input.subtitles ? this.speechTaskStatus() : undefined,
+    ]) {
+      if (status && !status.ready)
+        throw new AppError(status.code || "provider", status.message);
+    }
+  }
   private async request(
     p: ProviderConfig,
     action:
@@ -236,6 +281,7 @@ export class ModelGateway {
     task: keyof Store["settings"]["assignments"],
     system: string,
     input: string,
+    editorAssistant = false,
   ): Promise<string> {
     const status = this.textTaskStatus(task);
     if (!status.ready)
@@ -243,7 +289,11 @@ export class ModelGateway {
     const p = this.getProvider(status.providerId);
     await this.permissionService?.authorize(p.id, "text");
     const { text } = (await (
-      await this.request(p, "text", { system, input })
+      await this.request(p, "text", {
+        system,
+        input,
+        ...(editorAssistant ? { toolId: "editor-assist" } : {}),
+      })
     ).json()) as { text: string };
     if (typeof text !== "string" || !text.trim())
       throw new AppError("empty_response", "模型没有返回有效文字");
@@ -254,6 +304,7 @@ export class ModelGateway {
     assetId: string,
     mediaPath: string,
     language: string,
+    editorAssistant = false,
   ) {
     const provider = this.getProvider(
       this.store.settings.assignments.transcribe,
@@ -267,6 +318,7 @@ export class ModelGateway {
         assetId,
         mediaPath,
         language,
+        ...(editorAssistant ? { toolId: "editor-assist" } : {}),
       })
     ).json()) as {
       segments: {

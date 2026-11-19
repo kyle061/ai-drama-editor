@@ -95,6 +95,7 @@ export const PREVIEW_ACTIONS = new Set([
   "transcribe",
   "production-captions",
   "production-assembly",
+  "ai-edit",
   "caption-style",
 ]);
 
@@ -106,6 +107,24 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "ai-edit": {
+      const b = z
+        .object({
+          autoCut: z.boolean(),
+          subtitles: z.boolean(),
+          goal: text,
+          durationMs: number.min(1000).max(3600000),
+          language: z
+            .string()
+            .max(12)
+            .regex(/^[a-z-]*$/)
+            .default(""),
+        })
+        .strict()
+        .parse(body);
+      await engine.assistEdit(p, b);
+      break;
+    }
     case "production-assembly": {
       const b = z
         .object({
@@ -407,6 +426,7 @@ class PreviewStore extends Store {
   }
 }
 const labels: Record<string, string> = {
+  "ai-edit": "AI自动剪辑与字幕",
   append: "添加素材到时间线",
   duplicate: "复制片段与关联字幕",
   update: "修改工程设置",
@@ -505,6 +525,7 @@ export class OperationService {
         this.engine.recovery,
         this.engine.productionCaptionMapper,
         this.engine.productionAssembler,
+        this.engine.assistant,
       );
     try {
       this.engine.assertIdle(p);
@@ -550,6 +571,7 @@ export class OperationService {
           ...(p.activePlanId ? ["确认后，已有自动剪辑方案需要重新生成。"] : []),
           ...(action === "translate" ||
           action === "transcribe" ||
+          action === "ai-edit" ||
           (action === "storyboard" && draft.script?.source === "provider")
             ? [
                 "在线模型已返回本次结果；取消只放弃工程修改，无法撤销已发生的模型请求。",

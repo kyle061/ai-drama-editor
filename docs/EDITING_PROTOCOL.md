@@ -45,3 +45,16 @@ ModelGateway 复用原有供应商适配、授权范围、超时、Key 存储与
 翻译与 AI 分镜在准备预览时通过 Gateway 获取真实结果；取消仅放弃本地修改，请求可能已产生费用。确认复用暂存结果，不再发起模型请求。未配置模型、授权或在线 Key 时明确报错，不能生成假译文。
 
 本地导入、手动编辑、校对和导出不依赖 Gateway Token。自动剪辑 `/plan → /start` 保留已有整体方案批准、未来三步和暂停流程；真实视频生成与导出不可作为本协议的试运行。`analyze` 只更新分析信息，不修改时间线。
+
+
+## 统一 AI 剪辑与字幕预览
+
+`POST /api/projects/:id/ai-edit`（版本前缀兼容同现有路由）输入：
+
+```json
+{"autoCut":true,"subtitles":true,"goal":"保留完整表达并精简","durationMs":60000,"language":"zh"}
+```
+
+至少选择一项功能；目标时长1000～3600000ms，语言为空表示自动识别。严格拒绝未知字段。此请求只生成原 OperationPreview；真实前后帧/EDL差异审阅后，仍用 `confirm-operation` 提交预览ID，或 `discard-operation` 放弃。取消、出错、来源冲突不提交工程，确认幂等且一批历史/撤销。HTTP不增加直接修改时间线的捷径。
+
+Go新增私有 `POST /api/v1/editor/assistant/context` 与 `/prepare`：只接收工程副本及输入/转写/模型回执，返回上下文或detached原子结果，不保存Project、不拥有Store；沿用本机随机Bearer、Host/Origin边界，不能进入公网转发白名单。Go决定可用素材、模型结构与合法编辑范围，TS仅调用原Gateway与原暂存/确认。所有模型失败直接返回原因，由操作者调整或显式重试；不能自动重发付费请求。已产生请求不能因取消伪装撤回。
