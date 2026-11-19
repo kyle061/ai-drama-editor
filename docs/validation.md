@@ -263,3 +263,7 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - macOS arm64实际Electron目录包：原无Key编辑、SRT、声音渐变、PNG→MP4/ZIP保持；脚本→配音→ASR→审核→预览取消/确认→5.034秒H.264字幕烧录通过。两次策划、一次TTS、一次ASR请求，报告保存在.tools/desktop-verification.json。模型均为明确夹具，不代表真实供应商质量。
 - 浏览器真实点击新字幕设置/创建/start/审核/预览取消与确认/人工校对。1280/700px无横向溢出，字号12/13px，console warn/error为0；一次ASR请求，重载及人工校对不重发。截图在outputs/ai-auto-studio-transcription-2026-11-19，夹具明确标注；测试后复位窗口覆盖。
 - 新工具遵循先兼容识别再启用默认模板发布，部署与Windows新版包另记。真实ASR/TTS/GPT图像内容质量、全文章画面编排/自动渲染质检、物理设备/签名仍未验收。
+
+- 分阶段发布：9bbc94a兼容代码的Actions44447341840完整验证/部署成功，44447341755双平台安装及发布成功。8888cc6启用默认模板的Actions44447978911全测试/部署成功，HTTPS已确认精确SHA/新工具/默认模板；8个原Project字节SHA与绑定状态/预算均保持。读取当前Key模型列表仍只有11个文字模型，没有发送不支持的TTS/ASR/图像请求。
+
+- 最终双平台Actions44447978948所有job成功，Release desktop-v0.3.0-8888cc6626fa已发布6文件。Windows NSIS实际安装、macOS ARM DMG只读挂载后均通过无Key/真实编辑/配音→一次ASR→审核→字幕预览→烧录MP4；两份报告的revision精确等于8888cc6626fa30a7eea0d12be363355181a4ce5a，transcriptionRequests均为1。两份报告、manifest、SHA256SUMS已下载并核对GitHub大小/SHA，证据在outputs/ai-auto-studio-transcription-2026-11-19/desktop-v0.3.0-8888cc6626fa；本机未重复下载两个完整安装包。

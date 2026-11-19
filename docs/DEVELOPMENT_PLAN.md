@@ -13,7 +13,8 @@
 - [x] macOS arm64目录包真实Electron进程通过原无Key编辑/导出及脚本→配音→ASR→审核→预览入轨→5.034秒H.264烧录MP4；本地供应商夹具明确标注，不代替真实语音质量。
 - [x] 浏览器实际创建待开始任务→运行→逐句审核→预览取消/确认→字幕页人工校对成功，重读后保留；1280/700px无横向溢出、文字≥12px、控制台无warn/error，ASR只请求一次。证据见outputs/ai-auto-studio-transcription-2026-11-19（明确夹具）。
 - [x] 兼容代码9bbc94a经Actions44447341840全测试/部署成功；HTTPS核对同SHA、新工具已登记/默认模板未提前启用，8个原工程摘要与绑定状态/预算保持。启用代码再次通过全测试和macOS实际包内字幕烧录验收。
-- [ ] 默认入口最终线上验收、GitHub双平台新版安装包发布。
+- [x] 默认入口8888cc6经Actions44447978911全测试/部署成功；HTTPS核对同SHA、transcribe_audio与voice-transcription均可用，8个原工程摘要/绑定标记/预算保持。
+- [x] 最终Actions44447978948：macOS job135305055592原生DMG/挂载验收、Windows job135305055367原生NSIS/安装后验收及publish全部成功；[desktop-v0.3.0-8888cc6626fa](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-8888cc6626fa)已发布6文件，README两平台latest链接继续有效。两份报告均含一次ASR/审核/字幕预览入轨/烧录MP4；报告和清单已真实下载并与GitHub摘要一致。未在本机重复下载两个完整安装包，不把CI当真实模型质量或物理设备验收。
 - [ ] 真实ASR/TTS/GPT图像质量、完整文章自动成片及渲染后自动质检编排继续待办；下一个业务闭环是把已审核分镜与生成画面、配音/字幕组合成统一可审阅编辑方案。
 
 ## GitHub 双平台安装包下载（2026-11-18）
