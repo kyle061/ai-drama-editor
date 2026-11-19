@@ -2,10 +2,12 @@
 
 ## 2026-11-19：分镜组合
 
-- Go新增来源链、当前基线、手动字幕保留、两镜头实测比例、锁定/必保/未选画面/关联字幕/时间冲突、图片摘要与符号链接、重启零重发测试；workflow/httpapi race通过。App集成扩展原脚本衔接，实际上传WAV/PNG、审核ASR、真实前后帧、预览取消/确认幂等、撤销/重做、重启、烧录MP4及完整解码/音频质检。
+- Go新增来源链、当前基线、手动字幕保留、两镜头实测比例、锁定/必保/未选画面/关联字幕/图片附加音频/时间冲突、图片摘要与符号链接、重启零重发测试；workflow/httpapi race通过。App集成扩展原脚本衔接，实际上传WAV/PNG、审核ASR、真实前后帧、预览取消/确认幂等、撤销/重做、重启、烧录MP4及完整解码/音频质检。
 - npm test 11文件/106测试、Go7个受测包、Python109测试、build通过，发布保护3测试、部署策略15测试通过。
 - macOS arm64实际Electron目录包通过无Key编辑/PNG/资料包/配音字幕回归及组合方案，最终1.034秒H.264；来源文字请求2次/TTS1次/ASR1次。明确本地计划、提示音、PNG及时间戳夹具，非真实供应商内容质量。
 - 浏览器实际表单/时长冲突/取消/确认/工程过期刷新/真实缩略图与前后帧通过，700px无横向溢出、文字≥12px。修复兄弟组件重复key，轮询后只有1个结果区，新加载无警告/错误。截图和JSON证据：`../outputs/ai-auto-studio-assembly-2026-11-19`。
+- 最终d68e598a728730d9795a596cbf45f20795e15b4a的完整验证/自动部署Actions44452632818成功；认证HTTPS复核线上精确SHA，8个原Project下载字节SHA、Key绑定标记和预算保持，encryptedStorage=true。只读验收未调用模型或修改工程，证据为同目录server-baseline.json/server-enabled.json。
+- 双平台Actions44452632832全部job成功：macOS job135320282691实际DMG只读挂载、Windows job135320282312实际NSIS安装后运行。同SHA报告均为noKey=true/result=PASS，组合取消/确认/撤销重做及1.034秒H.264烧录MP4通过，策划2次/TTS1次/ASR1次。Release desktop-v0.3.0-d68e598a7287的6个资产已发布；两报告/manifest/SHA256SUMS真实下载并核对GitHub大小/SHA，证据在同目录Release标签子目录。manifest记录DMG 252222469字节、SHA256 12d3aaad5e7b0ef32ded94b3ff8beebbb1c3f330c74d419db8c6fab2c8acc377，EXE 258408031字节、SHA256 f9e8252aab73454896dd20af01ce854f01856e05f77a18b3ee76ae1513a5fd61；本机未重复下载完整安装包，不以清单核对冒充整包下载校验。
 - 真实供应商质量、自动画面匹配/逐句对齐、渲染质检持久编排、物理设备/原生窗口与正式签名继续待办。
 
 ## 2026-11-18：已审核脚本衔接配音
