@@ -23,7 +23,7 @@
 
 也可通过独立 Go HTTPS 登录入口在 Linux 服务器托管现有编辑器，保留单操作者及同一工程权威，部署 / 验收 / 回滚见 [服务器部署文档](docs/SERVER_DEPLOYMENT.md)。
 
-![编辑器内集成 AI 剪辑与字幕](docs/screenshots/integrated-editor.jpg)
+![已保存的剪辑任务与完整方案，彩条为明确验收素材](docs/screenshots/editor-task.jpg)
 
 界面采用素材库、播放器、AI／片段属性、视频／音频／字幕时间线布局。手动编辑直接生效并自动保存，保留撤销重做；AI 结果和 EDL 恢复保留整体审阅。图中彩条是明确的本地验证样片；验证范围见 [开发验收记录](docs/validation.md)。
 

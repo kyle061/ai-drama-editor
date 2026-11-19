@@ -342,3 +342,13 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - PRD V1.1定义FR-01～FR-20；既有DEVELOPMENT_PLAN顶部为唯一R00～R15顺序，AC-01～AC-21为业务用例。R00文档交付完成，R01～R15均待开发/验收；保留此前计划全文和原矩阵缺口，增量规则未改变现有架构，因此AGENTS/EDL技术协议不改。
 - 文档一致性检查PASS：20项需求全部映射开发任务/用例，16任务依赖只指向前置任务、无环，21用例编号完整，62个本地链接存在，旧计划历史完整保留，git diff --check通过。研究截图与product-baseline-validation.json保存在outputs/ai-auto-studio-reference-2026-11-19。
 - 本轮未变更业务代码，未把上一轮116应用/114Python/Go/安装包通过记录当作参考效果验收；新业务用例尚未执行。纯文档提交不触发服务器或新安装包，下一项按R01实施。
+
+
+## 2026-11-20：R01持久剪辑文字方案子闭环
+
+- Go `workflow/editor_planning.go`复用原队列、工具注册与原子落盘；新`input.editor`记录目标/功能、服务模型、工程及源文件SHA-256。Python `editor_planning.py`仅经唯一Gateway，Go校验完整回执；App `EditorPlanningTasks.tsx`在原工作台直接显示任务/恢复/完整方案。`saved-ai-edit`复用原OperationPreview/Store，确认前再验源文件，历史保留taskId；不另建时间线或扩EDL。
+- 本地App17文件/117项、Python117项、Go8包、workflow/httpapi race、发布门禁3项、运维15项和构建全部通过。真实HTTP/FFmpeg覆盖预算0发送、明确失败/换服务重试、重启零重发、源文件在预览后变化拒绝、取消/确认/重复确认、撤销重做、只读/截断/在途暂停及真实MP4。浏览器创建/取消/重新预览/确认、重开、手动无AI锁定解锁通过；12～17px、无横向溢出/控制台错误，截图docs/screenshots/editor-task.jpg为明确夹具。
+- 先兼容e277de2、后启用8b9202719068a89a1ec4857aca7009435fb727e1。兼容及启用的服务器/双平台安装包都按精确SHA全部通过；最终完整验证/部署44562818838、桌面安装/发布44562818887成功，Release desktop-v0.3.0-8b9202719068六资产已发布。报告/manifest/摘要已实际下载核对，安装包只做GitHub清单元数据比较，不冒充本机完整CI包下载。两平台持久剪辑夹具各5请求，macOS deep/strict ad-hoc seal通过/未公证，Windows未签名。
+- 线上原9工程全文件摘要、Key绑定/加密和预算未变；新增1个明确验收工程。两次真实gpt-6.1-sol场景各1次尝试：裁切完整性不确定→暂停保留回执（467/360Token，未应用）；独立完整片段倒序→取消/重览/确认→真实3.022秒1080p H.264 MP4（507/230Token），完整解码通过，未知费用均null。无ASR/图像/视觉质量宣称。完整记录/任务ID/摘要/下载见[验收说明](EDITOR_PLANNING_ACCEPTANCE.md)。
+- 只清理6个较旧成功发布中的可重建node_modules，保护当前/上一版及所有源码/工程/素材/任务/凭据；最终剩余约2.08GB、两个服务active。隔离浏览器服务停止，DMG卸载。
+- R01整体仍进行中：自动字幕/剪辑+字幕组合接持久任务、真实长素材/供应商和物理设备验收待完成，不以本轮子闭环关闭清单。
