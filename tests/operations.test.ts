@@ -144,6 +144,7 @@ describe("EDL 与原子操作预览", () => {
     expect(needsOperationReview("translate", {})).toBe(true);
     expect(needsOperationReview("transcribe", {})).toBe(true);
     expect(needsOperationReview("production-captions", {})).toBe(true);
+    expect(needsOperationReview("production-assembly", {})).toBe(true);
     expect(needsOperationReview("caption-style", {})).toBe(false);
     expect(needsOperationReview("storyboard", { useAI: true })).toBe(true);
     expect(needsOperationReview("storyboard", { useAI: false })).toBe(false);

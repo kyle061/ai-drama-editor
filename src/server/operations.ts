@@ -94,6 +94,7 @@ export const PREVIEW_ACTIONS = new Set([
   "restore-edl",
   "transcribe",
   "production-captions",
+  "production-assembly",
   "caption-style",
 ]);
 
@@ -105,6 +106,31 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "production-assembly": {
+      const b = z
+        .object({
+          taskId: z.string(),
+          nodeId: z.string(),
+          revision: z.number().int().positive(),
+          projectSha256: z.string().regex(/^[a-f0-9]{64}$/),
+          shots: z
+            .array(
+              z
+                .object({
+                  segmentId: z.string(),
+                  assetId: z.string(),
+                  durationMs: z.number().int().min(100).max(300000),
+                })
+                .strict(),
+            )
+            .min(1)
+            .max(20),
+        })
+        .strict()
+        .parse(body);
+      await engine.productionAssembly(p, b);
+      break;
+    }
     case "production-captions": {
       const b = z
         .object({ taskId: z.string(), nodeId: z.string() })
@@ -394,6 +420,7 @@ const labels: Record<string, string> = {
   translate: "应用字幕译文",
   transcribe: "应用语音转写字幕",
   "production-captions": "应用已审核配音字幕",
+  "production-assembly": "组合分镜画面、配音和字幕",
   "caption-style": "统一字幕样式",
   cite: "引用参考信息",
   "restore-edl": "恢复时间线 EDL",
@@ -477,6 +504,7 @@ export class OperationService {
         this.engine.captionStyler,
         this.engine.recovery,
         this.engine.productionCaptionMapper,
+        this.engine.productionAssembler,
       );
     try {
       this.engine.assertIdle(p);

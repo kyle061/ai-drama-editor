@@ -1855,6 +1855,18 @@ export default function App() {
             <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
               <ProductionPage
                 project={project}
+                onAssemble={async (input) => {
+                  if (!project) return;
+                  await performProjectAction(
+                    "预览分镜组合方案",
+                    () =>
+                      api<Project | OperationPreview>(
+                        "/projects/" + project.id + "/production-assembly",
+                        input,
+                      ),
+                    true,
+                  );
+                }}
                 onImportCaptions={async (taskId, nodeId) => {
                   if (!project) return;
                   await performProjectAction(

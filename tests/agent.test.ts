@@ -11,6 +11,7 @@ import type {
   ProductionOverview,
   DeliveryRecord,
   PublicationRecord,
+  AssemblyOptions,
 } from "../src/core/workflow";
 import { withProviderPermissions } from "../src/core/permissions";
 import { binaries, run } from "../src/server/media";
@@ -1182,4 +1183,200 @@ it("continues approved script into a traceable pending voice task without repeat
   expect(
     (await call<ProductionTask>(`/production/tasks/${source.id}`)).revision,
   ).toBe(source.revision);
+  // Continue the reviewed sources into one real, editable visual/audio/caption
+  // preview. The green PNG and tone are explicit software acceptance fixtures.
+  const projectRoute = `/projects/${project.id}`;
+  const headers = { Authorization: "Bearer " + token };
+  async function importFixture(name: string, bytes: Buffer, role = "") {
+    const response = await fetch(
+      service.url +
+        "/api" +
+        projectRoute +
+        "/upload?name=" +
+        encodeURIComponent(name) +
+        "&audioRole=" +
+        role,
+      { method: "POST", headers, body: new Uint8Array(bytes) },
+    );
+    const preview = (await response.json()) as OperationPreview;
+    expect(response.ok).toBe(true);
+    return call<Project>(projectRoute + "/confirm-operation", {
+      previewId: preview.id,
+    });
+  }
+  let current = await importFixture(
+    "explicit-reviewed-tone.wav",
+    voiceBytes,
+    "narration",
+  );
+  const voiceAsset = current.assets.find((a) => a.kind === "audio")!;
+  const png = path.join(directory, "explicit-assembly-green.png");
+  await run(binaries.ffmpeg, [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=c=green:s=320x180",
+    "-frames:v",
+    "1",
+    "-y",
+    png,
+  ]);
+  current = await importFixture(
+    "explicit-assembly-green.png",
+    await fs.readFile(png),
+  );
+  const originalTranscriptionCalls = transcriptionCalls;
+  let transcription = await call<ProductionTask>(
+    `/production/tasks/${derived.id}/transcription`,
+    {
+      revision: derived.revision,
+      nodeId: "voice",
+      requestId: "assembly-handoff-asr",
+      providerId: "openai",
+      assetId: voiceAsset.id,
+      language: "en",
+    },
+  );
+  transcription = await call<ProductionTask>(
+    `/production/tasks/${transcription.id}/control`,
+    { action: "start", revision: transcription.revision },
+  );
+  transcription = await wait(transcription, "waiting_approval");
+  transcription = await call<ProductionTask>(
+    `/production/tasks/${transcription.id}/control`,
+    { action: "approve", revision: transcription.revision, nodeId: "review" },
+  );
+  transcription = await wait(transcription, "succeeded");
+  const options = await call<AssemblyOptions>(
+    `/production/tasks/${transcription.id}/assembly?projectId=${project.id}&nodeId=transcript`,
+  );
+  expect(options.durationMs).toBe(1000);
+  expect(options.planningTaskId).toBe(source.id);
+  const input = {
+    taskId: transcription.id,
+    nodeId: "transcript",
+    revision: options.taskRevision,
+    projectSha256: options.projectSha256,
+    shots: [
+      {
+        segmentId: "s1",
+        assetId: current.assets.find((a) => a.kind === "image")!.id,
+        durationMs: 1000,
+      },
+    ],
+  };
+  await expect(
+    call(projectRoute + "/production-assembly", {
+      ...input,
+      path: "untrusted",
+    }),
+  ).rejects.toThrow();
+  const privateResponse = await fetch(
+    service.url + `/api/production/tasks/${transcription.id}/prepare-assembly`,
+    {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    },
+  );
+  expect(privateResponse.status).toBe(400);
+  expect(await privateResponse.json()).toMatchObject({ code: "not_found" });
+  const beforeAssembly = await fs.readFile(
+    path.join(project.directory, "project.json"),
+  );
+  let assemblyPreview = await call<OperationPreview>(
+    projectRoute + "/production-assembly",
+    input,
+  );
+  expect(assemblyPreview.after.clips).toHaveLength(2);
+  expect(assemblyPreview.after.cues).toHaveLength(1);
+  expect(
+    assemblyPreview.operations.some((o) =>
+      JSON.stringify(o.parameters).includes("productionSource"),
+    ),
+  ).toBe(true);
+  const frames = await call<{ after: { url: string } }>(
+    projectRoute + "/preview-frames",
+    { previewId: assemblyPreview.id },
+  );
+  expect(
+    (await fetch(service.url + frames.after.url, { headers })).status,
+  ).toBe(200);
+  await call(projectRoute + "/discard-operation", {
+    previewId: assemblyPreview.id,
+  });
+  expect(
+    await fs.readFile(path.join(project.directory, "project.json")),
+  ).toEqual(beforeAssembly);
+  assemblyPreview = await call<OperationPreview>(
+    projectRoute + "/production-assembly",
+    input,
+  );
+  let assembled = await call<Project>(projectRoute + "/confirm-operation", {
+    previewId: assemblyPreview.id,
+  });
+  expect(
+    (
+      await call<Project>(projectRoute + "/confirm-operation", {
+        previewId: assemblyPreview.id,
+      })
+    ).history,
+  ).toEqual(assembled.history);
+  expect(assembled.clips.find((c) => c.track === "video")?.sourceOutMs).toBe(
+    1000,
+  );
+  expect(assembled.clips.find((c) => c.track === "audio")?.id).toBe(
+    current.clips.find((c) => c.track === "audio")?.id,
+  );
+  let history = await call<OperationPreview>(projectRoute + "/undo", {});
+  const undone = await call<Project>(projectRoute + "/confirm-operation", {
+    previewId: history.id,
+  });
+  expect(undone.clips).toEqual(current.clips);
+  expect(undone.cues).toEqual(current.cues);
+  history = await call<OperationPreview>(projectRoute + "/redo", {});
+  assembled = await call<Project>(projectRoute + "/confirm-operation", {
+    previewId: history.id,
+  });
+  expect(assembled.cues).toHaveLength(1);
+  await close();
+  await connect();
+  expect((await call<Project>(projectRoute)).clips).toEqual(assembled.clips);
+  await call(projectRoute + "/export", { subtitleMode: "burn-in" });
+  for (let n = 0; n < 600; n++) {
+    current = await call<Project>(projectRoute);
+    if (current.jobs.at(-1)?.state === "completed") break;
+    if (current.jobs.at(-1)?.state === "failed")
+      throw new Error(current.jobs.at(-1)?.error);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  expect(current.jobs.at(-1)?.state).toBe("completed");
+  let quality = await call<ProductionTask>("/production/tasks", {
+    projectId: project.id,
+    workflowId: "export-quality",
+    version: 1,
+    requestId: "assembly-handoff-quality",
+  });
+  quality = await call<ProductionTask>(
+    `/production/tasks/${quality.id}/control`,
+    { action: "start", revision: quality.revision },
+  );
+  quality = await wait(quality, "waiting_approval");
+  expect(quality.steps[1].output).toMatchObject({
+    decodable: true,
+    hasAudio: true,
+    expectedDurationMs: 1000,
+    width: 1920,
+    height: 1080,
+  });
+  quality = await call<ProductionTask>(
+    `/production/tasks/${quality.id}/control`,
+    { action: "approve", revision: quality.revision, nodeId: "review" },
+  );
+  quality = await wait(quality, "succeeded");
+  expect(transcriptionCalls - originalTranscriptionCalls).toBe(1);
+  expect(voiceCalls - originalVoice).toBe(1);
+  expect(calls - originalCalls).toBe(2);
 }, 60000);

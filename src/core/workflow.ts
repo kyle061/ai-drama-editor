@@ -13,6 +13,33 @@ export interface PublishCopy {
   hashtags: string[];
   coverText: string;
 }
+export interface AssemblyShot {
+  segmentId: string;
+  description: string;
+  narration: string;
+  durationMs: number;
+}
+export interface AssemblyOptions {
+  projectSha256: string;
+  projectRevision: number;
+  taskRevision: number;
+  planningTaskId: string;
+  voiceAssetId: string;
+  durationMs: number;
+  shots: AssemblyShot[];
+}
+export interface AssemblySelection {
+  segmentId: string;
+  assetId: string;
+  durationMs: number;
+}
+export interface AssemblyInput {
+  taskId: string;
+  nodeId: string;
+  revision: number;
+  projectSha256: string;
+  shots: AssemblySelection[];
+}
 export interface DeliveryRecord {
   id: string;
   taskId: string;

@@ -23,6 +23,7 @@ import type {
   WorkflowDefinition,
   WorkflowState,
   PublishCopy,
+  AssemblyInput,
 } from "../core/workflow";
 import {
   PublicationReview,
@@ -34,6 +35,7 @@ import { providerPermissions } from "../core/permissions";
 import { GeneratedImageReview } from "./GeneratedImageReview";
 import { ScriptNarration } from "./ScriptNarration";
 import { VoiceTranscription, TranscriptionResult } from "./VoiceTranscription";
+import { ProductionAssembly } from "./ProductionAssembly";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -60,11 +62,13 @@ export function ProductionPage({
   onImportVoice,
   onImportImage,
   onImportCaptions,
+  onAssemble,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
   onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
+  onAssemble: (input: AssemblyInput) => Promise<void>;
 }) {
   const [article, setArticle] = useState("");
   const [goal, setGoal] = useState(
@@ -900,6 +904,18 @@ export function ProductionPage({
                               !busy
                             }
                             onImport={() => onImportCaptions(task.id, n.id)}
+                          />
+                        )}
+                      {n.toolId === "transcribe_audio" &&
+                        task.state === "succeeded" &&
+                        project?.id === task.projectId && (
+                          <ProductionAssembly
+                            key={task.id + n.id + ":assembly"}
+                            task={task}
+                            nodeId={n.id}
+                            project={project}
+                            disabled={busy}
+                            onAssemble={onAssemble}
                           />
                         )}
                       {s.output !== undefined &&

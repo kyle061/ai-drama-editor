@@ -302,6 +302,56 @@ export async function verifyScriptNarrationPackage({
       ),
     );
     assert.equal(transcriptionRequests, 1);
+    const options = await call(
+      `/production/tasks/${transcription.id}/assembly?projectId=${projectId}&nodeId=transcript`,
+    );
+    assert.equal(options.durationMs, 1000);
+    assert.equal(options.planningTaskId, source.id);
+    const image = captioned.assets.find(
+      (a) => a.kind === "image" && a.status === "ready",
+    );
+    assert(image, "Assembly needs the reviewed imported PNG fixture");
+    const assemblyBody = {
+      taskId: transcription.id,
+      nodeId: "transcript",
+      revision: options.taskRevision,
+      projectSha256: options.projectSha256,
+      shots: options.shots.map((s) => ({
+        segmentId: s.segmentId,
+        assetId: image.id,
+        durationMs: s.durationMs,
+      })),
+    };
+    const assemblyRoute = `/projects/${projectId}/production-assembly`;
+    let assemblyPreview = await call(assemblyRoute, assemblyBody);
+    assert.equal(
+      assemblyPreview.after.clips.filter((c) => c.track === "video").length,
+      1,
+    );
+    await call(`/projects/${projectId}/discard-operation`, {
+      previewId: assemblyPreview.id,
+    });
+    assert.deepEqual(await call(`/projects/${projectId}`), captioned);
+    assemblyPreview = await call(assemblyRoute, assemblyBody);
+    const assembled = await call(`/projects/${projectId}/confirm-operation`, {
+      previewId: assemblyPreview.id,
+    });
+    assert.deepEqual(assembled.cues, captioned.cues);
+    assert.equal(
+      assembled.clips.find((c) => c.track === "video").sourceOutMs,
+      1000,
+    );
+    let historyPreview = await call(`/projects/${projectId}/undo`, {});
+    const undone = await call(`/projects/${projectId}/confirm-operation`, {
+      previewId: historyPreview.id,
+    });
+    assert.deepEqual(undone.clips, captioned.clips);
+    historyPreview = await call(`/projects/${projectId}/redo`, {});
+    const redone = await call(`/projects/${projectId}/confirm-operation`, {
+      previewId: historyPreview.id,
+    });
+    assert.deepEqual(redone.clips, assembled.clips);
+    assert.deepEqual(redone.cues, captioned.cues);
     await call(`/projects/${projectId}/export`, { subtitleMode: "burn-in" });
     let exported = await call(`/projects/${projectId}`);
     for (let i = 0; i < 1200; i++) {
@@ -339,6 +389,7 @@ export async function verifyScriptNarrationPackage({
     );
     assert(info.streams.some((s) => s.codec_type === "audio"));
     assert(info.streams.some((s) => s.codec_name === "h264"));
+    assert(Math.abs(+info.format.duration - 1) < 0.15);
     const sourceAfter = await call(`/production/tasks/${source.id}`);
     assert.equal(sourceAfter.revision, source.revision);
     assert.equal(textRequests, 2);
@@ -352,6 +403,8 @@ export async function verifyScriptNarrationPackage({
       voiceTaskId: derived.id,
       transcriptionTaskId: transcription.id,
       transcriptionRequests,
+      assembly:
+        "reviewed storyboard + real narration duration + preserved captions; cancel/confirm/undo/redo PASS",
       sourceTextSHA256: derived.input.agent.scriptSource.textSha256,
       planningRequests: textRequests,
       voiceRequests,

@@ -30,6 +30,8 @@
 
 - 已审核配音的持久转写复用原Workflow Engine与Python transcription：仅从成功generate_voice及直接审批创建，原WAV与已导入工程音频副本完整SHA一致，≤16MB/300秒。voiceSource保存任务/版本/节点/回执/音频摘要和素材ID，pending任务绑定导入后的当前工程基线；客户端不得注入路径或字幕正文。transcribe_audio使用独立音频授权，Python每次复核Go的transcribe-audio预算，失败暂停、明确重试，缓存与回执重启保留。已审核回执由Go调用原TranscriptCommands返回detached命令，App仅传taskId/nodeId经production-captions预览/确认入轨，不直接保存工程或重发ASR。新工具先兼容发布后再启用默认模板。
 
+- 分镜组合复用Go workflow的已审核脚本→分镜→派生配音→转写来源链，以及原ApplyCommands/OperationPreview；不请求模型、不另建时间线Store。导入图片或校对字幕后可基于当前工程创建新预览，必须重查所有原审批/回执/来源摘要，并绑定当前完整工程SHA和任务revision；不能将旧任务审批当作新工程编辑授权。仅PNG/JPEG工程副本，逐镜手选、默认按实测完整配音长度的策划比例分配（非语义对齐）；总长冲突明确拒绝。只重排已选图片片段，拒绝视频/未选画面/锁定/必保/图片关联字幕冲突，原配音从0秒完整且仅一次，已有配音字幕完整保留；无配音字幕时复用已审核转写。来源与选图/时长随原子历史保存，取消不写工程，确认可撤销/重做。
+
 - GPT图像只经同一Python Gateway的images/generations，每次从当前Key的真实models列表选择已返回的gpt-image模型，优先gpt-image-2.5、gpt-image-2；独立imageModel不覆盖文字model。须显式supportsImageGeneration/当前文字授权，发送前重查Go预算，未知价格且有上限则阻止。只接受单张1024×1024内嵌PNG≤16MB，不跟随外部URL；Go完整解码/摘要/原子落盘并从成功回执解析受保护读取。Copilot/Auto仍人工审核，导入沿用原上传/OperationPreview/confirm，可取消/撤销/重做；暂停或重启不自动重发。新工具先发布兼容识别，再启用默认模板；模拟PNG验收不得冒充真实模型出图质量。
 
 - 发布文案人工校对仅随其直接依赖generate_publish_copy的approve保存，原始模型回执和实际用量保持；不得把校对内容注入其他审批、冒充视频理解、封面图片或对外发布。仍使用任务revision/工程哈希/原子任务保存，文案不写Project或绕过EDL编辑协议。

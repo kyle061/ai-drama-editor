@@ -16,6 +16,7 @@ import type {
   CueStyle,
 } from "../core/types.js";
 import type { Edl } from "@auto-studio/edl";
+import type { AssemblyInput } from "../core/workflow.js";
 import { AppError } from "../core/errors.js";
 import { binaries } from "./media.js";
 import { createEdlRenderer } from "./renderEdl.js";
@@ -181,6 +182,13 @@ export async function startBackend(directory: string) {
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-captions",
         { projectId: project.id, nodeId },
       ),
+    productionAssembly: (project: Project, input: AssemblyInput) => {
+      const { taskId, ...body } = input;
+      return request<{ project: Project; operations: AtomicOperationRecord[] }>(
+        "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-assembly",
+        { ...body, projectId: project.id },
+      );
+    },
     production: (route: string, data?: unknown, signal?: AbortSignal) =>
       request<unknown>("/production" + route, data, 125000, signal),
     prepareImport: (

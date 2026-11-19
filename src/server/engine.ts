@@ -8,6 +8,7 @@ import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
 import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
 import type { EdlRenderer } from "./renderEdl.js";
+import type { AssemblyInput } from "../core/workflow.js";
 import {
   buildEditPlan,
   buildGeneratePlan,
@@ -93,6 +94,10 @@ export class Engine {
       p: Project,
       taskId: string,
       nodeId: string,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public productionAssembler?: (
+      p: Project,
+      input: AssemblyInput,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
   ) {}
   assertIdle(p: Project) {
@@ -248,6 +253,25 @@ export class Engine {
       at: new Date().toISOString(),
       label: "应用已审核配音字幕",
       impact: "复用已保存的真实时间戳；确认不会重新转写",
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async productionAssembly(p: Project, input: AssemblyInput) {
+    this.assertIdle(p);
+    if (!this.productionAssembler)
+      throw new AppError("backend", "缺少分镜组合执行服务");
+    const mapped = await this.productionAssembler(p, input);
+    this.snapshot(p);
+    p.clips = mapped.project.clips;
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "组合分镜画面、配音和字幕",
+      impact: "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
       operations: mapped.operations,
     });
     await this.store.save(p);
