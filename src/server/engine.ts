@@ -13,6 +13,8 @@ import type {
   AssistantInput,
   AssistantTranscript,
   AssistantExecutor,
+  AssistantRun,
+  AssistantReport,
 } from "../core/assistant.js";
 import {
   buildEditPlan,
@@ -218,7 +220,15 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
+  assistantRun?: AssistantRun;
+  assistantReport?: AssistantReport;
   async assistEdit(p: Project, input: AssistantInput) {
+    const { signal, onProgress } = this.assistantRun || {};
+    signal?.throwIfAborted();
+    onProgress?.({
+      stage: "checking",
+      detail: "检查时间线、所选功能与发送授权",
+    });
     this.assertIdle(p);
     if (!this.assistant)
       throw new AppError("backend", "缺少AI剪辑执行服务，请重新启动应用");
@@ -226,21 +236,47 @@ export class Engine {
     // Preflight all selected services before sending either kind of content.
     this.ai.preflightAssistant(input);
     const transcripts: AssistantTranscript[] = [];
-    for (const asset of context.assets) {
+    for (const [index, asset] of context.assets.entries()) {
+      signal?.throwIfAborted();
+      const speech = this.ai.speechTaskStatus();
+      onProgress?.({
+        stage: "transcribing",
+        detail: `识别原声 ${index + 1}/${context.assets.length} · ${asset.name}`,
+        provider: speech.providerName,
+        model: speech.model,
+      });
       const value = await this.ai.transcribe(
         p.id,
         asset.id,
         asset.path,
         input.language,
         true,
+        signal,
       );
       transcripts.push({ assetId: asset.id, segments: value.segments });
     }
     context = await this.assistant.context(p, input, transcripts);
+    signal?.throwIfAborted();
+    if (input.autoCut) {
+      const status = this.ai.textTaskStatus("plan");
+      onProgress?.({
+        stage: "planning",
+        detail: "请求完整剪辑方案，等待模型返回",
+        provider: status.providerName,
+        model: status.model,
+      });
+    }
     const reply = input.autoCut
-      ? await this.ai.chat("plan", context.system, context.input, true)
+      ? await this.ai.chat("plan", context.system, context.input, true, signal)
       : "";
+    signal?.throwIfAborted();
+    onProgress?.({
+      stage: "validating",
+      detail: "模型已返回，校验完整句段、源范围、锁定与同步关系",
+    });
     const result = await this.assistant.prepare(p, input, transcripts, reply);
+    signal?.throwIfAborted();
+    this.assistantReport = result.report;
     this.snapshot(p);
     p.clips = result.project.clips;
     p.cues = result.project.cues;
@@ -248,6 +284,7 @@ export class Engine {
     p.history.push({
       id: nid("history"),
       at: new Date().toISOString(),
+      assistantReport: result.report,
       label: "AI剪辑与字幕",
       impact: "使用真实模型结果生成整体操作预览；尚需确认",
       operations: result.operations,

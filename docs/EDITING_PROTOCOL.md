@@ -58,3 +58,12 @@ ModelGateway 复用原有供应商适配、授权范围、超时、Key 存储与
 至少选择一项功能；目标时长1000～3600000ms，语言为空表示自动识别。严格拒绝未知字段。此请求只生成原 OperationPreview；真实前后帧/EDL差异审阅后，仍用 `confirm-operation` 提交预览ID，或 `discard-operation` 放弃。取消、出错、来源冲突不提交工程，确认幂等且一批历史/撤销。HTTP不增加直接修改时间线的捷径。
 
 Go新增私有 `POST /api/v1/editor/assistant/context` 与 `/prepare`：只接收工程副本及输入/转写/模型回执，返回上下文或detached原子结果，不保存Project、不拥有Store；沿用本机随机Bearer、Host/Origin边界，不能进入公网转发白名单。Go决定可用素材、模型结构与合法编辑范围，TS仅调用原Gateway与原暂存/确认。所有模型失败直接返回原因，由操作者调整或显式重试；不能自动重发付费请求。已产生请求不能因取消伪装撤回。
+
+
+### 完整方案和阶段流增量（2026-11-19）
+
+`ai-edit` 的原JSON请求/响应保留。OperationPreview可选 `assistantReport` 保存Go校验的summary/summarySource、全部clips（clipId/assetId/name/sourceInMs/sourceOutMs/timelineInMs/reason）、removedClipIds、durationMs和subtitleCount；来源名称是工程素材名，不含本机路径。模型说明上限12KB、单片段原因2KB、最多100片段；旧回执无summary时明确使用validated-result汇总，不伪装模型说明。确认时报告随同一HistoryEntry保存，后续编辑以当前时间线为准。
+
+合法方案没有内容变化时仍返回 `readOnly:true` 及完整报告；没有伪造原子记录，confirm-operation明确拒绝，客户端关闭走原discard。取消不写工程。只接受完整JSON或一个整体JSON代码围栏，不修补半份JSON或提取混杂解释中的片段。Python检查供应商finish_reason/stop_reason/finishReason，长度截断和拒绝直接报错，不重试、不执行。
+
+客户端可发送 `Accept: application/x-ndjson`。仍是同一个原子准备请求：progress事件含checking/transcribing/planning/validating/ready及真实阶段/服务/模型；result只携带完整OperationPreview；error保留原因/code。heartbeat仅保持传输，不虚增进度。HTTP200表示流已建立，只有result表示准备完成；连接结束未收到result视为中断，不能当作成功或自动重放。客户端停止/断开通过AbortSignal取消Gateway/FFmpeg准备，已暂存但未交付的结果丢弃；原工程保持。已发生的供应商请求/费用不能撤回。此传输不新增持久任务、自动恢复或第二个Project Store。

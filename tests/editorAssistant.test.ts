@@ -14,6 +14,7 @@ it("editor AI combines real ASR and edit preview, cancellation, single undo, cac
   const directory = await fs.mkdtemp(
     path.join(os.tmpdir(), "auto-assistant-fixture-"),
   );
+  let mode = "edit";
   let speech = 0,
     planning = 0;
   const supplier = http.createServer(async (req, res) => {
@@ -36,6 +37,53 @@ it("editor AI combines real ASR and edit preview, cancellation, single undo, cac
     if (req.url === "/v1/chat/completions") {
       planning++;
       const input = JSON.parse(JSON.parse(raw).messages[1].content);
+      if (mode !== "edit") {
+        if (mode === "hold") {
+          res.on("close", () => {});
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: mode === "truncated" ? "length" : "stop",
+                message: {
+                  content:
+                    mode === "truncated"
+                      ? '{"keep":['
+                      : "```json\n" +
+                        JSON.stringify({
+                          summary: "Explicit full no-change proposal",
+                          keep: input.clips
+                            .slice()
+                            .sort(
+                              (
+                                a: { timelineInMs: number },
+                                b: { timelineInMs: number },
+                              ) => a.timelineInMs - b.timelineInMs,
+                            )
+                            .map(
+                              (c: {
+                                id: string;
+                                sourceInMs: number;
+                                sourceOutMs: number;
+                              }) => ({
+                                clipId: c.id,
+                                sourceInMs: c.sourceInMs,
+                                sourceOutMs: c.sourceOutMs,
+                                reason: "Keep complete phrase",
+                              }),
+                            ),
+                          conflict: "",
+                        }) +
+                        "\n```",
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
       expect(input.transcripts[0].segments).toHaveLength(2);
       expect(raw).not.toContain(directory);
       res.end(
@@ -248,6 +296,94 @@ it("editor AI combines real ASR and edit preview, cancellation, single undo, cac
     expect(download.ok).toBe(true);
     expect((await download.arrayBuffer()).byteLength).toBeGreaterThan(1000);
     expect([speech, planning]).toEqual([1, 2]);
+    const beforeReport = await fs.readFile(
+      path.join(p.directory, "project.json"),
+      "utf8",
+    );
+    mode = "same";
+    const unchangedBody = { ...body, subtitles: false, durationMs: 60000 };
+    const streamed = await fetch(service.url + "/api" + route + "/ai-edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify(unchangedBody),
+    });
+    const events = (await streamed.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(
+      events.filter((e) => e.type === "progress").map((e) => e.stage),
+    ).toEqual(["checking", "planning", "validating", "ready"]);
+    const report = events.find((e) => e.type === "result")
+      .preview as OperationPreview;
+    expect(report.readOnly).toBe(true);
+    expect(report.assistantReport?.summary).toBe(
+      "Explicit full no-change proposal",
+    );
+    expect(report.assistantReport?.clips).toHaveLength(2);
+    await expect(
+      call(route + "/confirm-operation", { previewId: report.id }),
+    ).rejects.toThrow("无需改动");
+    await call(route + "/discard-operation", { previewId: report.id });
+    expect(
+      await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+    ).toBe(beforeReport);
+    mode = "truncated";
+    const truncated = await fetch(service.url + "/api" + route + "/ai-edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify(unchangedBody),
+    });
+    const failed = (await truncated.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(failed.at(-1).code).toBe("incomplete_response");
+    expect(failed.some((e) => e.type === "result")).toBe(false);
+    expect(
+      await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+    ).toBe(beforeReport);
+    expect([speech, planning]).toEqual([1, 4]);
+    mode = "hold";
+    const controller = new AbortController();
+    const waiting = await fetch(service.url + "/api" + route + "/ai-edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify(unchangedBody),
+      signal: controller.signal,
+    });
+    const reader = waiting.body!.getReader();
+    await reader.read();
+    controller.abort();
+    await reader.cancel().catch(() => {});
+    for (let i = 0; i < 100; i++) {
+      try {
+        await call(route + "/ai-edit", { ...unchangedBody, autoCut: false });
+      } catch (e) {
+        if (e instanceof Error && !e.message.includes("另一项操作")) {
+          expect(e.message).toContain("请选择");
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 30));
+      if (i === 99)
+        throw new Error("cancelled request did not release project");
+    }
+    expect(
+      await fs.readFile(path.join(p.directory, "project.json"), "utf8"),
+    ).toBe(beforeReport);
   } finally {
     service.engine.shutdown();
     await new Promise<void>((r) => service.server.close(() => r()));

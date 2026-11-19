@@ -21,6 +21,32 @@ export interface AssistantContext {
   system: string;
   input: string;
 }
+export interface AssistantReport {
+  summary: string;
+  summarySource: "model" | "validated-result";
+  durationMs: number;
+  subtitleCount: number;
+  clips: {
+    clipId: string;
+    assetId: string;
+    name: string;
+    sourceInMs: number;
+    sourceOutMs: number;
+    timelineInMs: number;
+    reason?: string;
+  }[];
+  removedClipIds: string[];
+}
+export interface AssistantProgress {
+  stage: "checking" | "transcribing" | "planning" | "validating" | "ready";
+  detail: string;
+  provider?: string;
+  model?: string;
+}
+export interface AssistantRun {
+  signal?: AbortSignal;
+  onProgress?: (value: AssistantProgress) => void;
+}
 export interface AssistantExecutor {
   context(
     project: Project,
@@ -32,5 +58,9 @@ export interface AssistantExecutor {
     input: AssistantInput,
     transcripts: AssistantTranscript[],
     reply: string,
-  ): Promise<{ project: Project; operations: AtomicOperationRecord[] }>;
+  ): Promise<{
+    project: Project;
+    operations: AtomicOperationRecord[];
+    report: AssistantReport;
+  }>;
 }

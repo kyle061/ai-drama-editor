@@ -38,6 +38,11 @@ export function validateReport(report, target, revision) {
   assert.equal(report.imageFixture?.result, "PASS");
   assert.equal(report.scriptNarrationFixture?.result, "PASS");
   assert.equal(report.integratedAssistantFixture?.result, "PASS");
+  assert.equal(report.integratedAssistantFixture?.fullPlanReport, true);
+  assert.equal(
+    report.integratedAssistantFixture?.truncatedResponseRejected,
+    true,
+  );
   if (target.platform === "darwin")
     assert.equal(
       report.macSignature?.integrity,

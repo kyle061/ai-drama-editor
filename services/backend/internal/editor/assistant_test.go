@@ -97,3 +97,21 @@ func TestAssistantContextDoesNotSendLocalPaths(t *testing.T) {
 		t.Fatal("accepted empty feature selection")
 	}
 }
+
+func TestAssistantReturnsCompleteReportForFencedNoChangeProposal(t *testing.T) {
+	s, p := fixture(t)
+	defer s.Close()
+	reply := "```json\n" + `{"summary":"完整保留当前表达，不需要裁切。","keep":[{"clipId":"clip","sourceInMs":0,"sourceOutMs":3000,"reason":"完整保留"}],"conflict":""}` + "\n```"
+	result, err := PrepareAssistant(p, AssistantInput{AutoCut: true, DurationMS: 3000}, nil, reply)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Operations) != 0 || result.Report.SummarySource != "model" || result.Report.Summary != "完整保留当前表达，不需要裁切。" || len(result.Report.Clips) != 1 || result.Report.Clips[0].Reason != "完整保留" {
+		t.Fatal("lost unchanged model proposal", result.Report)
+	}
+	for _, raw := range []string{reply + " trailing", "Explanation\n" + reply, "```json\n{\"keep\":["} {
+		if _, err = PrepareAssistant(p, AssistantInput{AutoCut: true, DurationMS: 3000}, nil, raw); err == nil {
+			t.Fatal("accepted incomplete/mixed response")
+		}
+	}
+}

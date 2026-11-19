@@ -4,6 +4,8 @@ import type {
   AITextTask,
   AITextTaskStatus,
 } from "../core/types";
+import type { AssistantInput, AssistantProgress } from "../core/assistant";
+import type { OperationPreview } from "../core/edl";
 let token = "";
 export interface ProjectSummary {
   id: string;
@@ -75,3 +77,87 @@ export async function apiBlob(
 }
 export const thumbUrl = (projectId: string, assetId: string) =>
   "/api/projects/" + projectId + "/thumbnail?id=" + encodeURIComponent(assetId);
+
+// Only transport: completed results still go through the existing review gate.
+export async function assistantPreview(
+  projectId: string,
+  input: AssistantInput,
+  onProgress: (value: AssistantProgress) => void,
+  signal: AbortSignal,
+): Promise<OperationPreview> {
+  if (!token) await api<Bootstrap>("/bootstrap");
+  const response = await fetch("/api/projects/" + projectId + "/ai-edit", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      Accept: "application/x-ndjson",
+    },
+    body: JSON.stringify(input),
+    signal,
+  });
+  if (!response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
+    if (response.headers.get("Content-Type")?.includes("application/json")) {
+      const value = await response.json();
+      if (response.ok && value.kind === "operation-preview") return value;
+      throw Object.assign(
+        new Error(value.error || "无法开始 AI 处理，请检查服务状态"),
+        { code: value.code },
+      );
+    }
+    throw new Error(
+      "登录已失效或服务未返回方案，请重新登录后检查任务状态；不会自动重发",
+    );
+  }
+  if (!response.ok || !response.body)
+    throw new Error("无法开始 AI 处理，请检查连接与服务状态");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+      if (buffer.length > 32 * 1024 * 1024)
+        throw new Error("返回内容过大，请缩小工程范围后重试");
+      let index: number;
+      while ((index = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, index);
+        buffer = buffer.slice(index + 1);
+        if (!line.trim()) continue;
+        const item = JSON.parse(line) as {
+          type: string;
+          stage?: AssistantProgress["stage"];
+          detail?: string;
+          provider?: string;
+          model?: string;
+          error?: string;
+          code?: string;
+          preview?: OperationPreview;
+        };
+        if (item.type === "error")
+          throw Object.assign(new Error(item.error || "AI 处理失败"), {
+            code: item.code,
+          });
+        if (item.type === "progress" && item.stage && item.detail)
+          onProgress({
+            stage: item.stage,
+            detail: item.detail,
+            provider: item.provider,
+            model: item.model,
+          });
+        if (
+          item.type === "result" &&
+          item.preview?.kind === "operation-preview"
+        )
+          return item.preview;
+      }
+      if (done) break;
+    }
+    throw new Error(
+      "连接已结束，但未收到完整方案；工程未修改。请检查服务后手动重试",
+    );
+  } finally {
+    reader.releaseLock();
+  }
+}

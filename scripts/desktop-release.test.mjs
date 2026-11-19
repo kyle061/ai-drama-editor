@@ -23,7 +23,11 @@ const report = (target) => ({
   codec: "h264",
   imageFixture: { result: "PASS" },
   scriptNarrationFixture: { result: "PASS" },
-  integratedAssistantFixture: { result: "PASS" },
+  integratedAssistantFixture: {
+    result: "PASS",
+    fullPlanReport: true,
+    truncatedResponseRejected: true,
+  },
   ...(target.platform === "darwin"
     ? { macSignature: { integrity: "PASS" } }
     : {}),

@@ -516,6 +516,62 @@ export async function startServer(
           }
         }
         const body = await jsonBody(req);
+        if (
+          action === "ai-edit" &&
+          req.headers.accept?.includes("application/x-ndjson")
+        ) {
+          const controller = new AbortController();
+          const closed = () => {
+            if (!res.writableEnded) controller.abort();
+          };
+          res.on("close", closed);
+          res.writeHead(200, {
+            "Content-Type": "application/x-ndjson; charset=utf-8",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+          });
+          res.flushHeaders();
+          const send = (value: unknown) => {
+            if (!res.destroyed) res.write(JSON.stringify(value) + "\n");
+          };
+          const heartbeat = setInterval(
+            () => send({ type: "heartbeat" }),
+            15000,
+          );
+          try {
+            const preview = await operations.prepare(p, action, body, {
+              signal: controller.signal,
+              onProgress: (value) => send({ type: "progress", ...value }),
+            });
+            if (controller.signal.aborted) {
+              await operations.discard(p.id, preview.id);
+            } else {
+              send({
+                type: "progress",
+                stage: "ready",
+                detail: preview.readOnly
+                  ? "完整方案已返回，无需改动时间线"
+                  : "完整方案与编辑预览已就绪，等待确认",
+              });
+              send({ type: "result", preview });
+            }
+          } catch (error) {
+            if (!controller.signal.aborted)
+              send({
+                type: "error",
+                code: error instanceof AppError ? error.code : "request_failed",
+                error:
+                  error instanceof z.ZodError
+                    ? "输入不完整，请检查目标与所选功能"
+                    : ai.safeError(error),
+              });
+          } finally {
+            clearInterval(heartbeat);
+            res.removeListener("close", closed);
+            res.end();
+          }
+          return;
+        }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
         if (action === "confirm-operation") {

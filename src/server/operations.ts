@@ -1,3 +1,4 @@
+import type { AssistantRun } from "../core/assistant.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -478,6 +479,7 @@ export class OperationService {
     p: Project,
     action: string,
     body: unknown,
+    assistantRun?: AssistantRun,
   ): Promise<OperationPreview> {
     if (!PREVIEW_ACTIONS.has(action))
       throw new AppError("operation", "不支持的编辑操作");
@@ -487,7 +489,10 @@ export class OperationService {
       action === "edit" && typeof (body as any)?.label === "string"
         ? (body as any).label
         : labels[action],
-      (engine, store, draft) => applyAction(engine, store, draft, action, body),
+      (engine, store, draft) => {
+        engine.assistantRun = assistantRun;
+        return applyAction(engine, store, draft, action, body);
+      },
     );
   }
   async imported(
@@ -549,12 +554,14 @@ export class OperationService {
           files.push(path.join(p.directory, "thumbnails", asset.id + ".jpg"));
       }
       const changes = operationChanges(p, draft);
-      if (!changes.length)
+      if (!changes.length && !engine.assistantReport)
         throw new AppError("no_changes", "没有需要应用的编辑变化");
       engine.invalidate(draft);
       draft.mutationGeneration = p.mutationGeneration + 1;
       const createdAt = new Date().toISOString();
       const preview: OperationPreview = {
+        assistantReport: engine.assistantReport,
+        readOnly: !changes.length,
         kind: "operation-preview",
         protocolVersion: 1,
         id: nid("op"),
@@ -589,7 +596,7 @@ export class OperationService {
           .slice(p.history.length)
           .flatMap((h) => h.operations || []),
       };
-      if (!preview.operations.length)
+      if (!preview.readOnly && !preview.operations.length)
         preview.operations.push({
           operationId: preview.id,
           operationType: action,
@@ -609,6 +616,7 @@ export class OperationService {
       // One confirmed batch is one history event, even if Engine records draft steps.
       draft.history = structuredClone(p.history);
       draft.history.push({
+        assistantReport: preview.assistantReport,
         id: preview.id,
         at: createdAt,
         label,
@@ -640,6 +648,11 @@ export class OperationService {
     const staged = this.staged.get(id);
     if (!staged || staged.preview.projectId !== p.id)
       throw new AppError("preview_missing", "找不到待确认操作，请重新预览");
+    if (staged.preview.readOnly)
+      throw new AppError(
+        "preview_read_only",
+        "本次方案无需改动时间线，关闭方案即可",
+      );
     if (staged.committing) return staged.committing;
     if (Date.now() >= Date.parse(staged.preview.expiresAt)) {
       await this.discard(p.id, id);

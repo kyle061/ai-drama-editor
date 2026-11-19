@@ -31,6 +31,8 @@ export interface OperationChange {
   after: string;
 }
 export interface OperationPreview {
+  assistantReport?: import("./assistant.js").AssistantReport;
+  readOnly?: boolean;
   kind: "operation-preview";
   protocolVersion: 1;
   id: string;

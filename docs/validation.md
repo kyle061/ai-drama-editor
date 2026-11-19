@@ -291,3 +291,14 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 
 - 最终功能SHA `311d30457ec8e6ed2b32608c4e164c5b9245098a`：完整验证/自动部署 [44457889377](https://github.com/kyle061/ai-drama-editor/actions/runs/44457889377)、双平台/发布 [44457889375](https://github.com/kyle061/ai-drama-editor/actions/runs/44457889375) 全部成功。Windows job135337275205实际NSIS安装，macOS job135337275606只读挂载DMG；两份包内报告均PASS，统一AI取消/确认/撤销重做及真实导出通过，一次ASR、两次文字规划；macOS资源签名PASS/ad-hoc/notarized=false。Release `desktop-v0.3.0-311d30457ec8` 已发布6文件，报告/manifest/SHA256SUMS实际下载并核对GitHub大小及摘要；本机未重下两个完整CI安装包，不当作物理设备或真实模型质量验收。
 - 线上HTTPS精确同SHA，原8个工程字节摘要、加密Key绑定标记和预算保持；未选功能的ai-edit返回400且原工程不变。当前ASR任务配置为OpenAI/gpt-6.1-sol，ready只代表配置齐全，其真实语音能力尚未验收，需要实际ASR服务/模型。默认分支README `f2d530d` 已推送集成操作说明、开发包信任边界与真实截图。
+
+
+## 2026-11-19：集成工作台与完整 AI 方案
+
+- 服务器真实已绑定文字服务＋独立3秒彩条验收工程复现：要求完整保留片段，旧版返回400“没有需要应用的编辑变化”，原工程不变。真实供应商修复复验及发布结果完成后补记，不能用本地夹具冒充。
+- Go完整方案汇总、全部源范围/排序/原因、完整JSON围栏和无变化回执通过；未知/混杂/截断/越界/锁定必留/句段边界保护保持。无改动回执只读，确认明确拒绝、不伪造原子修改；实际有改动仍一批确认/撤销重做，历史保留报告。
+- 应用13文件/110项、Python114项、Go7受测包及editor/httpapi race、生产构建、发布守卫3项通过。新增真实HTTP阶段流、预算零发送、完整无变化/确认拒绝、截断错误无result、取消释放工程；浏览器传输验证中文跨包、不完整终止和HTML登录过期不重发。ASR/文字均为明确本地夹具，FFmpeg真实执行。
+- 包内脚本已覆盖fullPlanReport与truncatedResponseRejected门禁；本地macOS应用完整资源seal、无Key编辑/字幕/声音渐变/PNG/配音/ASR/分镜组合/ZIP保持，统一流程一ASR/四文字请求（两次明确剪辑、一次无改动、一次截断），真实H.264导出通过。最终UI的DMG、双平台发布结果完成后补记。
+- 浏览器1280×720与700px验证统一剪辑+字幕的完整预览/取消/确认、只读方案关闭、截断失败、停止、表单选择重载保留、字幕人工校对直接保存和定位画面；全部工具在同一工程打开，播放器/时间线各保持一个。受控懒加载404时局部错误区保留工程，恢复资源/手动重载后创作工具正常；日志含构建旧hash失效和故意404的预期错误，正常恢复后无新增错误。
+- 修复700px内层裁切：素材横向列表、单栏完整播放器、按stage容纳目标aspect、控制组换行。最终播放器x68～685/617px；16:9画框481.77×270.99，控制组最右≤673。9:16/1:1/16:9实际切换，比例与可用空间一致。700px页面scrollWidth685、可见字体≥12px；只读窗口显式operation-dialog保持完成按钮可见。截图在outputs/ai-auto-studio-workbench-2026-11-19，均为明确验收素材。Impeccable复核该项resolved/ship，既有DESIGN.md保留。
+- 最终UI构建的`release/workbench-final/AI Auto Studio-0.3.0-arm64.dmg`通过hdiutil校验和与只读挂载；挂载内真实Electron进程/API全套验收PASS，macSignature.integrity=PASS/identity=ad-hoc/notarized=false。统一AI流程fullPlanReport=true/truncatedResponseRejected=true，一次ASR、四次文字规划；原无Key编辑、声音渐变、PNG/配音/ASR/分镜组合/ZIP与真实MP4保持。报告保存于同证据目录local-macos-verification.json；revision=null为提交前工作树构建，不冒充CI版本、Apple公证、原生窗口或真实供应商质量。

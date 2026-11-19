@@ -18,6 +18,39 @@ class GatewayError(Exception):
         super().__init__(message)
 
 
+def complete_text(data: dict, kind: str) -> str:
+    """Normalize completed visible text; never use reasoning or partial output."""
+    try:
+        if kind == "anthropic":
+            finish = data.get("stop_reason")
+            parts = data["content"]
+            text = "".join(p["text"] for p in parts if p.get("type") == "text")
+        elif kind == "gemini":
+            candidate = data["candidates"][0]
+            finish = candidate.get("finishReason")
+            text = "".join(p.get("text", "") for p in candidate["content"]["parts"] if not p.get("thought", False))
+        else:
+            choice = data["choices"][0]
+            finish = choice.get("finish_reason")
+            message = choice["message"]
+            if message.get("refusal"):
+                raise GatewayError("model_refusal", "模型拒绝了本次请求，请调整目标后由操作者重试；工程未修改")
+            text = message["content"]
+            if isinstance(text, list):
+                text = "".join(p.get("text", "") for p in text if isinstance(p, dict) and p.get("type") in {"text", "output_text"})
+        if finish in {"length", "max_tokens", "MAX_TOKENS"}:
+            raise GatewayError("incomplete_response", "模型返回被输出长度限制截断，未应用任何编辑。请缩小素材范围或调整模型配置后手动重试")
+        if finish in {"content_filter", "SAFETY", "RECITATION", "tool_calls", "function_call", "tool_use"}:
+            raise GatewayError("incomplete_response", "模型未完成可用的文字方案，未应用任何编辑。请检查服务或调整目标后手动重试")
+    except (KeyError, IndexError, TypeError, AttributeError) as error:
+        raise GatewayError("empty_response", "模型没有返回有效文字") from error
+    if not isinstance(text, str) or not text.strip():
+        raise GatewayError("empty_response", "模型没有返回有效文字")
+    if len(text) > 1500000:
+        raise GatewayError("bad_response", "模型返回过大，请缩小任务范围后重试；工程未修改")
+    return text
+
+
 class Provider(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(pattern=r"^[a-z0-9_-]+$", max_length=100)
@@ -238,17 +271,7 @@ class ModelGateway:
                     names = [row["name"].removeprefix("models/") for row in models if isinstance(row, dict) and isinstance(row.get("name"), str)]
                 return {"models": names[:200]}
             if request.action == "text":
-                try:
-                    if provider.kind == "anthropic":
-                        text = "".join(row["text"] for row in data["content"] if row.get("type") == "text")
-                    elif provider.kind == "gemini":
-                        text = "".join(row.get("text", "") for row in data["candidates"][0]["content"]["parts"])
-                    else:
-                        text = data["choices"][0]["message"]["content"]
-                except (KeyError, IndexError, TypeError, AttributeError) as error:
-                    raise GatewayError("empty_response", "模型没有返回有效文字") from error
-                if not isinstance(text, str) or not text.strip():
-                    raise GatewayError("empty_response", "模型没有返回有效文字")
+                text = complete_text(data, provider.kind)
                 return {"text": text, "usage": data.get("usage", data.get("usageMetadata"))}
             if not isinstance(data.get("id"), str) or not isinstance(data.get("status"), str):
                 raise GatewayError("bad_response", "视频服务返回缺少任务标识或状态")

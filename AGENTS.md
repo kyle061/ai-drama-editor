@@ -23,6 +23,8 @@
 ## 编辑协议
 
 - 编辑器统一 `ai-edit` 入口复用原 OperationService：Go 生成脱离 Store 的上下文与原子裁切/排序/字幕命令，TypeScript 只协调已有 ASR 和文字请求；所有模型仍走唯一 Python Gateway，按所选功能分别复核文字/音频授权与当前预算。确认只提交预览 ID，不重发模型；取消不写工程，确认后整批撤销/重做。仅依据字幕/素材信息，不声称视觉理解；无法保留完整台词或锁定/必留内容时让操作者调整。结构改动遇独立音轨或绝对时间字幕须明确拒绝，不能静默失同步；字幕可单独处理。
+- `ai-edit` 返回 Go 校验后的完整方案说明、片段源范围/顺序/原因和字幕数量。无实际变化也是有效的只读方案，关闭即可，服务端必须拒绝将其确认写入工程。仅接受完整JSON或整体JSON代码围栏，不能补齐/截取损坏片段；Python Gateway识别供应商长度截断/拒绝，不将半份内容交给执行器。可选NDJSON仅为现有预览请求的阶段传输，心跳不是进度，客户端停止/断开取消在途准备；不自动重发，也不是持久任务队列。已确认方案随原历史保存，未确认结果不写第二个Store。
+- 有工程时字幕/翻译、创作/配音、参考、设置及任务/导出复用原组件嵌入同一工作台，不通过跳页卸载播放器和时间线。手动校对仍走原原子保存，时间点可定位原播放器；工具懒加载失败由局部边界处理，不得卸载整个编辑器。AI重要编辑结果仍保留预览确认。
 
 - `services/backend/internal/workflow` 是 AI Auto Production 任务/模板/Agent 会话元数据唯一权威，持久化于 workspace/production，不拥有工程内容、不打开第二个 editor.Store。在本地检查之外，已登记 generate_script / generate_storyboard 策划工具及 generate_voice 配音工具及generate_publish_copy发布文案工具，输入/输出均校验 Schema，经私有本机传输接 Python 唯一 Gateway，每次发送复核 Go 文字授权。策划三种模式均需审核；配音默认 Copilot 并试听审核，音轨导入复用原 OperationPreview，不声称已交付完整三模式编辑工具与自动成片。状态/调用 ID/权限/输入先落盘，再调用；实际回执/Token/未知价格及审批持久保存。最多两任务×两节点并发；模型失败或中断暂停且 requiresRetry，resume 不得重放，必须明确 retry（最多三次）或取消。新编辑工具仍须接现有 OperationPreview，禁止把只读恢复语义用于远程提交。工作流及凭据故障须与专业编辑器隔离，详见 docs/AI_WORKFLOW.md。
 

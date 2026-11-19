@@ -166,3 +166,25 @@ def test_missing_or_non_boolean_grant_is_rejected():
         request(permissions={"text": True})
     with pytest.raises(ValidationError):
         request(permissions={"text": "true", "audio": False, "frames": False, "video": False})
+
+
+@pytest.mark.parametrize("kind,payload", [
+    ("openai", {"choices":[{"finish_reason":"length","message":{"content":"{incomplete"}}]}),
+    ("anthropic", {"stop_reason":"max_tokens","content":[{"type":"text","text":"partial"}]}),
+    ("gemini", {"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[{"text":"partial"}]}}]}),
+])
+def test_truncated_text_is_not_a_completed_plan_and_never_retried(kind,payload):
+    calls=[]
+    def supplier(req):
+        calls.append(req)
+        return httpx.Response(200,json=payload)
+    with pytest.raises(GatewayError) as error:
+        asyncio.run(ModelGateway(httpx.MockTransport(supplier)).execute(request(kind)))
+    assert error.value.code=="incomplete_response"
+    assert "截断" in str(error.value) and len(calls)==1
+
+
+def test_complete_visible_content_blocks_ignore_reasoning():
+    payload={"choices":[{"finish_reason":"stop","message":{"content":[{"type":"reasoning","text":"hidden"},{"type":"text","text":"complete "},{"type":"text","text":"plan"}]}}]}
+    result=asyncio.run(ModelGateway(httpx.MockTransport(lambda req:httpx.Response(200,json=payload))).execute(request()))
+    assert result['text']=='complete plan'

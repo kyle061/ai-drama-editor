@@ -5,6 +5,7 @@ import { Modal } from "./Modal";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { PreviewFrames } from "../core/edl";
+import { AssistantReportView } from "./AssistantReportView";
 
 export function OperationPreviewDialog({
   preview,
@@ -29,10 +30,12 @@ export function OperationPreviewDialog({
       }),
     staleTime: Infinity,
     gcTime: 0,
+    enabled: !preview.readOnly,
   });
   return (
     <Modal
-      title="确认这次编辑"
+      className="operation-dialog"
+      title={preview.readOnly ? "AI 方案已完成" : "确认这次编辑"}
       onClose={() => {
         if (!busy) onCancel();
       }}
@@ -44,9 +47,16 @@ export function OperationPreviewDialog({
           </span>
           <div>
             <h3>{preview.label}</h3>
-            <p className="muted">查看变化，确认后应用并保存到当前工程。</p>
+            <p className="muted">
+              {preview.readOnly
+                ? "模型已返回完整方案，当前时间线无需调整。"
+                : "查看完整方案与变化，确认后应用并保存到当前工程。"}
+            </p>
           </div>
         </div>
+        {preview.assistantReport && (
+          <AssistantReportView report={preview.assistantReport} />
+        )}
         <div className="operation-summary" aria-label="编辑前后概览">
           {(
             [
@@ -69,41 +79,45 @@ export function OperationPreviewDialog({
             </div>
           ))}
         </div>
-        <div
-          className="operation-frames grid gap-3 sm:grid-cols-2"
-          aria-label="真实画面前后对比"
-        >
-          {frames.isPending && <p role="status">正在生成真实画面预览…</p>}
-          {frames.error && <p role="alert">{frames.error.message}</p>}
-          {frames.data &&
-            (["before", "after"] as const).map((side) => {
-              const frame = frames.data[side];
-              return (
-                <figure
-                  className={side === "after" ? "changed-frame" : ""}
-                  key={side}
-                >
-                  <figcaption>
-                    {side === "before" ? "原始画面" : "预计效果"} ·{" "}
-                    {formatTimecode(frame.atMs)}
-                  </figcaption>
-                  <div className="operation-frame-image">
-                    <img
-                      src={frame.url}
-                      alt={
-                        side === "before" ? "编辑前真实画面" : "编辑后真实画面"
-                      }
-                    />
-                    {frame.captions.length > 0 && (
-                      <span className="frame-captions">
-                        {frame.captions.join(" / ")}
-                      </span>
-                    )}
-                  </div>
-                </figure>
-              );
-            })}
-        </div>
+        {!preview.readOnly && (
+          <div
+            className="operation-frames grid gap-3 sm:grid-cols-2"
+            aria-label="真实画面前后对比"
+          >
+            {frames.isPending && <p role="status">正在生成真实画面预览…</p>}
+            {frames.error && <p role="alert">{frames.error.message}</p>}
+            {frames.data &&
+              (["before", "after"] as const).map((side) => {
+                const frame = frames.data[side];
+                return (
+                  <figure
+                    className={side === "after" ? "changed-frame" : ""}
+                    key={side}
+                  >
+                    <figcaption>
+                      {side === "before" ? "原始画面" : "预计效果"} ·{" "}
+                      {formatTimecode(frame.atMs)}
+                    </figcaption>
+                    <div className="operation-frame-image">
+                      <img
+                        src={frame.url}
+                        alt={
+                          side === "before"
+                            ? "编辑前真实画面"
+                            : "编辑后真实画面"
+                        }
+                      />
+                      {frame.captions.length > 0 && (
+                        <span className="frame-captions">
+                          {frame.captions.join(" / ")}
+                        </span>
+                      )}
+                    </div>
+                  </figure>
+                );
+              })}
+          </div>
+        )}
         <details className="operation-steps">
           <summary>执行步骤 · {preview.steps.length}</summary>
           <ol>
@@ -146,15 +160,17 @@ export function OperationPreviewDialog({
           预览有效至 {new Date(preview.expiresAt).toLocaleTimeString("zh-CN")}
         </span>
         <button className="button" disabled={busy} onClick={onCancel}>
-          取消
+          {preview.readOnly ? "完成，返回编辑器" : "取消"}
         </button>
-        <button
-          className="button primary"
-          disabled={busy || invalid}
-          onClick={onConfirm}
-        >
-          {busy ? "处理中…" : "确认并应用"}
-        </button>
+        {!preview.readOnly && (
+          <button
+            className="button primary"
+            disabled={busy || invalid}
+            onClick={onConfirm}
+          >
+            {busy ? "处理中…" : "确认并应用"}
+          </button>
+        )}
       </footer>
     </Modal>
   );

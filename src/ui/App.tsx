@@ -63,6 +63,10 @@ import type {
 } from "../core/types";
 import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
+import { WorkbenchToolBoundary } from "./WorkbenchToolBoundary";
+import { AssistantReportView } from "./AssistantReportView";
+import { assistantPreview } from "./api";
+import type { AssistantProgress } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
@@ -202,10 +206,97 @@ export default function App() {
     "剪成节奏紧凑的竖屏视频预告，保留完整对白和结尾悬念",
   );
   const [duration, setDuration] = useState(90);
+  const [editorTool, setEditorTool] = useState<Page | "">("");
+  const [loadedEditorId, setLoadedEditorId] = useState("");
+  const [assistantProgress, setAssistantProgress] = useState<
+    AssistantProgress[]
+  >([]);
+  const [assistantError, setAssistantError] = useState("");
+  const [assistantProposal, setAssistantProposal] =
+    useState<OperationPreview | null>(null);
+  const assistantAbort = useRef<AbortController | null>(null);
+  const toolDock = useRef<HTMLElement | null>(null);
   const [useAI, setUseAI] = useState(false);
   const [aiAutoCut, setAiAutoCut] = useState(true);
   const [aiSubtitles, setAiSubtitles] = useState(false);
   const [aiSourceLanguage, setAiSourceLanguage] = useState("");
+  useEffect(() => {
+    assistantAbort.current?.abort();
+    setAssistantProgress([]);
+    setAssistantError("");
+    setAssistantProposal(null);
+    setEditorTool("");
+    if (!project) {
+      setLoadedEditorId("");
+      return;
+    }
+    let pref: Record<string, unknown> = {};
+    try {
+      pref = JSON.parse(
+        localStorage.getItem("auto-studio-editor:" + project.id) || "{}",
+      );
+    } catch {
+      /* Invalid local form cache is ignored. */
+    }
+    setUseAI(
+      typeof pref.useAI === "boolean"
+        ? pref.useAI
+        : !!boot?.aiTextTasks.plan.ready,
+    );
+    setAiAutoCut(typeof pref.autoCut === "boolean" ? pref.autoCut : true);
+    setAiSubtitles(
+      typeof pref.subtitles === "boolean" ? pref.subtitles : false,
+    );
+    setAiSourceLanguage(
+      typeof pref.language === "string" && /^[a-z-]{0,12}$/.test(pref.language)
+        ? pref.language
+        : "",
+    );
+    setGoal(
+      typeof pref.goal === "string"
+        ? pref.goal
+        : "精简内容，保持完整表达，按目标时长整理视频",
+    );
+    setDuration(
+      typeof pref.duration === "number" &&
+        pref.duration >= 1 &&
+        pref.duration <= 3600
+        ? pref.duration
+        : 90,
+    );
+    setLoadedEditorId(project.id);
+  }, [project?.id]);
+  useEffect(() => {
+    if (!project || loadedEditorId !== project.id) return;
+    try {
+      localStorage.setItem(
+        "auto-studio-editor:" + project.id,
+        JSON.stringify({
+          useAI,
+          autoCut: aiAutoCut,
+          subtitles: aiSubtitles,
+          language: aiSourceLanguage,
+          goal,
+          duration,
+        }),
+      );
+    } catch {
+      /* Editing remains available when local storage is full. */
+    }
+  }, [
+    project?.id,
+    loadedEditorId,
+    useAI,
+    aiAutoCut,
+    aiSubtitles,
+    aiSourceLanguage,
+    goal,
+    duration,
+  ]);
+  useEffect(() => () => assistantAbort.current?.abort(), []);
+  useEffect(() => {
+    if (editorTool) toolDock.current?.scrollIntoView({ block: "nearest" });
+  }, [editorTool]);
   const [script, setScript] = useState("");
   const [name, setName] = useState("我的视频");
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
@@ -587,6 +678,69 @@ export default function App() {
       needsOperationReview(route, body),
     );
   };
+  async function generateAssistant() {
+    if (!project || blocked) return;
+    const controller = new AbortController();
+    assistantAbort.current = controller;
+    setAssistantError("");
+    setAssistantProgress([]);
+    setAssistantProposal(null);
+    let prepared: OperationPreview | undefined;
+    try {
+      const next = await performProjectAction(
+        "AI 正在准备完整剪辑方案",
+        async () => {
+          try {
+            const preview = await assistantPreview(
+              project.id,
+              {
+                goal,
+                durationMs: duration * 1000,
+                autoCut: aiAutoCut,
+                subtitles: aiSubtitles,
+                language: aiSourceLanguage,
+              },
+              (value) => setAssistantProgress((old) => [...old, value]),
+              controller.signal,
+            );
+            prepared = preview;
+            setAssistantProposal(preview);
+            return preview;
+          } catch (cause) {
+            const message = controller.signal.aborted
+              ? "已停止准备，工程未修改。已发送的模型请求与费用无法撤回。"
+              : cause instanceof Error
+                ? cause.message
+                : "AI 处理失败";
+            setAssistantError(message);
+            throw new Error(message);
+          }
+        },
+        true,
+      );
+      if (prepared)
+        setAssistantProgress((old) => [
+          ...old,
+          {
+            stage: "ready",
+            detail: next
+              ? "方案已确认并应用到当前时间线"
+              : prepared!.readOnly
+                ? "完整方案已查看，时间线无需调整"
+                : "预览已取消，工程未修改，方案保留供查看",
+          },
+        ]);
+      if (next && aiSubtitles) setEditorTool("captions");
+    } finally {
+      if (assistantAbort.current === controller) assistantAbort.current = null;
+    }
+  }
+  function openEditorTool(tool: Page) {
+    if (project) {
+      setPage("editor");
+      setEditorTool(tool);
+    } else setPage(tool);
+  }
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
   async function openProject(id: string) {
@@ -753,6 +907,250 @@ export default function App() {
     { id: "settings", title: "AI 设置", icon: <SlidersHorizontal /> },
   ];
 
+  const assistantControls = project ? (
+    <div className="row">
+      <Button
+        className="grow"
+        disabled={
+          blocked ||
+          (project.mode === "edit" &&
+            useAI &&
+            ((!aiAutoCut && !aiSubtitles) ||
+              (aiAutoCut && !planModel?.ready) ||
+              (aiSubtitles && !boot?.aiSpeechTask?.ready))) ||
+          (project.mode === "edit"
+            ? !project.clips.length
+            : !project.shots.length)
+        }
+        onClick={() => {
+          if (project.mode === "edit" && useAI) {
+            void generateAssistant();
+            return;
+          }
+          void action(
+            "plan",
+            project.mode === "edit" && useAI
+              ? {
+                  goal,
+                  durationMs: duration * 1000,
+                  autoCut: aiAutoCut,
+                  subtitles: aiSubtitles,
+                  language: aiSourceLanguage,
+                }
+              : {
+                  goal,
+                  durationMs: duration * 1000,
+                  useAI,
+                },
+            project.mode === "edit" && useAI
+              ? "正在分析素材，准备剪辑与字幕预览"
+              : "生成剪辑方案",
+          );
+        }}
+      >
+        <WandSparkles />
+        {project.mode === "edit" && useAI ? "生成整体预览" : "生成方案"}
+      </Button>
+      {project.mode === "edit" && (
+        <Button
+          title="本地静音检测"
+          disabled={blocked || !project.assets.length}
+          onClick={() => void action("analyze", {}, "检测静音")}
+        >
+          <Volume2 />
+          <span className="sr-only">检测静音</span>
+        </Button>
+      )}
+    </div>
+  ) : null;
+  const toolContent = (
+    <>
+      {(page === "captions" ||
+        (page === "editor" && editorTool === "captions")) && (
+        <CaptionsPage
+          project={project}
+          busy={blocked}
+          onAction={action}
+          importSrt={pickMedia}
+          embedded={page === "editor"}
+          onSeek={seek}
+        />
+      )}
+      {(page === "settings" ||
+        (page === "editor" && editorTool === "settings")) &&
+        boot && (
+          <SettingsPage
+            boot={boot}
+            initialProviderId={settingsProvider}
+            onRefresh={refresh}
+            run={run}
+            busy={!!busy}
+          />
+        )}
+      {(page === "trends" ||
+        (page === "editor" && editorTool === "trends")) && (
+        <TrendsPage
+          project={project}
+          run={run}
+          cite={(id) => action("cite", { id }, "引用热点")}
+          busy={blocked}
+        />
+      )}
+      {(page === "production" ||
+        (page === "editor" && editorTool === "production")) && (
+        <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
+          <ProductionPage
+            project={project}
+            onAssemble={async (input) => {
+              if (!project) return;
+              await performProjectAction(
+                "预览分镜组合方案",
+                () =>
+                  api<Project | OperationPreview>(
+                    "/projects/" + project.id + "/production-assembly",
+                    input,
+                  ),
+                true,
+              );
+            }}
+            onImportCaptions={async (taskId, nodeId) => {
+              if (!project) return;
+              await performProjectAction(
+                "预览加入配音字幕",
+                () =>
+                  api<Project | OperationPreview>(
+                    "/projects/" + project.id + "/production-captions",
+                    { taskId, nodeId },
+                  ),
+                true,
+              );
+            }}
+            onImportVoice={async (audio, name) => {
+              if (!project) return;
+              await performProjectAction(
+                "预览加入配音",
+                () =>
+                  api<Project | OperationPreview>(
+                    "/projects/" +
+                      project.id +
+                      "/upload?audioRole=narration&name=" +
+                      encodeURIComponent(name),
+                    undefined,
+                    audio,
+                  ),
+                true,
+              );
+            }}
+            onImportImage={async (image, name) => {
+              if (!project) return;
+              await performProjectAction(
+                "预览加入生成图像",
+                () =>
+                  api<Project | OperationPreview>(
+                    "/projects/" +
+                      project.id +
+                      "/upload?name=" +
+                      encodeURIComponent(name),
+                    undefined,
+                    image,
+                  ),
+                true,
+              );
+            }}
+          />
+        </Suspense>
+      )}
+      {(page === "tasks" || (page === "editor" && editorTool === "tasks")) && (
+        <div className="content-page">
+          <div className="page-heading">
+            <div>
+              <h1>任务与导出</h1>
+              <p className="muted">真实任务进度和本机输出文件。</p>
+            </div>
+            {project && (
+              <a
+                className="button"
+                href={"/api/projects/" + project.id + "/project-file"}
+                download
+              >
+                <Download />
+                下载工程记录
+              </a>
+            )}
+          </div>
+          {project?.jobs.length ? (
+            <div className="job-list">
+              {project.jobs
+                .slice()
+                .reverse()
+                .map((j) => (
+                  <div className="job-row" key={j.id}>
+                    <div className={"job-icon " + j.state}>
+                      {j.state === "running" ? (
+                        <Loader2 className="spin" />
+                      ) : j.state === "completed" ? (
+                        <Check />
+                      ) : (
+                        <AlertCircle />
+                      )}
+                    </div>
+                    <div className="grow">
+                      <strong>{j.phase}</strong>
+                      <p className="muted small">
+                        {j.error ||
+                          (j.state === "running"
+                            ? "处理中"
+                            : j.state === "completed"
+                              ? "已完成"
+                              : "未完成")}
+                      </p>
+                      {j.state === "running" && (
+                        <progress max={100} value={j.progress ?? undefined} />
+                      )}
+                    </div>
+                    {j.state === "running" && j.kind === "export" && (
+                      <Button onClick={() => void action("cancel-export")}>
+                        取消
+                      </Button>
+                    )}
+                  </div>
+                ))}
+            </div>
+          ) : (
+            <Empty icon={<Clapperboard />} title="还没有任务">
+              素材分析、翻译和导出进度会显示在这里。
+            </Empty>
+          )}
+          {project?.deliverables.map((d) => (
+            <div className="download-row" key={d.id}>
+              <Film />
+              <div className="grow">
+                <strong>已导出成片</strong>
+                <p className="muted small">
+                  {new Date(d.createdAt).toLocaleString("zh-CN")}
+                </p>
+              </div>
+              <a
+                className="button primary"
+                href={"/api/projects/" + project.id + "/download?id=" + d.id}
+                download
+              >
+                <Download />
+                保存 MP4
+              </a>
+              <a
+                className="button"
+                href={"/api/projects/" + project.id + "/srt"}
+                download
+              >
+                SRT
+              </a>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
+  );
   return (
     <div className="app">
       <input
@@ -816,22 +1214,38 @@ export default function App() {
       </header>
       <div className="shell">
         <nav className="rail" aria-label="工作区导航">
-          {nav.map((n) => (
-            <button
-              key={n.id}
-              className={page === n.id ? "active" : ""}
-              onClick={() => {
-                setPage(n.id);
-                setPlaying(false);
-              }}
-            >
-              {n.icon}
-              <span>{n.title}</span>
-            </button>
-          ))}
+          {nav
+            .filter(
+              (n) =>
+                !project || ["projects", "editor", "settings"].includes(n.id),
+            )
+            .map((n) => (
+              <button
+                key={n.id}
+                className={page === n.id ? "active" : ""}
+                disabled={!!busy}
+                onClick={() => {
+                  if (n.id === "settings" && project)
+                    openEditorTool("settings");
+                  else {
+                    setPage(n.id);
+                    setEditorTool("");
+                  }
+                  setPlaying(false);
+                }}
+              >
+                {n.icon}
+                <span>{n.title}</span>
+              </button>
+            ))}
         </nav>
         <main
-          className={"main " + (page === "editor" ? "editor-main" : "")}
+          className={
+            "main " +
+            (page === "editor"
+              ? "editor-main" + (editorTool ? " tool-open" : "")
+              : "")
+          }
           onDragOver={(e) => {
             if (project && e.dataTransfer.types.includes("Files")) {
               e.preventDefault();
@@ -1546,11 +1960,11 @@ export default function App() {
                           </span>
                         </div>
                         <p className="assistant-intro">
-                          选好素材，勾选需要的 AI 功能，在当前时间线里完成剪辑。
+                          勾选功能，生成当前时间线的完整方案。
                         </p>
                         {project.mode === "edit" && useAI && (
                           <fieldset
-                            className="editor-ai-options my-4 space-y-3 border-y border-[var(--line)] py-4"
+                            className="editor-ai-options"
                             disabled={blocked}
                           >
                             <legend className="sr-only">AI处理功能</legend>
@@ -1563,9 +1977,6 @@ export default function App() {
                               />
                               <span>
                                 <strong className="block">AI 自动剪辑</strong>
-                                <span className="mt-1 block text-xs leading-5 text-[var(--muted)]">
-                                  根据目标、字幕和素材信息裁切、排序。保留完整对白。
-                                </span>
                               </span>
                             </label>
                             <label className="flex items-start gap-2 text-sm">
@@ -1579,9 +1990,6 @@ export default function App() {
                               />
                               <span>
                                 <strong className="block">自动字幕</strong>
-                                <span className="mt-1 block text-xs leading-5 text-[var(--muted)]">
-                                  识别画面原声，字幕随剪辑同步。已有字幕保持，可继续校对。
-                                </span>
                               </span>
                             </label>
                             {aiSubtitles && (
@@ -1609,6 +2017,7 @@ export default function App() {
                         </label>
                         <textarea
                           id="creative-goal"
+                          disabled={blocked}
                           className="goal-input"
                           value={goal}
                           onChange={(e) => setGoal(e.target.value)}
@@ -1616,6 +2025,7 @@ export default function App() {
                         />
                         <div className="prompt-presets">
                           <button
+                            disabled={blocked}
                             onClick={() => {
                               setGoal(
                                 "剪成 60 秒预告，突出人物冲突，保留结尾悬念",
@@ -1626,6 +2036,7 @@ export default function App() {
                             60 秒预告
                           </button>
                           <button
+                            disabled={blocked}
                             onClick={() => {
                               setGoal(
                                 "移除静音停顿，保留完整对白，让节奏更紧凑",
@@ -1635,6 +2046,7 @@ export default function App() {
                             精简停顿
                           </button>
                           <button
+                            disabled={blocked}
                             onClick={() => {
                               setGoal("保留所有关键对白，整理成 90 秒视频");
                               setDuration(90);
@@ -1649,6 +2061,7 @@ export default function App() {
                             <span>
                               <input
                                 aria-label="目标时长秒数"
+                                disabled={blocked}
                                 type="number"
                                 min={1}
                                 max={3600}
@@ -1660,63 +2073,6 @@ export default function App() {
                               秒
                             </span>
                           </label>
-                        </div>
-                        <div className="row">
-                          <Button
-                            className="grow"
-                            disabled={
-                              blocked ||
-                              (project.mode === "edit" &&
-                                useAI &&
-                                ((!aiAutoCut && !aiSubtitles) ||
-                                  (aiAutoCut && !planModel?.ready) ||
-                                  (aiSubtitles &&
-                                    !boot?.aiSpeechTask?.ready))) ||
-                              (project.mode === "edit"
-                                ? !project.clips.length
-                                : !project.shots.length)
-                            }
-                            onClick={() =>
-                              void action(
-                                project.mode === "edit" && useAI
-                                  ? "ai-edit"
-                                  : "plan",
-                                project.mode === "edit" && useAI
-                                  ? {
-                                      goal,
-                                      durationMs: duration * 1000,
-                                      autoCut: aiAutoCut,
-                                      subtitles: aiSubtitles,
-                                      language: aiSourceLanguage,
-                                    }
-                                  : {
-                                      goal,
-                                      durationMs: duration * 1000,
-                                      useAI,
-                                    },
-                                project.mode === "edit" && useAI
-                                  ? "正在分析素材，准备剪辑与字幕预览"
-                                  : "生成剪辑方案",
-                              )
-                            }
-                          >
-                            <WandSparkles />
-                            {project.mode === "edit" && useAI
-                              ? "生成整体预览"
-                              : "生成方案"}
-                          </Button>
-                          {project.mode === "edit" && (
-                            <Button
-                              title="本地静音检测"
-                              disabled={blocked || !project.assets.length}
-                              onClick={() =>
-                                void action("analyze", {}, "检测静音")
-                              }
-                            >
-                              <Volume2 />
-                              <span className="sr-only">检测静音</span>
-                            </Button>
-                          )}
                         </div>
                         {project.mode === "edit" && useAI && (
                           <div className="ai-model-status" role="status">
@@ -1751,7 +2107,7 @@ export default function App() {
                                       ? boot?.aiSpeechTask?.providerId
                                       : planModel?.providerId,
                                   );
-                                  setPage("settings");
+                                  openEditorTool("settings");
                                 }}
                               >
                                 AI 服务设置
@@ -1774,6 +2130,35 @@ export default function App() {
                               ? "使用当前时间线的素材。所选内容经授权服务处理，结果一起预览，确认后才应用。未启用字幕时仅依据已有字幕与素材信息，不分析画面。"
                               : "本地规则按时长与静音粗剪，不理解剧情。"}
                         </p>
+                        {useAI &&
+                          project.mode === "edit" &&
+                          plan &&
+                          !assistantProposal && (
+                            <details className="assistant-report">
+                              <summary>
+                                上次已保存方案 · {plan.steps.length} 步
+                              </summary>
+                              <p>{plan.summary}</p>
+                              {plan.conflict && (
+                                <p className="warning">
+                                  {plan.conflict.message}
+                                </p>
+                              )}
+                              <ol>
+                                {plan.steps.map((step) => (
+                                  <li key={step.id}>
+                                    <strong>{step.action}</strong>
+                                    <p>{step.timeLabel}</p>
+                                    <p>{step.purpose}</p>
+                                    <p>{step.impact}</p>
+                                    {step.error && (
+                                      <p className="warning">{step.error}</p>
+                                    )}
+                                  </li>
+                                ))}
+                              </ol>
+                            </details>
+                          )}
                         {(!useAI || project.mode !== "edit") && (
                           <>
                             {plan && (
@@ -1906,11 +2291,69 @@ export default function App() {
                             确认后可直接播放、手动修改或导出成片。
                             <button
                               className="ml-1 underline underline-offset-4"
-                              onClick={() => setPage("captions")}
+                              onClick={() => openEditorTool("captions")}
                             >
-                              打开字幕校对与翻译
+                              在下方校对与翻译字幕
                             </button>
                           </p>
+                        )}
+                        {useAI && project.mode === "edit" && (
+                          <section
+                            className="assistant-run"
+                            aria-label="AI 处理进度"
+                            aria-live="polite"
+                          >
+                            {!!assistantProgress.length && (
+                              <ol>
+                                {assistantProgress.map((item, index) => (
+                                  <li key={index}>
+                                    <strong>{item.detail}</strong>
+                                    {item.model && (
+                                      <span>
+                                        {item.provider} · {item.model}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ol>
+                            )}
+
+                            {assistantError && (
+                              <p className="warning" role="alert">
+                                {assistantError}
+                              </p>
+                            )}
+                            {assistantError && (
+                              <p className="muted small">
+                                已保留目标和功能选择。调整后点击生成可手动重试。
+                              </p>
+                            )}
+                          </section>
+                        )}
+                        {(assistantProposal?.assistantReport ||
+                          project.history
+                            .slice()
+                            .reverse()
+                            .find((h) => h.assistantReport)
+                            ?.assistantReport) && (
+                          <div>
+                            {!assistantProposal && (
+                              <p className="hint">
+                                上次已确认的方案记录；后续编辑以当前时间线为准。
+                              </p>
+                            )}
+                            <AssistantReportView
+                              compact
+                              report={
+                                (assistantProposal?.assistantReport ||
+                                  project.history
+                                    .slice()
+                                    .reverse()
+                                    .find((h) => h.assistantReport)
+                                    ?.assistantReport)!
+                              }
+                            />
+                          </div>
                         )}
                         {!!project.history.length && (
                           <details className="history">
@@ -1930,8 +2373,71 @@ export default function App() {
                         )}
                       </div>
                     )}
+                    {rightTab === "ai" && (
+                      <div className="assistant-primary-action">
+                        {assistantControls}
+                        {assistantAbort.current && busy && !operation && (
+                          <Button
+                            onClick={() => assistantAbort.current?.abort()}
+                          >
+                            停止准备
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </aside>
                 </div>
+                <section
+                  ref={toolDock}
+                  className="workspace-tool-dock"
+                  aria-label="集成工具区"
+                >
+                  <div
+                    className="workspace-tools"
+                    role="toolbar"
+                    aria-label="当前工程工具"
+                  >
+                    {(
+                      [
+                        ["captions", "字幕与翻译", <Captions key="captions" />],
+                        [
+                          "production",
+                          "创作与配音",
+                          <WandSparkles key="production" />,
+                        ],
+                        ["tasks", "任务与导出", <Clapperboard key="tasks" />],
+                        ["trends", "参考素材", <Flame key="trends" />],
+                      ] as const
+                    ).map(([id, title, icon]) => (
+                      <button
+                        key={id}
+                        className="button"
+                        aria-pressed={editorTool === id}
+                        onClick={() =>
+                          setEditorTool(editorTool === id ? "" : id)
+                        }
+                      >
+                        {icon}
+                        {title}
+                      </button>
+                    ))}
+                    {editorTool && (
+                      <button
+                        className="button"
+                        onClick={() => setEditorTool("")}
+                      >
+                        收起工具
+                      </button>
+                    )}
+                  </div>
+                  {editorTool && (
+                    <div className="workspace-tool-content">
+                      <WorkbenchToolBoundary key={editorTool}>
+                        {toolContent}
+                      </WorkbenchToolBoundary>
+                    </div>
+                  )}
+                </section>
                 <Timeline
                   project={project}
                   playhead={playhead}
@@ -1942,191 +2448,14 @@ export default function App() {
                   onEdit={edit}
                   onAction={action}
                   onImport={pickMedia}
-                  onCaptions={() => setPage("captions")}
+                  onCaptions={() => openEditorTool("captions")}
                 />
               </>
             ))}
-          {page === "captions" && (
-            <CaptionsPage
-              project={project}
-              busy={blocked}
-              onAction={action}
-              importSrt={pickMedia}
-            />
-          )}
-          {page === "settings" && boot && (
-            <SettingsPage
-              boot={boot}
-              initialProviderId={settingsProvider}
-              onRefresh={refresh}
-              run={run}
-              busy={!!busy}
-            />
-          )}
-          {page === "trends" && (
-            <TrendsPage
-              project={project}
-              run={run}
-              cite={(id) => action("cite", { id }, "引用热点")}
-              busy={blocked}
-            />
-          )}
-          {page === "production" && (
-            <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
-              <ProductionPage
-                project={project}
-                onAssemble={async (input) => {
-                  if (!project) return;
-                  await performProjectAction(
-                    "预览分镜组合方案",
-                    () =>
-                      api<Project | OperationPreview>(
-                        "/projects/" + project.id + "/production-assembly",
-                        input,
-                      ),
-                    true,
-                  );
-                }}
-                onImportCaptions={async (taskId, nodeId) => {
-                  if (!project) return;
-                  await performProjectAction(
-                    "预览加入配音字幕",
-                    () =>
-                      api<Project | OperationPreview>(
-                        "/projects/" + project.id + "/production-captions",
-                        { taskId, nodeId },
-                      ),
-                    true,
-                  );
-                }}
-                onImportVoice={async (audio, name) => {
-                  if (!project) return;
-                  await performProjectAction(
-                    "预览加入配音",
-                    () =>
-                      api<Project | OperationPreview>(
-                        "/projects/" +
-                          project.id +
-                          "/upload?audioRole=narration&name=" +
-                          encodeURIComponent(name),
-                        undefined,
-                        audio,
-                      ),
-                    true,
-                  );
-                }}
-                onImportImage={async (image, name) => {
-                  if (!project) return;
-                  await performProjectAction(
-                    "预览加入生成图像",
-                    () =>
-                      api<Project | OperationPreview>(
-                        "/projects/" +
-                          project.id +
-                          "/upload?name=" +
-                          encodeURIComponent(name),
-                        undefined,
-                        image,
-                      ),
-                    true,
-                  );
-                }}
-              />
-            </Suspense>
-          )}
-          {page === "tasks" && (
-            <div className="content-page">
-              <div className="page-heading">
-                <div>
-                  <h1>任务与导出</h1>
-                  <p className="muted">真实任务进度和本机输出文件。</p>
-                </div>
-                {project && (
-                  <a
-                    className="button"
-                    href={"/api/projects/" + project.id + "/project-file"}
-                    download
-                  >
-                    <Download />
-                    下载工程记录
-                  </a>
-                )}
-              </div>
-              {project?.jobs.length ? (
-                <div className="job-list">
-                  {project.jobs
-                    .slice()
-                    .reverse()
-                    .map((j) => (
-                      <div className="job-row" key={j.id}>
-                        <div className={"job-icon " + j.state}>
-                          {j.state === "running" ? (
-                            <Loader2 className="spin" />
-                          ) : j.state === "completed" ? (
-                            <Check />
-                          ) : (
-                            <AlertCircle />
-                          )}
-                        </div>
-                        <div className="grow">
-                          <strong>{j.phase}</strong>
-                          <p className="muted small">
-                            {j.error ||
-                              (j.state === "running"
-                                ? "处理中"
-                                : j.state === "completed"
-                                  ? "已完成"
-                                  : "未完成")}
-                          </p>
-                          {j.state === "running" && (
-                            <progress
-                              max={100}
-                              value={j.progress ?? undefined}
-                            />
-                          )}
-                        </div>
-                        {j.state === "running" && j.kind === "export" && (
-                          <Button onClick={() => void action("cancel-export")}>
-                            取消
-                          </Button>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              ) : (
-                <Empty icon={<Clapperboard />} title="还没有任务">
-                  素材分析、翻译和导出进度会显示在这里。
-                </Empty>
-              )}
-              {project?.deliverables.map((d) => (
-                <div className="download-row" key={d.id}>
-                  <Film />
-                  <div className="grow">
-                    <strong>已导出成片</strong>
-                    <p className="muted small">
-                      {new Date(d.createdAt).toLocaleString("zh-CN")}
-                    </p>
-                  </div>
-                  <a
-                    className="button primary"
-                    href={
-                      "/api/projects/" + project.id + "/download?id=" + d.id
-                    }
-                    download
-                  >
-                    <Download />
-                    保存 MP4
-                  </a>
-                  <a
-                    className="button"
-                    href={"/api/projects/" + project.id + "/srt"}
-                    download
-                  >
-                    SRT
-                  </a>
-                </div>
-              ))}
-            </div>
+          {page !== "editor" && (
+            <WorkbenchToolBoundary key={page}>
+              {toolContent}
+            </WorkbenchToolBoundary>
           )}
         </main>
       </div>
@@ -2187,7 +2516,7 @@ export default function App() {
             const result = await action("export", { subtitleMode }, "准备导出");
             if (result) {
               setShowExport(false);
-              setPage("tasks");
+              openEditorTool("tasks");
             }
           }}
         />
@@ -2412,7 +2741,11 @@ function CaptionsPage({
   busy,
   onAction,
   importSrt,
+  embedded = false,
+  onSeek,
 }: {
+  embedded?: boolean;
+  onSeek?: (atMs: number) => void;
   project: Project | null;
   busy: boolean;
   onAction: ProjectAction;
@@ -2433,8 +2766,72 @@ function CaptionsPage({
   const speechAsset =
     speechAssets.find((a) => a.id === speechAssetId) || speechAssets[0];
   const sources = project?.cues.filter((c) => c.role === "source") || [];
+  const speechControls = (
+    <section className="mb-5 rounded-xl border border-white/10 bg-white/[0.025] p-4">
+      <h2 className="mb-2 text-base font-semibold">从声音生成字幕</h2>
+      <p className="mb-3 text-xs leading-relaxed opacity-70">
+        选择时间线中的素材，转写结果先预览，再保存到字幕轨道。请在 AI
+        设置中配置语音识别模型并允许发送音频。
+      </p>
+      <div className="row wrap">
+        <label className="inline-label">
+          音频来源
+          <select
+            aria-label="转写素材"
+            disabled={busy || !speechAssets.length}
+            value={speechAsset?.id || ""}
+            onChange={(e) => setSpeechAssetId(e.target.value)}
+          >
+            {!speechAssets.length && (
+              <option value="">先导入带音轨的素材</option>
+            )}
+            {speechAssets.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="inline-label">
+          原声语言
+          <select
+            aria-label="转写原声语言"
+            value={speechLanguage}
+            disabled={busy}
+            onChange={(e) => setSpeechLanguage(e.target.value)}
+          >
+            <option value="">自动识别</option>
+            <option value="zh">中文</option>
+            <option value="en">英语</option>
+            <option value="ja">日语</option>
+            <option value="ko">韩语</option>
+            <option value="es">西班牙语</option>
+            <option value="fr">法语</option>
+          </select>
+        </label>
+        <Button
+          primary
+          disabled={busy || !speechAsset}
+          onClick={() =>
+            speechAsset &&
+            void onAction(
+              "transcribe",
+              { assetId: speechAsset.id, language: speechLanguage },
+              "正在转写音频，完成后预览字幕",
+            )
+          }
+        >
+          <Sparkles />
+          生成字幕并预览
+        </Button>
+      </div>
+      <p className="mt-3 text-xs leading-relaxed opacity-60">
+        已有字幕会保留。失败会停止并说明原因，由你选择重试或在设置中更换模型；重试会复用已完成分段。
+      </p>
+    </section>
+  );
   return (
-    <div className="content-page">
+    <div className={"content-page" + (embedded ? " embedded-captions" : "")}>
       <div className="page-heading">
         <div>
           <h1>字幕与翻译</h1>
@@ -2457,68 +2854,7 @@ function CaptionsPage({
           )}
         </div>
       </div>
-      <section className="mb-5 rounded-xl border border-white/10 bg-white/[0.025] p-4">
-        <h2 className="mb-2 text-base font-semibold">从声音生成字幕</h2>
-        <p className="mb-3 text-xs leading-relaxed opacity-70">
-          选择时间线中的素材，转写结果先预览，再保存到字幕轨道。请在 AI
-          设置中配置语音识别模型并允许发送音频。
-        </p>
-        <div className="row wrap">
-          <label className="inline-label">
-            音频来源
-            <select
-              aria-label="转写素材"
-              disabled={busy || !speechAssets.length}
-              value={speechAsset?.id || ""}
-              onChange={(e) => setSpeechAssetId(e.target.value)}
-            >
-              {!speechAssets.length && (
-                <option value="">先导入带音轨的素材</option>
-              )}
-              {speechAssets.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="inline-label">
-            原声语言
-            <select
-              aria-label="转写原声语言"
-              value={speechLanguage}
-              disabled={busy}
-              onChange={(e) => setSpeechLanguage(e.target.value)}
-            >
-              <option value="">自动识别</option>
-              <option value="zh">中文</option>
-              <option value="en">英语</option>
-              <option value="ja">日语</option>
-              <option value="ko">韩语</option>
-              <option value="es">西班牙语</option>
-              <option value="fr">法语</option>
-            </select>
-          </label>
-          <Button
-            primary
-            disabled={busy || !speechAsset}
-            onClick={() =>
-              speechAsset &&
-              void onAction(
-                "transcribe",
-                { assetId: speechAsset.id, language: speechLanguage },
-                "正在转写音频，完成后预览字幕",
-              )
-            }
-          >
-            <Sparkles />
-            生成字幕并预览
-          </Button>
-        </div>
-        <p className="mt-3 text-xs leading-relaxed opacity-60">
-          已有字幕会保留。失败会停止并说明原因，由你选择重试或在设置中更换模型；重试会复用已完成分段。
-        </p>
-      </section>
+      {!embedded && speechControls}
       {project && (
         <CaptionStyleEditor
           key={project.id}
@@ -2574,6 +2910,14 @@ function CaptionsPage({
             return (
               <div className="caption-row" key={c.id}>
                 <time className="mono small">
+                  {onSeek && (
+                    <button
+                      className="caption-seek"
+                      onClick={() => onSeek(r?.inMs || 0)}
+                    >
+                      定位画面
+                    </button>
+                  )}
                   {shortTime(r?.inMs || 0)}
                   <br />
                   <span className="muted">{shortTime(r?.outMs || 0)}</span>
@@ -2700,6 +3044,12 @@ function CaptionsPage({
             </Button>
           </div>
         </form>
+      )}
+      {embedded && (
+        <details className="embedded-speech-options">
+          <summary>重新识别指定素材的字幕</summary>
+          {speechControls}
+        </details>
       )}
     </div>
   );

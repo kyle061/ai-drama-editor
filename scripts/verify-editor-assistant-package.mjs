@@ -7,6 +7,7 @@ export async function verifyEditorAssistantPackage({
   token,
   source,
 }) {
+  let mode = "edit";
   let planning = 0,
     speech = 0;
   const supplier = http.createServer(async (req, res) => {
@@ -29,6 +30,38 @@ export async function verifyEditorAssistantPackage({
     if (req.url === "/v1/chat/completions") {
       planning++;
       const value = JSON.parse(JSON.parse(raw).messages[1].content);
+      if (mode !== "edit") {
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: mode === "truncated" ? "length" : "stop",
+                message: {
+                  content:
+                    mode === "truncated"
+                      ? '{"keep":['
+                      : "```json\n" +
+                        JSON.stringify({
+                          summary: "Explicit package full no-change proposal",
+                          keep: value.clips
+                            .slice()
+                            .sort((a, b) => a.timelineInMs - b.timelineInMs)
+                            .map((c) => ({
+                              clipId: c.id,
+                              sourceInMs: c.sourceInMs,
+                              sourceOutMs: c.sourceOutMs,
+                              reason: "Preserve complete phrase",
+                            })),
+                          conflict: "",
+                        }) +
+                        "\n```",
+                },
+              },
+            ],
+          }),
+        );
+        return;
+      }
       res.end(
         JSON.stringify({
           choices: [
@@ -163,7 +196,46 @@ export async function verifyEditorAssistantPackage({
     assert((await download.arrayBuffer()).byteLength > 1000);
     assert.equal(speech, 1);
     assert.equal(planning, 2);
+    const priorReport = JSON.stringify(p);
+    mode = "same";
+    preview = await call(route + "/ai-edit", {
+      ...input,
+      subtitles: false,
+      durationMs: 60000,
+    });
+    assert.equal(preview.readOnly, true);
+    assert.equal(
+      preview.assistantReport.summary,
+      "Explicit package full no-change proposal",
+    );
+    assert.equal(preview.assistantReport.clips.length, 2);
+    await assert.rejects(
+      call(route + "/confirm-operation", { previewId: preview.id }),
+      /无需改动/,
+    );
+    await call(route + "/discard-operation", { previewId: preview.id });
+    mode = "truncated";
+    const streamed = await fetch(base + "/api" + route + "/ai-edit", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify({ ...input, subtitles: false, durationMs: 60000 }),
+    });
+    const events = (await streamed.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(events[0].stage, "checking");
+    assert.equal(events.at(-1).code, "incomplete_response");
+    assert(!events.some((item) => item.type === "result"));
+    assert.equal(JSON.stringify(await call(route)), priorReport);
+    assert.equal(planning, 4);
     return {
+      fullPlanReport: true,
+      truncatedResponseRejected: true,
       result: "PASS",
       supplier: "explicit local ASR/text fixture; not real supplier quality",
       planningRequests: planning,

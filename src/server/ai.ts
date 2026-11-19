@@ -282,6 +282,7 @@ export class ModelGateway {
     system: string,
     input: string,
     editorAssistant = false,
+    signal?: AbortSignal,
   ): Promise<string> {
     const status = this.textTaskStatus(task);
     if (!status.ready)
@@ -289,11 +290,16 @@ export class ModelGateway {
     const p = this.getProvider(status.providerId);
     await this.permissionService?.authorize(p.id, "text");
     const { text } = (await (
-      await this.request(p, "text", {
-        system,
-        input,
-        ...(editorAssistant ? { toolId: "editor-assist" } : {}),
-      })
+      await this.request(
+        p,
+        "text",
+        {
+          system,
+          input,
+          ...(editorAssistant ? { toolId: "editor-assist" } : {}),
+        },
+        signal,
+      )
     ).json()) as { text: string };
     if (typeof text !== "string" || !text.trim())
       throw new AppError("empty_response", "模型没有返回有效文字");
@@ -305,6 +311,7 @@ export class ModelGateway {
     mediaPath: string,
     language: string,
     editorAssistant = false,
+    signal?: AbortSignal,
   ) {
     const provider = this.getProvider(
       this.store.settings.assignments.transcribe,
@@ -313,13 +320,18 @@ export class ModelGateway {
     this.connection(provider);
     await this.permissionService?.authorize(provider.id, "audio");
     return (await (
-      await this.request(provider, "transcribe", {
-        projectId,
-        assetId,
-        mediaPath,
-        language,
-        ...(editorAssistant ? { toolId: "editor-assist" } : {}),
-      })
+      await this.request(
+        provider,
+        "transcribe",
+        {
+          projectId,
+          assetId,
+          mediaPath,
+          language,
+          ...(editorAssistant ? { toolId: "editor-assist" } : {}),
+        },
+        signal,
+      )
     ).json()) as {
       segments: {
         startMs: number;
