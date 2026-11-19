@@ -17,6 +17,8 @@
 - App 的成片导出已迁至 Go `editor.Renderer`：仅接收已校验 EDL 2.0 与本地素材登记的不可变快照，复用既有 FFmpeg 渲染器，不打开/保存第二个 Project Store。Go 负责真实进度、任务 ID 幂等、取消等待与半成品清理；TypeScript 仅传输和把结果记入原工程，禁止回退 Node 渲染。导出目录由 Go 推导，拒绝外部素材/输出路径。桌面仍关闭实验 Go 编辑标志。
 - `services/ai-service/app/gateway.py` 是唯一供应商协议实现，负责真实模型列表、文字与视频请求、响应解析、超时及内容权限复核。`src/server/ai.ts` 保留兼容 ModelGateway/AI 名称与配置状态，实际请求仅传给本机 Python 服务；UI 和新业务模块不得直连供应商。已配置不代表连接或能力已验收。
 - `services/backend/internal/settings` 是服务配置、细分授权合并与 settings.json 的唯一写入权威；迁移适配层只在 Go 保存成功后更新内存镜像，不再自行写设置。Go 本机 API 需要独立随机服务会话并拒绝浏览器来源请求。
+- 热点来源配置复用 Go settings.json；`internal/trends` 是既有 trends.json 的唯一读写权威，迁移协调器仅保留引用用只读镜像。`/admin` 通过原会话维护来源与资料，不接收模型密钥；App 继续配置模型、Key 与发送授权。后台沿用单操作者权限，不声称已有 RBAC 或跨设备同步。公开 RSS/Atom 采集须显式触发、有超时/数量/大小/公网目标约束，不自动重试。
+- App 只读 GET 遇过期会话可重新取得原会话并重试一次；修改、上传及付费请求不得自动重放。会话续接同步原 Strict HttpOnly 媒体 Cookie。生产表单草稿只放现有 Zustand 的工程内存状态，返回设置或选择工程时保留；不保存 Key，不声称重启恢复。
 - `services/backend/internal/editor` 是存量编辑引擎的 Go 迁移实现，沿用 Project formatVersion 1、旧快照、原子预览/确认和 EDL 2.0，保留未知工程字段。仅在独立工作区开启 AUTO_STUDIO_GO_EDITOR=1 验证；桌面全路由切换前不能与现有编辑器共同管理同一工程，不把独立 API 测试记为 App 已切换。
 - App 的媒体探测/内容 SHA-256/缩略图由 Go 完成，只接收工程副本；AVI/FLAC 已进入实际导入白名单。Go detached 字幕映射/统一样式及导出预览不打开第二个工程 Store。Go 编辑器尚待接管桌面项目、上传、预览及方案的完整协调；FastAPI 画面分析工作流、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。
 - App 导入准备通过 Go `Renderer.PrepareImport`：仅接收当前工程 imports 中的副本与快照，复用真实探测/哈希/缩略图及原子命令。SRT / 纯文本 WebVTT 由 Go 全文件校验，跨剪切点分片绑定片段、空隙保留绝对时间，每个片段使用独立校对/翻译组；不支持的 VTT 样式/位置/时间映射明确拒绝。字幕限 UTF-8 / 8MB / 映射后 5000 条；格式错误或锁定冲突整批失败。旧 SRT 小数秒归一化保留。App 不回退 TypeScript 导入业务；原暂存/确认/保存仍是唯一发布边界，字节上传和项目协调尚未迁完。

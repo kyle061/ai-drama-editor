@@ -22,6 +22,13 @@ const report = (target) => ({
   realMedia: true,
   codec: "h264",
   imageFixture: { result: "PASS" },
+  adminFixture: {
+    result: "PASS",
+    credentialsUnchanged: true,
+    sourcePersisted: true,
+    citationApplied: true,
+    archiveRetained: true,
+  },
   scriptNarrationFixture: { result: "PASS" },
   integratedAssistantFixture: {
     result: "PASS",
@@ -69,6 +76,7 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { result: "FAIL" },
     { noKey: false },
     { scriptNarrationFixture: null },
+    { adminFixture: null },
     { integratedAssistantFixture: null },
     { integratedAssistantFixture: { result: "FAIL" } },
   ]) {

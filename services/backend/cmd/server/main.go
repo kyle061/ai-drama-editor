@@ -5,6 +5,7 @@ import (
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
 	"auto-studio/backend/internal/settings"
+	"auto-studio/backend/internal/trends"
 	"auto-studio/backend/internal/workflow"
 	"context"
 	"crypto/rand"
@@ -59,6 +60,10 @@ func main() {
 		defer workflows.Close()
 	}
 	token := os.Getenv("AUTO_STUDIO_BACKEND_TOKEN")
+	trendStore, trendErr := trends.Open(directory, store)
+	if trendErr != nil {
+		slog.Error("trend storage unavailable")
+	}
 	var vault *credentials.Vault
 	masterKey := os.Getenv("AUTO_STUDIO_CREDENTIAL_KEY")
 	if masterKey != "" {
@@ -80,7 +85,7 @@ func main() {
 		slog.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Editor: projects, Renderer: renderer, Workflows: workflows, Credentials: vault, CredentialStorage: masterKey != "", Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Trends: trendStore, Editor: projects, Renderer: renderer, Workflows: workflows, Credentials: vault, CredentialStorage: masterKey != "", Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

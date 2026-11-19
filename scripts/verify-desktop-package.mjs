@@ -12,6 +12,7 @@ import ffprobe from "ffprobe-static";
 import { verifyImagePackage } from "./verify-image-package.mjs";
 import { verifyScriptNarrationPackage } from "./verify-script-narration-package.mjs";
 import { verifyEditorAssistantPackage } from "./verify-editor-assistant-package.mjs";
+import { verifyAdminPackage } from "./verify-admin-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -299,6 +300,7 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    adminFixture: await verifyAdminPackage({ call, base, token }),
     integratedAssistantFixture: await verifyEditorAssistantPackage({
       call,
       base,

@@ -36,6 +36,7 @@ import { GeneratedImageReview } from "./GeneratedImageReview";
 import { ScriptNarration } from "./ScriptNarration";
 import { VoiceTranscription, TranscriptionResult } from "./VoiceTranscription";
 import { ProductionAssembly } from "./ProductionAssembly";
+import { useEditorState, emptyProductionDraft } from "./editorState";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -63,29 +64,37 @@ export function ProductionPage({
   onImportImage,
   onImportCaptions,
   onAssemble,
+  onConfigureAI,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
   onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
   onAssemble: (input: AssemblyInput) => Promise<void>;
+  onConfigureAI: (providerId?: string) => void;
 }) {
-  const [article, setArticle] = useState("");
-  const [goal, setGoal] = useState(
-    "准确保留核心信息，开头清晰有吸引力，表达自然",
+  const draftKey = project?.id || "unassigned";
+  const draft = useEditorState(
+    (s) => s.productionDrafts[draftKey] || emptyProductionDraft,
   );
-  const [mode, setMode] = useState("copilot");
-  const [provider, setProvider] = useState("");
-  const [seconds, setSeconds] = useState(60);
-  const [voice, setVoice] = useState("");
-  const [speed, setSpeed] = useState(1);
+  const setDraft = useEditorState((s) => s.setProductionDraft);
+  const { article, goal, mode, provider, seconds, voice, speed, templateKey } =
+    draft;
+  const setArticle = (article: string) => setDraft(draftKey, { article });
+  const setGoal = (goal: string) => setDraft(draftKey, { goal });
+  const setMode = (mode: string) => setDraft(draftKey, { mode });
+  const setProvider = (provider: string) => setDraft(draftKey, { provider });
+  const setSeconds = (seconds: number) => setDraft(draftKey, { seconds });
+  const setVoice = (voice: string) => setDraft(draftKey, { voice });
+  const setSpeed = (speed: number) => setDraft(draftKey, { speed });
+  const setTemplateKey = (templateKey: string) =>
+    setDraft(draftKey, { templateKey });
   const bootstrap = useQuery({
     queryKey: ["production-provider-status"],
     queryFn: () => api<Bootstrap>("/bootstrap"),
     refetchInterval: 5000,
   });
   const [selected, setSelected] = useState("");
-  const [templateKey, setTemplateKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -106,6 +115,7 @@ export function ProductionPage({
   );
   const template =
     creatableTemplates?.find((d) => d.id + ":" + d.version === templateKey) ||
+    creatableTemplates?.find((d) => d.id === "project-readiness") ||
     creatableTemplates?.[0];
   const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
   const [retryProvider, setRetryProvider] = useState("");
@@ -172,6 +182,25 @@ export function ProductionPage({
         ["openai", "compatible", "local"].includes(providerConfig.kind)))
   );
   const requiresRetry = task?.steps.some((s) => s.requiresRetry);
+  const startIssue = query.isPending
+    ? "正在读取可用流程，请稍候。"
+    : !project
+      ? "请先在上方选择或新建工程，保存本次任务。"
+      : !template
+        ? "没有可用流程，请刷新工作流列表。"
+        : query.error
+          ? "工作流读取失败，请先刷新状态。"
+          : usesModels && !article.trim()
+            ? usesImage
+              ? "请填写图像描述。"
+              : usesVoice
+                ? "请填写配音正文。"
+                : "请填写文章或视频内容说明。"
+            : usesModels && !modelReady
+              ? "所选模型服务尚未就绪，请在 App 的 AI 设置中核对模型、API Key、授权及所需能力。"
+              : usesVoice && !voice.trim()
+                ? "请填写语音服务实际支持的音色 ID。"
+                : "";
   const perform = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -379,21 +408,32 @@ export function ProductionPage({
           </div>
           <button
             className="button primary"
-            disabled={
-              busy ||
-              !project ||
-              !template ||
-              !!query.error ||
-              (usesModels &&
-                (!article.trim() ||
-                  !modelReady ||
-                  (usesVoice && !voice.trim())))
-            }
-            onClick={() => void create()}
+            disabled={busy || query.isPending}
+            onClick={() => {
+              if (startIssue) {
+                setError(startIssue);
+                return;
+              }
+              void create();
+            }}
           >
             {busy ? <Loader2 className="spin" /> : <Plus />}新建并运行
           </button>
         </div>
+        {startIssue && (
+          <div className="production-start-help">
+            <p role="status">{startIssue}</p>
+            {usesModels && !modelReady && (
+              <button
+                className="button"
+                disabled={busy}
+                onClick={() => onConfigureAI(selectedProvider)}
+              >
+                在 App 配置 AI 服务
+              </button>
+            )}
+          </div>
+        )}
         {usesModels && (
           <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
             <label className="grid gap-2 text-sm">

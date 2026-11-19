@@ -14,6 +14,7 @@ import type {
   AtomicOperationRecord,
   MediaAsset,
   CueStyle,
+  TrendLibrary,
 } from "../core/types.js";
 import type { Edl } from "@auto-studio/edl";
 import type { AssemblyInput } from "../core/workflow.js";
@@ -285,6 +286,9 @@ export async function startBackend(directory: string) {
         { project, assetId, segments },
       ),
     settings: () => request<AppSettings>("/settings"),
+    trends: (data?: unknown) => request<TrendLibrary>("/trends", data),
+    adminTrends: (route: string, data?: unknown) =>
+      request<unknown>("/admin/trends" + route, data, 25000),
     saveSettings: (data: unknown) => request<AppSettings>("/settings", data),
     authorize: async (providerId: string, kind: ProviderDataKind) => {
       await request("/permissions/check", { providerId, kind });

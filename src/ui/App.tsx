@@ -65,6 +65,8 @@ import type {
 import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
 import { WorkbenchToolBoundary } from "./WorkbenchToolBoundary";
+import { ProjectContextPicker } from "./ProjectContextPicker";
+import { useQuery } from "@tanstack/react-query";
 import { AssistantReportView } from "./AssistantReportView";
 import { assistantPreview } from "./api";
 import type { AssistantProgress } from "../core/assistant";
@@ -215,6 +217,8 @@ export default function App() {
   );
   const [duration, setDuration] = useState(90);
   const [editorTool, setEditorTool] = useState<Page | "">("");
+  const openingTool = useRef<{ projectId: string; tool: Page } | null>(null);
+  const [pendingTrendId, setPendingTrendId] = useState("");
   const [loadedEditorId, setLoadedEditorId] = useState("");
   const [assistantProgress, setAssistantProgress] = useState<
     AssistantProgress[]
@@ -233,7 +237,13 @@ export default function App() {
     setAssistantProgress([]);
     setAssistantError("");
     setAssistantProposal(null);
-    setEditorTool("");
+    const requestedTool = openingTool.current;
+    setEditorTool(
+      requestedTool && requestedTool.projectId === project?.id
+        ? requestedTool.tool
+        : "",
+    );
+    openingTool.current = null;
     if (!project) {
       setLoadedEditorId("");
       return;
@@ -751,7 +761,38 @@ export default function App() {
   }
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
+  useEffect(() => {
+    if (!project || !pendingTrendId || blocked) return;
+    const id = pendingTrendId;
+    setPendingTrendId("");
+    void action("cite", { id }, "引用参考资料");
+  }, [project?.id, pendingTrendId, blocked]);
+  const projectPicker = (tool: Page) => (
+    <ProjectContextPicker
+      projects={projects}
+      busy={!!busy}
+      onChoose={(id, name) =>
+        void run("准备功能工程", async () => {
+          const next = id
+            ? await api<Project>("/projects/" + id)
+            : await api<Project>("/projects", {
+                name,
+                mode: "edit",
+                aspect: "16:9",
+              });
+          openingTool.current = { projectId: next.id, tool };
+          setProject(next);
+          setPage("editor");
+          setEditorTool(tool);
+          if (tool === "production")
+            useEditorState.getState().adoptProductionDraft(next.id);
+          await refresh();
+        })
+      }
+    />
+  );
   async function openProject(id: string) {
+    setPendingTrendId("");
     await run("打开工程", async () => {
       const p = await api<Project>("/projects/" + id);
       setProject(p);
@@ -759,6 +800,7 @@ export default function App() {
     });
   }
   async function createProject() {
+    setPendingTrendId("");
     await run("创建工程", async () => {
       const p = await api<Project>("/projects", {
         name,
@@ -919,20 +961,40 @@ export default function App() {
     <div className="row">
       <Button
         className="grow"
-        disabled={
-          blocked ||
-          (project.mode === "edit" &&
-            useAI &&
-            ((!aiAutoCut && !aiSubtitles) ||
-              (aiAutoCut && !planModel?.ready) ||
-              (aiSubtitles && !boot?.aiSpeechTask?.ready))) ||
-          (project.mode === "edit"
-            ? !project.clips.length
-            : !project.shots.length)
-        }
+        disabled={blocked}
         onClick={() => {
+          if (project.mode === "edit" && !project.clips.length) {
+            setNotice("请先导入视频、图片或音频，再生成当前时间线的方案。");
+            pickMedia();
+            return;
+          }
           if (project.mode === "edit" && useAI) {
+            if (!aiAutoCut && !aiSubtitles) {
+              setAssistantError("请选择自动剪辑或自动字幕后开始。");
+              return;
+            }
+            const missing =
+              aiAutoCut && !planModel?.ready
+                ? planModel
+                : aiSubtitles && !boot?.aiSpeechTask?.ready
+                  ? boot?.aiSpeechTask
+                  : undefined;
+            if (
+              (aiAutoCut && !planModel?.ready) ||
+              (aiSubtitles && !boot?.aiSpeechTask?.ready)
+            ) {
+              setAssistantError(
+                missing?.message || "请在App中配置此任务需要的AI服务。",
+              );
+              setSettingsProvider(missing?.providerId);
+              openEditorTool("settings");
+              return;
+            }
             void generateAssistant();
+            return;
+          }
+          if (project.mode === "generate" && !project.shots.length) {
+            setNotice("请先输入剧本并生成分镜，或使用本地按段落拆分。");
             return;
           }
           void action(
@@ -973,6 +1035,9 @@ export default function App() {
   ) : null;
   const toolContent = (
     <>
+      {!project &&
+        ["production", "captions", "tasks"].includes(page) &&
+        projectPicker(page)}
       {(page === "captions" ||
         (page === "editor" && editorTool === "captions")) && (
         <CaptionsPage
@@ -1003,6 +1068,10 @@ export default function App() {
           run={run}
           cite={(id) => action("cite", { id }, "引用热点")}
           busy={blocked}
+          onRequireProject={setPendingTrendId}
+          projectPicker={
+            !project && pendingTrendId ? projectPicker("trends") : null
+          }
         />
       )}
       {(page === "production" ||
@@ -1010,6 +1079,10 @@ export default function App() {
         <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
           <ProductionPage
             project={project}
+            onConfigureAI={(providerId) => {
+              setSettingsProvider(providerId);
+              openEditorTool("settings");
+            }}
             onAssemble={async (input) => {
               if (!project) return;
               await performProjectAction(
@@ -1219,6 +1292,16 @@ export default function App() {
             <CircleHelp />
           </button>
           <span className="version-badge">PREVIEW 0.3</span>
+          {!project && (
+            <a
+              className="button subtle"
+              href="/admin"
+              target="_blank"
+              rel="noreferrer"
+            >
+              管理后台
+            </a>
+          )}
         </div>
       </header>
       <div className="shell">
@@ -1234,6 +1317,7 @@ export default function App() {
                 className={page === n.id ? "active" : ""}
                 disabled={!!busy}
                 onClick={() => {
+                  if (n.id !== "trends") setPendingTrendId("");
                   if (n.id === "settings" && project)
                     openEditorTool("settings");
                   else {
@@ -2410,6 +2494,21 @@ export default function App() {
                     )}
                     {rightTab === "ai" && (
                       <div className="assistant-primary-action">
+                        {project.mode === "edit" && !project.clips.length && (
+                          <p className="assistant-action-hint">
+                            尚无时间线素材。点击开始可直接导入。
+                          </p>
+                        )}
+                        {project.mode === "edit" &&
+                          useAI &&
+                          project.clips.length > 0 &&
+                          ((aiAutoCut && !planModel?.ready) ||
+                            (aiSubtitles && !boot?.aiSpeechTask?.ready)) && (
+                            <p className="assistant-action-hint">
+                              所选任务还需配置模型或授权。点击开始可打开 App 的
+                              AI 设置。
+                            </p>
+                          )}
                         {assistantControls}
                         {assistantAbort.current && busy && !operation && (
                           <Button
@@ -2493,6 +2592,7 @@ export default function App() {
         <div className="toast error-toast" role="alert">
           <AlertCircle />
           <span>{error}</span>
+          {/登录|会话/.test(error) && <a href="/">重新登录</a>}
           <button aria-label="关闭错误" onClick={() => setError("")}>
             <X />
           </button>
@@ -3646,139 +3746,159 @@ function SettingsPage({
 }
 function TrendsPage({
   project,
-  run,
   cite,
   busy,
+  onRequireProject,
+  projectPicker,
 }: {
   project: Project | null;
   busy: boolean;
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
   cite: (id: string) => Promise<unknown>;
+  onRequireProject: (id: string) => void;
+  projectPicker: ReactNode;
 }) {
-  const [library, setLibrary] = useState<TrendLibrary>({
-    sources: [],
-    items: [],
+  const [search, setSearch] = useState("");
+  const picker = useRef<HTMLDivElement>(null);
+  const query = useQuery({
+    queryKey: ["trends-library"],
+    queryFn: () => api<TrendLibrary>("/trends"),
+    refetchInterval: 15000,
   });
-  const [title, setTitle] = useState("");
-  const [summary, setSummary] = useState("");
-  const [url, setUrl] = useState("");
-  const [query, setQuery] = useState("");
-  useEffect(() => {
-    void api<TrendLibrary>("/trends")
-      .then(setLibrary)
-      .catch(() => {});
-  }, []);
+  const library = query.data;
+  const items =
+    library?.items.filter(
+      (t) =>
+        !t.archived &&
+        !t.excluded &&
+        (t.title + " " + t.summary + " " + t.sourceName)
+          .toLowerCase()
+          .includes(search.toLowerCase()),
+    ) || [];
   return (
     <div className="content-page">
       <div className="page-heading">
         <div>
-          <h1>热点资料库</h1>
-          <p className="muted">记录灵感与出处，为故事添加恰当的参考。</p>
+          <h1>热点与参考</h1>
+          <p className="muted">
+            先浏览内容与出处，再引用到工程。来源和资料由管理后台维护。
+          </p>
         </div>
-      </div>
-      <p className="info-note">
-        当前版本支持手动记录与引用。国内平台自动采集尚未接入，资料不会标记成实时热榜。
-      </p>
-      <form
-        className="trend-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run("记录热点", async () => {
-            const data = await api<TrendLibrary>("/trends", {
-              title,
-              summary,
-              url,
-            });
-            setLibrary(data);
-            setTitle("");
-            setSummary("");
-            setUrl("");
-          });
-        }}
-      >
-        <label>
-          话题标题
-          <input
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="输入值得参考的话题"
-          />
-        </label>
-        <label>
-          来源链接
-          <input
-            required
-            type="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://"
-          />
-        </label>
-        <label className="full-grid">
-          摘要或创作思路
-          <textarea
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            rows={2}
-          />
-        </label>
-        <Button
-          primary
-          disabled={busy || !title.trim() || !url.trim()}
-          type="submit"
+        <button
+          className="button"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
         >
-          <Plus />
-          记录热点
-        </Button>
-      </form>
-      <div className="section-heading">
-        <h2>已记录话题</h2>
-        <input
-          className="search-field"
-          aria-label="搜索热点"
-          placeholder="搜索标题或摘要"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+          刷新资料
+        </button>
       </div>
-      {library.items
-        .filter((t) => (t.title + t.summary).includes(query))
-        .map((t) => (
-          <div className="trend-row" key={t.id}>
-            <div className="grow">
-              <h3>{t.title}</h3>
-              <p>{t.summary}</p>
-              <a href={t.url} target="_blank" rel="noreferrer">
-                查看原始来源
-                <ArrowUpRight size={13} />
-              </a>
-              <span className="small muted">
-                手动记录 · {new Date(t.collectedAt).toLocaleString("zh-CN")}
-              </span>
-            </div>
-            <Button
-              disabled={
-                !project ||
-                busy ||
-                project.trendSnapshots.some((s) => s.trendId === t.id)
-              }
-              onClick={() => void cite(t.id)}
-            >
-              {project?.trendSnapshots.some((s) => s.trendId === t.id) ? (
-                <>
-                  <Check />
-                  已引用
-                </>
-              ) : (
-                "引用到当前项目"
+      <div ref={picker}>{projectPicker}</div>
+      <p className="info-note">
+        订阅资料保留真实来源与时间，不作为平台实时热度排名。
+        <a href="/admin" target="_blank" rel="noreferrer">
+          管理来源与资料
+        </a>
+      </p>
+      {query.error && (
+        <p role="alert" className="admin-error">
+          {query.error instanceof Error ? query.error.message : "资料读取失败"}{" "}
+          <a href="/">重新连接 App</a>
+        </p>
+      )}
+      {query.isPending && <p role="status">正在读取热点资料…</p>}
+      {!!library?.sources.length && (
+        <details className="reference-sources">
+          <summary>来源状态 · {library.sources.length}</summary>
+          {library.sources.map((source) => (
+            <p key={source.id}>
+              <strong>{source.name}</strong> ·{" "}
+              {source.collecting
+                ? "采集中"
+                : source.status === "ok"
+                  ? "最近采集成功"
+                  : source.status === "failed"
+                    ? "采集失败"
+                    : "尚未采集"}{" "}
+              ·{" "}
+              {source.lastSuccessAt
+                ? new Date(source.lastSuccessAt).toLocaleString("zh-CN")
+                : "暂无成功记录"}
+              {source.lastError && (
+                <span className="admin-source-error">
+                  {" "}
+                  · {source.lastError}
+                </span>
               )}
-            </Button>
+            </p>
+          ))}
+        </details>
+      )}
+      <label className="admin-search">
+        搜索热点
+        <input
+          aria-label="搜索热点"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="标题、摘要或来源"
+        />
+      </label>
+      {items.map((item) => (
+        <article className="trend-row" key={item.id}>
+          <div className="grow">
+            <h3>{item.title}</h3>
+            <p>{item.summary || "来源未提供摘要"}</p>
+            <a href={item.url} target="_blank" rel="noreferrer">
+              查看原始来源
+              <ArrowUpRight size={13} />
+            </a>
+            <p className="small muted">
+              {item.sourceName} ·{" "}
+              {item.summaryOrigin === "source"
+                ? "订阅资料"
+                : item.summaryOrigin === "ai"
+                  ? "AI摘要"
+                  : "人工记录／校对"}{" "}
+              · 采集于 {new Date(item.collectedAt).toLocaleString("zh-CN")}
+              {item.publishedAt
+                ? " · 发布于 " +
+                  new Date(item.publishedAt).toLocaleString("zh-CN")
+                : ""}
+            </p>
+            {item.license && (
+              <p className="small muted">来源授权说明：{item.license}</p>
+            )}
           </div>
-        ))}
-      {!library.items.length && (
+          <Button
+            disabled={
+              busy ||
+              !!project?.trendSnapshots.some((s) => s.trendId === item.id)
+            }
+            onClick={() => {
+              if (project) void cite(item.id);
+              else {
+                onRequireProject(item.id);
+                picker.current?.scrollIntoView({ block: "start" });
+              }
+            }}
+          >
+            {project?.trendSnapshots.some((s) => s.trendId === item.id) ? (
+              <>
+                <Check />
+                已引用
+              </>
+            ) : project ? (
+              "引用到当前工程"
+            ) : (
+              "选择工程并引用"
+            )}
+          </Button>
+        </article>
+      ))}
+      {library && !items.length && (
         <div className="quiet-empty">
-          还没有记录。添加链接和摘要，保留每次创作的灵感出处。
+          {search
+            ? "没有匹配的资料。"
+            : "尚无可用资料。请在管理后台配置来源并采集，或维护人工参考记录。"}
         </div>
       )}
     </div>

@@ -19,11 +19,14 @@ async function openWindow() {
   if (!service) {
     if (app.isPackaged) {
       process.env.AUTO_STUDIO_BACKEND_BINARY = path.join(
-        process.resourcesPath, "backend",
+        process.resourcesPath,
+        "backend",
         "auto-studio-backend" + (process.platform === "win32" ? ".exe" : ""),
       );
       process.env.AUTO_STUDIO_AI_BINARY = path.join(
-        process.resourcesPath, "ai-service", "auto-studio-ai",
+        process.resourcesPath,
+        "ai-service",
+        "auto-studio-ai",
         "auto-studio-ai" + (process.platform === "win32" ? ".exe" : ""),
       );
     }
@@ -70,13 +73,23 @@ async function openWindow() {
     },
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    if (
+      /^https?:\/\//.test(url) &&
+      !new URL(url).username &&
+      !new URL(url).password
+    )
+      void shell.openExternal(url);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== service.url) {
       event.preventDefault();
-      if (/^https:\/\//.test(url)) void shell.openExternal(url);
+      if (
+        /^https?:\/\//.test(url) &&
+        !new URL(url).username &&
+        !new URL(url).password
+      )
+        void shell.openExternal(url);
     }
   });
   window.webContents.session.setPermissionRequestHandler(

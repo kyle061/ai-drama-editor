@@ -318,3 +318,12 @@ Windows4a186cc真实报告来自artifact14407703343：win32/x64、无Key、真�
 - 最终完整验证/部署[44499560789](https://github.com/kyle061/ai-drama-editor/actions/runs/44499560789)、两平台/发布[44499560829](https://github.com/kyle061/ai-drama-editor/actions/runs/44499560829)全部成功。macOS job135476614024只读挂载真实DMG、Windows job135476614649实际NSIS安装后进程/API验收PASS；两报告精确同SHA、noKey=true，统一AI完整/只读/截断拒绝、取消确认/撤销重做与实际MP4保持（一ASR/四文字请求，明确夹具）。macOS seal PASS/ad-hoc/notarized=false；不代表物理设备/原生窗口或真人ASR质量。
 - [Release desktop-v0.3.0-0aabad454ac7](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-0aabad454ac7)发布6资产，两报告/manifest/SHA256SUMS已真实下载、大小和SHA与GitHub一致；安装包元数据也与清单相同：DMG254012321字节/SHA256 595f10c46d83191e4f1ad9e25c762c719b39919fbdf3de96fe804ef929d61bba，EXE258436250字节/SHA256 3b97b2bbf1e983adc7ee2fb34d39426c2dc2fa678d8ac6fabf21b85bf75c9007。本机未重下两个完整CI安装包，不将元数据比较记作本机整包下载校验。默认main下载页c779743已同步侧栏与跟随播放说明/实拍。
 - 线上HTTPS实际核对精确0aabad4、9个既有工程下载字节摘要、Key绑定和预算与发布前相同，encryptedStorage=true；只读验收未调用模型。证据server-baseline.json/server-enabled.json/github-runs.json及Release标签子目录；本轮不新声明真实ASR、完整文章自动成片或持久AI编辑队列完成。
+
+## 2026-11-19：后台来源与多入口可操作性
+
+- 本次基于77f7800；Go settings保存来源，Go trends接管既有trends.json，Node仅保留工程引用镜像。真实HTTP集成验证配置/Key隔离、引用预览取消/确认/撤销/重做、归档后引用保持及重启持久；并发和磁盘失败测试覆盖不发布半成品。未知热度null，不声明平台实时排行。
+- 最终应用16文件116项、Python114项、Go8测试包、settings/trends/httpapi race和生产构建、发布守卫3项通过。默认沙箱禁止httptest和Go服务监听，初次产生端口错误；获运行环境放行后全量通过，没有跳过或放宽断言。
+- 真实浏览器独立工作区（无Key/初始无工程）：文章草稿→App AI设置→返回保留；创建工程后原工具自动展开且草稿迁入。发现并修复project-id effect覆盖显式工具选择；复测通过。当前草稿仅会话内存，不承诺刷新/重启恢复。引用可先选工程接原原子操作，手动保存不增加重复确认框。
+- 浏览器从后台配置https://sspai.com/feed并显式采集，Go真实HTTP得到10条；发布时间/采集时间和链接来自订阅，未使用夹具冒充。人工校对、归档/恢复和App读取/引用通过，未调用模型。后台1280px与700px宽度/排版通过，无横向溢出、可见字≥12px；App本轮1280px，控制台warn/error为0。证据与实际截图在outputs/ai-auto-studio-admin-2026-11-19。
+- 最终本机macOS ARM DMG经hdiutil校验、只读挂载及包内真实进程/API验收PASS；新增adminFixture全部true，拒绝Key字段，来源/资料保存、原子引用确认、归档后快照保持，原模型/预算/授权一致。原无Key编辑/导出、统一AI完整/只读方案/截断拒绝及取消/确认/撤销/重做保持，实际3.022秒H.264成片。完整ad-hoc seal PASS、未公证、revision=null为工作树构建；本地供应商夹具不能代替真实AI质量。镜像已卸载，报告local-macos-verification.json。
+- 线上发布前HTTPS基线9工程、已有绑定及预算保持。20GB磁盘仅余782979072字节；部署锁内只删除3个历史成功构建的.npm-cache，当前/上一程序全部保护，所有版本代码、工程、凭据不动；可用空间恢复1174179840字节。此处为容量维护，不扩大为磁盘预警/自动清理功能。

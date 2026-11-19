@@ -139,6 +139,8 @@ type Settings struct {
 	AnimationMS          int               `json:"animationMs"`
 	ExecutionMode        string            `json:"executionMode"`
 	TrendSources         json.RawMessage   `json:"trendSources"`
+	TrendRevision        int64             `json:"trendRevision,omitempty"`
+	TrendUpdatedAt       string            `json:"trendUpdatedAt,omitempty"`
 	VerifiedCapabilities json.RawMessage   `json:"verifiedCapabilities"`
 }
 
@@ -268,6 +270,8 @@ func (s *Store) Update(data []byte) (Settings, error) {
 	next.DataScope = merge(s.value.DataScope, next.DataScope, next.Providers)
 	next.BudgetSpent = s.value.BudgetSpent
 	next.TrendSources = s.value.TrendSources
+	next.TrendRevision = s.value.TrendRevision
+	next.TrendUpdatedAt = s.value.TrendUpdatedAt
 	next.VerifiedCapabilities = s.value.VerifiedCapabilities
 	encoded, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {

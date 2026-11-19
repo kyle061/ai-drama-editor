@@ -19,7 +19,6 @@ import { timelineDurationMs } from "../core/subtitles.js";
 import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
-import type { TrendRecord } from "../core/types.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -173,11 +172,15 @@ export async function startServer(
         if (url.pathname === "/api/session") {
           if (req.headers["x-jingxu-client"] !== "desktop-v1")
             throw new AppError("client", "需要应用客户端");
+          res.setHeader(
+            "Set-Cookie",
+            "jingxu=" + token + "; HttpOnly; SameSite=Strict; Path=/api",
+          );
           return apiJson(res, { token, encryptedStorage: ai.encryptedStorage });
         }
         const authenticated = req.headers.authorization === "Bearer " + token;
         if (!authenticated) {
-          // Media elements cannot set authorization headers. Strict HttpOnly same-site cookie is issued only after session bootstrap.
+          // Media elements use the same strict cookie issued to the application session.
           const cookie = req.headers.cookie
             ?.split("; ")
             .find((x) => x.startsWith("jingxu="))
@@ -334,42 +337,25 @@ export async function startServer(
             await store.create(body.name, body.mode, body.aspect),
           );
         }
-        if (url.pathname === "/api/trends") {
-          if (req.method === "POST") {
-            const b = z
-              .object({
-                title: z.string().min(1).max(200),
-                summary: z.string().max(3000),
-                url: z
-                  .string()
-                  .url()
-                  .refine((s) => /^https?:/.test(s)),
-              })
-              .parse(await jsonBody(req));
-            const item: TrendRecord = {
-              id: nid("trend"),
-              sourceId: "manual",
-              sourceItemId: nid("item"),
-              title: b.title,
-              keywords: [],
-              summary: b.summary,
-              summaryOrigin: "manual",
-              sourceName: "手动记录",
-              url: b.url,
-              publishedAt: null,
-              collectedAt: new Date().toISOString(),
-              region: null,
-              category: null,
-              heat: { metric: "未知", value: null },
-              heatHistory: [],
-              tags: [],
-              favorite: false,
-              archived: false,
-              excluded: false,
-            };
-            store.trends.items.unshift(item);
-            await store.saveTrends();
-          }
+        const adminTrends = url.pathname.match(
+          /^\/api\/admin\/trends(\/(?:sources(?:\/[a-z0-9_-]+\/collect)?|items(?:\/[a-zA-Z0-9_-]+\/flags)?))?$/,
+        );
+        if (adminTrends && ["GET", "POST"].includes(req.method || "")) {
+          return apiJson(
+            res,
+            await backend.adminTrends(
+              adminTrends[1] || "",
+              req.method === "POST" ? await jsonBody(req) : undefined,
+            ),
+          );
+        }
+        if (
+          url.pathname === "/api/trends" &&
+          ["GET", "POST"].includes(req.method || "")
+        ) {
+          store.trends = await backend.trends(
+            req.method === "POST" ? await jsonBody(req) : undefined,
+          );
           return apiJson(res, store.trends);
         }
         const route = url.pathname.match(
@@ -378,6 +364,7 @@ export async function startServer(
         if (!route) throw new AppError("not_found", "接口不存在");
         const p = store.get(route[1]);
         const action = route[2];
+        if (action === "cite") store.trends = await backend.trends();
         if (!action && req.method === "GET") {
           // Go workflows read the saved project; do not expose a terminal job
           // state while its existing Store save is still in flight.
@@ -626,7 +613,10 @@ export async function startServer(
       const decoded = decodeURIComponent(url.pathname);
       const file = path.resolve(
         uiDir,
-        "." + (decoded === "/" ? "/index.html" : decoded),
+        "." +
+          (["/", "/admin", "/admin/"].includes(decoded)
+            ? "/index.html"
+            : decoded),
       );
       if (file !== uiDir && !file.startsWith(uiDir + path.sep))
         throw new AppError("path", "无效路径");
@@ -662,7 +652,8 @@ export async function startServer(
           ? 401
           : e instanceof AppError && e.code.startsWith("preview_")
             ? 409
-            : e instanceof AppError && e.code.startsWith("workflow_")
+            : e instanceof AppError &&
+                (e.code.startsWith("workflow_") || e.code.startsWith("trends_"))
               ? (e.details as { status: number } | undefined)?.status || 400
               : 400,
       );

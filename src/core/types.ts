@@ -613,6 +613,7 @@ export type ProviderDataKind = "text" | "audio" | "frames" | "video";
 export type ProviderDataPermissions = Record<ProviderDataKind, boolean>;
 
 export interface TrendRecord {
+  license?: string;
   id: string;
   sourceId: string;
   sourceItemId: string;
@@ -635,6 +636,8 @@ export interface TrendRecord {
 }
 
 export interface TrendSourceState {
+  collecting?: boolean;
+  license?: string;
   id: string;
   type: "bilibili" | "rss" | "manual";
   name: string;
@@ -647,6 +650,8 @@ export interface TrendSourceState {
 }
 
 export interface TrendLibrary {
+  revision?: number;
+  audit?: { at: string; action: string; target: string; count: number }[];
   sources: TrendSourceState[];
   items: TrendRecord[];
 }

@@ -100,10 +100,6 @@ export class Store {
       path.join(this.directory, "settings.json"),
       this.settings,
     );
-    this.trends = await readJson(
-      path.join(this.directory, "trends.json"),
-      this.trends,
-    );
     for (const entry of await fs.readdir(
       path.join(this.directory, "projects"),
       { withFileTypes: true },
@@ -186,8 +182,5 @@ export class Store {
   }
   async flush(projectId: string) {
     while (this.saves.has(projectId)) await this.saves.get(projectId);
-  }
-  async saveTrends() {
-    await writeJson(path.join(this.directory, "trends.json"), this.trends);
   }
 }

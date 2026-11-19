@@ -25,37 +25,81 @@ export interface Bootstrap {
   aiTextTasks: Record<AITextTask, AITextTaskStatus>;
   aiSpeechTask: AITextTaskStatus;
 }
+let sessionRequest: Promise<void> | undefined;
+async function session() {
+  if (token) return;
+  if (!sessionRequest)
+    sessionRequest = (async () => {
+      const response = await fetch("/api/session", {
+        headers: { "X-Jingxu-Client": "desktop-v1" },
+      });
+      if (!response.headers.get("Content-Type")?.includes("application/json"))
+        throw Object.assign(
+          new Error("登录已过期，请重新登录；当前操作不会自动重发"),
+          { code: "login_expired" },
+        );
+      if (!response.ok) throw new Error("无法连接本地服务，请确认服务已启动");
+      const value: { token?: string } = await response.json();
+      if (!value.token) throw new Error("服务没有返回有效会话，请重新连接");
+      token = value.token;
+    })();
+  try {
+    await sessionRequest;
+  } finally {
+    sessionRequest = undefined;
+  }
+}
 export async function api<T>(
   route: string,
   data?: unknown,
   raw?: Blob,
   signal?: AbortSignal,
 ): Promise<T> {
-  if (!token) {
-    const response = await fetch("/api/session", {
-      headers: { "X-Jingxu-Client": "desktop-v1" },
+  await session();
+  const mutation = data !== undefined || !!raw;
+  const send = () =>
+    fetch("/api" + route, {
+      method: mutation ? "POST" : "GET",
+      headers: {
+        Authorization: "Bearer " + token,
+        ...(raw
+          ? { "Content-Type": "application/octet-stream" }
+          : data !== undefined
+            ? { "Content-Type": "application/json" }
+            : {}),
+      },
+      body: raw || (data !== undefined ? JSON.stringify(data) : undefined),
+      signal,
     });
-    if (!response.ok) throw new Error("无法连接本地服务，请确认服务已启动");
-    token = (await response.json()).token;
+  let response = await send();
+  if (response.status === 401) {
+    token = "";
+    if (!mutation) {
+      await session();
+      response = await send();
+    } else {
+      throw Object.assign(
+        new Error("服务会话已更新，请重试当前操作；不会自动重复提交"),
+        { code: "session_expired" },
+      );
+    }
   }
-  const response = await fetch("/api" + route, {
-    method: data !== undefined || raw ? "POST" : "GET",
-    headers: {
-      Authorization: "Bearer " + token,
-      ...(raw
-        ? { "Content-Type": "application/octet-stream" }
-        : data !== undefined
-          ? { "Content-Type": "application/json" }
-          : {}),
-    },
-    body: raw || (data !== undefined ? JSON.stringify(data) : undefined),
-    signal,
-  });
+  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+    token = "";
+    throw Object.assign(
+      new Error(
+        "登录已过期或服务响应异常，请重新登录后核对当前状态；操作不会自动重发",
+      ),
+      { code: "login_expired" },
+    );
+  }
   const result = await response.json();
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401) token = "";
     throw Object.assign(new Error(result.error || "请求失败"), {
       code: result.code,
     });
+  }
   return result;
 }
 export const mediaUrl = (projectId: string, assetId: string) =>
@@ -69,6 +113,14 @@ export async function apiBlob(
     headers: { Authorization: "Bearer " + token },
     signal,
   });
+  if (response.status === 401) {
+    token = "";
+    throw new Error("服务会话已更新，请重新点击下载或试听");
+  }
+  if (response.headers.get("Content-Type")?.includes("text/html")) {
+    token = "";
+    throw new Error("登录已过期，请重新登录后再下载或试听");
+  }
   if (!response.ok) {
     const error = (await response.json()) as { error?: string };
     throw new Error(error.error || "音频读取失败");
@@ -96,6 +148,7 @@ export async function assistantPreview(
     body: JSON.stringify(input),
     signal,
   });
+  if (response.status === 401) token = "";
   if (!response.headers.get("Content-Type")?.includes("application/x-ndjson")) {
     if (response.headers.get("Content-Type")?.includes("application/json")) {
       const value = await response.json();

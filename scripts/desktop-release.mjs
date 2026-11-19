@@ -38,6 +38,14 @@ export function validateReport(report, target, revision) {
   assert.equal(report.imageFixture?.result, "PASS");
   assert.equal(report.scriptNarrationFixture?.result, "PASS");
   assert.equal(report.integratedAssistantFixture?.result, "PASS");
+  assert.equal(report.adminFixture?.result, "PASS");
+  for (const field of [
+    "credentialsUnchanged",
+    "sourcePersisted",
+    "citationApplied",
+    "archiveRetained",
+  ])
+    assert.equal(report.adminFixture?.[field], true);
   assert.equal(report.integratedAssistantFixture?.fullPlanReport, true);
   assert.equal(
     report.integratedAssistantFixture?.truncatedResponseRejected,
