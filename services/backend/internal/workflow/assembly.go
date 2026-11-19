@@ -262,8 +262,8 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 			}
 			continue
 		}
-		if !selected[clip.AssetID] || clip.Locked || clip.MustKeep {
-			return editor.CommandResult{}, problem("workflow_input", "已有未选画面、视频或锁定/必保片段；本次只可重排已选图片，请先人工处理冲突")
+		if !selected[clip.AssetID] || clip.Locked || clip.MustKeep || clip.ImportedAudioAssetID != "" || clip.AudioStatus == "imported" {
+			return editor.CommandResult{}, problem("workflow_input", "已有未选画面、视频、带附加声音的图片或锁定/必保片段；本次只可重排无附加声音的已选图片，请先人工处理冲突")
 		}
 		for _, cue := range p.Cues {
 			if cue.ClipID == clip.ID {

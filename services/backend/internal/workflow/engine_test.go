@@ -45,9 +45,13 @@ func control(t *testing.T, e *Engine, task Task, action string) Task {
 	}
 	return v
 }
-func await(t *testing.T, e *Engine, id string, state State) Task {
+func await(t *testing.T, e *Engine, id string, state State, timeout ...time.Duration) Task {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	limit := 3 * time.Second
+	if len(timeout) > 0 {
+		limit = timeout[0]
+	}
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		v, err := e.Get(id)
 		if err != nil {

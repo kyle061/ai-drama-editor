@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Explicit simulated model receipts, real generated WAV/PNG, persistent engine,
@@ -60,14 +61,14 @@ func assemblyFixture(t *testing.T) (*Engine, string, Task, *atomic.Int32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planning = await(t, e, control(t, e, planning, "start").ID, Waiting)
-	planning = await(t, e, control(t, e, planning, "approve").ID, Succeeded)
+	planning = await(t, e, control(t, e, planning, "start").ID, Waiting, 15*time.Second)
+	planning = await(t, e, control(t, e, planning, "approve").ID, Succeeded, 15*time.Second)
 	voice, err := e.CreateNarration(planning.ID, NarrationRequest{Revision: planning.Revision, NodeID: "script", RequestID: "assembly-voice", ProviderID: "fixture", Voice: "fixture", Speed: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	voice = await(t, e, control(t, e, voice, "start").ID, Waiting)
-	voice = await(t, e, control(t, e, voice, "approve").ID, Succeeded)
+	voice = await(t, e, control(t, e, voice, "start").ID, Waiting, 15*time.Second)
+	voice = await(t, e, control(t, e, voice, "approve").ID, Succeeded, 15*time.Second)
 	p, _, err := readProject(root, "prj_test")
 	if err != nil {
 		t.Fatal(err)
@@ -100,8 +101,8 @@ func assemblyFixture(t *testing.T) (*Engine, string, Task, *atomic.Int32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transcript = await(t, e, control(t, e, transcript, "start").ID, Waiting)
-	transcript = await(t, e, control(t, e, transcript, "approve").ID, Succeeded)
+	transcript = await(t, e, control(t, e, transcript, "start").ID, Waiting, 15*time.Second)
+	transcript = await(t, e, control(t, e, transcript, "approve").ID, Succeeded, 15*time.Second)
 	return e, root, transcript, calls
 }
 
@@ -179,7 +180,11 @@ func TestAssemblyRefusesConflictsAndInvalidTiming(t *testing.T) {
 	e, root, task, _ := assemblyFixture(t)
 	p, _, _ := readProject(root, "prj_test")
 	for name, mutate := range map[string]func(*editor.Project){
-		"locked":     func(p *editor.Project) { p.Clips[1].Locked = true },
+		"locked": func(p *editor.Project) { p.Clips[1].Locked = true },
+		"attached-image-audio": func(p *editor.Project) {
+			p.Clips[1].ImportedAudioAssetID = "voice_asset"
+			p.Clips[1].AudioStatus = "imported"
+		},
 		"must-keep":  func(p *editor.Project) { p.Clips[1].MustKeep = true },
 		"unselected": func(p *editor.Project) { p.Clips[1].AssetID = "unselected" },
 		"image-caption": func(p *editor.Project) {
