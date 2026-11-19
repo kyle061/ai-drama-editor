@@ -110,6 +110,22 @@ it("persists editor proposals across restart with manual retry and original atom
     expect(result.result).toBe("PASS");
     expect(result.restartVerified).toBe(true);
     expect(result.planningRequests).toBe(5);
+    const multiRangePath =
+      "../scripts/verify-multi-range-assistant-package.mjs";
+    const { verifyMultiRangeAssistantPackage } = await import(multiRangePath);
+    const multi = await verifyMultiRangeAssistantPackage({
+      call,
+      context: () => ({ base: service!.url, token }),
+      source: await fs.readFile(file),
+      restart: async () => {
+        await close();
+        await connect();
+      },
+    });
+    expect(multi.result).toBe("PASS");
+    expect(multi.restartVerified).toBe(true);
+    expect(multi.planningRequests).toBe(3);
+    expect(multi.transcriptionRequests).toBe(1);
   } finally {
     if (service) await close();
     if (priorFlag === undefined) delete process.env.AUTO_STUDIO_EDITOR_TASKS;

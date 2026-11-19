@@ -69,3 +69,12 @@ Go新增私有 `POST /api/v1/editor/assistant/context` 与 `/prepare`：只接�
 合法方案没有内容变化时仍返回 `readOnly:true` 及完整报告；没有伪造原子记录，confirm-operation明确拒绝，客户端关闭走原discard。取消不写工程。只接受完整JSON或一个整体JSON代码围栏，不修补半份JSON或提取混杂解释中的片段。Python检查供应商finish_reason/stop_reason/finishReason，长度截断和拒绝直接报错，不重试、不执行。
 
 客户端可发送 `Accept: application/x-ndjson`。仍是同一个原子准备请求：progress事件含checking/transcribing/planning/validating/ready及真实阶段/服务/模型；result只携带完整OperationPreview；error保留原因/code。heartbeat仅保持传输，不虚增进度。HTTP200表示流已建立，只有result表示准备完成；连接结束未收到result视为中断，不能当作成功或自动重放。客户端停止/断开通过AbortSignal取消Gateway/FFmpeg准备，已暂存但未交付的结果丢弃；原工程保持。已发生的供应商请求/费用不能撤回。此传输不新增持久任务、自动恢复或第二个Project Store。
+
+
+## 单一原片段的多范围AI选取（2026-11-20）
+
+`keep`按成片顺序允许重复引用同一现有clipId，每项为不同且互不重叠的源入/出点，总数仍最多100。重复/重叠、越界、短于40ms或截断完整字幕均整批拒绝。锁定/必留原片段仍必须单段完整保留；独立音轨和绝对字幕的结构改动拒绝保持。
+
+Go在分割前对原始字幕/转写映射校验断句；按源时间倒序调用原split，以稳定派生ID形成可编辑片段，再调用原trim/delete/move完成删减和排序。全过程只准备detached结果；原OperationPreview确认才写唯一Project Store，确认不请求模型，取消不改工程，整批撤销/重做保留。保存方案重建得到同样片段ID和报告；音量、焦点、原声与既有字幕校对沿用原子操作规则。EDL Schema和HTTP请求形状不变。
+
+此能力只是单源多段执行，不代表视觉理解、自动B-roll、动态图文模板或完整Agent编排已交付。验收见[AUTOMATIC_CUT_EXECUTION.md](AUTOMATIC_CUT_EXECUTION.md)。

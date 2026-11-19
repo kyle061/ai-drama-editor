@@ -22,6 +22,16 @@ const report = (target) => ({
   realMedia: true,
   codec: "h264",
   imageFixture: { result: "PASS" },
+  multiRangeAssistantFixture: {
+    result: "PASS",
+    singleSource: true,
+    splitAtomicRecords: true,
+    automaticCaptions: true,
+    persistedReuse: true,
+    noModelReplay: true,
+    cancelConfirmUndoRedo: true,
+    exported: true,
+  },
   editorPlanningFixture: {
     result: "PASS",
     originalProjectUnchanged: true,
@@ -91,6 +101,14 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { integratedAssistantFixture: null },
     { integratedAssistantFixture: { result: "FAIL" } },
     { editorPlanningFixture: null },
+    { multiRangeAssistantFixture: null },
+    { multiRangeAssistantFixture: { result: "FAIL" } },
+    {
+      multiRangeAssistantFixture: {
+        ...report(target).multiRangeAssistantFixture,
+        splitAtomicRecords: false,
+      },
+    },
     { editorPlanningFixture: { result: "FAIL" } },
     {
       editorPlanningFixture: {
