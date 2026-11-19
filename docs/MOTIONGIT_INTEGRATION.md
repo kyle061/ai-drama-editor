@@ -18,7 +18,7 @@
 
 浏览器实际点击：勾自动字幕并发送→保存回复/原始ASR→取消后1片段0字幕不变→刷新重开原结果→确认后2片段2字幕→人工改第一句，直接落盘且无新增弹窗→复制上下文/受限ops音量预览→确认后属性面板实测60%。源测试媒体为明确彩条/音调夹具。截图在本机`outputs/ai-auto-studio-motiongit-2026-11-20`，不作为真实语义质量证据。
 
-安装包脚本新增editorSubtitlesFixture与batchEditingFixture，并进入发布门禁；实际GitHub/服务器结果在完成后补记，不用本机测试代替双平台安装。
+安装包脚本新增editorSubtitlesFixture与batchEditingFixture，并进入发布门禁；实际GitHub/服务器结果见下方发布记录，不用本机测试代替双平台安装。
 
 ## 兼容与容量
 
@@ -39,3 +39,9 @@
 本机实际浏览器工程的校对/批量音量结果已导出：2.034秒、1920×1080 H.264、971563字节，完整解码通过；人工校对SRT保留，尾段/首段PCM RMS比0.5996098，对应60%音量。MP4 SHA-256为55ddfee8d575c98e10b632f4661af0670e73e2952b5a9abf21cacec9c9e5dab9。证据local-subtitle-edit.mp4/.srt及local-export-verification.json。彩条/音调及模拟供应商不作为真实识别质量证据。
 
 当前用户服务器模型目录只返回11个ID，没有可确认的ASR或gpt-image模型；gpt-6.1-sol仅验证过文字/抽样画面输入。没有对其音频端点发付费试探请求，已请求操作者在App补充可用ASR服务。没有将已绑定等同于已验证语音或出图能力。
+
+默认启用发布4c50499059051c024bc0ef70e0026ca31172ea9a：Verify/deploy 44599631592、Desktop/release 44599631653均SUCCESS。最终Release为[desktop-v0.3.0-4c5049905905](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-4c5049905905)。两平台安装后新字幕/批量夹具再次PASS，安装包元数据、报告、manifest和SHA256SUMS均经GitHub资产摘要校验。macOS为完整ad-hoc封装，非Developer ID/公证；Windows未签名，不计作真实设备窗口或正式签名验收。README稳定下载入口指向本Release。
+
+最终服务器实际公开样片验收：新建明确标注的MDN CC0测试工程prj_5605c569-0a12-4994-b451-729a6eaad850。真实上传→Go探测/登记→4项MEP ops→真实JPEG前后预览→取消不改工程→重新预览/确认→重复确认幂等→撤销/重做→MP4。两段源范围可回溯，成片3.022秒、1920×1080、H.264/AAC、1163819字节，完整解码通过，SHA-256为343165b7ca4f3159914beb74062ac01f6706fd8069f5df1ef5cd330056e687f0。未调用生成模型，不算语义选段或ASR质量验证。
+
+启用开关实测true；原12工程完整摘要、绑定标志和预算保持。仅新增上述1个验收工程，服务器现13工程。证据位于本机outputs/ai-auto-studio-motiongit-2026-11-20/server-live/live-result.json、对应MP4和server-enabled.json；本轮隔离浏览器验收服务在结束时关闭。完整MEP宿主/模板/多图层/三步自动执行与长素材质量仍按未完成列表推进。
