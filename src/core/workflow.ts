@@ -104,6 +104,7 @@ export interface WorkflowStep {
     startedAt: string;
     finishedAt?: string;
     error?: string;
+    receipt?: unknown;
   }[];
   error?: string;
   requiresRetry?: boolean;
@@ -121,6 +122,9 @@ export interface ProductionTask {
     projectRevision: number;
     inspectExport?: boolean;
     editor?: {
+      conversation?: boolean;
+      inspectFrames?: boolean;
+      parentTaskId?: string;
       providerId: string;
       providerModel: string;
       sourceHashes?: Record<string, string>;

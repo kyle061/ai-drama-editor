@@ -278,12 +278,16 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|editor-conversation|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";
           const body = req.method === "POST" ? await jsonBody(req) : undefined;
-          if (suffix === "/editor-planning" && body) {
+          if (
+            (suffix === "/editor-planning" ||
+              suffix === "/editor-conversation") &&
+            body
+          ) {
             const p = store.get(z.string().parse(body.projectId));
             await store.flush(p.id);
           }

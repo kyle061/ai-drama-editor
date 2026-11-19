@@ -25,6 +25,9 @@ func EditorTasksEnabled() bool {
 
 // A saved proposal is immutable task output, never another editable project.
 type EditorSession struct {
+	Conversation  bool                  `json:"conversation,omitempty"`
+	InspectFrames bool                  `json:"inspectFrames,omitempty"`
+	ParentTaskID  string                `json:"parentTaskId,omitempty"`
 	ProviderID    string                `json:"providerId"`
 	ProviderModel string                `json:"providerModel"`
 	SourceHashes  map[string]string     `json:"sourceHashes,omitempty"`
@@ -36,7 +39,9 @@ type EditorRequest struct {
 	EditorSession
 }
 type editorReceipt struct {
-	Result struct {
+	Message  string          `json:"message,omitempty"`
+	Evidence *EditorEvidence `json:"evidence,omitempty"`
+	Result   struct {
 		Reply string `json:"reply"`
 	} `json:"result"`
 	ProviderID string                  `json:"providerId"`
@@ -47,11 +52,11 @@ type editorReceipt struct {
 }
 
 func validEditorSession(s *EditorSession) bool {
-	return s != nil && identifier.MatchString(s.ProviderID) && strings.TrimSpace(s.ProviderModel) != "" && len(s.ProviderModel) <= 200 && s.Input.AutoCut && !s.Input.Subtitles && strings.TrimSpace(s.Input.Goal) != "" && len(s.Input.Goal) <= 30000 && !math.IsNaN(s.Input.DurationMS) && !math.IsInf(s.Input.DurationMS, 0) && s.Input.DurationMS >= 1000 && s.Input.DurationMS <= 3600000 && transcriptLanguage.MatchString(s.Input.Language)
+	return s != nil && (!s.InspectFrames || s.Conversation) && (s.ParentTaskID == "" || s.Conversation && identifier.MatchString(s.ParentTaskID)) && identifier.MatchString(s.ProviderID) && strings.TrimSpace(s.ProviderModel) != "" && len(s.ProviderModel) <= 200 && s.Input.AutoCut && !s.Input.Subtitles && strings.TrimSpace(s.Input.Goal) != "" && len(s.Input.Goal) <= 30000 && !math.IsNaN(s.Input.DurationMS) && !math.IsInf(s.Input.DurationMS, 0) && s.Input.DurationMS >= 1000 && s.Input.DurationMS <= 3600000 && transcriptLanguage.MatchString(s.Input.Language)
 }
 func editorPlanningTool() (Tool, error) {
-	in := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["system","context","expectedModel"],"properties":{"system":{"type":"string","minLength":1,"maxLength":100000},"context":{"type":"string","minLength":1,"maxLength":1000000},"expectedModel":{"type":"string","minLength":1,"maxLength":200}}}`)
-	out := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["result","providerId","model","usage","costUSD"],"properties":{"result":{"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","minLength":1,"maxLength":60000}}},"providerId":{"type":"string","minLength":1},"model":{"type":"string","minLength":1},"usage":{"type":["object","null"]},"costUSD":{"type":"null"},"report":{"type":"object"}}}`)
+	in := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["system","context","expectedModel"],"properties":{"system":{"type":"string","minLength":1,"maxLength":100000},"context":{"type":"string","minLength":1,"maxLength":1000000},"expectedModel":{"type":"string","minLength":1,"maxLength":200},"conversation":{"type":"boolean"},"projectId":{"type":"string","minLength":1},"frames":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["assetId","mediaPath","sourceHash","sourceMs"],"properties":{"assetId":{"type":"string"},"mediaPath":{"type":"string","maxLength":10000},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"sourceMs":{"type":"number","minimum":0}}}}}}`)
+	out := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["result","providerId","model","usage","costUSD"],"properties":{"result":{"type":"object","additionalProperties":false,"required":["reply"],"properties":{"reply":{"type":"string","minLength":1,"maxLength":60000}}},"providerId":{"type":"string","minLength":1},"model":{"type":"string","minLength":1},"usage":{"type":["object","null"]},"costUSD":{"type":"null"},"report":{"type":"object"},"message":{"type":"string","maxLength":20000},"evidence":{"type":"object","additionalProperties":false,"required":["frames","sampled","audioAnalyzed"],"properties":{"sampled":{"type":"boolean"},"audioAnalyzed":{"const":false},"frames":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["assetId","sourceMs","sha256"],"properties":{"assetId":{"type":"string"},"sourceMs":{"type":"number","minimum":0},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}}}}}}`)
 	i, err := compileSchema("editor-planning-input.json", in)
 	if err != nil {
 		return Tool{}, err
@@ -63,6 +68,12 @@ func editorPlanningTool() (Tool, error) {
 	return Tool{"plan_editor_edit", "根据当前字幕和素材信息生成可恢复剪辑方案；不修改工程", "model_text", in, out, 120000, "manual-only; maximum 3 task retries; no automatic fallback", i, o}, nil
 }
 func (e *Engine) CreateEditorPlanning(req EditorRequest) (Task, error) {
+	if req.Conversation || req.InspectFrames || req.ParentTaskID != "" {
+		return Task{}, problem("workflow_input", "对话请使用对话入口")
+	}
+	return e.createEditorPlanning(req)
+}
+func (e *Engine) createEditorPlanning(req EditorRequest) (Task, error) {
 	if !EditorTasksEnabled() {
 		return Task{}, problem("workflow_unavailable", "剪辑持久任务尚未启用；原剪辑与字幕仍可使用")
 	}
@@ -73,7 +84,7 @@ func (e *Engine) CreateEditorPlanning(req EditorRequest) (Task, error) {
 	if err != nil {
 		return Task{}, err
 	}
-	if _, err = editor.AssistantContextFor(p, req.Input, nil); err != nil {
+	if _, err = e.editorContext(p, &req.EditorSession); err != nil {
 		return Task{}, problem("workflow_input", err.Error())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -86,6 +97,14 @@ func (e *Engine) CreateEditorPlanning(req EditorRequest) (Task, error) {
 		{ID: "project", Label: "读取当前工程", Kind: "project_summary", Needs: []string{}, TimeoutMS: 10000},
 		{ID: "plan", Label: "生成并校验完整剪辑方案", Kind: "tool", ToolID: "plan_editor_edit", Needs: []string{"project"}, TimeoutMS: 120000},
 	}}
+	if req.Conversation {
+		d.ID = "editor-conversation"
+		d.Name = "AI剪辑对话"
+		d.Nodes[1].Label = "理解问题并准备编辑建议"
+		if req.InspectFrames {
+			d.Nodes[1].Label = "提取实际关键帧并分析视频"
+		}
+	}
 	return e.createConfigured(CreateRequest{req.ProjectID, d.ID, d.Version, req.RequestID}, nil, baseline.ProjectSHA256, &req.EditorSession, &d)
 }
 func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Input) (json.RawMessage, error) {
@@ -96,7 +115,7 @@ func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Inp
 	if err != nil {
 		return nil, err
 	}
-	contextValue, err := editor.AssistantContextFor(p, input.Editor.Input, nil)
+	contextValue, err := e.editorContext(p, input.Editor)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +123,19 @@ func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Inp
 		return nil, err
 	}
 	params := map[string]any{"system": contextValue.System, "context": contextValue.Input, "expectedModel": input.Editor.ProviderModel}
+	frames, err := editorFrameSamples(p, input.Editor)
+	if err != nil {
+		return nil, err
+	}
+	if input.Editor.Conversation {
+		params["conversation"] = true
+		params["projectId"] = p.ID
+		params["frames"] = frames
+		encoded, marshalErr := json.Marshal(params)
+		if marshalErr != nil || json.Unmarshal(encoded, &params) != nil {
+			return nil, errors.New("关键帧输入无法编码")
+		}
+	}
 	tool := e.tools[node.ToolID]
 	if err = tool.input.Validate(params); err != nil {
 		return nil, errors.New("剪辑上下文不符合工具Schema")
@@ -141,6 +173,23 @@ func (e *Engine) executeEditorPlanning(ctx context.Context, node Node, input Inp
 	if err = verifyEditorSources(ctx, p, input.Editor); err != nil {
 		return data, err
 	}
+	if input.Editor.Conversation {
+		if !validateFrameEvidence(frames, receipt.Evidence) {
+			return data, errors.New("关键帧回执与实际输入不一致")
+		}
+		reply, proposal, err := editor.PrepareConversation(p, input.Editor.Input, receipt.Result.Reply)
+		if err != nil {
+			return data, err
+		}
+		receipt.Message = reply.Message
+		if proposal != nil {
+			receipt.Report = &proposal.Report
+		}
+		if err = ctx.Err(); err != nil {
+			return data, err
+		}
+		return json.Marshal(receipt)
+	}
 	prepared, err := editor.PrepareAssistant(p, input.Editor.Input, nil, receipt.Result.Reply)
 	if err != nil {
 		return data, err
@@ -176,14 +225,26 @@ func (e *Engine) PrepareEditorPlanning(ctx context.Context, id, projectID string
 		var receipt editorReceipt
 		var value any
 		tool := e.tools[n.ToolID]
-		if err = json.Unmarshal(t.Steps[i].Output, &value); err != nil || tool.output.Validate(value) != nil || json.Unmarshal(t.Steps[i].Output, &receipt) != nil || receipt.Report == nil || receipt.ProviderID != t.Input.Editor.ProviderID || receipt.Model != t.Input.Editor.ProviderModel {
+		if err = json.Unmarshal(t.Steps[i].Output, &value); err != nil || tool.output.Validate(value) != nil || json.Unmarshal(t.Steps[i].Output, &receipt) != nil || receipt.ProviderID != t.Input.Editor.ProviderID || receipt.Model != t.Input.Editor.ProviderModel {
 			return editor.AssistantResult{}, problem("workflow_input", "已保存剪辑回执不可用")
 		}
-		result, err := editor.PrepareAssistant(p, t.Input.Editor.Input, nil, receipt.Result.Reply)
+		var result editor.AssistantResult
+		if t.Input.Editor.Conversation {
+			_, proposal, prepareErr := editor.PrepareConversation(p, t.Input.Editor.Input, receipt.Result.Reply)
+			if prepareErr != nil {
+				return result, prepareErr
+			}
+			if proposal == nil {
+				return result, problem("workflow_state", "这条只读回复没有待执行的剪辑方案")
+			}
+			result = *proposal
+		} else {
+			result, err = editor.PrepareAssistant(p, t.Input.Editor.Input, nil, receipt.Result.Reply)
+		}
 		if err != nil {
 			return result, err
 		}
-		if !reflect.DeepEqual(result.Report, *receipt.Report) {
+		if receipt.Report == nil || !reflect.DeepEqual(result.Report, *receipt.Report) {
 			return result, problem("workflow_input", "剪辑回执与验证结果不一致")
 		}
 		return result, nil

@@ -4,6 +4,18 @@
 
 ## 依赖和数据权威
 
+2026-11-20 M1.1：主编辑器连续对话复用本Engine的`input.editor`、`project_summary`/`plan_editor_edit`、原私有传输和Python唯一Gateway；没有新增队列、节点kind或可编辑Store。软件与真实供应商验证分开记录，见[对话验收](EDITOR_CONVERSATION_ACCEPTANCE.md)。对话内ASR组合、三步逐项执行、多图层和模板仍未交付。
+
+### 编辑器对话合同
+
+- `POST /api/production/editor-conversation`：原EditorRequest加可选parentTaskId/inspectFrames。Go强制conversation=true，绑定当前工程/源文件SHA后仅创建pending；显式start才发模型。父链限本工程、最多12轮作上下文，原记录继续保留。历史标为historical并附当时revision，以当前工程为准；历史回复不能当作新授权或事实。
+- 完整响应严格为`{message,proposal:null|{summary,keep,conflict}}`。问答只读，不产生可确认编辑；方案复用原Go范围/完整句/锁定/同步校验，保存完整回执和报告。原saved-ai-edit重建OperationPreview，confirm复核当前工程/源文件后一次原子保存，沿用assistantTaskId/整批撤销重做。取消/查看/重启/确认不重发模型；失败暂停，操作者显式retry或换已授权服务。原editor-planning拒绝对话字段，私有prepare-editor仍不公开。
+- inspectFrames由Go从当前视频轨均匀选最多8个源定位点；Python检查本工程常规副本、无符号链接、1GB上限及前后SHA，再通过FFmpeg抽最长边960px、单张≤500KB的JPEG。sourceMs是源seek定位点，不是词级或逐帧语义时间。供应商只接文字和内嵌JPEG，本机路径不外传。
+- 图片协议仅在Gateway：OpenAI兼容image_url、Anthropic base64 image、Gemini inlineData。每次发送前重新核实Go的text/frames授权与analyze-video预算；未知价格且有预算上限则零发送。不由模型名推断图片能力，不支持时真实报错，不自动重试/切换。evidence保存assetId/sourceMs/实际图片SHA、sampled与audioAnalyzed=false，Go复核数量/时间对应；无图时sampled=false。
+- UI直接显示连续消息、真实阶段/模型、抽样证据与时间定位、完整回答、预览和人工恢复。桌面右侧贯穿工作区，原播放器/时间线/工具保持；未发送草稿仅存既有Zustand内存，已发送消息与结果持久化。无视频可以文字问答，没有ASR不能声称听过对白。
+
+Project formatVersion1/EDL2不变，沿用旧工具ID/节点kind和可选会话字段。上一版能加载新任务元数据，但不能预览或重试新对话结果，会拒绝执行；专业工程仍可用，不声称旧程序具有新对话功能。
+
 2026-11-19 R01子闭环：主编辑器的自动剪辑文字方案复用本Engine、状态/日志/工具调用和原OperationPreview，不再只保留未确认结果于内存。依赖、回执、恢复及范围详见[持久剪辑方案验收](EDITOR_PLANNING_ACCEPTANCE.md)。仅依据现有字幕/素材信息；勾选自动字幕时仍使用原组合流程，R01整体继续进行中。
 
 ```mermaid

@@ -72,6 +72,12 @@ class Grant(BaseModel):
     video: StrictBool
 
 
+class GatewayImage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    data: str = Field(min_length=1, max_length=700000)
+    label: str = Field(min_length=1, max_length=400)
+
+
 class GatewayRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["models", "text", "submit-video", "query-video", "video-content", "transcribe", "production"]
@@ -92,6 +98,7 @@ class GatewayRequest(BaseModel):
     language: str = Field(default="", max_length=12, pattern=r"^[a-z-]*$")
     remoteId: str = Field(default="", max_length=1000)
     idempotencyKey: str = Field(default="", max_length=200)
+    images: list[GatewayImage] = Field(default_factory=list, max_length=8)
 
 
 class ModelGateway:
@@ -110,7 +117,9 @@ class ModelGateway:
         async with httpx.AsyncClient(timeout=5,follow_redirects=False,trust_env=False) as client:
             try:
                 check = {"providerId":request.provider.id,"kind":kind}
-                if request.action == "production":
+                if kind == "frames" or request.images:
+                    check["operation"] = "analyze-video"
+                elif request.action == "production":
                     check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image", "transcribe_audio":"transcribe-audio"}.get(request.toolId,"production-planning")
                 elif request.toolId == "editor-assist":
                     check["operation"] = "transcribe-audio" if kind == "audio" else "production-planning"
@@ -201,6 +210,20 @@ class ModelGateway:
             raise GatewayError("provider", "文字任务需要选择文字模型服务")
         if request.action == "text" and request.toolId == "editor-assist":
             await self.authorize_live(request, "text")
+        if request.images:
+            if request.action != "text" or request.toolId != "editor-assist":
+                raise GatewayError("image_input", "图片输入仅用于已授权的编辑器画面分析")
+            await self.authorize_live(request, "text")
+            await self.authorize_live(request, "frames")
+            import base64
+            import binascii
+            for frame in request.images:
+                try:
+                    image = base64.b64decode(frame.data, validate=True)
+                except (ValueError, binascii.Error) as error:
+                    raise GatewayError("image_input", "关键帧编码无效") from error
+                if not image.startswith(b"\xff\xd8") or not image.endswith(b"\xff\xd9"):
+                    raise GatewayError("image_input", "关键帧必须是实际JPEG")
         if request.action == "transcribe":
             self.authorize(request, "audio")
             if provider.kind not in {"openai", "compatible", "local"}:
@@ -215,12 +238,18 @@ class ModelGateway:
             if provider.kind == "anthropic":
                 route = "messages"
                 payload = {"model": provider.model, "max_tokens": 4096, "system": request.system, "messages": [{"role": "user", "content": request.input}]}
+                if request.images:
+                    payload["messages"][0]["content"] = [{"type":"text", "text":request.input}] + [part for image in request.images for part in [{"type":"text", "text":image.label}, {"type":"image", "source":{"type":"base64", "media_type":"image/jpeg", "data":image.data}}]]
             elif provider.kind == "gemini":
                 route = "models/" + quote(provider.model, safe="") + ":generateContent"
                 payload = {"systemInstruction": {"parts": [{"text": request.system}]}, "contents": [{"role": "user", "parts": [{"text": request.input}]}]}
+                if request.images:
+                    payload["contents"][0]["parts"] += [part for image in request.images for part in [{"text":image.label}, {"inlineData":{"mimeType":"image/jpeg", "data":image.data}}]]
             else:
                 route = "chat/completions"
                 payload = {"model": provider.model, "messages": [{"role": "system", "content": request.system}, {"role": "user", "content": request.input}], "temperature": 0.3}
+                if request.images:
+                    payload["messages"][1]["content"] = [{"type":"text", "text":request.input}] + [part for image in request.images for part in [{"type":"text", "text":image.label}, {"type":"image_url", "image_url":{"url":"data:image/jpeg;base64," + image.data}}]]
         elif request.action == "submit-video":
             self.authorize(request, "video")
             if provider.kind != "video":

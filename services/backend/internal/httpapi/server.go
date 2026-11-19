@@ -225,8 +225,9 @@ func New(options ...Options) http.Handler {
 				return
 			}
 			textOperation := body.Kind == "text" && (body.Operation == "production-planning" || body.Operation == "generate-voice" || body.Operation == "generate-image")
+			frameOperation := (body.Kind == "text" || body.Kind == "frames") && body.Operation == "analyze-video"
 			audioOperation := body.Kind == "audio" && body.Operation == "transcribe-audio"
-			if body.Operation != "" && !textOperation && !audioOperation {
+			if body.Operation != "" && !textOperation && !audioOperation && !frameOperation {
 				write(w, 422, map[string]string{"code": "input", "error": "无效的模型操作检查"})
 				return
 			}

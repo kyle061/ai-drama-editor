@@ -21,6 +21,8 @@ export const emptyProductionDraft: ProductionDraft = {
   templateKey: "",
 };
 interface EditorState {
+  conversationDrafts: Record<string, string>;
+  setConversationDraft: (id: string, value: string) => void;
   productionDrafts: Record<string, ProductionDraft>;
   setProductionDraft: (id: string, patch: Partial<ProductionDraft>) => void;
   adoptProductionDraft: (id: string) => void;
@@ -34,6 +36,11 @@ interface EditorState {
 const next = <T>(value: Update<T>, old: T): T =>
   typeof value === "function" ? (value as (old: T) => T)(old) : value;
 export const useEditorState = create<EditorState>((set) => ({
+  conversationDrafts: {},
+  setConversationDraft: (id, value) =>
+    set((s) => ({
+      conversationDrafts: { ...s.conversationDrafts, [id]: value },
+    })),
   productionDrafts: {},
   setProductionDraft: (id, patch) =>
     set((s) => ({

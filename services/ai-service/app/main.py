@@ -22,7 +22,7 @@ async def internal_session(request: Request, call_next):
 
 @app.get('/api/v1/health')
 def health():
-    return {'service':'ai-service', 'status':'ok', 'edlVersion':'2.0.0', 'modelGateway':'ready', 'aiWorkflows':['timestamped-transcription'], 'videoAnalysis':'not-implemented'}
+    return {'service':'ai-service', 'status':'ok', 'edlVersion':'2.0.0', 'modelGateway':'ready', 'aiWorkflows':['timestamped-transcription'], 'videoAnalysis':'sampled-keyframes'}
 @app.post('/api/v1/edl/validate')
 async def validate(request: Request):
     data = bytearray()

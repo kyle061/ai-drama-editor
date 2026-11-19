@@ -4858,3 +4858,104 @@ kbd {
 .workspace-tool-panel .trend-row {
   flex-wrap: wrap;
 }
+
+/* The conversation shares the editor, while retaining a usable composer. */
+.ai-panel.conversation-active {
+  overflow: hidden;
+}
+.editor-conversation {
+  flex: 1;
+  min-height: 0;
+}
+.editor-conversation .conversation-messages {
+  flex: 1;
+  min-height: 72px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.editor-conversation > form {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+.editor-conversation form label:not(.sr-only) {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.editor-conversation form label:has(input[type="checkbox"]) {
+  justify-content: flex-start;
+}
+.editor-conversation form textarea {
+  min-height: 62px;
+  max-height: 150px;
+  width: 100%;
+  resize: vertical;
+}
+@media (min-width: 901px) {
+  .editor-main.conversation-open .editor-grid {
+    grid-template-columns: 274px minmax(180px, 1fr);
+    margin-right: 340px;
+    overflow: visible;
+  }
+  .editor-main.conversation-open .inspector-panel {
+    position: absolute;
+    z-index: 2;
+    top: 66px;
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    min-height: 0;
+  }
+  .editor-main.conversation-open > .workspace-tool-dock,
+  .editor-main.conversation-open > .pro-timeline {
+    margin-right: 340px;
+  }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .editor-main.conversation-open .editor-grid {
+    grid-template-columns: 230px minmax(180px, 1fr);
+    margin-right: 310px;
+  }
+  .editor-main.conversation-open .inspector-panel {
+    width: 310px;
+  }
+  .editor-main.conversation-open > .workspace-tool-dock,
+  .editor-main.conversation-open > .pro-timeline {
+    margin-right: 310px;
+  }
+}
+@media (max-width: 900px) {
+  .ai-panel.conversation-active {
+    min-height: 500px;
+    overflow: auto;
+  }
+  .editor-conversation .conversation-messages {
+    max-height: 400px;
+    flex: 0 1 auto;
+  }
+}
+.editor-conversation .conversation-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.editor-conversation .conversation-options input[type="number"] {
+  width: 64px;
+  min-height: 30px;
+  padding: 5px;
+}
+.editor-conversation .conversation-actions {
+  display: flex;
+  gap: 8px;
+}
+.editor-conversation .conversation-actions > .primary {
+  flex: 1;
+}
+.editor-main.conversation-open .media-filters button {
+  white-space: nowrap;
+  padding-inline: 8px;
+}

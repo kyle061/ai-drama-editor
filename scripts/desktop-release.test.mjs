@@ -32,6 +32,16 @@ const report = (target) => ({
     cancelConfirmUndoRedo: true,
     exported: true,
   },
+  editorConversationFixture: {
+    result: "PASS",
+    conversationHistory: true,
+    actualFrameEvidence: true,
+    readOnlyUnchanged: true,
+    grantAndBudgetBlocked: true,
+    noModelReplay: true,
+    cancelConfirmUndoRedo: true,
+    exported: true,
+  },
   editorPlanningFixture: {
     result: "PASS",
     originalProjectUnchanged: true,
@@ -101,6 +111,13 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { integratedAssistantFixture: null },
     { integratedAssistantFixture: { result: "FAIL" } },
     { editorPlanningFixture: null },
+    { editorConversationFixture: null },
+    {
+      editorConversationFixture: {
+        ...report(target).editorConversationFixture,
+        actualFrameEvidence: false,
+      },
+    },
     { multiRangeAssistantFixture: null },
     { multiRangeAssistantFixture: { result: "FAIL" } },
     {

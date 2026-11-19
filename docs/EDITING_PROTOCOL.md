@@ -78,3 +78,7 @@ Go新增私有 `POST /api/v1/editor/assistant/context` 与 `/prepare`：只接�
 Go在分割前对原始字幕/转写映射校验断句；按源时间倒序调用原split，以稳定派生ID形成可编辑片段，再调用原trim/delete/move完成删减和排序。全过程只准备detached结果；原OperationPreview确认才写唯一Project Store，确认不请求模型，取消不改工程，整批撤销/重做保留。保存方案重建得到同样片段ID和报告；音量、焦点、原声与既有字幕校对沿用原子操作规则。EDL Schema和HTTP请求形状不变。
 
 此能力只是单源多段执行，不代表视觉理解、自动B-roll、动态图文模板或完整Agent编排已交付。验收见[AUTOMATIC_CUT_EXECUTION.md](AUTOMATIC_CUT_EXECUTION.md)。
+
+### 2026-11-20：对话建议的确认边界
+
+`POST /api/production/editor-conversation`只创建持久对话任务，不直接编辑工程；只读回复不产生可确认预览。对话的proposal经Go原范围校验，沿用`POST /api/projects/:id/saved-ai-edit`→OperationPreview→confirm。确认不请求模型，原工程/源摘要保护、整批历史/撤销重做保持。私有prepare-editor不加入公开白名单，Project/EDL格式未变。抽样画面/发送授权合同见[AI_WORKFLOW.md](AI_WORKFLOW.md)。

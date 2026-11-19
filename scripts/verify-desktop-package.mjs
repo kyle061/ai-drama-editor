@@ -13,6 +13,7 @@ import { verifyImagePackage } from "./verify-image-package.mjs";
 import { verifyScriptNarrationPackage } from "./verify-script-narration-package.mjs";
 import { verifyEditorAssistantPackage } from "./verify-editor-assistant-package.mjs";
 import { verifyAdminPackage } from "./verify-admin-package.mjs";
+import { verifyEditorConversationPackage } from "./verify-editor-conversation-package.mjs";
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 
@@ -305,6 +306,11 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    editorConversationFixture: await verifyEditorConversationPackage({
+      call,
+      context: () => ({ base, token }),
+      source: original,
+    }),
     multiRangeAssistantFixture: await verifyMultiRangeAssistantPackage({
       call,
       context: () => ({ base, token }),

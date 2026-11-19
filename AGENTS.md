@@ -20,10 +20,12 @@
 - 热点来源配置复用 Go settings.json；`internal/trends` 是既有 trends.json 的唯一读写权威，迁移协调器仅保留引用用只读镜像。`/admin` 通过原会话维护来源与资料，不接收模型密钥；App 继续配置模型、Key 与发送授权。后台沿用单操作者权限，不声称已有 RBAC 或跨设备同步。公开 RSS/Atom 采集须显式触发、有超时/数量/大小/公网目标约束，不自动重试。
 - App 只读 GET 遇过期会话可重新取得原会话并重试一次；修改、上传及付费请求不得自动重放。会话续接同步原 Strict HttpOnly 媒体 Cookie。生产表单草稿只放现有 Zustand 的工程内存状态，返回设置或选择工程时保留；不保存 Key，不声称重启恢复。
 - `services/backend/internal/editor` 是存量编辑引擎的 Go 迁移实现，沿用 Project formatVersion 1、旧快照、原子预览/确认和 EDL 2.0，保留未知工程字段。仅在独立工作区开启 AUTO_STUDIO_GO_EDITOR=1 验证；桌面全路由切换前不能与现有编辑器共同管理同一工程，不把独立 API 测试记为 App 已切换。
-- App 的媒体探测/内容 SHA-256/缩略图由 Go 完成，只接收工程副本；AVI/FLAC 已进入实际导入白名单。Go detached 字幕映射/统一样式及导出预览不打开第二个工程 Store。Go 编辑器尚待接管桌面项目、上传、预览及方案的完整协调；FastAPI 画面分析工作流、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。
+- App 的媒体探测/内容 SHA-256/缩略图由 Go 完成，只接收工程副本；AVI/FLAC 已进入实际导入白名单。Go detached 字幕映射/统一样式及导出预览不打开第二个工程 Store。Go 编辑器尚待接管桌面项目、上传、预览及方案的完整协调；完整视频语义分析、`infra` 的 PostgreSQL/SQLite 索引及 Redis/Compose 仍是后续能力，不是离线编辑的启动依赖，不另存一套可编辑时间线。当前对话仅支持下文有证据的抽样关键帧分析。
 - App 导入准备通过 Go `Renderer.PrepareImport`：仅接收当前工程 imports 中的副本与快照，复用真实探测/哈希/缩略图及原子命令。SRT / 纯文本 WebVTT 由 Go 全文件校验，跨剪切点分片绑定片段、空隙保留绝对时间，每个片段使用独立校对/翻译组；不支持的 VTT 样式/位置/时间映射明确拒绝。字幕限 UTF-8 / 8MB / 映射后 5000 条；格式错误或锁定冲突整批失败。旧 SRT 小数秒归一化保留。App 不回退 TypeScript 导入业务；原暂存/确认/保存仍是唯一发布边界，字节上传和项目协调尚未迁完。
 
 ## 编辑协议
+
+- 主编辑器连续对话复用原`input.editor`/`plan_editor_edit`/Go持久任务，使用可选conversation/inspectFrames/parentTaskId，不新增节点kind、队列、可编辑Store或EDL字段。Go读取当前工程和最多12轮本工程历史；完整回复严格解析message/proposal，问答proposal=null只读，剪辑建议仍经原PrepareAssistant/OperationPreview/confirm。模型失败暂停，由操作者显式重试/换服务，查看/重开/确认不重发。Python仅从Go传入且摘要匹配的本工程常规媒体抽取最多8张960px JPEG，经唯一Gateway的OpenAI/Anthropic/Gemini图片输入适配；每次发送复核文字与frames授权、analyze-video预算，保存源定位时间/图片SHA和真实回执。抽样不代表完整视频检查，不发送音频、不假称ASR/语义高光或模板成片已完成。旧同步ai-edit保留为高级工具，仍只依赖文字/字幕。详细合同见AI_WORKFLOW.md。
 
 - AI的keep允许同一原片段出现多个互不重叠的源范围；Go先对未分割字幕校验完整句边界，再复用原split/trim/delete/move编译成真实原子批次。派生片段ID由原片段与源范围稳定推导，重开方案不重发模型。锁定/必留、独立音轨、绝对时间字幕及声音渐变约束保持；不能通过先分割来绕过完整句校验。仍须整体OperationPreview确认，不新增EDL字段或第二个Store。
 

@@ -52,7 +52,10 @@ export function EditorPlanningTasks({
     [error, setError] = useState("");
   const [retryProvider, setRetryProvider] = useState("");
   const opened = useRef(new Set<string>());
-  const tasks = query.data?.tasks.filter((t) => !!t.input.editor) || [];
+  const tasks =
+    query.data?.tasks.filter(
+      (t) => !!t.input.editor && !t.input.editor.conversation,
+    ) || [];
   const task =
     tasks.find((t) => t.id === (selected || requestedTaskId)) || tasks[0];
   const working = tasks.some((t) =>
