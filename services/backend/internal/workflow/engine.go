@@ -168,9 +168,9 @@ func Open(directory string) (*Engine, error) {
 			}
 		}
 	}
-	// Both new capabilities shipped in a previous compatible production release
-	// before these defaults were enabled, preserving adjacent-version rollback.
-	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition(), publicationDefinition(), imageDefinition()} {
+	// New capabilities ship in a compatible production release before defaults
+	// are enabled. transcribe_audio first shipped in 9bbc94a.
+	for _, d := range []Definition{defaultDefinition(), articleDefinition(), qualityDefinition(), voiceDefinition(), scenesDefinition(), publicationDefinition(), imageDefinition(), transcriptionDefinition()} {
 		if _, exists := e.templates[templateKey(d.ID, d.Version)]; !exists {
 			if _, err = e.SaveTemplate(d); err != nil {
 				return nil, err
