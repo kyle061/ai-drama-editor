@@ -11,6 +11,10 @@ import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
 import type { Command, Project } from "../core/types.js";
 import { renderPreviewFrame } from "./previewFrame.js";
 import type { PreviewFrames } from "../core/edl.js";
+import type {
+  ExecutionTransport,
+  ExecutionControl,
+} from "../core/operationExecution.js";
 
 const text = z.string().max(30000);
 const number = z.number().finite();
@@ -464,6 +468,7 @@ const labels: Record<string, string> = {
 const revision = (p: Project) =>
   createHash("sha256").update(JSON.stringify(p)).digest("hex");
 type Staged = {
+  executionStarted?: boolean;
   assistantTaskId?: string;
   preview: OperationPreview;
   project: Project;
@@ -482,6 +487,7 @@ export class OperationService {
     private engine: Engine,
     private ttlMs = 10 * 60 * 1000,
     private frameRenderer = renderPreviewFrame,
+    private execution?: ExecutionTransport,
   ) {
     this.timer = setInterval(
       () => {
@@ -630,6 +636,29 @@ export class OperationService {
             cues: structuredClone(draft.cues),
           },
         });
+      if (
+        this.execution &&
+        [
+          "saved-ai-edit",
+          "ai-edit",
+          "batch-edit",
+          "transcribe",
+          "translate",
+          "production-captions",
+          "production-assembly",
+        ].includes(action)
+      ) {
+        const capability = await this.execution.check(
+          p,
+          draft,
+          preview.operations,
+        );
+        preview.executionAvailable = capability.available && !preview.readOnly;
+        if (!capability.available && !preview.readOnly)
+          preview.warnings.push(
+            "本批包含逐项执行暂不支持的内容，确认后仍按原流程整体保存。",
+          );
+      }
       // One confirmed batch is one history event, even if Engine records draft steps.
       const assistantTaskId = draft.history
         .slice(p.history.length)
@@ -687,10 +716,18 @@ export class OperationService {
         "工程已变化，本次操作未执行，请重新预览",
       );
     }
-    const next = structuredClone(staged.project);
     // Disk first. The live project remains unchanged if serialization or rename fails.
     staged.committing = (async () => {
       try {
+        const next = structuredClone(staged.project);
+        if (staged.executionStarted) {
+          if (!this.execution)
+            throw new AppError("backend", "缺少Go逐项执行服务");
+          const receipt = await this.execution.result(id, p.id);
+          next.clips = receipt.project.clips;
+          next.cues = receipt.project.cues;
+          next.history[next.history.length - 1].operations = receipt.operations;
+        }
         if (staged.assistantTaskId)
           await this.engine.validateSavedAssistant(p, staged.assistantTaskId);
         await this.store.save(next);
@@ -699,6 +736,8 @@ export class OperationService {
         await staged.frameJob?.catch(() => {});
         await this.removeFiles(staged.frameFiles);
         this.staged.delete(id);
+        if (staged.executionStarted)
+          await this.execution?.discard(id, p.id).catch(() => undefined);
         return next;
       } finally {
         staged.committing = undefined;
@@ -710,11 +749,43 @@ export class OperationService {
     const value = this.staged.get(id);
     if (!value || value.preview.projectId !== projectId || value.committing)
       return;
+    if (value.executionStarted) await this.execution?.discard(id, projectId);
     this.staged.delete(id);
     value.frameAbort?.abort();
     await value.frameJob?.catch(() => {});
     await this.removeFiles(value.frameFiles);
     await this.removeFiles(value.files);
+  }
+  async executionView(p: Project, id: string) {
+    this.requirePreview(p, id);
+    if (!this.execution) throw new AppError("backend", "缺少Go逐项执行服务");
+    return this.execution.view(id, p.id);
+  }
+  async executionControl(
+    p: Project,
+    id: string,
+    action: "start" | ExecutionControl,
+    version?: number,
+  ) {
+    const staged = this.requirePreview(p, id);
+    if (!this.execution || !staged.preview.executionAvailable)
+      throw new AppError("execution_unavailable", "此预览不支持逐项执行");
+    if (staged.committing)
+      throw new AppError("preview_busy", "操作正在原子保存，不能中断");
+    this.engine.assertIdle(p);
+    if (action === "start") {
+      staged.executionStarted = true;
+      return this.execution.start(
+        id,
+        staged.before,
+        staged.project,
+        staged.preview.operations,
+        staged.preview.expiresAt,
+      );
+    }
+    if (!staged.executionStarted || version === undefined)
+      throw new AppError("execution_state", "请先整体确认并开始执行");
+    return this.execution.control(id, p.id, version, action);
   }
   async previewFrames(p: Project, id: string): Promise<PreviewFrames> {
     const staged = this.requirePreview(p, id);

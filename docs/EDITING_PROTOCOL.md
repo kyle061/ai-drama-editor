@@ -91,3 +91,13 @@ GET `/api/projects/:id/batch-context`返回去路径/凭据的素材与片段视
 支持cut（成片秒；右ID old-cutN）、move、remove（默认不波纹）、set.at/time/volume（最大2），以及仅引用已登记asset://的add。move/trim/addClip使用原Command可选ripple=false，缺省仍是既有波纹行为；所有差异和AtomicOperationRecord来自同一次执行。源码不执行file/page/JS/HTML，不导入任意路径，不改速度或额外轨道。与完整MEP在add.src、本机文件单/密钥/心跳/look/整单撤回等方面仍有差距，不能宣称MEP1符合。
 
 所有批次整体预览确认，一次历史/撤销；确认幂等、取消不修改。UI每组三项展示实际记录/参数/定位，区分待确认与已保存；翻页只是审阅，不是模拟逐步执行。无AI Token也可用此本地桥接；外部模型是否真实执行/费用仍由其自身服务负责，本App不代为发送复制的上下文。
+
+## 已批准方案的真实逐项执行
+
+OperationPreview可选`executionAvailable`仅在Go核实可执行时为true。App整体确认一次后，在原工作台显示`POST /api/projects/:id/operation-execution`的真实暂存回执；正文严格只接`previewId,action,version?`，action为start/advance/pause/resume/cancel/takeover。`GET`同路由加previewId只读当前进度，不接受命令、源路径或客户端时间线。版本不符拒绝推进，不自动重放；来源仍是服务端原预览。
+
+私有Go传输使用`/api/v1/editor/execution/{check,start,view,advance,pause,resume,cancel,takeover,result,discard}`，沿用独立本机Bearer/Origin限制、2MiB JSON上限。ExecutionRunner最多20份、每工程1份、每份最多1000个已校验Command，寿命沿用原10分钟预览。它不是持久任务/队列或工程Store；工程格式、EDL2和持久工作流节点不变，无需新持久格式兼容发布。
+
+start绑定原快照/批准结果/操作回执；advance实际调用Go原apply，核对本步受影响before/after再返回cursor/version、当前clips/cues及实际last回执。参数和目标不匹配、未知命令、失败一律停止；中途可暂时重叠，只有最终完整EDL与批准结果一致才ready。分割字幕的新ID由原字幕/组ID及右片段ID稳定派生，不改已有ID。
+
+原confirm-operation在执行开始后必须读取Go ready回执，复核原工程/源文件并通过唯一Store一次原子保存，实际记录随原历史保存。取消、接管、失败及进度查看不提交；保存失败保留ready回执供显式重试，不重执行Command或模型。接管回原工程手动操作，不把未批准的半批结果保存。UI断连停止发下一步，需人工读取进度再决定；读取ready结果也需人工保存，不能因GET自动提交。应用重启后临时预览/执行失效，原工程及持久分析方案保留，不自动恢复或付费重试。验收与限制见[OPERATION_EXECUTION_ACCEPTANCE.md](OPERATION_EXECUTION_ACCEPTANCE.md)。

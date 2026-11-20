@@ -79,6 +79,84 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("EDL 与原子操作预览", () => {
+  async function executionPreview() {
+    await operations.dispose();
+    engine.commandExecutor = backend.applyCommands;
+    engine.batchExecutor = backend.batchPrepare;
+    operations = new OperationService(
+      store,
+      engine,
+      undefined,
+      undefined,
+      backend.execution,
+    );
+    const context = (await backend.batchContext(p)) as { base: string };
+    return operations.prepare(p, "batch-edit", {
+      base: context.base,
+      ops: [
+        { op: "cut", clip: "clip", at: 1.5 },
+        { op: "set", clip: "clip-cut1", field: "volume", value: 0.4 },
+      ],
+    });
+  }
+  it("逐项执行完成才可保存，保存失败不发布半批，人工重试与确认幂等不重放", async () => {
+    const baseline = await readSaved();
+    const preview = await executionPreview();
+    expect(preview.executionAvailable).toBe(true);
+    let state = await operations.executionControl(p, preview.id, "start");
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      state.version,
+    );
+    expect(state.timeline.clips).toHaveLength(2);
+    await expect(operations.confirm(p, preview.id)).rejects.toThrow(/未完成/);
+    expect(await readSaved()).toBe(baseline);
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      state.version,
+    );
+    expect(state.state).toBe("ready");
+    const save = vi
+      .spyOn(store, "save")
+      .mockRejectedValueOnce(new Error("明确的磁盘失败夹具"));
+    await expect(operations.confirm(p, preview.id)).rejects.toThrow(/磁盘失败/);
+    expect(await readSaved()).toBe(baseline);
+    expect(store.get(p.id).clips).toHaveLength(1);
+    const next = await operations.confirm(p, preview.id);
+    expect(next.clips).toHaveLength(2);
+    expect(next.cues).toHaveLength(2);
+    expect(next.history.at(-1)?.operations).toEqual(preview.operations);
+    expect(
+      (await operations.confirm(store.get(p.id), preview.id))
+        .mutationGeneration,
+    ).toBe(next.mutationGeneration);
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+  it("执行期间工程基线变化就停止推进和提交，不保存任何暂存步骤", async () => {
+    const preview = await executionPreview();
+    let state = await operations.executionControl(p, preview.id, "start");
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      state.version,
+    );
+    p.name = "外部操作者已修改的工程";
+    p.mutationGeneration++;
+    await store.save(p);
+    const changed = await readSaved();
+    await expect(
+      operations.executionControl(p, preview.id, "advance", state.version),
+    ).rejects.toThrow(/已变化/);
+    await expect(operations.confirm(p, preview.id)).rejects.toThrow(/已变化/);
+    expect(await readSaved()).toBe(changed);
+    expect(store.get(p.id).clips).toHaveLength(1);
+    expect(store.get(p.id).cues).toHaveLength(1);
+  });
   it("手动分割直接保存原暂存 ID，撤销重做无需打开确认界面", async () => {
     const confirm = vi.fn(
       (preview: import("../src/core/edl.js").OperationPreview) =>

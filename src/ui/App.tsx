@@ -90,6 +90,9 @@ import { Inspector } from "./Inspector";
 import { Modal } from "./Modal";
 import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
+import { OperationExecutionPanel } from "./OperationExecutionPanel";
+import { operationTarget } from "./OperationTrace";
+import type { OperationExecution } from "../core/operationExecution";
 import type { OperationPreview } from "../core/edl";
 import { needsOperationReview, resolveOperationResult } from "./operationFlow";
 import {
@@ -216,6 +219,10 @@ export default function App() {
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [operation, setOperation] = useState<OperationPreview | null>(null);
+  const [executionActive, setExecutionActive] = useState(false);
+  const [executionView, setExecutionView] = useState<OperationExecution | null>(
+    null,
+  );
   const [operationBusy, setOperationBusy] = useState(false);
   const [operationError, setOperationError] = useState("");
   const [operationInvalid, setOperationInvalid] = useState(false);
@@ -362,15 +369,25 @@ export default function App() {
   }, [page]);
   const pRef = useRef(project);
   pRef.current = project;
-  const durationMs = project ? timelineDurationMs(project.clips) : 0;
-  const activeClip = project?.clips.find(
+  // A read-only monitor of Go's detached execution; never replace the saved
+  // project or the baseline used by transport/editing with intermediate state.
+  const monitorProject =
+    project && executionActive && executionView
+      ? { ...project, ...executionView.timeline }
+      : project;
+  const monitorRef = useRef(monitorProject);
+  monitorRef.current = monitorProject;
+  const durationMs = monitorProject
+    ? timelineDurationMs(monitorProject.clips)
+    : 0;
+  const activeClip = monitorProject?.clips.find(
     (c) =>
       c.track === "video" &&
       playhead >= c.timelineInMs &&
       playhead < c.timelineInMs + clipDurationMs(c),
   );
   const activeAsset = project?.assets.find((a) => a.id === activeClip?.assetId);
-  const selectedClip = project?.clips.find((c) => c.id === selected);
+  const selectedClip = monitorProject?.clips.find((c) => c.id === selected);
   const plan = project?.plans.find((p) => p.id === project.activePlanId);
   const planModel = boot?.aiTextTasks.plan;
   const chatEnabled =
@@ -581,7 +598,7 @@ export default function App() {
   ]);
   const seek = (time: number) => {
     setPlayhead(Math.max(0, Math.min(Math.max(0, durationMs - 1), time)));
-    const p = pRef.current;
+    const p = monitorRef.current;
     const clip = p?.clips.find(
       (c) =>
         c.track === "video" &&
@@ -592,6 +609,19 @@ export default function App() {
       video.current.currentTime =
         (clip.sourceInMs + time - clip.timelineInMs) / 1000;
   };
+  useEffect(() => {
+    if (!executionView || !operation) return;
+    const op = operation.operations[executionView.cursor] || executionView.last;
+    if (!op) return;
+    const target = operationTarget(op, executionView.timeline.clips);
+    const existing =
+      executionView.timeline.clips.find((c) => c.id === target.clip?.id) ||
+      executionView.timeline.clips.find((c) =>
+        op.after.clips.some((a) => a.id === c.id),
+      );
+    setSelected(existing?.id || "");
+    if (target.at !== undefined) seek(target.at);
+  }, [executionView?.version]);
   useEffect(() => {
     if (!project || project.execution.phase !== "previewing") return;
     const step = plan?.steps.find(
@@ -638,9 +668,16 @@ export default function App() {
     if (next) setProject(next);
     return next;
   }
-  async function finishOperation(confirm: boolean) {
+  async function finishOperation(confirm: boolean, executionReady = false) {
     const value = pending.current;
     if (!value || requesting.current) return;
+    if (confirm && value.preview.executionAvailable && !executionReady) {
+      setPlaying(false);
+      setRightTab("ai");
+      setExecutionView(null);
+      setExecutionActive(true);
+      return;
+    }
     requesting.current = true;
     setOperationBusy(true);
     setOperationError("");
@@ -661,6 +698,8 @@ export default function App() {
       }
       pending.current = null;
       setOperation(null);
+      setExecutionActive(false);
+      setExecutionView(null);
       value.resolve(next);
     } catch (e) {
       setOperationError(e instanceof Error ? e.message : "操作失败");
@@ -674,6 +713,19 @@ export default function App() {
     } finally {
       requesting.current = false;
       setOperationBusy(false);
+    }
+  }
+  async function discardExecution(takeover: boolean) {
+    await finishOperation(false);
+    if (!pending.current) {
+      setSelected("");
+      setPlayhead(0);
+      if (takeover) setRightTab("properties");
+      setNotice(
+        takeover
+          ? "已放弃未提交步骤，返回原工程手动编辑。"
+          : "已取消执行，原工程保持不变。",
+      );
     }
   }
   async function performProjectAction(
@@ -1326,11 +1378,13 @@ export default function App() {
               <span>
                 {savingEdit || operationBusy
                   ? "正在保存…"
-                  : project.saveState === "saved"
-                    ? "工程已保存"
-                    : project.saveState === "save_failed"
-                      ? "保存失败"
-                      : "等待保存"}
+                  : executionActive
+                    ? "暂存执行 · 尚未保存"
+                    : project.saveState === "saved"
+                      ? "工程已保存"
+                      : project.saveState === "save_failed"
+                        ? "保存失败"
+                        : "等待保存"}
               </span>
             </>
           )}
@@ -1987,8 +2041,23 @@ export default function App() {
                       </div>
                     ) : (
                       <>
+                        {executionActive && (
+                          <p
+                            className="flex items-center justify-between gap-3 px-4 py-2 text-[13px]"
+                            role="status"
+                          >
+                            <strong>
+                              {operationBusy ? "正在原子保存" : "暂存执行中"} ·{" "}
+                              {executionView?.cursor || 0} /{" "}
+                              {operation?.operations.length || 0}
+                            </strong>
+                            <span className="text-[var(--muted)]">
+                              时间线尚未保存
+                            </span>
+                          </p>
+                        )}
                         <Player
-                          project={project}
+                          project={monitorProject || project}
                           clip={activeClip}
                           asset={activeAsset}
                           videoRef={video}
@@ -2083,6 +2152,7 @@ export default function App() {
                     >
                       <button
                         role="tab"
+                        disabled={executionActive}
                         aria-selected={rightTab === "ai"}
                         onClick={() => setRightTab("ai")}
                       >
@@ -2091,6 +2161,7 @@ export default function App() {
                       </button>
                       <button
                         role="tab"
+                        disabled={executionActive}
                         aria-selected={rightTab === "properties"}
                         onClick={() => setRightTab("properties")}
                       >
@@ -2098,6 +2169,23 @@ export default function App() {
                         片段属性
                       </button>
                     </div>
+                    {executionActive && operation && (
+                      <OperationExecutionPanel
+                        key={operation.id}
+                        preview={operation}
+                        busy={operationBusy}
+                        saveError={operationError}
+                        onProgress={setExecutionView}
+                        onCommit={() => void finishOperation(true, true)}
+                        onDiscard={(takeover) =>
+                          void discardExecution(takeover)
+                        }
+                        onLocate={(clipId, atMs) => {
+                          setSelected(clipId);
+                          seek(atMs);
+                        }}
+                      />
+                    )}
                     {rightTab === "properties" ? (
                       <Inspector
                         key={selected + inputEpoch}
@@ -2110,6 +2198,10 @@ export default function App() {
                       />
                     ) : (
                       <div
+                        hidden={executionActive}
+                        style={
+                          executionActive ? { display: "none" } : undefined
+                        }
                         className={
                           "ai-panel" +
                           (chatEnabled && !advancedAssistant
@@ -2643,7 +2735,8 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                    {rightTab === "ai" &&
+                    {!executionActive &&
+                      rightTab === "ai" &&
                       (!chatEnabled || advancedAssistant) && (
                         <div className="assistant-primary-action">
                           {project.mode === "edit" && !project.clips.length && (
@@ -2709,7 +2802,7 @@ export default function App() {
                   </div>
                 </section>
                 <Timeline
-                  project={project}
+                  project={monitorProject || project}
                   playhead={playhead}
                   selected={selected}
                   disabled={blocked}
@@ -2735,7 +2828,9 @@ export default function App() {
         <span className="status-spacer" />
         {project && (
           <span>
-            {project.clips.length} 个片段 · {project.cues.length} 条字幕
+            {(monitorProject || project).clips.length} 个片段 ·{" "}
+            {(monitorProject || project).cues.length} 条字幕
+            {executionActive ? "（暂存）" : ""}
           </span>
         )}
         <span>AI Auto Studio · 本地优先</span>
@@ -2767,7 +2862,7 @@ export default function App() {
         onChange={(e) => void restoreEdlFile(e)}
         aria-label="恢复 EDL 文件"
       />
-      {operation && (
+      {operation && !executionActive && (
         <OperationPreviewDialog
           preview={operation}
           busy={operationBusy}

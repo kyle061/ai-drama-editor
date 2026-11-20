@@ -1,12 +1,20 @@
 package editor
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"reflect"
 )
+
+// Derived split identities must be stable between an approved preview and its
+// detached execution. Existing project identities are never rewritten.
+func splitIdentity(prefix, original, right string) string {
+	h := sha256.Sum256([]byte(original + "\x00" + right))
+	return fmt.Sprintf("%s_split_%x", prefix, h[:16])
+}
 
 type Command struct {
 	Type            string          `json:"type"`
@@ -263,7 +271,7 @@ func apply(p *Project, cmd Command) error {
 			}
 			group := groups[cue.GroupID]
 			if group == "" {
-				group = id("grp")
+				group = splitIdentity("grp", cue.GroupID, right.ID)
 				groups[cue.GroupID] = group
 			}
 			if cue.OffsetMS >= offset {
@@ -272,7 +280,7 @@ func apply(p *Project, cmd Command) error {
 				cue.OffsetMS -= offset
 			} else {
 				other := *cue
-				other.ID = id("cue")
+				other.ID = splitIdentity("cue", cue.ID, right.ID)
 				other.GroupID = group
 				other.ClipID = right.ID
 				other.OffsetMS = 0
@@ -448,6 +456,19 @@ func ApplyCommands(p Project, commands []Command) (CommandResult, error) {
 	return applyCompiled(p, len(commands), func(_ Project, i int) (Command, error) { return commands[i], nil })
 }
 
+func commandTarget(cmd Command) string {
+	if cmd.Cue != nil {
+		return cmd.Cue.ID
+	}
+	if cmd.Clip != nil {
+		return cmd.Clip.ID
+	}
+	if cmd.ClipID != "" {
+		return cmd.ClipID
+	}
+	return cmd.CueID
+}
+
 func applyCompiled(p Project, count int, compile func(Project, int) (Command, error)) (CommandResult, error) {
 	next, err := clone(p)
 	if err != nil {
@@ -471,17 +492,7 @@ func applyCompiled(p Project, count int, compile func(Project, int) (Command, er
 		if err != nil {
 			return CommandResult{}, err
 		}
-		target := cmd.ClipID
-		if target == "" {
-			target = cmd.CueID
-		}
-		if cmd.Clip != nil {
-			target = cmd.Clip.ID
-		}
-		if cmd.Cue != nil {
-			target = cmd.Cue.ID
-		}
-		records = append(records, AtomicRecord{id("operation"), cmd.Type, p.ID, p.Revision, target, params, before, after})
+		records = append(records, AtomicRecord{id("operation"), cmd.Type, p.ID, p.Revision, commandTarget(cmd), params, before, after})
 	}
 	if _, err := protocol(next); err != nil {
 		return CommandResult{}, err

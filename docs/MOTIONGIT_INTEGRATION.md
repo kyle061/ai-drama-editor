@@ -59,3 +59,5 @@
 发布29850a10a1ae55f4db821c1019157d62d91ead56：[Verify/deploy 44664227344](https://github.com/kyle061/ai-drama-editor/actions/runs/44664227344)与[Desktop/release 44664227305](https://github.com/kyle061/ai-drama-editor/actions/runs/44664227305)均SUCCESS，另3项本地发布门禁测试通过。[双平台Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-29850a10a1ae)的报告、manifest、SHA256SUMS和GitHub安装包资产大小/摘要一致；包内字幕/批量/无Key编辑与真实MP4验收均PASS（模型回执为明确模拟供应商），不计作物理设备窗口或真实语音质量验收。
 
 服务器运行SHA实测相同，发布前后全部14个工程文件摘要、完整公开设置摘要（含授权/模型分配）、Key绑定标志和预算一致；原实测暂停任务完整记录及attempts保持不变，没有重新请求ASR或规划。证据为本机同目录server-before.json、server-after.json、deployment-comparison.json和desktop-v0.3.0-29850a10a1ae报告目录。README稳定下载入口已指向这一已验证Release；当前功能缺口仍按M1.3/M1.4与M2～M6推进。
+
+后续M1.3已补真实Go逐项暂存执行、原工作台未来三步、暂停/取消/接管及最终一次保存，见[逐项执行验收](OPERATION_EXECUTION_ACCEPTANCE.md)。上文“未完成三步执行”为当时发布范围；不影响其余模板/多图层和真实ASR缺口。

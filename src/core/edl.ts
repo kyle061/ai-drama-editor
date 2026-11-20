@@ -31,6 +31,7 @@ export interface OperationChange {
   after: string;
 }
 export interface OperationPreview {
+  executionAvailable?: boolean;
   assistantReport?: import("./assistant.js").AssistantReport;
   readOnly?: boolean;
   kind: "operation-preview";

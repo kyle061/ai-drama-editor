@@ -34,3 +34,5 @@
 - 同SHA[完整验证/部署44569855246](https://github.com/kyle061/ai-drama-editor/actions/runs/44569855246)、[双平台安装验收/发布44569855083](https://github.com/kyle061/ai-drama-editor/actions/runs/44569855083)全部成功。[Release desktop-v0.3.0-d5f032ddacc7](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-d5f032ddacc7)已发布6资产；两个报告精确同SHA，multiRangeAssistantFixture PASS，各3次文字/1次ASR夹具请求。报告/清单/摘要已实际下载核对，安装包仅核对GitHub与manifest元数据，不冒充本机完整下载。
 - Windows EXE258599155字节/SHA256 `aae75b4df8a0eabc89f97abe819970713fe716ec26ddc311e7c4cf496bb930de`；macOS DMG254188173字节/SHA256 `d30f6323379bffb440b015ed790aa69158344f66019c387d91739840e8e1884f`。macOS完整ad-hoc seal通过/未公证，Windows未签名，不代替物理设备窗口验收。
 - 最终两个线上服务active、剩余1448435712字节；隔离页面服务已停止，DMG已卸载。默认下载页继续提供两平台latest链接。
+
+后续状态：M1.2已将对话字幕组合接入原持久工作流；M1.3已增加Go真实逐项暂存执行及暂停接管。见[当前执行验收](OPERATION_EXECUTION_ACCEPTANCE.md)与唯一DEVELOPMENT_PLAN.md；上文未完成列表保留为d5发布时历史，不再代表这两项当前软件状态。模板/多图层和真实供应商质量仍未通过。

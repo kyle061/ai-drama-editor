@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronLeft, ChevronRight, Crosshair } from "lucide-react";
 import type { AtomicOperationRecord, Clip } from "../core/types";
 import { formatTimecode } from "../core/time";
-const names: Record<string, string> = {
+export const operationNames: Record<string, string> = {
   split: "切割片段",
   trim: "裁切源范围",
   move: "移动片段",
@@ -15,75 +15,99 @@ const names: Record<string, string> = {
   setCrop: "调整画面焦点",
   setAudioFades: "声音淡入淡出",
 };
+export function operationTarget(
+  op: AtomicOperationRecord,
+  clips: Clip[] = [],
+  saved = false,
+) {
+  const before =
+    op.before.clips.find((c) => c.id === op.targetId) || op.before.clips[0];
+  const after =
+    op.after.clips.find((c) => c.id === op.targetId) || op.after.clips[0];
+  const cue =
+    op.after.cues.find((c) => c.id === op.targetId) ||
+    op.before.cues.find((c) => c.id === op.targetId);
+  const clip =
+    (saved ? after || before : before || after) ||
+    clips.find((c) => c.id === cue?.clipId);
+  const params =
+    typeof op.parameters === "object" && op.parameters !== null
+      ? (op.parameters as Record<string, unknown>)
+      : {};
+  let at =
+    cue?.absoluteInMs ??
+    (clip ? clip.timelineInMs + (cue?.offsetInClipMs || 0) : undefined);
+  if (op.operationType === "split" && clip) {
+    if (typeof params.atMs === "number") at = params.atMs;
+    else if (typeof params.atSourceMs === "number")
+      at = clip.timelineInMs + params.atSourceMs - clip.sourceInMs;
+  }
+  return { before, after, cue, clip, at };
+}
 export function OperationTrace({
   operations,
   saved = false,
   onLocate,
   clips = [],
+  live = false,
+  offset = 0,
 }: {
   operations: AtomicOperationRecord[];
   saved?: boolean;
   clips?: Clip[];
   onLocate?: (clipId: string, atMs: number) => void;
+  live?: boolean;
+  offset?: number;
 }) {
   const [cursor, setCursor] = useState(0);
   if (!operations.length) return null;
-  const start = Math.min(cursor, Math.max(0, operations.length - 1));
+  const start = live ? 0 : Math.min(cursor, Math.max(0, operations.length - 1));
   return (
     <section
       className="mt-3 text-xs"
-      aria-label={saved ? "已保存原子操作" : "待确认原子操作"}
+      aria-label={
+        live ? "未来三步" : saved ? "已保存原子操作" : "待确认原子操作"
+      }
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-[var(--muted)]">
-          {saved ? "实际保存的操作" : "已校验，等待整体确认"} · {start + 1}–
-          {Math.min(start + 3, operations.length)} / {operations.length}
+          {live
+            ? "接下来三步"
+            : saved
+              ? "实际保存的操作"
+              : "已校验，等待整体确认"}{" "}
+          · {offset + start + 1}–
+          {offset + Math.min(start + 3, operations.length)} /{" "}
+          {offset + operations.length}
         </span>
-        <div className="flex gap-1">
-          <button
-            className="button"
-            aria-label="前三项操作"
-            disabled={start === 0}
-            onClick={() => setCursor(Math.max(0, start - 3))}
-          >
-            <ChevronLeft size={14} />
-          </button>
-          <button
-            className="button"
-            aria-label="后三项操作"
-            disabled={start + 3 >= operations.length}
-            onClick={() => setCursor(start + 3)}
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
+        {!live && (
+          <div className="flex gap-1">
+            <button
+              className="button"
+              aria-label="前三项操作"
+              disabled={start === 0}
+              onClick={() => setCursor(Math.max(0, start - 3))}
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <button
+              className="button"
+              aria-label="后三项操作"
+              disabled={start + 3 >= operations.length}
+              onClick={() => setCursor(start + 3)}
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
       </div>
-      <ol start={start + 1} className="list-none space-y-2">
+      <ol start={offset + start + 1} className="list-none space-y-2">
         {operations.slice(start, start + 3).map((op, i) => {
-          const before =
-            op.before.clips.find((c) => c.id === op.targetId) ||
-            op.before.clips[0];
-          const after =
-            op.after.clips.find((c) => c.id === op.targetId) ||
-            op.after.clips[0];
-          const cue =
-            op.after.cues.find((c) => c.id === op.targetId) ||
-            op.before.cues.find((c) => c.id === op.targetId);
-          const clip =
-            (saved ? after || before : before || after) ||
-            clips.find((c) => c.id === cue?.clipId);
-          const params =
-            typeof op.parameters === "object" && op.parameters !== null
-              ? (op.parameters as Record<string, unknown>)
-              : {};
-          let at =
-            cue?.absoluteInMs ??
-            (clip ? clip.timelineInMs + (cue?.offsetInClipMs || 0) : undefined);
-          if (op.operationType === "split" && clip) {
-            if (typeof params.atMs === "number") at = params.atMs;
-            else if (typeof params.atSourceMs === "number")
-              at = clip.timelineInMs + params.atSourceMs - clip.sourceInMs;
-          }
+          const { before, after, cue, clip, at } = operationTarget(
+            op,
+            clips,
+            saved,
+          );
           return (
             <li
               key={op.operationId}
@@ -91,13 +115,14 @@ export function OperationTrace({
             >
               <div className="flex items-center justify-between gap-2">
                 <strong>
-                  {start + i + 1}. {names[op.operationType] || op.operationType}
+                  {offset + start + i + 1}.{" "}
+                  {operationNames[op.operationType] || op.operationType}
                 </strong>
                 {onLocate && at !== undefined && (
                   <button
                     className="button"
                     onClick={() => onLocate(clip?.id || cue?.clipId || "", at)}
-                    aria-label={`定位第${start + i + 1}项操作`}
+                    aria-label={`定位第${offset + start + i + 1}项操作`}
                   >
                     <Crosshair size={13} />
                     {formatTimecode(at)}
@@ -133,7 +158,7 @@ export function OperationTrace({
           这是同批操作的执行记录，部分中间结果可能被后续操作调整；当前以时间线为准。
         </p>
       )}
-      {!saved && (
+      {!saved && !live && (
         <p className="mt-2 leading-5 text-[var(--muted)]">
           这里只审阅真实暂存记录；工程尚未修改。确认时整批保存，取消或关闭则不提交。
         </p>

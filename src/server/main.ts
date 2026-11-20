@@ -95,6 +95,7 @@ export async function startServer(
     engine,
     undefined,
     backend.renderOperationFrame,
+    backend.execution,
   );
   const token = randomBytes(32).toString("hex");
   const productionToken = randomBytes(32).toString("hex");
@@ -387,6 +388,14 @@ export async function startServer(
         }
         if (action === "batch-context" && req.method === "GET")
           return apiJson(res, await backend.batchContext(p));
+        if (action === "operation-execution" && req.method === "GET")
+          return apiJson(
+            res,
+            await operations.executionView(
+              p,
+              z.string().min(1).parse(url.searchParams.get("previewId")),
+            ),
+          );
         if (action === "preview-frames" && req.method === "POST") {
           const b = z
             .object({ previewId: z.string() })
@@ -582,6 +591,32 @@ export async function startServer(
         }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
+        if (action === "operation-execution") {
+          const b = z
+            .object({
+              previewId: z.string(),
+              action: z.enum([
+                "start",
+                "advance",
+                "pause",
+                "resume",
+                "cancel",
+                "takeover",
+              ]),
+              version: z.number().int().positive().optional(),
+            })
+            .strict()
+            .parse(body);
+          return apiJson(
+            res,
+            await operations.executionControl(
+              p,
+              b.previewId,
+              b.action,
+              b.version,
+            ),
+          );
+        }
         if (action === "confirm-operation") {
           const b = z.object({ previewId: z.string() }).strict().parse(body);
           return apiJson(res, await operations.confirm(p, b.previewId));

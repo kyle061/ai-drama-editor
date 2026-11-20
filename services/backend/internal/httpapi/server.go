@@ -49,6 +49,7 @@ func New(options ...Options) http.Handler {
 			}
 		}
 		registerWorkflows(mux, config.Workflows, protect)
+		registerExecution(mux, protect)
 		registerTrends(mux, config.Trends, protect)
 		mux.HandleFunc("GET /api/v1/credentials", protect(func(w http.ResponseWriter, r *http.Request) {
 			keys := map[string]string{}

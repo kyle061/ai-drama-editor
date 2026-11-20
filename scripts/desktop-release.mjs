@@ -59,6 +59,17 @@ export function validateReport(report, target, revision) {
   ])
     assert.equal(report.batchEditingFixture?.[field], true);
   assert.equal(report.batchEditingFixture.modelRequests, 0);
+  for (const fixture of [
+    report.batchEditingFixture,
+    report.editorSubtitlesFixture,
+  ]) {
+    assert.equal(fixture.execution?.result, "PASS");
+    assert.equal(fixture.execution?.pauseResume, true);
+    assert.equal(fixture.execution?.staleRejected, true);
+    assert.equal(fixture.execution?.sourceUnchangedUntilSave, true);
+    assert(fixture.execution.actualSteps > 1);
+  }
+  assert.equal(report.batchEditingFixture.execution.takeoverRolledBack, true);
   assert.equal(report.editorConversationFixture?.result, "PASS");
   for (const field of [
     "conversationHistory",

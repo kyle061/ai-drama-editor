@@ -74,6 +74,7 @@
 - 协议细节及 API 兼容性变更见 `docs/EDITING_PROTOCOL.md`。
 
 - 基础MEP ops转换由Go editor.PrepareBatch负责，只接完整{base,ops}和已登记asset://，1～100项，Go工程摘要匹配后一次真实执行/记录/最终EDL校验；未支持操作整批拒绝。该入口复用原batch-edit→OperationPreview→confirm，不声称完整MEP文件宿主或.motion运行时。Command的可选ripple=false只扩move/trim/addClip的非波纹语义，旧缺省沿用原波纹；仍同批最终校验、一步撤销，不允许外部代码/路径。
+- 已批准预览的逐项执行由Go editor.ExecutionRunner管理有界临时快照，不是新任务队列或第二个可写Project Store。App只传previewId/控制/version；Go实际执行同一Command、核对批准的before/after与最终EDL，返回真实暂存时间线/回执。UI只读展示，原工程仍仅由OperationService.confirm一次落盘/一次撤销；未完成/失败/冲突不得保存，重读进度不自动推进或保存。取消/接管放弃全部未提交步骤，接管返回原工程手动编辑；重启不恢复临时执行、不自动重放，可重开原持久方案重新预览。每批最多1000项、最多20份/同工程1份、沿用10分钟预览和2MiB私有请求限制。新分割出的字幕/组ID由原ID和右片段ID稳定派生，保留所有已有ID。详见docs/OPERATION_EXECUTION_ACCEPTANCE.md和docs/EDITING_PROTOCOL.md。
 - 对话可选transcription服务快照，复用transcribe_audio节点、Python原ASR分段缓存和Go原字幕映射；项目只在原整体预览确认后修改。新持久DAG先兼容发布、双平台验证后再默认启用；失败节点人工retry可显式更新未完成ASR节点服务快照，已完成节点保持原服务/回执。原音频授权/预算逐段复核，无Token本地编辑不受影响。细节及容量界限见AI_WORKFLOW.md。
 
 ## 产品真实性与验证

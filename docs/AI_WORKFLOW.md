@@ -4,7 +4,7 @@
 
 ## 依赖和数据权威
 
-2026-11-20 M1.1：主编辑器连续对话复用本Engine的`input.editor`、`project_summary`/`plan_editor_edit`、原私有传输和Python唯一Gateway；没有新增队列、节点kind或可编辑Store。软件与真实供应商验证分开记录，见[对话验收](EDITOR_CONVERSATION_ACCEPTANCE.md)。后续M1.2已接入对话内ASR组合，见下节；三步自动逐项执行、多图层和模板仍未交付。
+2026-11-20 M1.1：主编辑器连续对话复用本Engine的`input.editor`、`project_summary`/`plan_editor_edit`、原私有传输和Python唯一Gateway；没有新增队列、节点kind或可编辑Store。软件与真实供应商验证分开记录，见[对话验收](EDITOR_CONVERSATION_ACCEPTANCE.md)。后续M1.2已接入对话内ASR组合，见下节；M1.3已接原预览的Go真实逐项暂存/暂停接管，见[执行验收](OPERATION_EXECUTION_ACCEPTANCE.md)；多图层和模板仍未交付。
 
 ### 对话内原声字幕组合（M1.2）
 

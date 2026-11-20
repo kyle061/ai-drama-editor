@@ -168,7 +168,11 @@ export function OperationPreviewDialog({
             disabled={busy || invalid}
             onClick={onConfirm}
           >
-            {busy ? "处理中…" : "确认并应用"}
+            {busy
+              ? "处理中…"
+              : preview.executionAvailable
+                ? "确认并开始执行"
+                : "确认并应用"}
           </button>
         )}
       </footer>

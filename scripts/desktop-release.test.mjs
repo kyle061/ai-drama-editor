@@ -13,6 +13,14 @@ import {
 } from "./desktop-release.mjs";
 
 const revision = "a".repeat(40);
+const execution = {
+  result: "PASS",
+  actualSteps: 4,
+  pauseResume: true,
+  staleRejected: true,
+  sourceUnchangedUntilSave: true,
+  takeoverRolledBack: true,
+};
 const report = (target) => ({
   revision,
   platform: target.platform,
@@ -33,6 +41,7 @@ const report = (target) => ({
     exported: true,
   },
   editorSubtitlesFixture: {
+    execution,
     result: "PASS",
     grantAndBudgetBlocked: true,
     combinedAtomicConfirm: true,
@@ -43,6 +52,7 @@ const report = (target) => ({
     planCalls: 1,
   },
   batchEditingFixture: {
+    execution,
     result: "PASS",
     atomicCancelConfirmUndoRedo: true,
     staleRejected: true,

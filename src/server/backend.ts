@@ -20,6 +20,7 @@ import type { Edl } from "@auto-studio/edl";
 import type { AssemblyInput } from "../core/workflow.js";
 import type { AssistantExecutor } from "../core/assistant.js";
 import { AppError } from "../core/errors.js";
+import type { ExecutionTransport } from "../core/operationExecution.js";
 import { binaries } from "./media.js";
 import { createEdlRenderer } from "./renderEdl.js";
 import { toProtocolEdl } from "../core/protocol.js";
@@ -305,6 +306,26 @@ export async function startBackend(directory: string) {
     authorize: async (providerId: string, kind: ProviderDataKind) => {
       await request("/permissions/check", { providerId, kind });
     },
+    execution: {
+      check: (project, expected, operations) =>
+        request("/editor/execution/check", { project, expected, operations }),
+      start: (id, project, expected, operations, expiresAt) =>
+        request("/editor/execution/start", {
+          id,
+          project,
+          expected,
+          operations,
+          expiresAt,
+        }),
+      view: (id, projectId) =>
+        request("/editor/execution/view", { id, projectId }),
+      control: (id, projectId, version, action) =>
+        request("/editor/execution/" + action, { id, projectId, version }),
+      result: (id, projectId) =>
+        request("/editor/execution/result", { id, projectId }),
+      discard: (id, projectId) =>
+        request("/editor/execution/discard", { id, projectId }),
+    } satisfies ExecutionTransport,
     applyCommands: (project: Project, commands: Command[]) =>
       request<{ project: Project; operations: AtomicOperationRecord[] }>(
         "/editor/apply",

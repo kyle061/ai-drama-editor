@@ -2,6 +2,7 @@
 import http from "node:http";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { verifyOperationExecution } from "./verify-operation-execution-package.mjs";
 export async function verifyEditorSubtitlesPackage({
   call,
   context,
@@ -207,6 +208,7 @@ export async function verifyEditorSubtitlesPackage({
     assert.equal(preview.after.cues.length, 2);
     await call(route + "/discard-operation", { previewId: preview.id });
     preview = await call(route + "/saved-ai-edit", { taskId: task.id });
+    const execution = await verifyOperationExecution({ call, route, preview });
     p = await call(route + "/confirm-operation", { previewId: preview.id });
     const revision = p.mutationGeneration;
     assert.equal(p.clips.length, 2);
@@ -253,6 +255,7 @@ export async function verifyEditorSubtitlesPackage({
       cancelUndoRedo: true,
       noReplay: true,
       exported: true,
+      execution,
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     };
@@ -289,13 +292,21 @@ export async function verifyBatchEditingPackage({ call, context, source }) {
       { op: "cut", clip: id, at: 1 },
       { op: "cut", clip: id + "-cut1", at: 2 },
       { op: "remove", clip: id + "-cut1", ripple: true },
+      { op: "move", clip: id + "-cut1-cut1", at: 0 },
+      { op: "move", clip: id, at: 1 },
       { op: "set", clip: id + "-cut1-cut1", field: "volume", value: 0.5 },
     ];
   let preview = await call(route + "/batch-edit", { base: ctx.base, ops });
-  assert.equal(preview.operations.length, 4);
+  assert.equal(preview.operations.length, ops.length);
   assert.equal(JSON.stringify((await call(route)).clips), baseline);
-  await call(route + "/discard-operation", { previewId: preview.id });
+  const takeover = await verifyOperationExecution({
+    call,
+    route,
+    preview,
+    cancel: true,
+  });
   preview = await call(route + "/batch-edit", { base: ctx.base, ops });
+  const execution = await verifyOperationExecution({ call, route, preview });
   p = await call(route + "/confirm-operation", { previewId: preview.id });
   assert.equal(p.clips.length, 2);
   assert.equal(p.clips[1].volume, 0.5);
@@ -320,10 +331,14 @@ export async function verifyBatchEditingPackage({ call, context, source }) {
   return {
     result: "PASS",
     projectId: p.id,
-    operations: 4,
+    operations: ops.length,
     atomicCancelConfirmUndoRedo: true,
     staleRejected: true,
     scriptRejected: true,
     modelRequests: 0,
+    execution: {
+      ...execution,
+      takeoverRolledBack: takeover.takeoverRolledBack,
+    },
   };
 }
