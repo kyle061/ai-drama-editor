@@ -23,11 +23,25 @@
 
 ![集成对话确认后实际保留两段，彩条与回复为明确界面验收夹具](docs/screenshots/conversation-workbench.jpg)
 
-同一面板的“外部AI批量指令”支持复制去路径/凭据的工程上下文，导入基础MEP cut/move/remove/set.at/time/volume/add，Go整批校验后统一预览确认，一步撤销。未知字段、旧版本、任意路径/代码页和额外轨道整批拒绝。这不是完整MEP文件宿主或MotionGit模板运行时。[本轮范围和验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/MOTIONGIT_INTEGRATION.md)。
+同一面板的“外部AI批量指令”支持复制去路径/凭据的工程上下文，导入基础MEP cut/move/remove/set.at/time/volume/add，Go整批校验后统一预览确认，一步撤销。未知字段、旧版本、任意路径/代码页和未支持的轨道操作整批拒绝。这不是完整MEP文件宿主或MotionGit模板运行时。[本轮范围和验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/MOTIONGIT_INTEGRATION.md)。
 
 ![基础MEP音量批次的实际预览；彩条/字幕为明确验收夹具](docs/screenshots/mep-batch-preview.jpg)
 
-当前还支持同一未分割原视频的多范围选取：AI可选多个不重叠源片段，整体确认后真实分割、删除中间范围、重排并映射字幕，不要求先手动预切片。参考视频中的自动B-roll、动态图文与视觉模板成片、新AI入口逐步执行高亮、逐处逻辑撤回仍未交付。[实际执行与剩余范围](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/AUTOMATIC_CUT_EXECUTION.md)。
+整体批准后，右侧显示真实执行进度和未来三步，原播放器/时间线同步显示Go实际暂存的结果；可暂停、继续、取消或接管。全部完成后一次保存/撤销，接管会放弃未提交步骤并回原工程手动操作。执行时对话选项保留；重启需重开原方案预览，不会自动重放。[实际执行验收与边界](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/OPERATION_EXECUTION_ACCEPTANCE.md)。
+
+![真实暂存执行中的工作台；媒体和模型回复为明确验收夹具](docs/screenshots/execution-live.jpg)
+
+当前还支持同一未分割原视频的多范围选取：AI可选多个不重叠源片段，整体确认后真实分割、删除中间范围、重排并映射字幕，不要求先手动预切片。参考视频中的自动B-roll、动态图文与视觉模板成片、逐处逻辑撤回仍未交付。[实际执行与剩余范围](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/AUTOMATIC_CUT_EXECUTION.md)。
+
+## 多画面剪辑
+
+当前[25e7587开发版](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-25e7587d0a43)已通过服务器及macOS/Windows安装后验收；布局逐项执行、暂停/继续、原子保存和真实MP4已实测，Release清单和安装包摘要已核对。
+
+素材卡片直接点击「画中画」，图片或B-roll会在当前播放位置叠加并自动打开属性。支持最多四层画面、铺满/左右分屏、精确位置尺寸、开始时间与层级；日常操作直接保存，可整批撤销重做。原播放器与Go导出使用相同布局，支持原声、替换音频和独立声音混合，无AI Key也能工作。
+
+MEP桥接已支持set.box/null以及add/move的当前画面轨编号（0最上层）或top；仍整批预览确认，版本冲突和不支持的代码/旋转/轨道操作整批拒绝。[实际范围与验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/VIDEO_LAYERS.md)。
+
+![原编辑器中的实际画中画与分层时间线，公开CC0样片](docs/screenshots/layers-workbench.jpg)
 
 ## 剪辑前与后台管理
 
@@ -39,7 +53,9 @@
 
 ## 项目与开发文档
 
-产品需求V1.2按指定作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的合同。运行版29850a1保留M1.2对话字幕工程闭环与基础MEP ops桥接，并补明确的转写接口不可用提示；服务器及双平台安装后验证通过。此前M1.1已用真实gpt-6.1-sol与公开CC0视频验证画面及指定范围剪辑；成功ASR链路使用明确模拟供应商；统一Key真实转写返回404并暂停，不冒充真实识别质量。服务器另以公开CC0视频真实完成4操作与3.022秒1080p H.264/AAC导出，完整解码通过，模型请求0次。下一项M1.3/M1.4；完整三步自动执行、多图层/B-roll、动态图文模板与完整参考成片仍未完成。
+产品需求V1.2按指定作品明确同一工作台中的分析、方案、批准、实际编辑与成片。操作版25e7587已加入四层画面、画中画/分屏、精确布局及MEP布局指令；M1.3已有真实逐项执行、暂停/接管和最终一次保存。兼容版242dfe0先通过服务器/两平台原生安装后像素验收，再启用新工程字段。实际发布结果和准确SHA见Release与[多画面验收](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/VIDEO_LAYERS.md)。
+
+自动B-roll匹配、动态图文/视觉模板、逐处逻辑撤回及真实长素材质量仍未完成。统一Key的真实ASR接口404任务继续暂停，没有重试或换模型；本轮多画面验收未发送模型请求。
 
 - [产品需求 V1.2](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/PRD.md)
 - [参考视频与官方资料核对](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/REFERENCE_VIDEO_REVIEW.md)
