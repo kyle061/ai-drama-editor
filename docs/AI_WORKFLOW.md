@@ -12,6 +12,8 @@ EditorRequest可选`transcription:{providerId,providerModel}`并选择`input.sub
 
 Python的editor分支复核expectedModel/工程内路径/前后SHA，调用原transcribe→唯一Gateway。每段重查当前音频授权和ASR预算，结果保留真实语言/句段时间、chunks/cachedChunks，未返回的Token/费用标未知。Go核对服务、模型、资产/摘要及原字幕映射；文本规划收到真实transcripts，画面证据仍不声称规划模型收到原始音频。无proposal且选字幕时也返回纯字幕整体预览，不强迫裁切；没有选择时拒绝附加ASR。
 
+转写沿用已绑定服务的Key与模型快照，不要求重复绑定；不因此扩大发送授权、改预算或推断模型能力。唯一Gateway仅对HTTP404且正文去首尾空白/忽略大小写后恰为`404 page not found`返回`speech_endpoint_unavailable`，说明转写接口不可用并需核对接口后人工重试；JSON的`model_not_found`等仍为原`provider_error`且隐藏Key，不混为接口缺失。沿用原失败暂停/无自动重试边界，不新增节点、配置字段或凭据存储。当前统一Key的真实负向验收见[MOTIONGIT_INTEGRATION.md](MOTIONGIT_INTEGRATION.md#统一key的实际转写验证)，不算识别质量通过。
+
 已完成ASR节点持久保存，规划失败/重启后手动retry不重发ASR；失败或在途ASR暂停，不能用resume重放。操作者retry可改未完成ASR节点服务，Overrides由Go记录，已完成节点保留各自绑定。确认前重验工程/源摘要和完整回执；取消、重建预览、确认均不发模型。人工校对保留，跨分割片段映射复用原算法，最终一次Store提交/一次撤销。
 
 兼容版d0ae647已先关闭默认创建并完成服务器部署、双平台安装后验收与Release摘要校验，此后默认启用对话字幕组合。AUTO_STUDIO_EDITOR_TRANSCRIPTION=1仍可用于隔离验收。旧M1.1版不能读取这类新DAG，必须先安装支持读取的新版本再启用，不能将“旧工具ID”误当完整向后兼容。

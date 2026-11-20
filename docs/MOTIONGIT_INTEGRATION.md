@@ -38,10 +38,20 @@
 
 本机实际浏览器工程的校对/批量音量结果已导出：2.034秒、1920×1080 H.264、971563字节，完整解码通过；人工校对SRT保留，尾段/首段PCM RMS比0.5996098，对应60%音量。MP4 SHA-256为55ddfee8d575c98e10b632f4661af0670e73e2952b5a9abf21cacec9c9e5dab9。证据local-subtitle-edit.mp4/.srt及local-export-verification.json。彩条/音调及模拟供应商不作为真实识别质量证据。
 
-当前用户服务器模型目录只返回11个ID，没有可确认的ASR或gpt-image模型；gpt-6.1-sol仅验证过文字/抽样画面输入。没有对其音频端点发付费试探请求，已请求操作者在App补充可用ASR服务。没有将已绑定等同于已验证语音或出图能力。
+当时用户服务器模型目录只返回11个ID，没有可确认的ASR或gpt-image模型；gpt-6.1-sol仅验证过文字/抽样画面输入，当时未发送ASR请求。之后操作者明确“统一的key先用着”，已按原绑定执行一次真实转写，结果与后续处理见下节；不再要求另绑Key。
 
 默认启用发布4c50499059051c024bc0ef70e0026ca31172ea9a：Verify/deploy 44599631592、Desktop/release 44599631653均SUCCESS。最终Release为[desktop-v0.3.0-4c5049905905](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-4c5049905905)。两平台安装后新字幕/批量夹具再次PASS，安装包元数据、报告、manifest和SHA256SUMS均经GitHub资产摘要校验。macOS为完整ad-hoc封装，非Developer ID/公证；Windows未签名，不计作真实设备窗口或正式签名验收。README稳定下载入口指向本Release。
 
 最终服务器实际公开样片验收：新建明确标注的MDN CC0测试工程prj_5605c569-0a12-4994-b451-729a6eaad850。真实上传→Go探测/登记→4项MEP ops→真实JPEG前后预览→取消不改工程→重新预览/确认→重复确认幂等→撤销/重做→MP4。两段源范围可回溯，成片3.022秒、1920×1080、H.264/AAC、1163819字节，完整解码通过，SHA-256为343165b7ca4f3159914beb74062ac01f6706fd8069f5df1ef5cd330056e687f0。未调用生成模型，不算语义选段或ASR质量验证。
 
 启用开关实测true；原12工程完整摘要、绑定标志和预算保持。仅新增上述1个验收工程，服务器现13工程。证据位于本机outputs/ai-auto-studio-motiongit-2026-11-20/server-live/live-result.json、对应MP4和server-enabled.json；本轮隔离浏览器验收服务在结束时关闭。完整MEP宿主/模板/多图层/三步自动执行与长素材质量仍按未完成列表推进。
+
+## 统一Key的实际转写验证
+
+按操作者指示继续复用App内已绑定的统一Key：planning与transcribe均为openai/gpt-6.1-sol，不新增供应商/密钥、不扩大发送授权、不改预算或猜测模型。使用本机Samantha合成已知英文句子的3.6秒MP4作为明确测试源，非用户录音/模型转写结果，SHA-256为7f988ce1187fc925cd8902be12ddc4adafc58abbee54716585a3bde01ffb5344。
+
+业务版4c50499的真实App→Go工作流→Python Gateway→现有服务转写请求仅一次，返回HTTP404正文`404 page not found`。任务task_85fae57b3e2e313bb82b0a6c7cb03468的project节点成功、asr_0暂停且attempts=1、plan仍pending且attempts=0；无自动重试/换模型。仅新增明确测试工程prj_8e5ca231-7756-46a9-b71b-f7417517f9e0，原13工程及配置/Key绑定标志/预算不变。证据位于本机outputs/ai-auto-studio-unified-key-2026-11-20/source.json及unified-asr-result.json，均不含密钥。未核实供应商实际计费，不将未知费用写成零；这个结果只证明当前服务/配置的转写路由不可用，不证明Key无效或所有模型都不支持语音。
+
+后续代码把这一精确响应识别为speech_endpoint_unavailable，提示核对转写接口后手动重试、无需重复绑定Key。JSON404模型错误及其他供应商错误保持原分类/脱敏。真实WAV/FFmpeg+明确模拟供应商的15项转写测试通过，包含同Key的ASR失败后文字成功、配置/媒体不变、无自动重试及JSON404/401不误判；不是实际识别质量验收。没有重新发送这次真实失败任务；M1.4仍未完成。
+
+本次全量验证：19文件119项App测试、131项Python测试、Go8包、构建及15项服务器部署测试通过。首次沙箱运行因禁止监听127.0.0.1（EPERM）失败，不计作通过；允许本机测试服务后完整重跑通过。仅新增Gateway错误分类与说明，不改变EDL/任务/凭据格式或授权规则，故未修改AGENTS.md。

@@ -154,6 +154,10 @@ class ModelGateway:
             async with httpx.AsyncClient(transport=self.transport,timeout=request.provider.timeoutMs/1000,follow_redirects=False,trust_env=False) as client:
                 response = await client.post(base+"audio/transcriptions",headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})
                 if not response.is_success:
+                    # A confirmed plain-text missing route is distinct from a
+                    # model_not_found JSON response at a working ASR endpoint.
+                    if response.status_code == 404 and response.text.strip().lower() == "404 page not found":
+                        raise GatewayError("speech_endpoint_unavailable", "当前服务的语音转写接口不可用（HTTP 404），本次转写已停止；请核对服务地址及转写接口支持后手动重试，无需重复绑定已保存的 Key")
                     message=response.text[:500]
                     secret=request.key.get_secret_value()
                     if secret: message=message.replace(secret,"[redacted]")
