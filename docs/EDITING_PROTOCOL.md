@@ -94,6 +94,8 @@ GET `/api/projects/:id/batch-context`返回去路径/凭据的素材与片段视
 
 ## 已批准方案的真实逐项执行
 
+画布审阅与逐步审批更新见[CANVAS_APPROVAL.md](CANVAS_APPROVAL.md)：API/Command/EDL契约不变，整体批准后可手动逐项或显式倒计时批准；否决pause，修订经原持久conversation任务重新预览。自动审批不替代源范围/预算/权限校验。
+
 OperationPreview可选`executionAvailable`仅在Go核实可执行时为true。App整体确认一次后，在原工作台显示`POST /api/projects/:id/operation-execution`的真实暂存回执；正文严格只接`previewId,action,version?`，action为start/advance/pause/resume/cancel/takeover。`GET`同路由加previewId只读当前进度，不接受命令、源路径或客户端时间线。版本不符拒绝推进，不自动重放；来源仍是服务端原预览。
 
 私有Go传输使用`/api/v1/editor/execution/{check,start,view,advance,pause,resume,cancel,takeover,result,discard}`，沿用独立本机Bearer/Origin限制、2MiB JSON上限。ExecutionRunner最多20份、每工程1份、每份最多1000个已校验Command，寿命沿用原10分钟预览。它不是持久任务/队列或工程Store；工程格式、EDL2和持久工作流节点不变，无需新持久格式兼容发布。

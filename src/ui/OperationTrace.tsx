@@ -52,6 +52,7 @@ export function OperationTrace({
   clips = [],
   live = false,
   offset = 0,
+  compact = false,
 }: {
   operations: AtomicOperationRecord[];
   saved?: boolean;
@@ -59,6 +60,7 @@ export function OperationTrace({
   onLocate?: (clipId: string, atMs: number) => void;
   live?: boolean;
   offset?: number;
+  compact?: boolean;
 }) {
   const [cursor, setCursor] = useState(0);
   if (!operations.length) return null;
@@ -130,7 +132,7 @@ export function OperationTrace({
                   </button>
                 )}
               </div>
-              {clip && (
+              {clip && !compact && (
                 <p className="mt-1 break-words leading-5 text-[var(--muted)]">
                   源 {formatTimecode(clip.sourceInMs)}–
                   {formatTimecode(clip.sourceOutMs)}
@@ -143,13 +145,17 @@ export function OperationTrace({
                   · 时间线 {formatTimecode(clip.timelineInMs)}
                 </p>
               )}
-              {cue && <p className="mt-1 break-words leading-5">{cue.text}</p>}
-              <details className="mt-1 text-[var(--muted)]">
-                <summary className="cursor-pointer">真实操作参数</summary>
-                <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all text-xs">
-                  {JSON.stringify(op.parameters, null, 2)}
-                </pre>
-              </details>
+              {cue && !compact && (
+                <p className="mt-1 break-words leading-5">{cue.text}</p>
+              )}
+              {!compact && (
+                <details className="mt-1 text-[var(--muted)]">
+                  <summary className="cursor-pointer">真实操作参数</summary>
+                  <pre className="mt-2 overflow-auto whitespace-pre-wrap break-all text-xs">
+                    {JSON.stringify(op.parameters, null, 2)}
+                  </pre>
+                </details>
+              )}
             </li>
           );
         })}

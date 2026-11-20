@@ -13,6 +13,7 @@ import type {
 } from "../core/workflow";
 import type { AssistantReport } from "../core/assistant";
 import { formatTimecode } from "../core/time";
+import { speechFailure, withoutSubtitlesRequest } from "./conversationRecovery";
 
 type Receipt = {
   message?: string;
@@ -176,6 +177,40 @@ export function EditorConversation({
       setError(
         (cause instanceof Error ? cause.message : "消息未能完成") +
           "；请核对下方已保存记录，操作不会自动重发。",
+      );
+    } finally {
+      await query.refetch();
+      setSending(false);
+    }
+  }
+  async function continueWithoutSubtitles(task: ProductionTask) {
+    if (sending || working || busy) return;
+    if (!status.ready) {
+      onSettings();
+      return;
+    }
+    setSending(true);
+    setError("");
+    try {
+      const next = await api<ProductionTask>(
+        "/production/editor-conversation",
+        withoutSubtitlesRequest(
+          task,
+          status,
+          "without-asr_" + crypto.randomUUID(),
+          framesAllowed && hasVisual,
+        ),
+      );
+      setSubtitles(false);
+      await query.refetch();
+      await api("/production/tasks/" + next.id + "/control", {
+        action: "start",
+        revision: next.revision,
+      });
+    } catch (cause) {
+      setError(
+        (cause instanceof Error ? cause.message : "继续剪辑失败") +
+          "；请核对已保存消息，不会自动重发。",
       );
     } finally {
       await query.refetch();
@@ -407,6 +442,27 @@ export function EditorConversation({
                   {task.error}
                 </p>
               )}
+              {speechFailure(task) && (
+                <div className="conversation-recovery">
+                  <p>
+                    原声识别未完成，尚未生成剪辑方案。可以先跳过字幕，继续画面分析和剪辑；原错误与用量保留。
+                  </p>
+                  <button
+                    className="button primary"
+                    disabled={sending || busy || working}
+                    onClick={() => void continueWithoutSubtitles(task)}
+                  >
+                    跳过字幕，继续剪辑
+                  </button>
+                  <button
+                    className="button"
+                    disabled={sending}
+                    onClick={onSettings}
+                  >
+                    配置语音识别服务
+                  </button>
+                </div>
+              )}
               <details className="mt-3 text-xs text-[var(--muted)]">
                 <summary className="cursor-pointer">执行记录与用量</summary>
                 <p className="mt-2 break-words">
@@ -478,7 +534,10 @@ export function EditorConversation({
                     >
                       <option value="">使用原服务</option>
                       {providers
-                        .filter((p) => p.enabled && p.kind !== "video")
+                        .filter(
+                          (p) =>
+                            p.enabled && p.model.trim() && p.kind !== "video",
+                        )
                         .map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.name} · {p.model}

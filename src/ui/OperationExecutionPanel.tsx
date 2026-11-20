@@ -6,7 +6,14 @@ import type {
   OperationExecution,
 } from "../core/operationExecution";
 import { api } from "./api";
-import { OperationTrace, operationNames } from "./OperationTrace";
+import { OperationTrace } from "./OperationTrace";
+import {
+  ApprovalOptions,
+  CanvasOperationHint,
+  type StepApprovalOptions,
+} from "./OperationCanvasReview";
+import { StepApprovalGate } from "./stepApproval";
+import { createPortal } from "react-dom";
 
 export function OperationExecutionPanel({
   preview,
@@ -16,6 +23,10 @@ export function OperationExecutionPanel({
   onCommit,
   onDiscard,
   onLocate,
+  options,
+  onOptions,
+  onRevise,
+  detailsHost,
 }: {
   preview: OperationPreview;
   busy: boolean;
@@ -24,12 +35,21 @@ export function OperationExecutionPanel({
   onCommit: () => void;
   onDiscard: (takeover: boolean) => void;
   onLocate: (clipId: string, atMs: number) => void;
+  options: StepApprovalOptions;
+  onOptions: (options: StepApprovalOptions) => void;
+  onRevise: (goal: string) => Promise<void>;
+  detailsHost: HTMLElement | null;
 }) {
   const [view, setView] = useState<OperationExecution | null>(null);
   const [error, setError] = useState("");
   const [pendingControl, setPendingControl] = useState(false);
   const [working, setWorking] = useState(false);
   const [needsSave, setNeedsSave] = useState(false);
+  const [remaining, setRemaining] = useState<number | null>(null);
+  const [backgroundPaused, setBackgroundPaused] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [revisionGoal, setRevisionGoal] = useState("");
+  const gate = useRef(new StepApprovalGate());
   const latest = useRef<OperationExecution | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
   const uncertain = useRef(false);
@@ -76,7 +96,9 @@ export function OperationExecutionPanel({
 
   async function send(action: ExecutionControl) {
     const current = latest.current;
-    if (!current || uncertain.current) return;
+    if (!current || uncertain.current || inFlight.current) return;
+    gate.current.stop();
+    setRemaining(null);
     setWorking(true);
     const work = (async () => {
       try {
@@ -110,6 +132,8 @@ export function OperationExecutionPanel({
   async function control(action: "pause" | "resume" | "cancel" | "takeover") {
     if (pendingControl || busy) return;
     halt.current = true;
+    gate.current.stop();
+    setRemaining(null);
     setPendingControl(true);
     try {
       await inFlight.current;
@@ -120,17 +144,27 @@ export function OperationExecutionPanel({
       }
       if (action === "resume" && latest.current?.state === "running") {
         halt.current = false;
+        setBackgroundPaused(false);
         setView({ ...latest.current });
       } else {
         await send(action);
-        if (action === "resume" && !uncertain.current) halt.current = false;
+        if (action === "resume" && !uncertain.current) {
+          halt.current = false;
+          setBackgroundPaused(false);
+        }
       }
     } finally {
       setPendingControl(false);
     }
   }
   useEffect(() => {
-    if (view?.state === "ready" && !committed.current) {
+    if (
+      view?.state === "ready" &&
+      !committed.current &&
+      !halt.current &&
+      !pendingControl &&
+      !working
+    ) {
       committed.current = true;
       callbacks.current.onCommit();
       return;
@@ -140,19 +174,57 @@ export function OperationExecutionPanel({
       working ||
       pendingControl ||
       error ||
-      halt.current
+      halt.current ||
+      !options.automatic ||
+      document.visibilityState !== "visible"
     )
       return;
-    // This only gives the operator time to read and pause. Counts and timeline
-    // change solely after Go has actually applied and verified the next command.
-    const timer = window.setTimeout(
-      () => {
-        if (!halt.current) void send("advance");
-      },
-      Math.min(650, Math.max(80, 180000 / view.total)),
-    );
-    return () => window.clearTimeout(timer);
-  }, [view?.version, view?.state, working, pendingControl, error]);
+    const key = preview.id + ":" + view.version;
+    if (!gate.current.arm(key, options.seconds)) return;
+    setRemaining(options.seconds);
+    const timer = window.setInterval(() => {
+      const left = gate.current.remaining(key);
+      if (left === null) return;
+      setRemaining(Math.ceil(left / 1000));
+      if (
+        !halt.current &&
+        document.visibilityState === "visible" &&
+        gate.current.consume(key)
+      )
+        void send("advance");
+    }, 100);
+    return () => {
+      window.clearInterval(timer);
+      gate.current.stop();
+    };
+  }, [
+    view?.version,
+    view?.state,
+    working,
+    pendingControl,
+    error,
+    options.automatic,
+    options.seconds,
+    backgroundPaused,
+  ]);
+  useEffect(() => {
+    function stopForBackground() {
+      halt.current = true;
+      gate.current.stop();
+      setRemaining(null);
+      setBackgroundPaused(true);
+    }
+    function visibility() {
+      if (document.visibilityState !== "visible") stopForBackground();
+    }
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("blur", stopForBackground);
+    return () => {
+      gate.current.stop();
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("blur", stopForBackground);
+    };
+  }, []);
   async function reread() {
     halt.current = true;
     setPendingControl(true);
@@ -178,119 +250,247 @@ export function OperationExecutionPanel({
   const count = view?.cursor || 0;
   const disabled = busy || pendingControl;
   return (
-    <section
-      className="execution-panel flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 text-[13px]"
-      aria-label="方案执行面板"
-    >
-      <div>
-        <h2 className="font-semibold text-[15px]">
-          {busy
-            ? "正在原子保存"
-            : view?.state === "paused"
-              ? "执行已暂停"
-              : error
-                ? "执行已停止推进"
-                : "执行已批准方案"}
-        </h2>
-        <p className="mt-2 leading-5 text-[var(--muted)]">{preview.label}</p>
-      </div>
-      <div
-        className="flex justify-between gap-3"
-        role="status"
-        aria-live="polite"
+    <>
+      <section
+        className="execution-panel canvas-execution"
+        aria-label="画布逐步审批"
       >
-        <strong>
-          已实际暂存 {count} / {view?.total ?? preview.operations.length}
-        </strong>
-        <span className="text-[var(--muted)]">尚未保存</span>
-      </div>
-      <progress
-        className="h-1.5 w-full accent-[var(--accent)]"
-        aria-label="实际暂存进度"
-        value={count}
-        max={view?.total || preview.operations.length}
-      />
-      {!view && !error && <p>正在建立已批准方案的暂存执行…</p>}
-      {view?.last && (
-        <p className="leading-5">
-          已应用到暂存时间线：
-          {operationNames[view.last.operationType] || view.last.operationType}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        <button
-          className="button"
-          disabled={
-            disabled ||
-            !view ||
-            view.state === "ready" ||
-            view.state === "failed" ||
-            !!error
-          }
-          onClick={() =>
-            void control(
-              view?.state === "paused" || halt.current ? "resume" : "pause",
-            )
-          }
-        >
-          {view?.state === "paused" || halt.current ? (
-            <Play size={14} />
-          ) : (
-            <Pause size={14} />
-          )}
-          {view?.state === "paused" || halt.current ? "继续执行" : "暂停"}
-        </button>
-        <button
-          className="button"
-          disabled={disabled}
-          onClick={() => (view ? void control("takeover") : onDiscard(true))}
-        >
-          <Hand size={14} />
-          接管手动编辑
-        </button>
-        <button
-          className="button"
-          disabled={disabled}
-          onClick={() => (view ? void control("cancel") : onDiscard(false))}
-        >
-          <Square size={14} />
-          取消
-        </button>
-      </div>
-      {(error || saveError || needsSave) && (
-        <div role="alert" className="space-y-2 break-words leading-5">
-          <p>{error || saveError}</p>
-          {error && (
-            <button
-              className="button"
-              disabled={disabled || working}
-              onClick={() => void reread()}
-            >
-              <RefreshCw size={14} />
-              读取实际进度
-            </button>
-          )}
-          {(saveError || needsSave) && view?.state === "ready" && (
-            <button
-              className="button primary"
-              disabled={disabled}
-              onClick={onCommit}
-            >
-              {saveError ? "重试保存此批次" : "保存此批次"}
-            </button>
-          )}
+        <div>
+          <h2 className="font-semibold text-[15px]">
+            {busy
+              ? "正在原子保存"
+              : view?.state === "paused"
+                ? "执行已暂停"
+                : error
+                  ? "执行已停止推进"
+                  : backgroundPaused
+                    ? "已停止倒计时"
+                    : "逐步执行剪辑"}
+          </h2>
         </div>
-      )}
-      <OperationTrace
-        live
-        offset={count}
-        operations={preview.operations.slice(count)}
-        clips={view?.timeline.clips || preview.before.clips}
-        onLocate={onLocate}
-      />
-      <p className="mt-auto leading-5 text-[var(--muted)]">
-        播放器和时间线显示当前暂存结果；全部步骤完成后一次保存、一次撤销。取消或接管会放弃未提交步骤，返回原工程。应用重启后需重新预览，不会自动重放。
-      </p>
-    </section>
+        <div
+          className="flex justify-between gap-3"
+          role="status"
+          aria-live="polite"
+        >
+          <strong>
+            已实际暂存 {count} / {view?.total ?? preview.operations.length}
+          </strong>
+          <span className="text-[var(--muted)]">尚未保存</span>
+        </div>
+        <progress
+          className="h-1.5 w-full accent-[var(--accent)]"
+          aria-label="实际暂存进度"
+          value={count}
+          max={view?.total || preview.operations.length}
+        />
+        {!view && !error && <p>正在建立已批准方案的暂存执行…</p>}
+        <ApprovalOptions
+          value={options}
+          onChange={(value) => {
+            gate.current.stop();
+            setRemaining(null);
+            onOptions(value);
+          }}
+          disabled={disabled || working}
+        />
+        {view?.state === "running" && !error && (
+          <div className="canvas-countdown" role="status" aria-live="polite">
+            <strong>
+              {working
+                ? "正在实际执行…"
+                : backgroundPaused
+                  ? "已暂停，请手动继续"
+                  : options.automatic && remaining !== null
+                    ? `${remaining} 秒后执行第 ${count + 1} 步`
+                    : `等待批准第 ${count + 1} 步`}
+            </strong>
+            <span>倒计时内可否决；执行结果来自真实引擎</span>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="button primary"
+            disabled={
+              disabled ||
+              working ||
+              view?.state !== "running" ||
+              !!error ||
+              backgroundPaused
+            }
+            onClick={() => {
+              gate.current.stop();
+              void send("advance");
+            }}
+          >
+            批准并执行本步
+          </button>
+          <button
+            className="button canvas-veto"
+            disabled={disabled || !view || view.state !== "running"}
+            onClick={() => {
+              setDenied(true);
+              void control("pause");
+            }}
+          >
+            否决本步并修改方案
+          </button>
+          <button
+            className="button"
+            disabled={
+              disabled ||
+              !view ||
+              view.state === "ready" ||
+              view.state === "failed" ||
+              !!error ||
+              denied
+            }
+            onClick={() =>
+              void control(
+                view?.state === "paused" || halt.current ? "resume" : "pause",
+              )
+            }
+          >
+            {view?.state === "paused" || halt.current ? (
+              <Play size={14} />
+            ) : (
+              <Pause size={14} />
+            )}
+            {view?.state === "paused" || halt.current ? "继续执行" : "暂停"}
+          </button>
+        </div>
+      </section>
+      {detailsHost &&
+        createPortal(
+          <div className="canvas-step-details" aria-label="步骤与修订详情">
+            {denied && (
+              <form
+                className="canvas-revision"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (revisionGoal.trim())
+                    void onRevise(revisionGoal.trim()).catch((cause) =>
+                      setError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "修订请求失败，请核对已保存消息",
+                      ),
+                    );
+                }}
+              >
+                <label htmlFor="canvas-revision-goal">
+                  本步已否决。修改要求后重新审阅
+                </label>
+                <textarea
+                  id="canvas-revision-goal"
+                  value={revisionGoal}
+                  maxLength={4000}
+                  rows={2}
+                  onChange={(e) => setRevisionGoal(e.target.value)}
+                  placeholder="例如：保留开头镜头，不执行这次裁切…"
+                  disabled={disabled}
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    className="button primary"
+                    disabled={
+                      disabled ||
+                      working ||
+                      view?.state !== "paused" ||
+                      !revisionGoal.trim()
+                    }
+                  >
+                    生成修订方案
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={disabled || working || view?.state !== "paused"}
+                    onClick={() => {
+                      setDenied(false);
+                      void control("resume");
+                    }}
+                  >
+                    撤回否决，继续原方案
+                  </button>
+                </div>
+                <p>
+                  保留当前暂存供审阅；修订方案将从原工程重新预览，全部批准后再保存。此按钮会请求当前规划模型，不重新识别原声。
+                </p>
+              </form>
+            )}
+            {view?.last && (
+              <details className="canvas-receipt-details">
+                <summary>已执行第 {count} 步 · 查看真实效果</summary>
+                <CanvasOperationHint
+                  operation={view.last}
+                  applied
+                  count={count}
+                  total={view.total}
+                />
+              </details>
+            )}
+            {(error || saveError || needsSave) && (
+              <div role="alert" className="space-y-2 break-words leading-5">
+                <p>{error || saveError}</p>
+                {error && (
+                  <button
+                    className="button"
+                    disabled={disabled || working}
+                    onClick={() => void reread()}
+                  >
+                    <RefreshCw size={14} />
+                    读取实际进度
+                  </button>
+                )}
+                {(saveError || needsSave) && view?.state === "ready" && (
+                  <button
+                    className="button primary"
+                    disabled={disabled}
+                    onClick={onCommit}
+                  >
+                    {saveError ? "重试保存此批次" : "保存此批次"}
+                  </button>
+                )}
+              </div>
+            )}
+            <OperationTrace
+              live
+              compact
+              offset={count}
+              operations={preview.operations.slice(count)}
+              clips={view?.timeline.clips || preview.before.clips}
+              onLocate={onLocate}
+            />
+            <div className="canvas-secondary-controls">
+              <button
+                className="button"
+                disabled={disabled}
+                onClick={() =>
+                  view ? void control("takeover") : onDiscard(true)
+                }
+              >
+                <Hand size={14} />
+                接管手动编辑
+              </button>
+              <button
+                className="button"
+                disabled={disabled}
+                onClick={() =>
+                  view ? void control("cancel") : onDiscard(false)
+                }
+              >
+                <Square size={14} />
+                取消本批
+              </button>
+            </div>
+            <p className="mt-auto leading-5 text-[var(--muted)]">
+              否决暂停本批，不跳过有依赖的命令；可修改要求后重新审阅。全部完成后一次保存，可整批撤销。切到后台或离开窗口会停止倒计时，返回后手动继续。
+            </p>
+          </div>,
+          detailsHost,
+        )}
+    </>
   );
 }

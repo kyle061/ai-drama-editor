@@ -62,6 +62,7 @@ import type {
   AppSettings,
   TrendLibrary,
   Shot,
+  AtomicOperationRecord,
 } from "../core/types";
 import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
@@ -92,6 +93,11 @@ import { Modal } from "./Modal";
 import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
 import { OperationExecutionPanel } from "./OperationExecutionPanel";
+import {
+  CanvasOperationHint,
+  OperationCanvasReview,
+  type StepApprovalOptions,
+} from "./OperationCanvasReview";
 import { operationTarget } from "./OperationTrace";
 import type { OperationExecution } from "../core/operationExecution";
 import type { OperationPreview } from "../core/edl";
@@ -224,6 +230,23 @@ export default function App() {
   const [executionView, setExecutionView] = useState<OperationExecution | null>(
     null,
   );
+  const [stepApproval, setStepApproval] = useState<StepApprovalOptions>({
+    automatic: false,
+    seconds: 5,
+  });
+  const [completedCanvas, setCompletedCanvas] = useState<{
+    projectId: string;
+    generation: number;
+    last: AtomicOperationRecord;
+    total: number;
+  } | null>(null);
+  const [revisionTask, setRevisionTask] = useState<{
+    id: string;
+    projectId: string;
+  } | null>(null);
+  const revisionSending = useRef(false);
+  const [canvasDetailsHost, setCanvasDetailsHost] =
+    useState<HTMLDivElement | null>(null);
   const [operationBusy, setOperationBusy] = useState(false);
   const [operationError, setOperationError] = useState("");
   const [operationInvalid, setOperationInvalid] = useState(false);
@@ -406,6 +429,19 @@ export default function App() {
     (j) => j.kind === "export" && j.state === "running",
   );
   const blocked = !!busy || !!remoteBusy || !!exporting || !!operation;
+  const inlineReview =
+    page === "editor" &&
+    !!operation &&
+    (!!operation.executionAvailable || !!operation.assistantReport);
+  const completedHint =
+    completedCanvas?.projectId === project?.id &&
+    completedCanvas?.generation === project?.mutationGeneration
+      ? completedCanvas
+      : null;
+  const canvasOperation = operation
+    ? operation.operations[executionView?.cursor || 0] || executionView?.last
+    : completedHint?.last;
+  const canvasApplied = !operation || executionView?.state === "ready";
 
   const run = useCallback(
     async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
@@ -671,6 +707,7 @@ export default function App() {
             setOperationInvalid(false);
             const result = new Promise<Project | undefined>((resolve) => {
               pending.current = { preview, resolve };
+              setCompletedCanvas(null);
               setOperation(preview);
             });
             // The pending gate is installed before enabling the review buttons.
@@ -703,6 +740,13 @@ export default function App() {
           previewId: value.preview.id,
         });
         setProject(next);
+        if (executionView?.last)
+          setCompletedCanvas({
+            projectId: next.id,
+            generation: next.mutationGeneration,
+            last: executionView.last,
+            total: executionView.total,
+          });
         setNotice(value.preview.label + "已应用并保存，可通过撤销恢复。");
       } else {
         await api(route + "/discard-operation", {
@@ -742,6 +786,93 @@ export default function App() {
       );
     }
   }
+  async function reviseCanvasPlan(goal: string) {
+    if (revisionSending.current) return;
+    if (!project || !operation || !boot?.aiTextTasks.plan.ready)
+      throw new Error("请先配置可用的剪辑规划模型；当前批次保持暂停。");
+    revisionSending.current = true;
+    setOperationBusy(true);
+    try {
+      const status = boot.aiTextTasks.plan;
+      const task = await api<ProductionTask>(
+        "/production/editor-conversation",
+        {
+          projectId: project.id,
+          requestId: "revision_" + crypto.randomUUID(),
+          providerId: status.providerId,
+          providerModel: status.model,
+          inspectFrames: false,
+          input: {
+            autoCut: true,
+            subtitles: false,
+            durationMs: Math.max(1000, operation.after.durationMs),
+            language: "",
+            goal:
+              "修订上一份尚未保存的剪辑方案。原方案：" +
+              (operation.assistantReport?.summary || operation.label) +
+              "\n修改要求：" +
+              goal +
+              "\n以当前已保存的原工程为基线重新规划。不要假定暂存步骤已经保存，不新增字幕。",
+          },
+        },
+      );
+      // Saving a pending task is not permission to replay a model request. Only
+      // this explicit revision action starts it, after the old preview is closed.
+      await finishOperation(false);
+      if (pending.current)
+        throw new Error(
+          "修订任务已保存，但旧预览未能关闭；请核对任务记录，未请求模型。",
+        );
+      setStepApproval((v) => ({ ...v, automatic: false }));
+      setUseAI(true);
+      setAdvancedAssistant(false);
+      setRightTab("ai");
+      setRevisionTask({ id: task.id, projectId: project.id });
+      await api("/production/tasks/" + task.id + "/control", {
+        action: "start",
+        revision: task.revision,
+      });
+      setNotice("正在生成修订方案；返回后在画布重新审阅，原工程尚未修改。");
+    } catch (cause) {
+      setRevisionTask(null);
+      setError(
+        (cause instanceof Error ? cause.message : "修订请求失败") +
+          "；请检查已保存对话，未自动重发。",
+      );
+      throw cause;
+    } finally {
+      revisionSending.current = false;
+      setOperationBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (!revisionTask || revisionTask.projectId !== project?.id) return;
+    let active = true;
+    async function read() {
+      try {
+        const task = await api<ProductionTask>(
+          "/production/tasks/" + revisionTask!.id,
+        );
+        if (
+          !active ||
+          !["succeeded", "paused", "failed", "cancelled"].includes(task.state)
+        )
+          return;
+        active = false;
+        setRevisionTask(null);
+        if (task.state === "succeeded") previewSavedEditorTask(task.id);
+        else setNotice("修订任务已停止，请在对话中查看原因并选择下一步。");
+      } catch {
+        /* Read-only polling may resume; it never starts or retries work. */
+      }
+    }
+    void read();
+    const timer = window.setInterval(() => void read(), 1000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [revisionTask?.id, project?.id]);
   async function performProjectAction(
     label: string,
     request: () => Promise<Project | OperationPreview>,
@@ -2020,6 +2151,23 @@ export default function App() {
                     )}
                   </aside>
                   <section className="preview-column">
+                    {operation && inlineReview && !executionActive && (
+                      <OperationCanvasReview
+                        detailsHost={canvasDetailsHost}
+                        preview={operation}
+                        busy={operationBusy}
+                        error={operationError}
+                        invalid={operationInvalid}
+                        options={stepApproval}
+                        onOptions={setStepApproval}
+                        onCancel={() => void finishOperation(false)}
+                        onConfirm={() => void finishOperation(true)}
+                        onLocate={(id, at) => {
+                          setSelected(id);
+                          seek(at);
+                        }}
+                      />
+                    )}
                     {project.mode === "generate" &&
                     (!project.shots.length || selected.startsWith("shot_")) ? (
                       <div className="script-workspace">
@@ -2088,22 +2236,31 @@ export default function App() {
                       </div>
                     ) : (
                       <>
-                        {executionActive && (
-                          <p
-                            className="flex items-center justify-between gap-3 px-4 py-2 text-[13px]"
-                            role="status"
-                          >
-                            <strong>
-                              {operationBusy ? "正在原子保存" : "暂存执行中"} ·{" "}
-                              {executionView?.cursor || 0} /{" "}
-                              {operation?.operations.length || 0}
-                            </strong>
-                            <span className="text-[var(--muted)]">
-                              时间线尚未保存
-                            </span>
-                          </p>
-                        )}
                         <Player
+                          canvasHint={
+                            canvasOperation ? (
+                              <CanvasOperationHint
+                                compact
+                                operation={canvasOperation}
+                                applied={canvasApplied}
+                                count={
+                                  executionView?.cursor
+                                    ? Math.min(
+                                        executionView.cursor +
+                                          (canvasApplied ? 0 : 1),
+                                        operation?.operations.length || 1,
+                                      )
+                                    : completedHint?.total || 1
+                                }
+                                total={
+                                  operation?.operations.length ||
+                                  completedHint?.total ||
+                                  1
+                                }
+                              />
+                            ) : undefined
+                          }
+                          operation={canvasOperation}
                           project={monitorProject || project}
                           rate={previewRate}
                           clip={activeClip}
@@ -2161,6 +2318,40 @@ export default function App() {
                             else finishPlayback();
                           }}
                         />
+                        {executionActive && operation && (
+                          <OperationExecutionPanel
+                            detailsHost={canvasDetailsHost}
+                            key={operation.id}
+                            preview={operation}
+                            busy={operationBusy}
+                            saveError={operationError}
+                            options={stepApproval}
+                            onOptions={setStepApproval}
+                            onProgress={setExecutionView}
+                            onCommit={() => void finishOperation(true, true)}
+                            onRevise={reviseCanvasPlan}
+                            onDiscard={(takeover) =>
+                              void discardExecution(takeover)
+                            }
+                            onLocate={(id, at) => {
+                              setSelected(id);
+                              seek(at);
+                            }}
+                          />
+                        )}
+                        {completedHint && !operation && (
+                          <div className="canvas-saved-result" role="status">
+                            <Check size={16} /> {completedHint.total}{" "}
+                            步已执行并原子保存，可整批撤销。
+                            <button
+                              className="icon-button"
+                              aria-label="关闭执行效果标注"
+                              onClick={() => setCompletedCanvas(null)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </div>
+                        )}
                       </>
                     )}
                     {project.mode === "generate" &&
@@ -2217,21 +2408,10 @@ export default function App() {
                         片段属性
                       </button>
                     </div>
-                    {executionActive && operation && (
-                      <OperationExecutionPanel
-                        key={operation.id}
-                        preview={operation}
-                        busy={operationBusy}
-                        saveError={operationError}
-                        onProgress={setExecutionView}
-                        onCommit={() => void finishOperation(true, true)}
-                        onDiscard={(takeover) =>
-                          void discardExecution(takeover)
-                        }
-                        onLocate={(clipId, atMs) => {
-                          setSelected(clipId);
-                          seek(atMs);
-                        }}
+                    {inlineReview && operation && (
+                      <div
+                        ref={setCanvasDetailsHost}
+                        className="canvas-details-host"
                       />
                     )}
                     {rightTab === "properties" ? (
@@ -2247,9 +2427,11 @@ export default function App() {
                       />
                     ) : (
                       <div
-                        hidden={executionActive}
+                        hidden={inlineReview && !!operation}
                         style={
-                          executionActive ? { display: "none" } : undefined
+                          inlineReview && operation
+                            ? { display: "none" }
+                            : undefined
                         }
                         className={
                           "ai-panel" +
@@ -2851,6 +3033,8 @@ export default function App() {
                   </div>
                 </section>
                 <Timeline
+                  operation={canvasOperation}
+                  operationApplied={canvasApplied}
                   project={monitorProject || project}
                   temporary={executionActive}
                   playhead={playhead}
@@ -2912,7 +3096,7 @@ export default function App() {
         onChange={(e) => void restoreEdlFile(e)}
         aria-label="恢复 EDL 文件"
       />
-      {operation && !executionActive && (
+      {operation && !executionActive && !inlineReview && (
         <OperationPreviewDialog
           preview={operation}
           busy={operationBusy}

@@ -1,4 +1,10 @@
-import { useState, useRef, useEffect, type RefObject } from "react";
+import {
+  useState,
+  useRef,
+  useEffect,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import "media-chrome/lang/zh-CN";
 import { setLanguage } from "media-chrome/utils/i18n";
 import {
@@ -19,7 +25,13 @@ import {
   VolumeX,
   Captions,
 } from "lucide-react";
-import type { Project, Clip, MediaAsset } from "../core/types";
+import type {
+  Project,
+  Clip,
+  MediaAsset,
+  AtomicOperationRecord,
+} from "../core/types";
+import { operationTarget, operationNames } from "./OperationTrace";
 import { formatTimecode } from "../core/time";
 import { cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
@@ -29,6 +41,8 @@ import { defaultCaptionStyle } from "./CaptionStyleEditor";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
 type Props = {
+  canvasHint?: ReactNode;
+  operation?: AtomicOperationRecord;
   project: Project;
   rate: number;
   clip?: Clip;
@@ -80,6 +94,9 @@ export function Player(p: Props) {
           {p.project.fps} fps
         </span>
       </div>
+      {p.canvasHint && (
+        <div className="canvas-context-slot">{p.canvasHint}</div>
+      )}
       <div className="player-stage">
         <div
           className={"video-frame aspect-" + p.project.aspect.replace(":", "-")}
@@ -255,6 +272,18 @@ export function Player(p: Props) {
         {p.asset && <span className="stage-file">{p.asset.name}</span>}
       </div>
       <div className="player-controls">
+        {p.operation && (
+          <div className="player-operation-target" aria-label="播放器操作定位">
+            <span
+              style={{
+                left: `${Math.max(0, Math.min(98, ((operationTarget(p.operation).at || 0) / Math.max(1, p.duration)) * 100))}%`,
+              }}
+            >
+              {operationNames[p.operation.operationType] ||
+                p.operation.operationType}
+            </span>
+          </div>
+        )}
         <input
           className="player-scrub"
           aria-label="预览播放位置"

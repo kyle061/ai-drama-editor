@@ -25,13 +25,21 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import type { Project, Clip, Command } from "../core/types";
+import type {
+  Project,
+  Clip,
+  Command,
+  AtomicOperationRecord,
+} from "../core/types";
+import { operationTarget, operationNames } from "./OperationTrace";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
 type Props = {
+  operation?: AtomicOperationRecord;
+  operationApplied?: boolean;
   temporary?: boolean;
   project: Project;
   playhead: number;
@@ -437,6 +445,31 @@ export function Timeline(p: Props) {
           onScroll={(e) => setScrollY(e.currentTarget.scrollTop)}
         >
           <div className="timeline-canvas" style={{ width: canvas }}>
+            {p.operation && (
+              <div
+                className={
+                  "timeline-operation-marker" +
+                  (p.operationApplied ? " applied" : "")
+                }
+                style={{
+                  left:
+                    ((operationTarget(
+                      p.operation,
+                      p.project.clips,
+                      p.operationApplied,
+                    ).at || 0) /
+                      1000) *
+                    pps,
+                }}
+                aria-label="时间线操作标注"
+              >
+                <span>
+                  {p.operationApplied ? "已执行" : "下一步"} ·{" "}
+                  {operationNames[p.operation.operationType] ||
+                    p.operation.operationType}
+                </span>
+              </div>
+            )}
             <div
               className="pro-ruler"
               onPointerDown={(e) => {
