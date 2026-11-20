@@ -4170,28 +4170,6 @@ kbd {
 }
 
 /* One project workbench: reuse feature views without replacing the player/store. */
-.workspace-tool-dock {
-  flex: 0 0 auto;
-  min-width: 0;
-  background: #1b1e23;
-  border-top: 1px solid #343a44;
-}
-.workspace-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 14px;
-}
-.workspace-tools .button {
-  min-height: 32px;
-  font-size: 12px;
-}
-.workspace-tools .button[aria-pressed="true"] {
-  color: #bcf2df;
-  border-color: #718b86;
-  background: #273b36;
-}
 .workspace-tool-content {
   --text-xs: 12px;
   --text-sm: 13px;
@@ -4265,15 +4243,6 @@ kbd {
 .assistant-report.compact .report-summary {
   max-height: 230px;
   overflow: auto;
-}
-@media (max-width: 900px) {
-  .workspace-tools {
-    padding: 10px;
-    gap: 6px;
-  }
-  .workspace-tools .button {
-    flex: 1 1 auto;
-  }
 }
 .assistant-primary-action {
   flex: 0 0 auto;
@@ -4916,7 +4885,6 @@ kbd {
     width: 340px;
     min-height: 0;
   }
-  .editor-main.conversation-open > .workspace-tool-dock,
   .editor-main.conversation-open > .pro-timeline {
     margin-right: 340px;
   }
@@ -4929,7 +4897,6 @@ kbd {
   .editor-main.conversation-open .inspector-panel {
     width: 310px;
   }
-  .editor-main.conversation-open > .workspace-tool-dock,
   .editor-main.conversation-open > .pro-timeline {
     margin-right: 310px;
   }
@@ -5404,10 +5371,6 @@ kbd {
 @media (min-width: 901px) and (max-height: 800px) {
   .editor-main:has(.canvas-review) .projectbar,
   .editor-main:has(.canvas-execution) .projectbar { height: 48px; min-height: 48px; padding-block: 5px; }
-  .editor-main:has(.canvas-review) .workspace-tool-dock,
-  .editor-main:has(.canvas-execution) .workspace-tool-dock { min-height: 38px; padding-block: 3px; }
-  .editor-main:has(.canvas-review) .workspace-tool-dock .button,
-  .editor-main:has(.canvas-execution) .workspace-tool-dock .button { min-height: 30px; padding-block: 4px; }
   .editor-main:has(.canvas-review) .preview-meta,
   .editor-main:has(.canvas-execution) .preview-meta { height: 0; min-height: 0; overflow: hidden; padding: 0; visibility: hidden; }
   .editor-main:has(.canvas-review) .player-controls,
@@ -5421,3 +5384,49 @@ kbd {
 .operation-recovery-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #202b29; color: #d6eee3; font-size: 13px; flex: none; }
 .operation-recovery-notice > div { flex: 1; min-width: 230px; }
 .operation-recovery-notice p { margin: 3px 0 0; color: #bed4c9; font-size: 12px; }
+
+/* One navigation and one conversation; secondary controls stay contextual. */
+.manual-edit-help { padding: 22px 2px; line-height: 1.7; color: var(--muted); }
+.manual-edit-help > svg { color: var(--accent); margin-bottom: 12px; }
+.manual-edit-help h3 { color: var(--text); margin: 0 0 8px; font-size: 15px; }
+.manual-edit-help p { margin: 10px 0; }
+.manual-edit-help .button { margin-block: 8px; }
+.assistant-advanced-toggle { display: flex; align-items: center; gap: 6px; flex: none; min-height: 32px; margin-top: 4px; padding: 5px 0; border: 0; background: none; color: var(--muted); text-align: left; font-size: 12px; }
+.assistant-advanced-toggle:hover { color: var(--text); }
+.assistant-advanced-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.conversation-start { padding: 20px 0 12px; color: var(--muted); line-height: 1.7; }
+.conversation-start h3 { color: var(--text); font-size: 15px; margin: 0 0 10px; }
+.conversation-start p { margin: 0; }
+.conversation-starters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.conversation-starters .button { font-size: 12px; min-height: 32px; }
+.editor-conversation .conversation-options { gap: 10px 12px; }
+.editor-conversation .conversation-options label:last-child { margin-inline-start: auto; }
+.editor-conversation .conversation-options input[type="number"] { width: 60px; min-height: 30px; padding: 4px 6px; }
+.conversation-inline-link { border: 0; padding: 0; background: none; color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.conversation-subtitle-options { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.conversation-subtitle-options summary { cursor: pointer; }
+.conversation-subtitle-options label { margin-top: 10px; }
+.conversation-subtitle-options p { margin-top: 8px; overflow-wrap: anywhere; }
+.conversation-task-steps { margin: 10px 0 16px; padding: 0; list-style: none; }
+.conversation-task-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding-block: 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.conversation-task-steps li > svg { margin-top: 2px; }
+.conversation-task-steps li > div { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.conversation-task-steps small { font-size: 12px; color: var(--muted); }
+.conversation-task-steps li[data-state="succeeded"] > svg { color: var(--accent); }
+.conversation-task-steps li[data-state="running"] { color: var(--text); }
+.conversation-task-steps li[data-state="paused"], .conversation-task-steps li[data-state="failed"] { color: #edc68e; }
+.rail { overflow-y: auto; overflow-x: hidden; flex-shrink: 0; }
+@media (max-height: 740px) and (min-width: 901px) {
+  .rail { padding-block: 8px; gap: 3px; }
+  .rail button { min-height: 48px; }
+  .editor-conversation .conversation-start { padding-block: 8px; }
+}
+.project-options { position: relative; flex: none; font-size: 12px; }
+.project-options > summary { list-style: none; cursor: pointer; }
+.project-options > summary::-webkit-details-marker { display: none; }
+.project-options > div { position: absolute; z-index: 20; right: 0; top: calc(100% + 8px); width: 224px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.project-options p { margin: 0 0 10px; color: var(--muted); }
+.project-options .segments { margin-bottom: 12px; }
+.project-options .segments button { flex: 1; }
+.project-options > div > .button { width: 100%; justify-content: center; }
+.workspace-tool-panel .page-heading h1 { display: none; }

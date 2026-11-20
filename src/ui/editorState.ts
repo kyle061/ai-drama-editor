@@ -1,5 +1,17 @@
 import { create } from "zustand";
 type Update<T> = T | ((previous: T) => T);
+export interface ConversationOptions {
+  frames: boolean | null;
+  subtitles: boolean;
+  seconds: number;
+  language: string;
+}
+export const emptyConversationOptions: ConversationOptions = {
+  frames: null,
+  subtitles: false,
+  seconds: 60,
+  language: "",
+};
 export interface ProductionDraft {
   article: string;
   goal: string;
@@ -23,6 +35,11 @@ export const emptyProductionDraft: ProductionDraft = {
 interface EditorState {
   conversationDrafts: Record<string, string>;
   setConversationDraft: (id: string, value: string) => void;
+  conversationOptions: Record<string, ConversationOptions>;
+  setConversationOptions: (
+    id: string,
+    patch: Partial<ConversationOptions>,
+  ) => void;
   productionDrafts: Record<string, ProductionDraft>;
   setProductionDraft: (id: string, patch: Partial<ProductionDraft>) => void;
   adoptProductionDraft: (id: string) => void;
@@ -37,6 +54,17 @@ const next = <T>(value: Update<T>, old: T): T =>
   typeof value === "function" ? (value as (old: T) => T)(old) : value;
 export const useEditorState = create<EditorState>((set) => ({
   conversationDrafts: {},
+  conversationOptions: {},
+  setConversationOptions: (id, patch) =>
+    set((s) => ({
+      conversationOptions: {
+        ...s.conversationOptions,
+        [id]: {
+          ...(s.conversationOptions[id] || emptyConversationOptions),
+          ...patch,
+        },
+      },
+    })),
   setConversationDraft: (id, value) =>
     set((s) => ({
       conversationDrafts: { ...s.conversationDrafts, [id]: value },

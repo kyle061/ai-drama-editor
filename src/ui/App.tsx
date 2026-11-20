@@ -54,6 +54,7 @@ import {
   MonitorPlay,
   PictureInPicture2,
   CheckCircle2,
+  Settings2,
 } from "lucide-react";
 import type {
   Project,
@@ -528,6 +529,8 @@ export default function App() {
     setPlaying(false);
     setPlayhead(0);
     setSelected("");
+    setAdvancedAssistant(false);
+    setRightTab("ai");
     setScript(project?.script?.body || "");
   }, [project?.id]);
   useEffect(() => {
@@ -1303,12 +1306,13 @@ export default function App() {
   const nav: { id: Page; title: string; icon: ReactNode }[] = [
     { id: "projects", title: "项目", icon: <FolderOpen /> },
     { id: "editor", title: "剪辑", icon: <PanelsTopLeft /> },
-    { id: "trends", title: "热点", icon: <Flame /> },
     { id: "captions", title: "字幕", icon: <Captions /> },
     { id: "production", title: "生产", icon: <WandSparkles /> },
+    { id: "trends", title: "热点", icon: <Flame /> },
     { id: "tasks", title: "任务", icon: <Clapperboard /> },
     { id: "settings", title: "AI 设置", icon: <SlidersHorizontal /> },
   ];
+  const activeNavigation = page === "editor" ? editorTool || "editor" : page;
 
   const assistantControls = project ? (
     <div className="row">
@@ -1599,7 +1603,10 @@ export default function App() {
       <header className="titlebar">
         <button
           className="brand"
-          onClick={() => setPage("projects")}
+          onClick={() => {
+            void run("刷新项目", refresh);
+            setPage("projects");
+          }}
           aria-label="AI Auto Studio首页"
         >
           <span className="brand-mark">
@@ -1661,31 +1668,38 @@ export default function App() {
       </header>
       <div className="shell">
         <nav className="rail" aria-label="工作区导航">
-          {nav
-            .filter(
-              (n) =>
-                !project || ["projects", "editor", "settings"].includes(n.id),
-            )
-            .map((n) => (
-              <button
-                key={n.id}
-                className={page === n.id ? "active" : ""}
-                disabled={!!busy}
-                onClick={() => {
-                  if (n.id !== "trends") setPendingTrendId("");
-                  if (n.id === "settings" && project)
-                    openEditorTool("settings");
-                  else {
-                    setPage(n.id);
-                    setEditorTool("");
-                  }
-                  setPlaying(false);
-                }}
-              >
-                {n.icon}
-                <span>{n.title}</span>
-              </button>
-            ))}
+          {nav.map((n) => (
+            <button
+              key={n.id}
+              className={activeNavigation === n.id ? "active" : ""}
+              aria-current={activeNavigation === n.id ? "page" : undefined}
+              disabled={!!busy}
+              onClick={() => {
+                if (n.id !== "trends") setPendingTrendId("");
+                if (n.id === "projects") void run("刷新项目", refresh);
+                if (project && !["projects", "editor"].includes(n.id))
+                  openEditorTool(n.id);
+                else {
+                  setPage(n.id);
+                  setEditorTool("");
+                }
+                setPlaying(false);
+              }}
+            >
+              {n.icon}
+              <span>
+                {project && page === "editor"
+                  ? (
+                      {
+                        editor: "素材",
+                        trends: "参考",
+                        production: "创作",
+                      } as Partial<Record<Page, string>>
+                    )[n.id] || n.title
+                  : n.title}
+              </span>
+            </button>
+          ))}
         </nav>
         <main
           className={
@@ -1725,9 +1739,8 @@ export default function App() {
             <div className="projects-page">
               <div className="page-heading">
                 <div>
-                  <span className="eyebrow">YOUR NEXT STORY</span>
-                  <h1>把灵感，剪成好故事。</h1>
-                  <p className="muted">从第一段素材，到值得分享的那一帧。</p>
+                  <h1>我的项目</h1>
+                  <p className="muted">打开已有工程，或从素材和脚本开始。</p>
                 </div>
                 <span className="local-project-tag">
                   <HardDrive />
@@ -1736,7 +1749,6 @@ export default function App() {
               </div>
               <section className="create-project">
                 <div className="create-copy">
-                  <span className="eyebrow">A LITTLE IDEA. A GREAT STORY.</span>
                   <h2>
                     下一部作品，
                     <br />
@@ -1979,24 +1991,6 @@ export default function App() {
                     </div>
                   </div>
                   <div className="row wrap">
-                    <div className="segments">
-                      <button
-                        className={project.mode === "edit" ? "active" : ""}
-                        disabled={blocked}
-                        onClick={() => void action("update", { mode: "edit" })}
-                      >
-                        素材剪辑
-                      </button>
-                      <button
-                        className={project.mode === "generate" ? "active" : ""}
-                        disabled={blocked}
-                        onClick={() =>
-                          void action("update", { mode: "generate" })
-                        }
-                      >
-                        剧本生成
-                      </button>
-                    </div>
                     <select
                       aria-label="画幅"
                       value={project.aspect}
@@ -2009,13 +2003,49 @@ export default function App() {
                       <option>16:9</option>
                       <option>1:1</option>
                     </select>
-                    <Button
-                      disabled={blocked}
-                      onClick={() => edlInput.current?.click()}
+                    <details
+                      className="project-options"
+                      onBlur={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node))
+                          e.currentTarget.open = false;
+                      }}
                     >
-                      <FileText />
-                      恢复 EDL
-                    </Button>
+                      <summary className="button" aria-label="工程选项">
+                        <Settings2 size={15} /> 工程
+                      </summary>
+                      <div>
+                        <p>编辑模式</p>
+                        <div className="segments">
+                          <button
+                            className={project.mode === "edit" ? "active" : ""}
+                            disabled={blocked}
+                            onClick={() =>
+                              void action("update", { mode: "edit" })
+                            }
+                          >
+                            素材剪辑
+                          </button>
+                          <button
+                            className={
+                              project.mode === "generate" ? "active" : ""
+                            }
+                            disabled={blocked}
+                            onClick={() =>
+                              void action("update", { mode: "generate" })
+                            }
+                          >
+                            剧本生成
+                          </button>
+                        </div>
+                        <Button
+                          disabled={blocked}
+                          onClick={() => edlInput.current?.click()}
+                        >
+                          <FileText />
+                          恢复 EDL
+                        </Button>
+                      </div>
+                    </details>
                     <Button disabled={blocked} onClick={pickMedia}>
                       <Upload />
                       导入素材
@@ -2611,7 +2641,9 @@ export default function App() {
                         }
                       >
                         <div className="section-heading">
-                          <h2 className="row">剪辑与字幕</h2>
+                          <h2 className="row">
+                            {useAI ? "AI 剪辑" : "手动剪辑"}
+                          </h2>
                           {project.mode === "edit" && (
                             <label className="editor-ai-enable">
                               <input
@@ -2623,12 +2655,6 @@ export default function App() {
                               启用 AI
                             </label>
                           )}
-                          <span className="status-text">
-                            {useAI && project.mode === "edit"
-                              ? "当前时间线"
-                              : phaseLabels[project.execution.phase] ||
-                                project.execution.phase}
-                          </span>
                         </div>
                         {chatEnabled && boot && (
                           <>
@@ -2656,10 +2682,14 @@ export default function App() {
                                 setSelected(clipId);
                                 seek(atMs);
                               }}
-                              onSettings={() => {
-                                setSettingsProvider(planModel?.providerId);
+                              onSettings={(providerId) => {
+                                setSettingsProvider(
+                                  providerId || planModel?.providerId,
+                                );
                                 openEditorTool("settings");
                               }}
+                              onImport={pickMedia}
+                              advanced={advancedAssistant}
                               onCaptions={() => openEditorTool("captions")}
                               onSeek={(assetId, sourceMs) => {
                                 const clip = project.clips.find(
@@ -2681,18 +2711,50 @@ export default function App() {
                                   );
                               }}
                             />
-                            <button
-                              className="button mt-4"
-                              aria-expanded={advancedAssistant}
-                              onClick={() => setAdvancedAssistant((v) => !v)}
-                            >
-                              {advancedAssistant
-                                ? "收起高级工具"
-                                : "高级剪辑与字幕工具"}
-                            </button>
                           </>
                         )}
-                        <div hidden={chatEnabled && !advancedAssistant}>
+                        {project.mode === "edit" && !chatEnabled && (
+                          <div className="manual-edit-help">
+                            <Scissors size={24} />
+                            <h3>在时间线上直接剪辑</h3>
+                            <p>
+                              选中片段后可分割、裁切、调整画面和声音。修改自动保存，随时撤销。
+                            </p>
+                            <button
+                              className="button"
+                              disabled={blocked}
+                              onClick={() => openEditorTool("captions")}
+                            >
+                              <Captions size={15} /> 校对字幕
+                            </button>
+                            {!useAI && (
+                              <p>
+                                需要自动分析和剪辑时，勾选上方「启用 AI」。无
+                                Key 也能手动编辑和导出。
+                              </p>
+                            )}
+                            {useAI && (
+                              <p>
+                                对话入口尚未就绪，可在下方专业工具中查看已有任务和生成方案。
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {project.mode === "edit" && (
+                          <button
+                            className="assistant-advanced-toggle"
+                            aria-expanded={advancedAssistant}
+                            onClick={() => setAdvancedAssistant((v) => !v)}
+                          >
+                            <ChevronDown size={14} />
+                            {advancedAssistant
+                              ? "收起专业工具"
+                              : "专业工具与历史方案"}
+                          </button>
+                        )}
+                        <div
+                          hidden={project.mode === "edit" && !advancedAssistant}
+                        >
                           {project.mode === "edit" &&
                             editorTaskCapability.data?.enabled && (
                               <EditorPlanningTasks
@@ -3138,7 +3200,7 @@ export default function App() {
                     )}
                     {!executionActive &&
                       rightTab === "ai" &&
-                      (!chatEnabled || advancedAssistant) && (
+                      (project.mode !== "edit" || advancedAssistant) && (
                         <div className="assistant-primary-action">
                           {project.mode === "edit" && !project.clips.length && (
                             <p className="assistant-action-hint">
@@ -3167,41 +3229,6 @@ export default function App() {
                       )}
                   </aside>
                 </div>
-                <section
-                  className="workspace-tool-dock"
-                  aria-label="集成工具区"
-                >
-                  <div
-                    className="workspace-tools"
-                    role="toolbar"
-                    aria-label="当前工程工具"
-                  >
-                    {(
-                      [
-                        ["captions", "字幕与翻译", <Captions key="captions" />],
-                        [
-                          "production",
-                          "创作与配音",
-                          <WandSparkles key="production" />,
-                        ],
-                        ["tasks", "任务与导出", <Clapperboard key="tasks" />],
-                        ["trends", "参考素材", <Flame key="trends" />],
-                      ] as const
-                    ).map(([id, title, icon]) => (
-                      <button
-                        key={id}
-                        className="button"
-                        aria-pressed={editorTool === id}
-                        onClick={() =>
-                          setEditorTool(editorTool === id ? "" : id)
-                        }
-                      >
-                        {icon}
-                        {title}
-                      </button>
-                    ))}
-                  </div>
-                </section>
                 <Timeline
                   operation={canvasOperation}
                   operationApplied={canvasApplied}
