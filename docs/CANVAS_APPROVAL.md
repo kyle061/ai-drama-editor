@@ -40,3 +40,7 @@ ASR失败新增“跳过字幕，继续剪辑”：创建当前工程基线的�
 ![实际画布内否决与修订；公开CC0素材，模型为明确验收夹具](screenshots/canvas-veto.jpg)
 
 发布复核：运行时代码`0d2258e`已通过云端全量验证并自动部署。首次macOS包内门禁因通用验收客户端对正常`null`响应读取`.error`而中断，已修正为可空读取，不放宽业务断言。重新生成本机ad-hoc目录包并运行完整包内验收已PASS，涵盖恢复只读、多画面/字幕/MEP执行、原子取消确认/撤销重做与真实FFmpeg；报告为本机`recovery-local-mac-verification.json`。安装包发布须以修正后的新提交双平台流水线为准，本段不提前声明发布完成。清单中遗留的“三步执行待补”旧状态也已对齐已交付范围。
+
+最终发布：`9ab106ab2b32590a7698b66e21f5c28be7ef6703`的[全量验证与自动部署](https://github.com/kyle061/ai-drama-editor/actions/runs/44708536213)及[两平台安装与发布](https://github.com/kyle061/ai-drama-editor/actions/runs/44708536156)均success。服务器接收器报告同SHA、HTTPS/访问保护/加密存储保持，23份关键文件保留。Windows x64原生安装、macOS arm64 DMG挂载后包内报告均PASS，MEP/多画面/组合字幕中的pendingRecoveryReadOnly均true；不是原生窗口点击或物理设备验收。
+
+[开发版Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-9ab106ab2b32)六个资产已核对；实际下载两个报告、manifest和SHA256SUMS并校验摘要，安装包摘要与GitHub资产元数据一致，未重复下载完整安装包。DMG为254323199字节、SHA-256 `a4d62c76feb37bef4ffb7506344300bbbd3b627009fc50b366dff963f1e1f085`；EXE为258718321字节、SHA-256 `d271ae297ccc8f6bd925b213b49487cb5ccb2b56383ae33ba82c787dc6417616`。本机凭据和用户工程未动；清理独立验收服务后保留报告与MP4。README的latest下载链接自动指向此开发版，签名边界不变。
