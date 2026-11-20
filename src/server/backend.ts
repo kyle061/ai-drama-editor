@@ -307,8 +307,20 @@ export async function startBackend(directory: string) {
       await request("/permissions/check", { providerId, kind });
     },
     execution: {
-      check: (project, expected, operations) =>
-        request("/editor/execution/check", { project, expected, operations }),
+      check: async (project, expected, operations) => {
+        const payload = { project, expected, operations };
+        // Transport preflight for an optional capability. Leave room for the
+        // start envelope; a large saved history must not break ordinary preview.
+        if (
+          Buffer.byteLength(JSON.stringify(payload), "utf8") >
+          (2 << 20) - 4096
+        )
+          return { available: false };
+        return request<{ available: boolean }>(
+          "/editor/execution/check",
+          payload,
+        );
+      },
       start: (id, project, expected, operations, expiresAt) =>
         request("/editor/execution/start", {
           id,

@@ -656,7 +656,7 @@ export class OperationService {
         preview.executionAvailable = capability.available && !preview.readOnly;
         if (!capability.available && !preview.readOnly)
           preview.warnings.push(
-            "本批包含逐项执行暂不支持的内容，确认后仍按原流程整体保存。",
+            "本批超出逐项执行支持范围，确认后仍按原流程整体保存。",
           );
       }
       // One confirmed batch is one history event, even if Engine records draft steps.

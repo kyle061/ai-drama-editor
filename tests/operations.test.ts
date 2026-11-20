@@ -99,6 +99,23 @@ describe("EDL 与原子操作预览", () => {
       ],
     });
   }
+  it("较大旧历史超出逐项传输范围时仍可按原协议整体确认", async () => {
+    p.history.push({
+      id: "explicit-large-history-fixture",
+      at: new Date().toISOString(),
+      label: "x".repeat(1100000),
+      impact: "明确的传输容量夹具",
+    });
+    await store.save(p);
+    const preview = await executionPreview();
+    expect(preview.executionAvailable).toBe(false);
+    expect(preview.warnings.some((w) => /超出逐项执行支持范围/.test(w))).toBe(
+      true,
+    );
+    const next = await operations.confirm(p, preview.id);
+    expect(next.clips).toHaveLength(2);
+    expect(next.history[0].label.length).toBe(1100000);
+  });
   it("逐项执行完成才可保存，保存失败不发布半批，人工重试与确认幂等不重放", async () => {
     const baseline = await readSaved();
     const preview = await executionPreview();
