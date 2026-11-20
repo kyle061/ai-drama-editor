@@ -59,7 +59,7 @@ AI Auto Production：Phase A 工程检查→审核→报告可运行；已扩展
 | 模型设置 | 服务配置、真实模型列表、任务分配、按服务和内容种类授权 | 真实账号验收、更多协议、能力检测、实际用量与价格依据 |
 | 费用与数据 | 已配置视频单价的估算、预算限制、授权后不重复询问 | 统一真实用量账本、预算自定义策略、保留/缓存期限落实；未知费用不能伪造 |
 | 存储与部署 | 本地工程 JSON 单一权威、桌面凭据系统加密、EDL 2.0 | SQLite 索引、PostgreSQL、Redis、S3、WebSocket、Docker 业务接入与验收 |
-| 桌面发布 | Electron、macOS arm64 ad-hoc DMG/严格资源seal、Windows x64未签名NSIS；同SHA双平台安装/挂载/无Key与统一AI夹具验收、GitHub下载（44457889375） | Windows人工窗口/真实设备、Intel Mac、Developer ID/公证、Windows签名、升级与正式分发 |
+| 桌面发布 | Electron、macOS arm64 ad-hoc DMG/严格资源seal、Windows x64未签名NSIS；同SHA双平台安装/挂载/无Key与统一AI夹具验收、GitHub下载（本轮44714948348） | Windows人工窗口/真实设备、Intel Mac、Developer ID/公证、Windows签名、升级与正式分发 |
 
 ## 当前架构迁移验收边界
 

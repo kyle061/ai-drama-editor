@@ -31,3 +31,9 @@
 [REQUIREMENTS_MATRIX.md](REQUIREMENTS_MATRIX.md)已按20项FR核对入口、当前能力与剩余缺口，纠正旧文档对持久对话、抽样画面、四层画面和逐步执行的过时描述。唯一执行顺序仍为DEVELOPMENT_PLAN顶部M0～M6，不新建冲突优先级。
 
 动态图文/字幕强调、可运行视觉模板、自动素材匹配与编排、单项依赖撤回、持久交付编排、文章/连续/多语言/批量、专业能力与完整Go协调迁移、三类长素材和原生设备验收仍未完成。统一Key真实ASR404仍是供应商能力缺口；本轮没有重试该任务。下一项继续M2.2，不能把本轮入口整合计作模板或完整参考效果已交付。
+
+## 最终发布
+
+工作台代码`e4b996866826bad74ce0288d570c00611830bdc5`的[全量验证/自动部署](https://github.com/kyle061/ai-drama-editor/actions/runs/44714948351)及[两平台安装/发布](https://github.com/kyle061/ai-drama-editor/actions/runs/44714948348)均success。服务器接收器确认同SHA生效、HTTPS/访问保护/加密存储保持，23份关键文件保留。
+
+[开发版Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-e4b996866826)已发布。Windows x64与macOS arm64报告均PASS；下载两个报告、manifest和SHA256SUMS并核对完整摘要，安装包元数据与清单相符，未在本机重复下载安装Windows包。DMG 254325849字节、SHA-256 `548f77999f0379661078bf91cdccadce3d831a404766ced99afa86799fedfb19`；EXE 258718569字节、SHA-256 `5c06609a7fbd1245004acef8eca2980fd6a665ad37d7d848219d637ba02864dd`。原生物理设备/窗口、正式签名及真实供应商质量仍按原清单单列。
