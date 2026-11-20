@@ -14,6 +14,7 @@ import type { PreviewFrames } from "../core/edl.js";
 import type {
   ExecutionTransport,
   ExecutionControl,
+  PendingOperation,
 } from "../core/operationExecution.js";
 
 const text = z.string().max(30000);
@@ -774,14 +775,50 @@ export class OperationService {
   }
   async discard(projectId: string, id: string) {
     const value = this.staged.get(id);
-    if (!value || value.preview.projectId !== projectId || value.committing)
-      return;
+    if (!value || value.preview.projectId !== projectId) return;
+    if (value.committing)
+      throw new AppError(
+        "preview_busy",
+        "操作正在保存，不能放弃；请读取实际工程状态",
+      );
     if (value.executionStarted) await this.execution?.discard(id, projectId);
     this.staged.delete(id);
     value.frameAbort?.abort();
     await value.frameJob?.catch(() => {});
     await this.removeFiles(value.frameFiles);
     await this.removeFiles(value.files);
+  }
+  async pendingOperation(p: Project): Promise<PendingOperation | null> {
+    await this.prune();
+    const value = [...this.staged.values()].find(
+      (v) => v.preview.projectId === p.id,
+    );
+    if (!value) return null;
+    const result: PendingOperation = {
+      preview: structuredClone(value.preview),
+      committing: !!value.committing,
+    };
+    if (value.committing) return result;
+    if (revision(p) !== value.preview.baseRevision) {
+      result.conflict =
+        "工程已变化，此批次不能继续；请放弃后基于当前工程重新预览。";
+      return result;
+    }
+    if (value.executionStarted) {
+      try {
+        if (!this.execution) throw new Error("Execution service unavailable");
+        result.execution = await this.execution.view(value.preview.id, p.id);
+      } catch {
+        result.executionError =
+          "暂存执行无法读取；可重新读取，或明确放弃本批后重新预览。不会重放步骤。";
+      }
+    }
+    // A concurrent confirmation may have completed while reading Go's view.
+    if (this.staged.get(value.preview.id) !== value) return null;
+    result.committing = !!value.committing;
+    if (revision(this.store.get(p.id)) !== value.preview.baseRevision)
+      result.conflict = "工程已变化，此批次不能继续；请放弃后重新预览。";
+    return result;
   }
   async executionView(p: Project, id: string) {
     this.requirePreview(p, id);
@@ -889,12 +926,17 @@ export class OperationService {
   }
   private async prune() {
     for (const [id, value] of this.staged)
-      if (Date.now() >= Date.parse(value.preview.expiresAt))
+      if (
+        !value.committing &&
+        Date.now() >= Date.parse(value.preview.expiresAt)
+      )
         await this.discard(value.preview.projectId, id);
   }
   async dispose() {
     clearInterval(this.timer);
-    for (const [id, value] of this.staged)
+    for (const [id, value] of this.staged) {
+      await value.committing?.catch(() => undefined);
       await this.discard(value.preview.projectId, id);
+    }
   }
 }

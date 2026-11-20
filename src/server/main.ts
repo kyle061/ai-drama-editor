@@ -389,6 +389,13 @@ export async function startServer(
         }
         if (action === "batch-context" && req.method === "GET")
           return apiJson(res, await backend.batchContext(p));
+        if (action === "pending-operation" && req.method === "GET") {
+          await store.flush(p.id);
+          return apiJson(
+            res,
+            await operations.pendingOperation(store.get(p.id)),
+          );
+        }
         if (action === "operation-execution" && req.method === "GET")
           return apiJson(
             res,

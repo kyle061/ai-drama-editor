@@ -99,6 +99,140 @@ describe("EDL 与原子操作预览", () => {
       ],
     });
   }
+  it("发现原预览、运行/暂停/完成暂存均只读，保留原ID、真实进度和独立工程边界", async () => {
+    const preview = await executionPreview();
+    const baseline = await readSaved();
+    const start = vi.spyOn(backend.execution, "start");
+    const advance = vi.spyOn(backend.execution, "control");
+    const model = vi.spyOn(gateway, "chat");
+    const other = await store.create("其他工程", "edit", "16:9");
+    expect(await operations.pendingOperation(other)).toBeNull();
+    const discovered = await operations.pendingOperation(p);
+    expect(discovered?.preview).toEqual(preview);
+    expect(discovered?.execution).toBeUndefined();
+    discovered!.preview.label = "客户端副本不能修改权威";
+    expect((await operations.pendingOperation(p))?.preview.label).toBe(
+      preview.label,
+    );
+    expect(start).not.toHaveBeenCalled();
+    let state = await operations.executionControl(p, preview.id, "start");
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      state.version,
+    );
+    for (let i = 0; i < 2; i++) {
+      const recovered = await operations.pendingOperation(p);
+      expect(recovered?.execution).toEqual(state);
+      expect(recovered?.preview.id).toBe(preview.id);
+    }
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "pause",
+      state.version,
+    );
+    expect((await operations.pendingOperation(p))?.execution).toEqual(state);
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "resume",
+      state.version,
+    );
+    state = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      state.version,
+    );
+    expect(state.state).toBe("ready");
+    expect((await operations.pendingOperation(p))?.execution).toEqual(state);
+    expect(await readSaved()).toBe(baseline);
+    expect(store.get(p.id).history).toHaveLength(0);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(advance).toHaveBeenCalledTimes(4);
+    expect(model).not.toHaveBeenCalled();
+    const saved = await operations.confirm(p, preview.id);
+    expect(saved.clips).toHaveLength(2);
+    expect(saved.history).toHaveLength(1);
+    expect(await operations.pendingOperation(saved)).toBeNull();
+  });
+  it("失效基线提供明确放弃入口，显式放弃只清理暂存；重新预览原本就会替换旧批次", async () => {
+    const preview = await executionPreview();
+    await operations.executionControl(p, preview.id, "start");
+    p.mutationGeneration++;
+    await store.save(p);
+    const baseline = await readSaved();
+    const stale = await operations.pendingOperation(p);
+    expect(stale?.preview.id).toBe(preview.id);
+    expect(stale?.conflict).toMatch(/工程已变化/);
+    expect(stale?.execution).toBeUndefined();
+    await operations.discard(p.id, preview.id);
+    expect(await operations.pendingOperation(p)).toBeNull();
+    expect(await readSaved()).toBe(baseline);
+    const first = await executionPreview();
+    await operations.executionControl(p, first.id, "start");
+    const next = await operations.prepare(p, "edit", split);
+    expect((await operations.pendingOperation(p))?.preview.id).toBe(next.id);
+    await expect(backend.execution.view(first.id, p.id)).rejects.toThrow();
+    expect(await readSaved()).toBe(baseline);
+  });
+  it("Go暂存丢失不会重建或重放，仍可明确放弃后继续正常编辑", async () => {
+    const preview = await executionPreview();
+    await operations.executionControl(p, preview.id, "start");
+    await backend.execution.discard(preview.id, p.id);
+    const start = vi.spyOn(backend.execution, "start");
+    const missing = await operations.pendingOperation(p);
+    expect(missing?.executionError).toMatch(/不会重放/);
+    expect(missing?.execution).toBeUndefined();
+    expect(start).not.toHaveBeenCalled();
+    await operations.discard(p.id, preview.id);
+    expect(await operations.pendingOperation(p)).toBeNull();
+    expect(store.get(p.id).history).toHaveLength(0);
+  });
+  it("过期批次发现返回空且清理；完整服务重建不恢复或重放临时执行", async () => {
+    await operations.dispose();
+    operations = new OperationService(store, engine, 1);
+    await operations.prepare(p, "edit", split);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(await operations.pendingOperation(p)).toBeNull();
+    const preview = await executionPreview();
+    await operations.executionControl(p, preview.id, "start");
+    await operations.dispose();
+    operations = new OperationService(
+      store,
+      engine,
+      undefined,
+      undefined,
+      backend.execution,
+    );
+    expect(await operations.pendingOperation(p)).toBeNull();
+    await expect(backend.execution.view(preview.id, p.id)).rejects.toThrow();
+  });
+  it("保存中发现提供忙碌状态，拒绝放弃；保存完成后不暴露旧批次", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    const original = store.save.bind(store);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.spyOn(store, "save").mockImplementation(async (next) => {
+      await gate;
+      await original(next);
+    });
+    const saving = operations.confirm(p, preview.id);
+    try {
+      expect((await operations.pendingOperation(p))?.committing).toBe(true);
+      await expect(operations.discard(p.id, preview.id)).rejects.toThrow(
+        /正在保存/,
+      );
+    } finally {
+      release();
+    }
+    const saved = await saving;
+    expect(await operations.pendingOperation(saved)).toBeNull();
+  });
   it("较大旧历史超出逐项传输范围时仍可按原协议整体确认", async () => {
     p.history.push({
       id: "explicit-large-history-fixture",
@@ -386,10 +520,15 @@ describe("EDL 与原子操作预览", () => {
       });
     const a = operations.confirm(p, preview.id),
       b = operations.confirm(p, preview.id);
-    await new Promise((r) => setTimeout(r, 130));
-    await operations.discard(p.id, preview.id);
-    expect(await fs.readFile(file, "utf8")).toContain("暂存字幕");
-    release();
+    try {
+      await new Promise((r) => setTimeout(r, 130));
+      await expect(operations.discard(p.id, preview.id)).rejects.toThrow(
+        /正在保存/,
+      );
+      expect(await fs.readFile(file, "utf8")).toContain("暂存字幕");
+    } finally {
+      release();
+    }
     expect(await a).toEqual(await b);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(store.get(p.id).cues).toHaveLength(2);

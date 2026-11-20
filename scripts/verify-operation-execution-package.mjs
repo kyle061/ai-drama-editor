@@ -9,6 +9,9 @@ export async function verifyOperationExecution({
 }) {
   assert.equal(preview.executionAvailable, true);
   const baseline = JSON.stringify(await call(route));
+  let recovered = await call(route + "/pending-operation");
+  assert.equal(recovered.preview.id, preview.id);
+  assert.equal(recovered.execution, undefined, "discovery started execution");
   const control = (action, version) =>
     call(route + "/operation-execution", {
       previewId: preview.id,
@@ -23,6 +26,10 @@ export async function verifyOperationExecution({
   assert.equal(state.last.operationId, preview.operations[0].operationId);
   assert.deepEqual(state.last.before, preview.operations[0].before);
   assert.deepEqual(state.last.after, preview.operations[0].after);
+  for (let i = 0; i < 2; i++) {
+    recovered = await call(route + "/pending-operation");
+    assert.deepEqual(recovered.execution, state, "discovery changed execution");
+  }
   assert.equal(
     JSON.stringify(await call(route)),
     baseline,
@@ -37,6 +44,7 @@ export async function verifyOperationExecution({
     );
     assert.equal(JSON.stringify(await call(route)), baseline);
     await call(route + "/discard-operation", { previewId: preview.id });
+    assert.equal(await call(route + "/pending-operation"), null);
     return { actualSteps: 1, takeoverRolledBack: true };
   }
   assert(state.total > 1);
@@ -47,6 +55,7 @@ export async function verifyOperationExecution({
   const prior = state.version;
   state = await control("pause", state.version);
   assert.equal(state.state, "paused");
+  assert.deepEqual((await call(route + "/pending-operation")).execution, state);
   await assert.rejects(control("advance", state.version), /未运行|不能推进/);
   await assert.rejects(control("resume", prior), /进度已变化/);
   const actual = await call(
@@ -68,11 +77,18 @@ export async function verifyOperationExecution({
   assert.equal(state.state, "ready", state.error);
   assert.deepEqual(state.timeline.clips, preview.after.clips);
   assert.deepEqual(state.timeline.cues, preview.after.cues);
+  assert.deepEqual((await call(route + "/pending-operation")).execution, state);
+  assert.equal(
+    JSON.stringify(await call(route)),
+    baseline,
+    "ready recovery saved early",
+  );
   return {
     result: "PASS",
     actualSteps: state.cursor,
     pauseResume: true,
     staleRejected: true,
     sourceUnchangedUntilSave: true,
+    pendingRecoveryReadOnly: true,
   };
 }

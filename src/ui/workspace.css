@@ -5418,3 +5418,6 @@ kbd {
   .canvas-context-slot .canvas-operation-hint { padding-block: 2px; }
   .player-operation-target { height: 16px; }
 }
+.operation-recovery-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #202b29; color: #d6eee3; font-size: 13px; flex: none; }
+.operation-recovery-notice > div { flex: 1; min-width: 230px; }
+.operation-recovery-notice p { margin: 3px 0 0; color: #bed4c9; font-size: 12px; }

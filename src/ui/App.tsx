@@ -68,7 +68,7 @@ import { ExportDialog } from "./ExportDialog";
 import { PreviewAudioMixer } from "./previewAudio";
 import { WorkbenchToolBoundary } from "./WorkbenchToolBoundary";
 import { ProjectContextPicker } from "./ProjectContextPicker";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AssistantReportView } from "./AssistantReportView";
 import { EditorConversation } from "./EditorConversation";
 import { EditorPlanningTasks } from "./EditorPlanningTasks";
@@ -99,7 +99,10 @@ import {
   type StepApprovalOptions,
 } from "./OperationCanvasReview";
 import { operationTarget } from "./OperationTrace";
-import type { OperationExecution } from "../core/operationExecution";
+import type {
+  OperationExecution,
+  PendingOperation,
+} from "../core/operationExecution";
 import type { OperationPreview } from "../core/edl";
 import { needsOperationReview, resolveOperationResult } from "./operationFlow";
 import {
@@ -191,6 +194,7 @@ function Empty({
 }
 
 export default function App() {
+  const queryClient = useQueryClient();
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<Project | null>(null);
@@ -230,6 +234,9 @@ export default function App() {
   const [executionView, setExecutionView] = useState<OperationExecution | null>(
     null,
   );
+  const [restoredExecution, setRestoredExecution] =
+    useState<OperationExecution | null>(null);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [stepApproval, setStepApproval] = useState<StepApprovalOptions>({
     automatic: false,
     seconds: 5,
@@ -428,7 +435,33 @@ export default function App() {
   const exporting = project?.jobs.some(
     (j) => j.kind === "export" && j.state === "running",
   );
-  const blocked = !!busy || !!remoteBusy || !!exporting || !!operation;
+  const pendingOperation = useQuery({
+    queryKey: ["pending-operation", project?.id, project?.mutationGeneration],
+    queryFn: () =>
+      api<PendingOperation | null>(
+        "/projects/" + project!.id + "/pending-operation",
+      ),
+    enabled:
+      !!project &&
+      page === "editor" &&
+      !operation &&
+      !busy &&
+      !requesting.current,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
+  const recoveryVisible = !!project && page === "editor" && !operation && !busy;
+  const blocked =
+    !!busy ||
+    !!remoteBusy ||
+    !!exporting ||
+    !!operation ||
+    recoveryBusy ||
+    (recoveryVisible &&
+      (!!pendingOperation.data ||
+        pendingOperation.isPending ||
+        !!pendingOperation.error));
   const inlineReview =
     page === "editor" &&
     !!operation &&
@@ -707,6 +740,7 @@ export default function App() {
             setOperationInvalid(false);
             const result = new Promise<Project | undefined>((resolve) => {
               pending.current = { preview, resolve };
+              setRestoredExecution(null);
               setCompletedCanvas(null);
               setOperation(preview);
             });
@@ -755,9 +789,18 @@ export default function App() {
         setInputEpoch((n) => n + 1);
       }
       pending.current = null;
+      queryClient.setQueryData(
+        [
+          "pending-operation",
+          value.preview.projectId,
+          value.preview.projectRevision,
+        ],
+        null,
+      );
       setOperation(null);
       setExecutionActive(false);
       setExecutionView(null);
+      setRestoredExecution(null);
       value.resolve(next);
     } catch (e) {
       setOperationError(e instanceof Error ? e.message : "操作失败");
@@ -784,6 +827,69 @@ export default function App() {
           ? "已放弃未提交步骤，返回原工程手动编辑。"
           : "已取消执行，原工程保持不变。",
       );
+    }
+  }
+  async function restorePendingOperation() {
+    if (!project || recoveryBusy || pending.current) return;
+    const id = project.id;
+    setRecoveryBusy(true);
+    try {
+      const response = await pendingOperation.refetch();
+      if (response.error) throw response.error;
+      const value = response.data;
+      if (!value || pRef.current?.id !== id) return;
+      if (value.committing || value.conflict || value.executionError)
+        throw new Error(
+          value.conflict ||
+            value.executionError ||
+            "此批次正在保存，请重新读取状态。",
+        );
+      void receive(value.preview, true).catch((cause) =>
+        setOperationError(
+          cause instanceof Error ? cause.message : "无法恢复预览",
+        ),
+      );
+      setPlaying(false);
+      setRightTab("ai");
+      setStepApproval((v) => ({ ...v, automatic: false }));
+      if (value.execution) {
+        setRestoredExecution(value.execution);
+        setExecutionView(value.execution);
+        setExecutionActive(true);
+      }
+      setNotice(
+        "已找回未保存批次。保持停止，请审阅后手动继续或放弃；未请求模型。",
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法恢复未保存批次");
+    } finally {
+      setRecoveryBusy(false);
+    }
+  }
+  async function discardPendingOperation() {
+    const value = pendingOperation.data;
+    if (!value || recoveryBusy || value.committing) return;
+    setRecoveryBusy(true);
+    try {
+      await api("/projects/" + value.preview.projectId + "/discard-operation", {
+        previewId: value.preview.id,
+      });
+      queryClient.setQueryData(
+        [
+          "pending-operation",
+          value.preview.projectId,
+          value.preview.projectRevision,
+        ],
+        null,
+      );
+      await pendingOperation.refetch();
+      setNotice("已放弃未保存批次，原工程未修改。");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "无法放弃批次，请重新读取状态",
+      );
+    } finally {
+      setRecoveryBusy(false);
     }
   }
   async function reviseCanvasPlan(goal: string) {
@@ -1770,6 +1876,69 @@ export default function App() {
               </Empty>
             ) : (
               <>
+                {recoveryVisible &&
+                  (pendingOperation.isPending ||
+                    pendingOperation.error ||
+                    pendingOperation.data) && (
+                    <section
+                      className="operation-recovery-notice"
+                      aria-label="未保存批次恢复"
+                    >
+                      <div>
+                        <strong>
+                          {pendingOperation.isPending
+                            ? "正在检查未保存批次…"
+                            : pendingOperation.error
+                              ? "未能读取暂存状态"
+                              : pendingOperation.data?.committing
+                                ? "此批次正在保存"
+                                : "发现未保存的编辑批次"}
+                        </strong>
+                        <p>
+                          {pendingOperation.error?.message ||
+                            pendingOperation.data?.conflict ||
+                            pendingOperation.data?.executionError ||
+                            (pendingOperation.data?.execution
+                              ? `已实际暂存 ${pendingOperation.data.execution.cursor}/${pendingOperation.data.execution.total} 步；恢复后不自动执行或保存。`
+                              : pendingOperation.data
+                                ? "找回原方案继续审阅，或明确放弃；不重发模型请求。"
+                                : "只读取状态，不执行编辑。")}
+                        </p>
+                      </div>
+                      {pendingOperation.data && (
+                        <>
+                          <button
+                            className="button primary"
+                            disabled={
+                              recoveryBusy ||
+                              pendingOperation.data.committing ||
+                              !!pendingOperation.data.conflict ||
+                              !!pendingOperation.data.executionError
+                            }
+                            onClick={() => void restorePendingOperation()}
+                          >
+                            恢复审阅
+                          </button>
+                          <button
+                            className="button"
+                            disabled={
+                              recoveryBusy || pendingOperation.data.committing
+                            }
+                            onClick={() => void discardPendingOperation()}
+                          >
+                            放弃未保存批次
+                          </button>
+                        </>
+                      )}
+                      <button
+                        className="button"
+                        disabled={recoveryBusy || pendingOperation.isFetching}
+                        onClick={() => void pendingOperation.refetch()}
+                      >
+                        重新读取状态
+                      </button>
+                    </section>
+                  )}
                 <div className="projectbar">
                   <div className="project-heading">
                     <button
@@ -2320,6 +2489,7 @@ export default function App() {
                         />
                         {executionActive && operation && (
                           <OperationExecutionPanel
+                            initialView={restoredExecution}
                             detailsHost={canvasDetailsHost}
                             key={operation.id}
                             preview={operation}

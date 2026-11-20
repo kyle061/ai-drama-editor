@@ -27,6 +27,7 @@ export function OperationExecutionPanel({
   onOptions,
   onRevise,
   detailsHost,
+  initialView,
 }: {
   preview: OperationPreview;
   busy: boolean;
@@ -39,6 +40,7 @@ export function OperationExecutionPanel({
   onOptions: (options: StepApprovalOptions) => void;
   onRevise: (goal: string) => Promise<void>;
   detailsHost: HTMLElement | null;
+  initialView?: OperationExecution | null;
 }) {
   const [view, setView] = useState<OperationExecution | null>(null);
   const [error, setError] = useState("");
@@ -67,14 +69,21 @@ export function OperationExecutionPanel({
   useEffect(() => {
     let active = true;
     halt.current = false;
-    begin.current ??= api<OperationExecution>(route, {
-      previewId: preview.id,
-      action: "start",
-    });
+    begin.current ??= initialView
+      ? Promise.resolve(initialView)
+      : api<OperationExecution>(route, {
+          previewId: preview.id,
+          action: "start",
+        });
     void begin.current
       .then((next) => {
         if (active) {
-          if (next.cursor > 0) halt.current = true;
+          if (initialView || next.cursor > 0) {
+            halt.current = true;
+            if (next.state === "running") setBackgroundPaused(true);
+          }
+          if (next.state === "failed")
+            setError(next.error || "此前执行失败，工程尚未保存");
           if (next.state === "ready") {
             committed.current = true;
             setNeedsSave(true);
@@ -259,13 +268,15 @@ export function OperationExecutionPanel({
           <h2 className="font-semibold text-[15px]">
             {busy
               ? "正在原子保存"
-              : view?.state === "paused"
-                ? "执行已暂停"
-                : error
-                  ? "执行已停止推进"
-                  : backgroundPaused
-                    ? "已停止倒计时"
-                    : "逐步执行剪辑"}
+              : view?.state === "ready"
+                ? "暂存已完成，等待保存"
+                : view?.state === "paused"
+                  ? "执行已暂停"
+                  : error
+                    ? "执行已停止推进"
+                    : backgroundPaused
+                      ? "已停止倒计时"
+                      : "逐步执行剪辑"}
           </h2>
         </div>
         <div
@@ -419,6 +430,15 @@ export function OperationExecutionPanel({
                   保留当前暂存供审阅；修订方案将从原工程重新预览，全部批准后再保存。此按钮会请求当前规划模型，不重新识别原声。
                 </p>
               </form>
+            )}
+            {!denied && view?.state === "paused" && (
+              <button
+                className="button"
+                disabled={disabled}
+                onClick={() => setDenied(true)}
+              >
+                修改暂停批次的要求
+              </button>
             )}
             {view?.last && (
               <details className="canvas-receipt-details">

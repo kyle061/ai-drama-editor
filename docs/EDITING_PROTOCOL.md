@@ -102,4 +102,6 @@ OperationPreview可选`executionAvailable`仅在Go核实可执行时为true。Ap
 
 start绑定原快照/批准结果/操作回执；advance实际调用Go原apply，核对本步受影响before/after再返回cursor/version、当前clips/cues及实际last回执。参数和目标不匹配、未知命令、失败一律停止；中途可暂时重叠，只有最终完整EDL与批准结果一致才ready。分割字幕的新ID由原字幕/组ID及右片段ID稳定派生，不改已有ID。
 
+浏览器刷新可用`GET /api/projects/:id/pending-operation`发现本工程原预览；返回`null`或`{preview,committing,execution?,conflict?,executionError?}`。沿用Bearer/工程归属、Store保存屏障和10分钟清理；响应为克隆副本，Go仅执行view，不新建执行或修改工程。恢复前重读基线；客户端使用原预览ID/真实version关闭自动审批，running保持停止、paused保持暂停、ready等待人工保存。工程冲突或Go状态丢失不允许恢复，可重读或显式discard；提交中discard返回preview_busy，不能伪称已放弃。重新准备预览仍沿用既有清理旧预览逻辑。此能力仅跨页面刷新，不提供跨服务重启的暂存持久化。
+
 原confirm-operation在执行开始后必须读取Go ready回执，复核原工程/源文件并通过唯一Store一次原子保存，实际记录随原历史保存。取消、接管、失败及进度查看不提交；保存失败保留ready回执供显式重试，不重执行Command或模型。接管回原工程手动操作，不把未批准的半批结果保存。UI断连停止发下一步，需人工读取进度再决定；读取ready结果也需人工保存，不能因GET自动提交。应用重启后临时预览/执行失效，原工程及持久分析方案保留，不自动恢复或付费重试。验收与限制见[OPERATION_EXECUTION_ACCEPTANCE.md](OPERATION_EXECUTION_ACCEPTANCE.md)。
