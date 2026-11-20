@@ -13,6 +13,7 @@ export const operationNames: Record<string, string> = {
   updateCue: "修改字幕",
   deleteCue: "删除字幕",
   setCrop: "调整画面焦点",
+  setVideoLayout: "调整画面层与位置尺寸",
   setAudioFades: "声音淡入淡出",
 };
 export function operationTarget(

@@ -52,6 +52,7 @@ import {
   Keyboard,
   HardDrive,
   MonitorPlay,
+  PictureInPicture2,
   CheckCircle2,
 } from "lucide-react";
 import type {
@@ -1893,6 +1894,39 @@ export default function App() {
                                 >
                                   <Plus />
                                 </button>
+                                {(a.kind === "video" || a.kind === "image") && (
+                                  <button
+                                    className="button subtle mt-1 w-full justify-center text-xs"
+                                    aria-label={
+                                      "将 " + a.name + " 添加为画中画"
+                                    }
+                                    disabled={blocked || a.status !== "ready"}
+                                    onClick={() =>
+                                      void action(
+                                        "overlay",
+                                        {
+                                          assetId: a.id,
+                                          atMs: Math.round(playhead),
+                                        },
+                                        "添加画中画",
+                                      ).then((next) => {
+                                        const added = next?.clips.find(
+                                          (c) =>
+                                            !project.clips.some(
+                                              (old) => old.id === c.id,
+                                            ),
+                                        );
+                                        if (added) {
+                                          setSelected(added.id);
+                                          setRightTab("properties");
+                                        }
+                                      })
+                                    }
+                                  >
+                                    <PictureInPicture2 size={14} />
+                                    画中画
+                                  </button>
+                                )}
                               </div>
                             ))}
                         </div>
@@ -2204,6 +2238,7 @@ export default function App() {
                       <Inspector
                         key={selected + inputEpoch}
                         clip={selectedClip}
+                        aspect={project.aspect}
                         asset={project.assets.find(
                           (a) => a.id === selectedClip?.assetId,
                         )}

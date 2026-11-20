@@ -94,6 +94,52 @@ export async function verifyVideoLayersPackage({
   );
   p = await call(route);
   assert.equal(p.clips.find((c) => c.id === overlay).box.x, 1200);
+  const layoutBaseline = JSON.stringify(p.clips);
+  let extra = await call(route + "/overlay", {
+    assetId: p.clips.find((c) => c.id === main).assetId,
+    atMs: 2000,
+  });
+  assert.equal(extra.operations.length, 1);
+  p = await call(route + "/confirm-operation", { previewId: extra.id });
+  assert.equal(p.clips.length, 3);
+  assert.equal(p.clips.find((c) => c.id === main).timelineInMs, 0);
+  extra = await call(route + "/undo", {});
+  p = await call(route + "/confirm-operation", { previewId: extra.id });
+  assert.equal(JSON.stringify(p.clips), layoutBaseline);
+  const contextBefore = await call(route + "/batch-context");
+  extra = await call(route + "/batch-edit", {
+    base: contextBefore.base,
+    ops: [
+      { op: "move", clip: overlay, at: 0.5, track: "top" },
+      {
+        op: "set",
+        clip: overlay,
+        field: "box",
+        value: { x: 100, y: 100, w: 640, h: 360 },
+      },
+    ],
+  });
+  assert.equal(extra.operations.length, 2);
+  p = await call(route + "/confirm-operation", { previewId: extra.id });
+  assert.equal(p.clips.find((c) => c.id === overlay).videoLayer, 2);
+  extra = await call(route + "/undo", {});
+  p = await call(route + "/confirm-operation", { previewId: extra.id });
+  assert.equal(JSON.stringify(p.clips), layoutBaseline);
+  const currentContext = await call(route + "/batch-context");
+  await assert.rejects(
+    call(route + "/batch-edit", {
+      base: currentContext.base,
+      ops: [
+        {
+          op: "set",
+          clip: overlay,
+          field: "box",
+          value: { x: 0, y: 0, w: 640, h: 360, r: 30 },
+        },
+      ],
+    }),
+    /矩形|旋转/,
+  );
   await call(route + "/export", { subtitleMode: "sidecar" });
   for (let i = 0; i < 1800; i++) {
     p = await call(route);
@@ -140,6 +186,8 @@ export async function verifyVideoLayersPackage({
     projectId: p.id,
     modelRequests: 0,
     layerCount: 2,
+    overlayAction: true,
+    mepBoxAndTrack: true,
     atomicCancelConfirmUndoRedo: true,
     canonicalEdl: true,
     reopened: true,

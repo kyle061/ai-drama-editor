@@ -118,8 +118,10 @@ export function BatchEditor({
         />
         <p className="leading-5 text-[var(--muted)]">
           支持 cut、move、remove、add 和 set 的
-          at／time／volume。文件、HTML、动画、速度和额外轨道暂不支持；这不是完整
-          MEP 文件协作服务。
+          at／time／volume／box（画布像素）。move/add 可选当前画面轨编号（0
+          为最上层）或
+          top，最多四层；文件、HTML、旋转、动画和速度暂不支持。这不是完整 MEP
+          文件协作服务。
         </p>
         {error && (
           <p role="alert" className="warning">

@@ -14,8 +14,18 @@
 
 ## 兼容发布
 
-先发布可读取/预览/恢复/导出布局的版本，默认不创建；隔离验收设置AUTO_STUDIO_VIDEO_LAYERS=1。包内新增videoLayersFixture验证真实图片叠加、取消/确认/撤销重做/重读、规范EDL、MP4完整解码与叠加位置RGB测量；模型请求0。两平台和服务器通过后再默认开启UI/MEP创建。本文件不提前记作整个M2交付。
+兼容版242dfe0ece9e1c58d75e240ab6e7f6417fdd3b37已先发布读取/预览/恢复/导出布局，默认不创建。Verify/deploy 44689236353、Desktop/release 44689236360全部成功，两平台videoLayersFixture实际像素、清单及GitHub资产摘要通过后，操作版才默认启用。AUTO_STUDIO_VIDEO_LAYERS=0可关闭新布局创建并保留读取/渲染。
+
+操作版在素材卡片直接添加画中画，自动选中并打开原属性，支持精确矩形、层级、开始位置和四种预设。新增POST /api/projects/:id/overlay仍返回原OperationPreview；私有Go /api/v1/editor/overlay只返回原子命令，不保存工程。MEP add/move可选track（当前画面轨编号0最上层，或top新建上层），set.box/null；按同一批前序操作后的层序解析，bottom/旋转明确拒绝。参考公开MEP规范固定至8304ffcc722628aae491725dddc9a85c02a9ca95。本次不抵扣完整MEP宿主或整个M2。
 
 ## 尚未交付
 
 任意多音频轨、旋转/透视/关键帧、图文代码场景、MotionGit模板/.motion运行时、AI自动匹配补充素材与完整MEP1文件宿主仍在清单中。四层合成不抵扣这些能力，也不抵扣真实语音识别或三类长素材验收。
+
+## 实际验证
+
+本地20文件128项App、136项Python、Go8包、editor/httpapi race、构建、15项部署回归和3项发布门禁通过。Go新增真实多视频/PNG叠加、坐标像素、完整MP4解码、原子回滚与轨道映射；App新增真实上传→原预览→确认→重启→撤销集成测试。生成文件由唯一Schema重生成。
+
+实际浏览器通过素材卡片添加、自动打开属性、分屏/精确位置/换层、播放、撤销重做和刷新重开；日常操作没有确认弹窗。使用公开CC0 MDN flower样片及同源抽帧，无模型请求。明确合成像素夹具MP4完整解码，叠加位置RGB为[251,0,0]，不冒充AI质量。实际CC0成片与最终发布证据在本节补录。
+
+![真实多画面工作台](screenshots/layers-workbench.jpg)

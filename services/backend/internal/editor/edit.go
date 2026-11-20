@@ -220,16 +220,13 @@ func apply(p *Project, cmd Command) error {
 			p.Clips[i].VideoLayer = *cmd.VideoLayer
 		}
 		if cmd.Box != nil {
-			if string(cmd.Box) == "null" {
-				p.Clips[i].Box = nil
-			} else {
-				var box VideoBox
-				if err := strictJSON(cmd.Box, &box); err != nil {
-					return errors.New("画面位置尺寸无效")
-				}
-				p.Clips[i].Box = &box
+			box, err := decodeVideoBox(cmd.Box)
+			if err != nil {
+				return err
 			}
+			p.Clips[i].Box = box
 		}
+
 	case "setCrop":
 		if cmd.CropX == nil || cmd.CropY == nil || *cmd.CropX < 0 || *cmd.CropX > 1 || *cmd.CropY < 0 || *cmd.CropY > 1 {
 			return errors.New("画面焦点必须为 0～1")
@@ -376,6 +373,12 @@ func apply(p *Project, cmd Command) error {
 			}
 		}
 	case "move":
+		if cmd.VideoLayer != nil {
+			if !VideoLayersEnabled() || c.Track != "video" || *cmd.VideoLayer < 0 || *cmd.VideoLayer > 3 || cmd.Ripple == nil || *cmd.Ripple {
+				return errors.New("跨画面层移动需0～3层及非波纹模式")
+			}
+			p.Clips[i].VideoLayer = *cmd.VideoLayer
+		}
 		if cmd.Ripple != nil && !*cmd.Ripple {
 			if cmd.TimelineInMS == nil || *cmd.TimelineInMS < 0 {
 				return errors.New("缺少有效移动位置")

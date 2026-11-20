@@ -57,6 +57,8 @@ export function validateReport(report, target, revision) {
   for (const field of [
     "atomicCancelConfirmUndoRedo",
     "canonicalEdl",
+    "overlayAction",
+    "mepBoxAndTrack",
     "reopened",
     "exported",
     "fullDecode",

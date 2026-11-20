@@ -170,6 +170,12 @@ export async function startBackend(directory: string) {
           reply,
         }),
     } satisfies AssistantExecutor,
+    overlayPrepare: (project: Project, assetId: string, atMs: number) =>
+      request<{ commands: Command[] }>("/editor/overlay", {
+        project,
+        assetId,
+        atMs,
+      }),
     batchContext: (project: Project) =>
       request<unknown>("/editor/batch/context", { project }),
     batchPrepare: (project: Project, batch: unknown) =>

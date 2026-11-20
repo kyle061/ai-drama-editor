@@ -42,6 +42,7 @@ func TestBatchMEPOpsAtomicNonRippleAndStableCutIDs(t *testing.T) {
 	}
 }
 func TestBatchRejectsConflictsFilesUnknownFieldsAndAnyPartialCommit(t *testing.T) {
+	t.Setenv("AUTO_STUDIO_VIDEO_LAYERS", "0")
 	s, p := fixture(t)
 	defer s.Close()
 	for _, ops := range []string{

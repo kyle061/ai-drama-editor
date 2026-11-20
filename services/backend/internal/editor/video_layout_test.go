@@ -82,6 +82,15 @@ func TestVideoLayerActualPreviewExportAndMix(t *testing.T) {
 	p.Assets = append(p.Assets, Asset{ID: "red", Kind: "image", Path: imagePath, Name: "synthetic-red.png", DurationMS: 1000, Status: "ready"})
 	overlay := Clip{ID: "overlay", AssetID: "red", Track: "video", VideoLayer: 1, TimelineInMS: 200, SourceOutMS: 600, Box: &VideoBox{X: 1200, Y: 100, W: 640, H: 360}, CropX: .5, CropY: .5, AudioStatus: "none", Volume: 1}
 	p.Clips = append(p.Clips, overlay)
+	broll := p.Clips[0]
+	broll.ID = "broll"
+	broll.VideoLayer = 2
+	broll.TimelineInMS = 200
+	broll.SourceOutMS = 600
+	broll.Volume = .1
+	broll.Box = &VideoBox{X: 100, Y: 100, W: 640, H: 360}
+	p.Clips = append(p.Clips, broll)
+
 	// Independent audio overlaps the main picture without losing either channel.
 	audio := p.Clips[0]
 	audio.ID = "audio"
@@ -132,5 +141,60 @@ func TestVideoLayerActualPreviewExportAndMix(t *testing.T) {
 	}
 	if _, err = os.Stat(strings.TrimSuffix(job.OutputPath, ".mp4") + ".srt"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMEPBoxAndOrderedTrackConversion(t *testing.T) {
+	t.Setenv("AUTO_STUDIO_VIDEO_LAYERS", "1")
+	_, p := fixture(t)
+	result, err := PrepareBatch(p, batchRaw(p, `[{"op":"add","track":"top","clip":{"id":"overlay","src":"asset://asset","at":0,"time":[0,1],"box":{"x":100,"y":100,"w":640,"h":360}}},{"op":"add","track":"top","clip":{"id":"top","src":"asset://asset","at":0,"time":[0,1]}},{"op":"move","clip":"overlay","at":1.2,"track":0},{"op":"set","clip":"overlay","field":"box","value":null}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := result.Project.Clips[1]
+	if c.ID != "overlay" || c.VideoLayer != 2 || c.TimelineInMS != 1200 || c.Box != nil {
+		t.Fatal("MEP track0 not current top", c)
+	}
+	if p.Clips[0].VideoLayer != 0 || len(p.Clips) != 1 {
+		t.Fatal("caller changed")
+	}
+	for _, ops := range []string{
+		`[{"op":"move","clip":"clip","at":0,"track":"bottom"}]`,
+		`[{"op":"set","clip":"clip","field":"box","value":{"x":0,"y":0,"w":600,"h":300,"r":15}}]`,
+		`[{"op":"set","clip":"clip","field":"box","value":{"w":600,"h":300}}]`,
+		`[{"op":"set","clip":"clip","field":"box","value":{"x":1800,"y":0,"w":600,"h":300}}]`,
+		`[{"op":"cut","clip":"clip","at":1,"track":0}]`,
+	} {
+		if _, err := PrepareBatch(p, batchRaw(p, ops)); err == nil {
+			t.Fatal("unsupported or invalid layout accepted", ops)
+		}
+	}
+}
+
+func TestOverlayPresetUsesExistingAssetFreeLayerAndNoMainRipple(t *testing.T) {
+	t.Setenv("AUTO_STUDIO_VIDEO_LAYERS", "1")
+	_, p := fixture(t)
+	for layer := 1; layer <= 3; layer++ {
+		commands, err := OverlayCommands(p, "asset", 500)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := ApplyCommands(p, commands)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p = result.Project
+		if p.Clips[len(p.Clips)-1].VideoLayer != layer {
+			t.Fatal("not first free layer")
+		}
+	}
+	if _, err := OverlayCommands(p, "asset", 500); err == nil {
+		t.Fatal("capacity ignored")
+	}
+	if p.Clips[0].TimelineInMS != 0 {
+		t.Fatal("main rippled")
+	}
+	if _, err := OverlayCommands(p, "unknown", 0); err == nil {
+		t.Fatal("unregistered source accepted")
 	}
 }

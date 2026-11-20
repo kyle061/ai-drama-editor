@@ -679,7 +679,9 @@ export function Timeline(p: Props) {
                     {track === "video" ? (
                       <>
                         <Plus />
-                        导入素材，开始你的剪辑
+                        {layer
+                          ? "从素材卡片添加画中画"
+                          : "导入素材，开始你的剪辑"}
                       </>
                     ) : track === "audio" ? (
                       "添加音乐或配音"

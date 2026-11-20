@@ -111,6 +111,11 @@ export class Engine {
       project: Project,
       request: unknown,
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public overlayPreparer?: (
+      project: Project,
+      assetId: string,
+      atMs: number,
+    ) => Promise<{ commands: Command[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -281,6 +286,13 @@ export class Engine {
     const result = await this.assistant.prepare(p, input, transcripts, reply);
     signal?.throwIfAborted();
     return this.applyAssistantResult(p, result);
+  }
+  async overlay(p: Project, assetId: string, atMs: number) {
+    this.assertIdle(p);
+    if (!this.overlayPreparer)
+      throw new AppError("backend", "缺少Go画面布局服务");
+    const result = await this.overlayPreparer(p, assetId, atMs);
+    return this.mutate(p, result.commands, "添加画中画");
   }
   async batchEdit(p: Project, request: unknown) {
     this.assertIdle(p);

@@ -104,6 +104,7 @@ const cmdSchema = z.discriminatedUnion("type", [
 
 export const PREVIEW_ACTIONS = new Set([
   "append",
+  "overlay",
   "duplicate",
   "update",
   "edit",
@@ -227,6 +228,14 @@ async function applyAction(
     case "restore-edl": {
       const b = z.object({ edl: z.unknown() }).strict().parse(body);
       await engine.restoreEdl(p, b.edl);
+      break;
+    }
+    case "overlay": {
+      const b = z
+        .object({ assetId: z.string(), atMs: number.nonnegative() })
+        .strict()
+        .parse(body);
+      await engine.overlay(p, b.assetId, b.atMs);
       break;
     }
     case "append": {
@@ -571,6 +580,7 @@ export class OperationService {
         this.engine.productionAssembler,
         this.engine.assistant,
         this.engine.batchExecutor,
+        this.engine.overlayPreparer,
       );
     try {
       this.engine.assertIdle(p);

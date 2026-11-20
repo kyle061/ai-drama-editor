@@ -89,6 +89,7 @@ export async function startServer(
     backend.productionAssembly,
     backend.assistant,
     backend.batchPrepare,
+    backend.overlayPrepare,
   );
   const operations = new OperationService(
     store,

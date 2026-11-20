@@ -52,6 +52,8 @@ const report = (target) => ({
     planCalls: 1,
   },
   videoLayersFixture: {
+    overlayAction: true,
+    mepBoxAndTrack: true,
     result: "PASS",
     modelRequests: 0,
     layerCount: 2,

@@ -10,14 +10,23 @@ import {
   Clock3,
   ChevronDown,
 } from "lucide-react";
-import type { Clip, MediaAsset, Command } from "../core/types";
+import { frameSize } from "../core/time";
+import type {
+  Aspect,
+  VideoBox,
+  Clip,
+  MediaAsset,
+  Command,
+} from "../core/types";
 export function Inspector({
   clip,
+  aspect,
   asset,
   disabled,
   onSave,
 }: {
   clip?: Clip;
+  aspect: Aspect;
   asset?: MediaAsset;
   disabled: boolean;
   onSave: (commands: Command[], label: string) => unknown;
@@ -99,6 +108,15 @@ export function Inspector({
           {clip.locked ? <LockKeyhole /> : <LockKeyholeOpen />}
         </button>
       </div>
+      {clip.track === "video" && (
+        <VideoLayoutControls
+          key={clip.id}
+          clip={clip}
+          aspect={aspect}
+          disabled={locked}
+          onSave={onSave}
+        />
+      )}
       {asset && (
         <details className="property-group" open>
           <summary className="cursor-pointer text-xs font-semibold">
@@ -460,5 +478,189 @@ export function Inspector({
         </section>
       )}
     </div>
+  );
+}
+
+function VideoLayoutControls({
+  clip,
+  aspect,
+  disabled,
+  onSave,
+}: {
+  clip: Clip;
+  aspect: Aspect;
+  disabled: boolean;
+  onSave: (commands: Command[], label: string) => unknown;
+}) {
+  const size = frameSize(aspect, "1080");
+  const full: VideoBox = { x: 0, y: 0, w: size.width, h: size.height };
+  const [box, setBox] = useState<VideoBox>(clip.box ?? full);
+  const [layer, setLayer] = useState(clip.videoLayer ?? 0);
+  const [at, setAt] = useState(clip.timelineInMs / 1000);
+  useEffect(() => {
+    setBox(clip.box ?? full);
+    setLayer(clip.videoLayer ?? 0);
+    setAt(clip.timelineInMs / 1000);
+  }, [
+    clip.box?.x,
+    clip.box?.y,
+    clip.box?.w,
+    clip.box?.h,
+    clip.videoLayer,
+    clip.timelineInMs,
+    aspect,
+  ]);
+  const valid =
+    Object.values(box).every(Number.isFinite) &&
+    box.x >= 0 &&
+    box.y >= 0 &&
+    box.w >= 2 &&
+    box.h >= 2 &&
+    box.x + box.w <= size.width &&
+    box.y + box.h <= size.height &&
+    Number.isFinite(at) &&
+    at >= 0;
+  function preset(value: VideoBox | null) {
+    void onSave(
+      [{ type: "setVideoLayout", clipId: clip.id, box: value }],
+      "调整画面布局",
+    );
+  }
+  const changed =
+    JSON.stringify(box) !== JSON.stringify(clip.box ?? full) ||
+    layer !== (clip.videoLayer ?? 0) ||
+    at * 1000 !== clip.timelineInMs;
+  return (
+    <section className="property-group">
+      <h3>
+        <Focus />
+        画面布局
+      </h3>
+      <div className="property-grid">
+        <label>
+          画面层
+          <select
+            aria-label="画面层"
+            value={layer}
+            disabled={disabled}
+            onChange={(e) => setLayer(+e.target.value)}
+          >
+            {[3, 2, 1, 0].map((n) => (
+              <option key={n} value={n}>
+                V{n + 1} · {n ? "叠加" : "主画面"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          开始位置（秒）
+          <input
+            aria-label="画面开始位置"
+            type="number"
+            min={0}
+            step={0.1}
+            value={Number.isFinite(at) ? at : ""}
+            disabled={disabled}
+            onChange={(e) => setAt(e.target.valueAsNumber)}
+          />
+        </label>
+      </div>
+      <div className="my-3 flex flex-wrap gap-2" aria-label="常用画面布局">
+        <button
+          className="button subtle"
+          disabled={disabled}
+          onClick={() => preset(null)}
+        >
+          铺满
+        </button>
+        <button
+          className="button subtle"
+          disabled={disabled}
+          onClick={() =>
+            preset({
+              x: Math.round(size.width * 0.65),
+              y: Math.round(size.height * 0.05),
+              w: Math.round(size.width * 0.3),
+              h: Math.round(size.height * 0.3),
+            })
+          }
+        >
+          右上画中画
+        </button>
+        <button
+          className="button subtle"
+          disabled={disabled}
+          onClick={() =>
+            preset({ x: 0, y: 0, w: size.width / 2, h: size.height })
+          }
+        >
+          左半屏
+        </button>
+        <button
+          className="button subtle"
+          disabled={disabled}
+          onClick={() =>
+            preset({
+              x: size.width / 2,
+              y: 0,
+              w: size.width / 2,
+              h: size.height,
+            })
+          }
+        >
+          右半屏
+        </button>
+      </div>
+      <div className="property-grid">
+        {(
+          [
+            ["x", "横向位置"],
+            ["y", "纵向位置"],
+            ["w", "画面宽度"],
+            ["h", "画面高度"],
+          ] as const
+        ).map(([key, label]) => (
+          <label key={key}>
+            {label}（px）
+            <input
+              aria-label={label}
+              type="number"
+              min={key === "w" || key === "h" ? 2 : 0}
+              step={2}
+              value={Number.isFinite(box[key]) ? box[key] : ""}
+              disabled={disabled}
+              onChange={(e) =>
+                setBox({ ...box, [key]: e.target.valueAsNumber })
+              }
+            />
+          </label>
+        ))}
+      </div>
+      {!valid && (
+        <p className="hint" role="alert">
+          位置和尺寸需在 {size.width} × {size.height} 画布内，宽高至少 2 像素。
+        </p>
+      )}
+      <button
+        className="button full"
+        disabled={disabled || !valid || !changed}
+        onClick={() => {
+          const commands: Command[] = [
+            { type: "setVideoLayout", clipId: clip.id, videoLayer: layer, box },
+          ];
+          if (at * 1000 !== clip.timelineInMs)
+            commands.push({
+              type: "move",
+              clipId: clip.id,
+              timelineInMs: Math.round(at * 1000),
+              ripple: false,
+            });
+          void onSave(commands, "调整画面布局");
+        }}
+      >
+        应用布局
+      </button>
+      <p className="hint">层号越大越靠上。仅调整当前片段，保存后可撤销。</p>
+    </section>
   );
 }

@@ -29,9 +29,19 @@ func BatchContext(p Project) map[string]any {
 		assets = append(assets, map[string]any{"src": "asset://" + a.ID, "name": a.Name, "kind": a.Kind, "duration": a.DurationMS / 1000, "status": a.Status})
 	}
 	for _, c := range p.Clips {
-		clips = append(clips, map[string]any{"id": c.ID, "src": "asset://" + c.AssetID, "track": c.Track, "at": c.TimelineInMS / 1000, "time": [2]float64{c.SourceInMS / 1000, c.SourceOutMS / 1000}, "volume": c.Volume, "locked": c.Locked, "mustKeep": c.MustKeep})
+		clips = append(clips, map[string]any{"videoLayer": c.VideoLayer, "box": c.Box, "id": c.ID, "src": "asset://" + c.AssetID, "track": c.Track, "at": c.TimelineInMS / 1000, "time": [2]float64{c.SourceInMS / 1000, c.SourceOutMS / 1000}, "volume": c.Volume, "locked": c.Locked, "mustKeep": c.MustKeep})
 	}
-	return map[string]any{"format": "ai-auto-studio/batch-context@1", "base": batchRevision(p), "projectId": p.ID, "units": "seconds", "ops": []string{"cut", "move", "remove", "set:at", "set:time", "set:volume", "add"}, "limits": map[string]any{"operations": 100, "volume": 2, "track": "existing media track only", "src": "registered asset:// only", "approval": "required; entire batch, one undo", "compatibility": "restricted MEP ops import, not MEP 1 host or .motion runtime"}, "assets": assets, "clips": clips, "request": map[string]any{"base": batchRevision(p), "ops": []any{}}}
+	context := map[string]any{"format": "ai-auto-studio/batch-context@1", "base": batchRevision(p), "projectId": p.ID, "units": "seconds", "ops": []string{"cut", "move", "remove", "set:at", "set:time", "set:volume", "add"}, "limits": map[string]any{"operations": 100, "volume": 2, "track": "existing media track only", "src": "registered asset:// only", "approval": "required; entire batch, one undo", "compatibility": "restricted MEP ops import, not MEP 1 host or .motion runtime"}, "assets": assets, "clips": clips, "request": map[string]any{"base": batchRevision(p), "ops": []any{}}}
+	if VideoLayersEnabled() {
+		tracks := []map[string]any{}
+		for i, layer := range mepLayers(p) {
+			tracks = append(tracks, map[string]any{"track": i, "videoLayer": layer, "name": fmt.Sprintf("V%d", layer+1)})
+		}
+		context["videoTracks"] = tracks
+		context["ops"] = []string{"cut", "move", "move:track", "remove", "set:at", "set:time", "set:volume", "set:box", "add"}
+		context["layoutLimits"] = map[string]any{"maxVideoLayers": 4, "box": "canvas pixels x/y/w/h; null=full frame; no rotation", "track": "current videoTracks index (0 top); top creates new top layer; bottom unsupported"}
+	}
+	return context
 }
 func strictJSON(raw []byte, out any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -53,6 +63,7 @@ type batchOperation struct {
 	Field  string          `json:"field,omitempty"`
 	Value  json.RawMessage `json:"value,omitempty"`
 	Ripple *bool           `json:"ripple,omitempty"`
+	Track  json.RawMessage `json:"track,omitempty"`
 }
 
 func batchSeconds(v float64) (float64, error) {
@@ -98,6 +109,7 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 			At     *float64        `json:"at"`
 			Time   json.RawMessage `json:"time"`
 			Volume *float64        `json:"volume,omitempty"`
+			Box    json.RawMessage `json:"box,omitempty"`
 		}
 		if strictJSON(op.Clip, &value) != nil || !strings.HasPrefix(value.Src, "asset://") || value.At == nil || len(value.Time) == 0 {
 			return cmd, errors.New("add需工程已登记asset://素材、at和time；不接受文件路径或页面")
@@ -156,6 +168,26 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 		}
 		cmd.Type = "addClip"
 		cmd.Clip = &Clip{ID: value.ID, AssetID: asset.ID, Track: track, TimelineInMS: at, SourceInMS: start, SourceOutMS: end, Volume: volume, CropX: .5, CropY: .5, AudioStatus: audio}
+		if len(op.Track) != 0 {
+			if asset.Kind == "audio" {
+				return cmd, errors.New("声音片段不支持画面轨道")
+			}
+			layer, err := mepLayer(p, op.Track)
+			if err != nil {
+				return cmd, err
+			}
+			cmd.Clip.VideoLayer = layer
+		}
+		if len(value.Box) != 0 {
+			if !VideoLayersEnabled() {
+				return cmd, errors.New("画面布局指令尚未启用")
+			}
+			box, err := decodeVideoBox(value.Box)
+			if err != nil {
+				return cmd, err
+			}
+			cmd.Clip.Box = box
+		}
 		return cmd, nil
 	}
 	clipID, err := batchClipID(op.Clip)
@@ -172,7 +204,7 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 	}
 	switch op.Op {
 	case "cut", "move":
-		if op.At == nil || op.Field != "" || len(op.Value) != 0 || op.Ripple != nil {
+		if op.At == nil || op.Field != "" || len(op.Value) != 0 || op.Ripple != nil || op.Op == "cut" && len(op.Track) != 0 {
 			return cmd, errors.New("cut/move只接受clip和at")
 		}
 		at, err := batchSeconds(*op.At)
@@ -180,6 +212,16 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 			return cmd, err
 		}
 		if op.Op == "move" {
+			if len(op.Track) != 0 {
+				if p.Clips[idx].Track != "video" {
+					return cmd, errors.New("声音片段不支持画面轨道")
+				}
+				layer, err := mepLayer(p, op.Track)
+				if err != nil {
+					return cmd, err
+				}
+				cmd.VideoLayer = &layer
+			}
 			cmd.Type = "move"
 			cmd.TimelineInMS = &at
 			return cmd, nil
@@ -198,7 +240,7 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 		}
 		return cmd, errors.New("分割ID已达上限")
 	case "remove":
-		if op.At != nil || op.Field != "" || len(op.Value) != 0 {
+		if op.At != nil || op.Field != "" || len(op.Value) != 0 || len(op.Track) != 0 {
 			return cmd, errors.New("remove只接受clip和ripple")
 		}
 		cmd.Type = "delete"
@@ -207,10 +249,21 @@ func batchCommand(p Project, raw json.RawMessage, sequence int, requestHash stri
 		}
 		return cmd, nil
 	case "set":
-		if op.At != nil || op.Ripple != nil || len(op.Value) == 0 {
+		if op.At != nil || op.Ripple != nil || len(op.Value) == 0 || len(op.Track) != 0 {
 			return cmd, errors.New("set只接受clip、field和value")
 		}
 		switch op.Field {
+		case "box":
+			if !VideoLayersEnabled() {
+				return cmd, errors.New("画面布局指令尚未启用")
+			}
+			if _, err := decodeVideoBox(op.Value); err != nil {
+				return cmd, err
+			}
+			cmd.Type = "setVideoLayout"
+			cmd.Box = op.Value
+			return cmd, nil
+
 		case "at", "volume":
 			var number float64
 			if string(op.Value) == "null" || json.Unmarshal(op.Value, &number) != nil {

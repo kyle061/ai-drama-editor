@@ -77,7 +77,7 @@
 - 已批准预览的逐项执行由Go editor.ExecutionRunner管理有界临时快照，不是新任务队列或第二个可写Project Store。App只传previewId/控制/version；Go实际执行同一Command、核对批准的before/after与最终EDL，返回真实暂存时间线/回执。UI只读展示，原工程仍仅由OperationService.confirm一次落盘/一次撤销；未完成/失败/冲突不得保存，重读进度不自动推进或保存。取消/接管放弃全部未提交步骤，接管返回原工程手动编辑；重启不恢复临时执行、不自动重放，可重开原持久方案重新预览。每批最多1000项、最多20份/同工程1份、沿用10分钟预览和2MiB私有请求限制。新分割出的字幕/组ID由原ID和右片段ID稳定派生，保留所有已有ID。详见docs/OPERATION_EXECUTION_ACCEPTANCE.md和docs/EDITING_PROTOCOL.md。
 - 对话可选transcription服务快照，复用transcribe_audio节点、Python原ASR分段缓存和Go原字幕映射；项目只在原整体预览确认后修改。新持久DAG先兼容发布、双平台验证后再默认启用；失败节点人工retry可显式更新未完成ASR节点服务快照，已完成节点保持原服务/回执。原音频授权/预算逐段复核，无Token本地编辑不受影响。细节及容量界限见AI_WORKFLOW.md。
 
-- 多画面布局仍由原Project/Go原子命令保存：Clip可选videoLayer（0主画面、1～3上层）/box（1080画布像素x/y/w/h），缺省保持旧单轨满屏。派生EDL使用track-video及track-video-1～3/order，同层不重叠；声音暂保留单轨，跨层原声/替换音频由原监听器/Go混音。setVideoLayout、增删裁移、恢复、前后帧和MP4同步校验；波纹只作用同层，不静默重排其他层。旧范围规划器遇布局明确拒绝结构重排，保留字幕与手动编辑。先发布兼容读取/渲染，AUTO_STUDIO_VIDEO_LAYERS=1仅隔离验收创建；默认启用须等同SHA服务器/两平台包内通过。不执行外部代码页，未支持旋转/任意多声音轨/动态模板。详见docs/VIDEO_LAYERS.md。
+- 多画面布局仍由原Project/Go原子命令保存：Clip可选videoLayer（0主画面、1～3上层）/box（1080画布像素x/y/w/h），缺省保持旧单轨满屏。派生EDL使用track-video及track-video-1～3/order，同层不重叠；声音暂保留单轨，跨层原声/替换音频由原监听器/Go混音。setVideoLayout、增删裁移、恢复、前后帧和MP4同步校验；波纹只作用同层，不静默重排其他层。旧范围规划器遇布局明确拒绝结构重排，保留字幕与手动编辑。兼容版242dfe0已通过服务器/两平台包内验收后默认启用；AUTO_STUDIO_VIDEO_LAYERS=0可关闭创建并保留读取/渲染。原overlay动作由Go准备命令，沿用预览/确认，不新建直接保存路由。MEP桥接支持set.box、add/move.track的受限画面子集：当前轨号0最上层，top新建上层，最多四层，bottom/旋转拒绝。不执行外部代码页，未支持任意多声音轨/动态模板。详见docs/VIDEO_LAYERS.md。
 
 ## 产品真实性与验证
 

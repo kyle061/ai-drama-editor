@@ -155,6 +155,23 @@ func New(options ...Options) http.Handler {
 			write(w, 200, value)
 		}))
 
+		mux.HandleFunc("POST /api/v1/editor/overlay", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project `json:"project"`
+				AssetID string         `json:"assetId"`
+				AtMS    float64        `json:"atMs"`
+			}
+			if decode(w, r, &body) != nil {
+				write(w, 422, map[string]string{"error": "叠加输入无效"})
+				return
+			}
+			commands, err := editor.OverlayCommands(body.Project, body.AssetID, body.AtMS)
+			if err != nil {
+				write(w, 422, map[string]string{"error": err.Error()})
+				return
+			}
+			write(w, 200, map[string]any{"commands": commands})
+		}))
 		for _, phase := range []string{"context", "prepare"} {
 			mux.HandleFunc("POST /api/v1/editor/batch/"+phase, protect(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
