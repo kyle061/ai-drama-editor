@@ -65,6 +65,9 @@ export function validateReport(report, target, revision) {
   ])
     assert.equal(report.videoLayersFixture[field], true);
   assert(report.videoLayersFixture.measuredOverlayPixel[0] > 200);
+  assert.equal(report.videoLayersFixture.layoutExecution?.result, "PASS");
+  assert.equal(report.videoLayersFixture.layoutExecution?.pauseResume, true);
+  assert.equal(report.videoLayersFixture.layoutExecution?.actualSteps, 2);
   assert.equal(report.batchEditingFixture?.result, "PASS");
   for (const field of [
     "atomicCancelConfirmUndoRedo",

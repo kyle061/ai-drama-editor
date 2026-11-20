@@ -218,3 +218,43 @@ func TestExecutionConcurrentAdvanceRunsOnlyOnce(t *testing.T) {
 		t.Fatal(won.Load(), latest, err)
 	}
 }
+
+func TestVideoLayoutUsesApprovedStepExecution(t *testing.T) {
+	t.Setenv("AUTO_STUDIO_VIDEO_LAYERS", "1")
+	s, p := fixture(t)
+	defer s.Close()
+	layer := 1
+	off := false
+	expected, err := ApplyCommands(p, []Command{
+		{Type: "split", ClipID: "clip", AtMS: number(1500), RightID: "overlay"},
+		{Type: "setVideoLayout", ClipID: "overlay", VideoLayer: &layer, Box: json.RawMessage(`{"x":1200,"y":100,"w":640,"h":360}`)},
+		{Type: "move", ClipID: "overlay", TimelineInMS: number(0), Ripple: &off},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !CanExecute(p, expected.Project, expected.Operations) {
+		t.Fatal("layout preview cannot execute")
+	}
+	r := NewExecutionRunner()
+	v, err := r.Begin("layout", p, expected.Project, expected.Operations, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for v.State == "running" {
+		v, err = r.Control("layout", p.ID, v.Version, "advance")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v.State != "ready" || v.Cursor != 3 || v.Timeline.Clips[1].VideoLayer != 1 || v.Timeline.Clips[1].Box.X != 1200 {
+		t.Fatal(v)
+	}
+	result, err := r.Result("layout", p.ID)
+	if err != nil || !reflect.DeepEqual(result.Project.Clips, expected.Project.Clips) {
+		t.Fatal("result differs from approved layout", err)
+	}
+	if p.Clips[0].VideoLayer != 0 || p.Clips[0].Box != nil || len(p.Clips) != 1 {
+		t.Fatal("execution saved early")
+	}
+}

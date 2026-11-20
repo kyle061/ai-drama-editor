@@ -1,5 +1,6 @@
 // Real installed App/Go/FFmpeg acceptance. Explicit synthetic media, no AI.
 import assert from "node:assert/strict";
+import { verifyOperationExecution } from "./verify-operation-execution-package.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
@@ -120,6 +121,11 @@ export async function verifyVideoLayersPackage({
     ],
   });
   assert.equal(extra.operations.length, 2);
+  const layoutExecution = await verifyOperationExecution({
+    call,
+    route,
+    preview: extra,
+  });
   p = await call(route + "/confirm-operation", { previewId: extra.id });
   assert.equal(p.clips.find((c) => c.id === overlay).videoLayer, 2);
   extra = await call(route + "/undo", {});
@@ -188,6 +194,7 @@ export async function verifyVideoLayersPackage({
     layerCount: 2,
     overlayAction: true,
     mepBoxAndTrack: true,
+    layoutExecution,
     atomicCancelConfirmUndoRedo: true,
     canonicalEdl: true,
     reopened: true,

@@ -52,7 +52,7 @@ func executionCommands(p, expected Project, ops []AtomicRecord) ([]Command, erro
 	if _, err := protocol(expected); err != nil {
 		return nil, err
 	}
-	allowed := map[string]bool{"split": true, "trim": true, "move": true, "delete": true, "addClip": true, "setVolume": true, "setAudioFades": true, "setCrop": true, "setLock": true, "setTransition": true, "clearAudio": true, "attachImportedAudio": true, "addCue": true, "updateCue": true, "deleteCue": true}
+	allowed := map[string]bool{"split": true, "trim": true, "move": true, "delete": true, "addClip": true, "setVolume": true, "setAudioFades": true, "setCrop": true, "setVideoLayout": true, "setLock": true, "setTransition": true, "clearAudio": true, "attachImportedAudio": true, "addCue": true, "updateCue": true, "deleteCue": true}
 	commands := make([]Command, len(ops))
 	ids := map[string]bool{}
 	for i, op := range ops {
