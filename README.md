@@ -13,7 +13,7 @@
 
 面向 macOS / Windows 的本地桌面编辑器。当前为 **0.3 开发预览版**，最终桌面框架使用 Electron，保留当前 React 界面。业务按文档迁移至 Go，模型适配与 AI 工作流使用 Python/FastAPI，FFmpeg 处理真实媒体。**迁移尚未全部完成：当前 App 的项目/编辑协调仍有 TypeScript 实现，不把它写成已经完成 Go 接管。**
 
-最新[产品需求 V1.2](docs/PRD.md)按指定作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的操作合同。[参考核对](docs/REFERENCE_VIDEO_REVIEW.md)、[唯一执行清单 M0～M6](docs/DEVELOPMENT_PLAN.md)、[验收用例 AC-01～AC-25](docs/ACCEPTANCE_CASES.md)相互关联。运行版4c50499补齐M1.2对话字幕工程闭环及基础MEP ops桥接，服务器和双平台安装后验证通过。[本轮证据及限制](docs/MOTIONGIT_INTEGRATION.md)。M1.1的真实gpt-6.1-sol画面/指定范围剪辑验证见[原记录](docs/EDITOR_CONVERSATION_ACCEPTANCE.md)；本轮ASR使用明确模拟供应商，不冒充真实识别质量。完整三步执行、多图层/视觉模板仍未完成，下一项M1.3/M1.4。
+最新[产品需求 V1.2](docs/PRD.md)按指定作品明确“对话→真实分析→方案→批准→实际剪辑→字幕/图文动效→继续修改→MP4”的操作合同。[参考核对](docs/REFERENCE_VIDEO_REVIEW.md)、[唯一执行清单 M0～M6](docs/DEVELOPMENT_PLAN.md)、[验收用例 AC-01～AC-25](docs/ACCEPTANCE_CASES.md)相互关联。运行版29850a1保留M1.2对话字幕工程闭环及基础MEP ops桥接，并补明确的转写接口不可用提示；服务器和双平台安装后验证通过。[本轮证据及限制](docs/MOTIONGIT_INTEGRATION.md)。M1.1的真实gpt-6.1-sol画面/指定范围剪辑验证见[原记录](docs/EDITOR_CONVERSATION_ACCEPTANCE.md)；成功ASR链路使用明确模拟供应商；统一Key真实转写返回404并暂停，不冒充真实识别质量。完整三步执行、多图层/视觉模板仍未完成，下一项M1.3/M1.4。
 
 生产中心支持持久工程检查，以及通过已绑定模型执行“文章→脚本→分镜→审核→策划报告”。已审核脚本可直接创建带来源记录的配音任务，选择支持语音合成的服务、音色和语速，开始后生成WAV→试听审核→预览确认加入音轨→既有视频导出。GPT图像工作流支持真实模型发现、PNG审核/下载与预览入轨。发布文案可人工校对，真实MP4/SRT/JPEG/文案/质量报告和清单可打包ZIP，并保存各平台人工发布状态/链接及完整审计。完整文章自动成片仍未完成。托管Key由Go加密持久保存，桌面使用系统加密。完整进度见 [开发清单](docs/DEVELOPMENT_PLAN.md)。
 

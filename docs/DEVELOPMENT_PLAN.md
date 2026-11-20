@@ -6,7 +6,7 @@
 
 用户再次明确：要指定作品的自动剪辑体验；先产品文档、再清单、再依次实现。基准为[PRD.md V1.2](PRD.md)第3.5节逐屏合同，来源见[REFERENCE_VIDEO_REVIEW.md](REFERENCE_VIDEO_REVIEW.md)，用例见[ACCEPTANCE_CASES.md](ACCEPTANCE_CASES.md)。此前只按基础模块推进，完整参考成片体验仍未交付；对话、抽样画面及字幕/剪辑工程闭环的已完成范围见M1。实际按下面M0～M6推进，R编号只保留能力和历史追溯，不能把旧模块顺序与本节同时作为优先级。
 
-本轮产品修订起始基线为d5f032d/18823a0。当前业务发布为`4c50499059051c024bc0ef70e0026ca31172ea9a`：M1.2对话字幕工程闭环、基础MEP ops桥接及真实操作审阅已上线，19文件119项App、127项Python、Go8包/相关race、构建与发布门禁通过；同SHA服务器及双平台安装后验收与Release摘要通过。M1.1此前真实模型/抽样画面验证仍保留；本轮ASR为明确模拟供应商，不抵扣真实识别质量。模板/多图层成片和完整三步自动执行仍未完成，不能将本次写为全部交付。证据见[MOTIONGIT_INTEGRATION.md](MOTIONGIT_INTEGRATION.md)及旧EDITOR_CONVERSATION_ACCEPTANCE.md。
+本轮产品修订起始基线为d5f032d/18823a0。当前业务发布为`29850a10a1ae55f4db821c1019157d62d91ead56`：M1.2对话字幕工程闭环、基础MEP ops桥接及真实操作审阅已上线，19文件119项App、131项Python、Go8包、构建及服务器/发布门禁通过；同SHA服务器及双平台安装后验收与Release摘要通过。M1.1此前真实模型/抽样画面验证仍保留；成功ASR链路为明确模拟供应商；统一Key真实转写返回404并暂停，已补明确接口诊断，均不抵扣真实识别质量。模板/多图层成片和完整三步自动执行仍未完成，不能将本次写为全部交付。证据见[MOTIONGIT_INTEGRATION.md](MOTIONGIT_INTEGRATION.md)及旧EDITOR_CONVERSATION_ACCEPTANCE.md。
 
 | 顺序 | 操作者拿到什么 | 支撑R任务 | 状态与关闭门槛 |
 | --- | --- | --- | --- |

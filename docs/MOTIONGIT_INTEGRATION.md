@@ -55,3 +55,7 @@
 后续代码把这一精确响应识别为speech_endpoint_unavailable，提示核对转写接口后手动重试、无需重复绑定Key。JSON404模型错误及其他供应商错误保持原分类/脱敏。真实WAV/FFmpeg+明确模拟供应商的15项转写测试通过，包含同Key的ASR失败后文字成功、配置/媒体不变、无自动重试及JSON404/401不误判；不是实际识别质量验收。没有重新发送这次真实失败任务；M1.4仍未完成。
 
 本次全量验证：19文件119项App测试、131项Python测试、Go8包、构建及15项服务器部署测试通过。首次沙箱运行因禁止监听127.0.0.1（EPERM）失败，不计作通过；允许本机测试服务后完整重跑通过。仅新增Gateway错误分类与说明，不改变EDL/任务/凭据格式或授权规则，故未修改AGENTS.md。
+
+发布29850a10a1ae55f4db821c1019157d62d91ead56：[Verify/deploy 44664227344](https://github.com/kyle061/ai-drama-editor/actions/runs/44664227344)与[Desktop/release 44664227305](https://github.com/kyle061/ai-drama-editor/actions/runs/44664227305)均SUCCESS，另3项本地发布门禁测试通过。[双平台Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-29850a10a1ae)的报告、manifest、SHA256SUMS和GitHub安装包资产大小/摘要一致；包内字幕/批量/无Key编辑与真实MP4验收均PASS（模型回执为明确模拟供应商），不计作物理设备窗口或真实语音质量验收。
+
+服务器运行SHA实测相同，发布前后全部14个工程文件摘要、完整公开设置摘要（含授权/模型分配）、Key绑定标志和预算一致；原实测暂停任务完整记录及attempts保持不变，没有重新请求ASR或规划。证据为本机同目录server-before.json、server-after.json、deployment-comparison.json和desktop-v0.3.0-29850a10a1ae报告目录。README稳定下载入口已指向这一已验证Release；当前功能缺口仍按M1.3/M1.4与M2～M6推进。
