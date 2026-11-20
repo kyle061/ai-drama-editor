@@ -29,3 +29,15 @@
 实际浏览器通过素材卡片添加、自动打开属性、分屏/精确位置/换层、播放、撤销重做和刷新重开；日常操作没有确认弹窗。使用公开CC0 MDN flower样片及同源抽帧，无模型请求。明确合成像素夹具MP4完整解码，叠加位置RGB为[251,0,0]，不冒充AI质量。实际CC0成片与最终发布证据在本节补录。
 
 ![真实多画面工作台](screenshots/layers-workbench.jpg)
+
+
+核心修改位置：共享Schema及三语言生成类型；Go editor/video_layout.go、layer_render.go、edit.go、protocol.go与execution.go；原HTTP/OperationService传输；App/Player/Timeline/Inspector；verify-video-layers-package及原发布门禁。新增布局原子指令已经进入逐项执行允许列表，包内验证真实暂停/继续、完整回执和最终一次保存。
+
+本地浏览器CC0工程导出5.089秒、1920×1080 H.264/AAC、1889485字节，完整解码通过，SHA-256为a5c57297607ed2f2ea2ad490bbbb251fdb76e8f8282c26192bccfb702ca7ea85。UI截图对应操作版5166d89；最终25e7587只补逐项执行允许列表和门禁，页面相同。
+
+服务器25e7587已通过真实HTTPS/App/Go/FFmpeg验收：同一公开CC0工程prj_c5e8e3b1-5a26-4c1e-a410-46bbff634985完成视频叠加、真实前后帧、取消/确认幂等/撤销重做、MEP换层/矩形/音量三项逐步执行和MP4。成片5.089秒、1920×1080 H.264/AAC、1945912字节，完整解码，SHA-256为18433f238f0a31215207f2a188ac9c86bc79e08687fb56a75d47d2108f13f253。原15工程、完整设置摘要、Key绑定/授权/预算及原暂停ASR任务与部署前基线逐项一致；仅新增上述验收工程，现16工程。模型请求0，不抵扣AI素材理解、ASR或长素材质量。证据位于本机outputs/ai-auto-studio-layers-2026-11-20。
+
+
+最终发布25e7587d0a43e6af9c45b5f2227d7f2f1386d454：[Verify/deploy 44692416369](https://github.com/kyle061/ai-drama-editor/actions/runs/44692416369)与[Desktop/release 44692416583](https://github.com/kyle061/ai-drama-editor/actions/runs/44692416583)均SUCCESS。[两平台开发版Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-25e7587d0a43)的两份报告、manifest、SHA256SUMS和GitHub安装包资产大小/摘要全部一致。videoLayersFixture均PASS，包含真实叠加像素[251,0,0]、无模型画中画入口、MEP层序/矩形、布局两步执行的暂停/继续、实际未保存/最终保存与MP4完整解码。既有字幕、六步剪辑执行/接管和无Key专业编辑门禁继续通过；其他模型报告为明确模拟供应商，不计作真实识别质量。macOS仍为ad-hoc开发封装，Windows未签名；不冒充物理设备窗口或正式签名验收。
+
+服务器历史部署曾因磁盘不足失败，已在独占部署锁下仅回收旧发布的可重建node_modules。最终25e7587、上一5166d89和兼容242dfe0源码/依赖，以及全部工程、素材、凭据保持；最终可用空间3580604416字节，双服务active。不是自动磁盘保留策略，后续R14仍需补齐。
