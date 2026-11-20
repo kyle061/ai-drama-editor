@@ -558,7 +558,7 @@ export default function App() {
     page,
   ]);
   useEffect(() => {
-    project?.clips
+    monitorProject?.clips
       .filter((c) => c.track === "audio" || c.audioStatus === "imported")
       .forEach((c) => {
         const el = audioRefs.current.get(c.id);
@@ -591,7 +591,7 @@ export default function App() {
   }, [
     playhead,
     playing,
-    project?.clips,
+    monitorProject?.clips,
     monitorMuted,
     monitorVolume,
     previewRate,
@@ -2803,6 +2803,7 @@ export default function App() {
                 </section>
                 <Timeline
                   project={monitorProject || project}
+                  temporary={executionActive}
                   playhead={playhead}
                   selected={selected}
                   disabled={blocked}
@@ -2945,7 +2946,7 @@ export default function App() {
           </Button>
         </Modal>
       )}
-      {project?.clips
+      {monitorProject?.clips
         .filter((c) => c.track === "audio" || c.audioStatus === "imported")
         .map((c) => (
           <TimelineAudio
@@ -2954,7 +2955,7 @@ export default function App() {
             elements={audioRefs.current}
             mixer={audioMixer}
             src={mediaUrl(
-              project.id,
+              monitorProject.id,
               c.audioStatus === "imported" && c.importedAudioAssetId
                 ? c.importedAudioAssetId
                 : c.assetId,

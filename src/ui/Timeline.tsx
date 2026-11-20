@@ -31,6 +31,7 @@ import { cueRange, timelineDurationMs } from "../core/subtitles";
 import { thumbUrl } from "./api";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
 type Props = {
+  temporary?: boolean;
   project: Project;
   playhead: number;
   selected: string;
@@ -673,7 +674,7 @@ export function Timeline(p: Props) {
       <div className="timeline-footer">
         <span className="row">
           <span className="status-dot" />
-          工程自动保存
+          {p.temporary ? "暂存结果 · 未保存" : "工程自动保存"}
         </span>
         <span>
           {p.project.clips.length} 个片段 <i />{" "}
