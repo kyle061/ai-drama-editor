@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useState, useRef, useEffect, type RefObject } from "react";
 import "media-chrome/lang/zh-CN";
 import { setLanguage } from "media-chrome/utils/i18n";
 import {
@@ -23,11 +23,14 @@ import type { Project, Clip, MediaAsset } from "../core/types";
 import { formatTimecode } from "../core/time";
 import { cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
+import { pictureStyle, layerOf } from "./videoLayout";
+import { clipDurationMs } from "../core/time";
 import { defaultCaptionStyle } from "./CaptionStyleEditor";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
 type Props = {
   project: Project;
+  rate: number;
   clip?: Clip;
   asset?: MediaAsset;
   videoRef: RefObject<HTMLVideoElement>;
@@ -81,64 +84,92 @@ export function Player(p: Props) {
         <div
           className={"video-frame aspect-" + p.project.aspect.replace(":", "-")}
         >
-          {p.asset && p.asset.kind !== "image" ? (
-            <MediaController
-              id="editor-media"
-              ref={(el) => {
-                if (el)
-                  el.fullscreenElement =
-                    document.getElementById("preview-surface")!;
-              }}
-              noHotkeys
-              noVolumePref
-              noMutedPref
-              gesturesDisabled
-              autohide="-1"
-              className="media-controller"
-              style={{ opacity }}
-            >
-              <video
-                slot="media"
-                ref={p.videoRef}
+          <div style={pictureStyle(p.project, p.clip)}>
+            {p.asset && p.asset.kind !== "image" ? (
+              <MediaController
+                id="editor-media"
+                ref={(el) => {
+                  if (el)
+                    el.fullscreenElement =
+                      document.getElementById("preview-surface")!;
+                }}
+                noHotkeys
+                noVolumePref
+                noMutedPref
+                gesturesDisabled
+                autohide="-1"
+                className="media-controller"
+                style={{ opacity }}
+              >
+                <video
+                  slot="media"
+                  ref={p.videoRef}
+                  src={mediaUrl(p.project.id, p.asset.id)}
+                  preload="metadata"
+                  playsInline
+                  style={{
+                    objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
+                  }}
+                  onTimeUpdate={p.onTick}
+                  onEnded={p.onEnded}
+                  onError={p.onError}
+                  onRateChange={(e) => p.onRate(e.currentTarget.playbackRate)}
+                />
+              </MediaController>
+            ) : p.asset ? (
+              <img
+                className="preview-image"
+                alt={p.asset.name}
                 src={mediaUrl(p.project.id, p.asset.id)}
-                preload="metadata"
-                playsInline
                 style={{
+                  opacity,
                   objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
                 }}
-                onTimeUpdate={p.onTick}
-                onEnded={p.onEnded}
-                onError={p.onError}
-                onRateChange={(e) => p.onRate(e.currentTarget.playbackRate)}
               />
-            </MediaController>
-          ) : p.asset ? (
-            <img
-              className="preview-image"
-              alt={p.asset.name}
-              src={mediaUrl(p.project.id, p.asset.id)}
-              style={{
-                opacity,
-                objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
-              }}
-            />
-          ) : (
-            <div className="monitor-empty">
-              <div className="empty-frame-icon">
-                <Clapperboard />
+            ) : (
+              <div className="monitor-empty">
+                <div className="empty-frame-icon">
+                  <Clapperboard />
+                </div>
+                <strong>好故事，从第一帧开始</strong>
+                <span>导入素材，或从剧本生成画面</span>
+                <button
+                  className="button"
+                  onClick={p.onImport}
+                  disabled={p.disabled}
+                >
+                  <Plus />
+                  导入素材
+                </button>
               </div>
-              <strong>好故事，从第一帧开始</strong>
-              <span>导入素材，或从剧本生成画面</span>
-              <button
-                className="button"
-                onClick={p.onImport}
-                disabled={p.disabled}
-              >
-                <Plus />
-                导入素材
-              </button>
-            </div>
-          )}
+            )}
+          </div>
+          {p.project.clips
+            .filter(
+              (c) =>
+                c.track === "video" &&
+                c.id !== p.clip?.id &&
+                p.playhead >= c.timelineInMs &&
+                p.playhead < c.timelineInMs + clipDurationMs(c),
+            )
+            .sort((a, b) => layerOf(a) - layerOf(b))
+            .map((c) => {
+              const asset = p.project.assets.find((a) => a.id === c.assetId);
+              return (
+                asset && (
+                  <PictureLayer
+                    key={c.id}
+                    project={p.project}
+                    clip={c}
+                    asset={asset}
+                    at={p.playhead}
+                    playing={p.playing}
+                    rate={p.rate}
+                    onError={p.onError}
+                  />
+                )
+              );
+            })}
           {guides && (
             <div className="safe-guides" aria-hidden="true">
               <i />
@@ -315,6 +346,80 @@ export function Player(p: Props) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function PictureLayer({
+  project,
+  clip,
+  asset,
+  at,
+  playing,
+  rate,
+  onError,
+}: {
+  project: Project;
+  clip: Clip;
+  asset: MediaAsset;
+  at: number;
+  playing: boolean;
+  rate: number;
+  onError: () => void;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      const expected = (clip.sourceInMs + at - clip.timelineInMs) / 1000;
+      if (Math.abs(el.currentTime - expected) > (playing ? 0.15 : 0.001))
+        el.currentTime = expected;
+      el.playbackRate = rate;
+      if (playing) void el.play().catch(onError);
+      else el.pause();
+    };
+    sync();
+    el.addEventListener("loadedmetadata", sync, { once: true });
+    return () => {
+      el.removeEventListener("loadedmetadata", sync);
+    };
+  }, [at, playing, rate, clip.sourceInMs, clip.timelineInMs]);
+  const opacity = clip.transitionIn
+    ? Math.min(
+        1,
+        Math.max(0, (at - clip.timelineInMs) / clip.transitionIn.durationMs),
+      )
+    : 1;
+  const style = {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover" as const,
+    objectPosition: `${clip.cropX * 100}% ${clip.cropY * 100}%`,
+  };
+  return (
+    <div
+      data-video-layer={layerOf(clip)}
+      style={{ ...pictureStyle(project, clip), opacity, pointerEvents: "none" }}
+    >
+      {asset.kind === "image" ? (
+        <img
+          alt={asset.name}
+          src={mediaUrl(project.id, asset.id)}
+          style={style}
+          onError={onError}
+        />
+      ) : (
+        <video
+          ref={ref}
+          src={mediaUrl(project.id, asset.id)}
+          muted
+          playsInline
+          preload="metadata"
+          style={style}
+          onError={onError}
+        />
+      )}
     </div>
   );
 }

@@ -1,6 +1,11 @@
 # Generated from edl.schema.json. Do not edit by hand.
 from typing import List, Literal
 from typing_extensions import TypedDict, NotRequired
+class EdlBox(TypedDict):
+    x: float
+    y: float
+    w: float
+    h: float
 class EdlFrameRate(TypedDict):
     numerator: int
     denominator: int
@@ -46,6 +51,7 @@ class EdlClip(TypedDict):
     importedAudioAssetId: NotRequired[str]
     transitionIn: NotRequired[EdlTransition]
     shotId: NotRequired[str]
+    box: NotRequired[EdlBox]
 class EdlTrack(TypedDict):
     id: str
     type: Literal["video", "audio"]

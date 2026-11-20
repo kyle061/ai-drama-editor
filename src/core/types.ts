@@ -50,10 +50,20 @@ export interface MediaAsset {
   heldReason?: string;
 }
 
+export interface VideoBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Clip {
   id: string;
   assetId: string;
   track: "video" | "audio";
+  /** 0 is the main picture; 1..3 are composited above it. */
+  videoLayer?: number;
+  box?: VideoBox;
   timelineInMs: number;
   sourceInMs: number;
   sourceOutMs: number;
@@ -146,6 +156,13 @@ export type Command =
       type: "setTransition";
       clipId: string;
       transition: { type: "fade"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setVideoLayout";
+      clipId: string;
+      videoLayer?: number;
+      box?: VideoBox | null;
       overrideLock?: boolean;
     }
   | { type: "setLock"; clipId: string; locked?: boolean; mustKeep?: boolean }

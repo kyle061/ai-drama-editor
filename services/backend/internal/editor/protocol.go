@@ -4,6 +4,7 @@ import (
 	"auto-studio/backend/internal/edl"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -43,13 +44,30 @@ func protocol(p Project) (edl.Edl, error) {
 	for _, a := range p.Assets {
 		doc.Assets = append(doc.Assets, edl.EdlAsset{Id: a.ID, Type: a.Kind, Uri: "asset://" + a.ID, Name: a.Name, DurationTicks: ticks(a.DurationMS), HasAudio: a.HasAudio, Status: a.Status})
 	}
-	for order, kind := range []string{"video", "audio"} {
-		track := edl.EdlTrack{Id: "track-" + kind, Type: kind, Name: map[string]string{"video": "V1", "audio": "A1"}[kind], Order: int64(order), Clips: []edl.EdlClip{}}
+	maxLayer := 0
+	for _, c := range p.Clips {
+		if c.VideoLayer < 0 || c.VideoLayer > 3 || c.Track != "video" && (c.VideoLayer != 0 || c.Box != nil) {
+			return doc, errors.New("画面层需为0～3，声音轨不能设置画面布局")
+		}
+		maxLayer = max(maxLayer, c.VideoLayer)
+	}
+	for order := 0; order <= maxLayer+1; order++ {
+		kind, trackID, name := "video", "track-video", fmt.Sprintf("V%d", order+1)
+		if order > 0 {
+			trackID = fmt.Sprintf("track-video-%d", order)
+		}
+		if order == maxLayer+1 {
+			kind, trackID, name = "audio", "track-audio", "A1"
+		}
+		track := edl.EdlTrack{Id: trackID, Type: kind, Name: name, Order: int64(order), Clips: []edl.EdlClip{}}
 		for _, c := range p.Clips {
-			if c.Track != kind {
+			if c.Track != kind || kind == "video" && c.VideoLayer != order {
 				continue
 			}
 			clip := edl.EdlClip{Id: c.ID, AssetId: c.AssetID, TimelineStart: ticks(c.TimelineInMS), TimelineDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), SourceStart: ticks(c.SourceInMS), SourceDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), Speed: 1, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, Locked: c.Locked, MustKeep: c.MustKeep, AudioStatus: c.AudioStatus}
+			if c.Box != nil {
+				clip.Box = &edl.EdlBox{X: c.Box.X, Y: c.Box.Y, W: c.Box.W, H: c.Box.H}
+			}
 			if c.ImportedAudioAssetID != "" {
 				v := c.ImportedAudioAssetID
 				clip.ImportedAudioAssetId = &v
@@ -243,15 +261,32 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 	}
 	seen := map[string]bool{}
 	for _, track := range doc.Tracks {
-		if seen[track.Type] || track.Muted || track.Locked {
-			return Project{}, errors.New("当前编辑器暂不支持额外通道或轨道级状态")
+		key := track.Type
+		layer := 0
+		if track.Type == "video" {
+			layer = int(track.Order)
+			key = fmt.Sprintf("video-%d", layer)
+			expected := "track-video"
+			if layer > 0 {
+				expected = fmt.Sprintf("track-video-%d", layer)
+			}
+			if layer < 0 || layer > 3 || layer > 0 && track.Id != expected {
+				return Project{}, errors.New("画面轨需使用规范轨道ID及0～3层级")
+			}
 		}
-		seen[track.Type] = true
+		if seen[key] || track.Muted || track.Locked {
+			return Project{}, errors.New("不支持重复通道或轨道级状态")
+		}
+		seen[key] = true
 		for _, c := range track.Clips {
 			if c.Speed != 1 {
 				return Project{}, errors.New("暂不支持速度映射")
 			}
 			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
+			clip.VideoLayer = layer
+			if c.Box != nil {
+				clip.Box = &VideoBox{X: c.Box.X, Y: c.Box.Y, W: c.Box.W, H: c.Box.H}
+			}
 			if c.ImportedAudioAssetId != nil {
 				clip.ImportedAudioAssetID = *c.ImportedAudioAssetId
 			}

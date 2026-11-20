@@ -39,6 +39,9 @@ def validate_edl(value: object) -> Edl:
                 raise ValueError('source range')
             if (track['type'] == 'audio' and asset['type'] != 'audio' and not asset['hasAudio']) or (track['type'] == 'video' and asset['type'] not in ['video', 'image']):
                 raise ValueError('track asset type')
+            box = clip.get('box')
+            if box and (track['type'] != 'video' or box['x'] + box['w'] > doc['project']['resolution']['width'] or box['y'] + box['h'] > doc['project']['resolution']['height']):
+                raise ValueError('box range')
             if clip['sourceDuration'] != clip['timelineDuration']:
                 raise ValueError('speed mapping')
             if clip['timelineStart'] < end:

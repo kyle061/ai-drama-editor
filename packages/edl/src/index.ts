@@ -61,6 +61,13 @@ export function validateEdl(input: unknown): Edl {
         )
           issues.push(`track asset type: ${c.id}`);
       }
+      if (
+        c.box &&
+        (track.type !== "video" ||
+          c.box.x + c.box.w > edl.project.resolution.width ||
+          c.box.y + c.box.h > edl.project.resolution.height)
+      )
+        issues.push(`box range: ${c.id}`);
       if (c.timelineDuration !== c.sourceDuration)
         issues.push(`speed mapping: ${c.id}`);
       if (

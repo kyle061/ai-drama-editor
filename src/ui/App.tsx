@@ -380,12 +380,15 @@ export default function App() {
   const durationMs = monitorProject
     ? timelineDurationMs(monitorProject.clips)
     : 0;
-  const activeClip = monitorProject?.clips.find(
-    (c) =>
-      c.track === "video" &&
-      playhead >= c.timelineInMs &&
-      playhead < c.timelineInMs + clipDurationMs(c),
-  );
+  const activeClip = monitorProject?.clips
+    .filter((c) => c.track === "video")
+    .sort((a, b) => (a.videoLayer ?? 0) - (b.videoLayer ?? 0))
+    .find(
+      (c) =>
+        c.track === "video" &&
+        playhead >= c.timelineInMs &&
+        playhead < c.timelineInMs + clipDurationMs(c),
+    );
   const activeAsset = project?.assets.find((a) => a.id === activeClip?.assetId);
   const selectedClip = monitorProject?.clips.find((c) => c.id === selected);
   const plan = project?.plans.find((p) => p.id === project.activePlanId);
@@ -559,7 +562,14 @@ export default function App() {
   ]);
   useEffect(() => {
     monitorProject?.clips
-      .filter((c) => c.track === "audio" || c.audioStatus === "imported")
+      .filter(
+        (c) =>
+          c.track === "audio" ||
+          c.audioStatus === "imported" ||
+          (c.track === "video" &&
+            c.audioStatus === "native" &&
+            c.id !== activeClip?.id),
+      )
       .forEach((c) => {
         const el = audioRefs.current.get(c.id);
         if (!el) return;
@@ -599,12 +609,15 @@ export default function App() {
   const seek = (time: number) => {
     setPlayhead(Math.max(0, Math.min(Math.max(0, durationMs - 1), time)));
     const p = monitorRef.current;
-    const clip = p?.clips.find(
-      (c) =>
-        c.track === "video" &&
-        time >= c.timelineInMs &&
-        time < c.timelineInMs + clipDurationMs(c),
-    );
+    const clip = p?.clips
+      .filter((c) => c.track === "video")
+      .sort((a, b) => (a.videoLayer ?? 0) - (b.videoLayer ?? 0))
+      .find(
+        (c) =>
+          c.track === "video" &&
+          time >= c.timelineInMs &&
+          time < c.timelineInMs + clipDurationMs(c),
+      );
     if (video.current && clip && clip.id === activeClip?.id)
       video.current.currentTime =
         (clip.sourceInMs + time - clip.timelineInMs) / 1000;
@@ -2058,6 +2071,7 @@ export default function App() {
                         )}
                         <Player
                           project={monitorProject || project}
+                          rate={previewRate}
                           clip={activeClip}
                           asset={activeAsset}
                           videoRef={video}
@@ -2947,7 +2961,14 @@ export default function App() {
         </Modal>
       )}
       {monitorProject?.clips
-        .filter((c) => c.track === "audio" || c.audioStatus === "imported")
+        .filter(
+          (c) =>
+            c.track === "audio" ||
+            c.audioStatus === "imported" ||
+            (c.track === "video" &&
+              c.audioStatus === "native" &&
+              c.id !== activeClip?.id),
+        )
         .map((c) => (
           <TimelineAudio
             key={c.id}

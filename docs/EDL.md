@@ -39,3 +39,9 @@ Clip可选`audioFadeInTicks`/`audioFadeOutTicks`为非负整数，缺省0，合�
 裁切后渐变依附新的两端，若长度不足则拒绝，先调整渐变再裁切。分割只保留原始左端淡入/右端淡出，内侧不重复渐变；暂不支持在渐变区域内分割，明确提示先缩短渐变，不静默改变声音。复制/移动保持参数。高级音量关键帧/交叉淡化仍未开放。
 
 可选字段先发布兼容执行/校验后启用属性面板，保证紧邻前一版本可以读取新保存的工程与EDL。播放器试听在UI发布后按AudioContext时钟调度，支持seek/播放速度；不将调度测试当物理音频设备验收。
+
+## 可选画面布局
+
+Clip.box为画布像素的{x,y,w,h}，缺省满屏；尺寸至少2像素，必须完全在project.resolution内，仅视频轨允许。保持cropX/Y在该矩形内cover裁切，支持PNG透明通道与现有画面淡入，不支持旋转。共享三语言夹具覆盖边界/类型/未知旋转字段。
+
+Project适配以videoLayer 0～3派生video轨：track-video（order0）及track-video-N（orderN），更大层位于上面；声音保留单轨。一般EDL语义仍允许独立轨，App恢复仅支持此规范子集；旧单视频轨ID仍可读取。详见[VIDEO_LAYERS.md](VIDEO_LAYERS.md)。

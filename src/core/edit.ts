@@ -102,6 +102,8 @@ function applyOne(project: Project, command: Command, impact: Impact): void {
       return setTransition(project, command);
     case "setLock":
       return setLock(project, command);
+    case "setVideoLayout":
+      throw new AppError("go_required", "画面布局仅由 Go 原子执行器处理");
     case "setCrop":
       return setCrop(project, command);
     case "attachImportedAudio":

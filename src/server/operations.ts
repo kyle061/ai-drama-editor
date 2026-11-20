@@ -60,6 +60,23 @@ const cmdSchema = z.discriminatedUnion("type", [
     locked: z.boolean().optional(),
     mustKeep: z.boolean().optional(),
   }),
+  z
+    .object({
+      type: z.literal("setVideoLayout"),
+      clipId: text,
+      videoLayer: number.int().min(0).max(3).optional(),
+      box: z
+        .object({
+          x: number.nonnegative(),
+          y: number.nonnegative(),
+          w: number.min(2),
+          h: number.min(2),
+        })
+        .strict()
+        .nullable()
+        .optional(),
+    })
+    .strict(),
   z.object({
     type: z.literal("setCrop"),
     clipId: text,

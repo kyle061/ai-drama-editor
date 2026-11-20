@@ -51,6 +51,17 @@ const report = (target) => ({
     asrCalls: 1,
     planCalls: 1,
   },
+  videoLayersFixture: {
+    result: "PASS",
+    modelRequests: 0,
+    layerCount: 2,
+    atomicCancelConfirmUndoRedo: true,
+    canonicalEdl: true,
+    reopened: true,
+    exported: true,
+    fullDecode: true,
+    measuredOverlayPixel: [250, 0, 0],
+  },
   batchEditingFixture: {
     execution,
     result: "PASS",
@@ -140,6 +151,14 @@ test("rejects mixed revisions, wrong architectures and failed package acceptance
     { editorPlanningFixture: null },
     { editorSubtitlesFixture: null },
     { batchEditingFixture: { result: "PASS", modelRequests: 1 } },
+    {
+      videoLayersFixture: {
+        result: "PASS",
+        modelRequests: 0,
+        layerCount: 2,
+        measuredOverlayPixel: [0, 0, 0],
+      },
+    },
     { editorConversationFixture: null },
     {
       editorConversationFixture: {

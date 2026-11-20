@@ -28,6 +28,7 @@ import {
 import type { Project, Clip, Command } from "../core/types";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
+import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
 type Props = {
@@ -47,12 +48,17 @@ export function Timeline(p: Props) {
   const [zoom, setZoom] = useState(1),
     [width, setWidth] = useState(760),
     [snap, setSnap] = useState(true),
-    [drop, setDrop] = useState<{ track: string; time: number } | null>(null),
+    [drop, setDrop] = useState<{
+      track: string;
+      layer: number;
+      time: number;
+    } | null>(null),
     [trim, setTrim] = useState<{
       id: string;
       start: number;
       end: number;
     } | null>(null);
+  const [scrollY, setScrollY] = useState(0);
   const dragId = useRef("");
   const scroll = useRef<HTMLDivElement>(null),
     muteHistory = useRef(new Map<string, number>()),
@@ -114,7 +120,18 @@ export function Timeline(p: Props) {
         "分割片段",
       );
   };
-  function dragTime(e: DragEvent, track: string) {
+  const maxLayer = Math.max(0, ...p.project.clips.map(layerOf));
+  const lanes = [
+    ...Array.from({ length: maxLayer + 1 }, (_, i) => ({
+      track: "video" as const,
+      layer: maxLayer - i,
+    })),
+    { track: "audio" as const, layer: 0 },
+    { track: "subtitle" as const, layer: 0 },
+  ];
+  const matches = (c: Clip, track: string, layer: number) =>
+    c.track === track && (track !== "video" || layerOf(c) === layer);
+  function dragTime(e: DragEvent, track: string, layer: number) {
     const raw = Math.max(
       0,
       ((e.clientX - e.currentTarget.getBoundingClientRect().left) / pps) * 1000,
@@ -127,11 +144,15 @@ export function Timeline(p: Props) {
     const candidates = [
       0,
       ...p.project.clips
-        .filter((c) => c.track === track && c.id !== dragged?.id)
+        .filter((c) => matches(c, track, layer) && c.id !== dragged?.id)
         .flatMap((c) => {
           const start =
             c.timelineInMs -
-            (dragged && c.timelineInMs >= dragged.timelineInMs + d ? d : 0);
+            (dragged &&
+            track !== "video" &&
+            c.timelineInMs >= dragged.timelineInMs + d
+              ? d
+              : 0);
           return [start, start + clipDurationMs(c)];
         }),
     ];
@@ -323,86 +344,98 @@ export function Timeline(p: Props) {
         </div>
       </div>
       <div className="timeline-layout">
-        <div className="track-labels">
-          <div className="track-label-ruler">
-            <span className="mono">{short(p.playhead)}</span>
-          </div>
-          {(["video", "audio", "subtitle"] as const).map((track) => {
-            const clips = p.project.clips.filter((c) => c.track === track),
-              locked = clips.length > 0 && clips.every((c) => c.locked),
-              muted = clips.length > 0 && clips.every((c) => c.volume === 0);
-            return (
-              <div className={"pro-track-label " + track} key={track}>
-                <div className="row">
-                  {track === "video" ? (
-                    <Film />
-                  ) : track === "audio" ? (
-                    <Music2 />
-                  ) : (
-                    <Captions />
-                  )}
-                  <span>
-                    {track === "video"
-                      ? "视频"
-                      : track === "audio"
-                        ? "音频"
-                        : "字幕"}
-                  </span>
-                </div>
-                {track !== "subtitle" && (
-                  <div className="track-switches">
-                    <button
-                      aria-label={
-                        (locked ? "解锁" : "锁定") +
-                        (track === "video" ? "视频轨" : "音频轨")
-                      }
-                      className={locked ? "active" : ""}
-                      disabled={p.disabled || !clips.length}
-                      onClick={() =>
-                        p.onEdit(
-                          clips.map((c) => ({
-                            type: "setLock",
-                            clipId: c.id,
-                            locked: !locked,
-                          })),
-                          "切换轨道锁定",
-                        )
-                      }
-                    >
-                      {locked ? <LockKeyhole /> : <LockKeyholeOpen />}
-                    </button>
-                    <button
-                      aria-label={
-                        (muted ? "取消静音" : "静音") +
-                        (track === "video" ? "视频轨" : "音频轨")
-                      }
-                      className={muted ? "active" : ""}
-                      disabled={p.disabled || !clips.length || locked}
-                      onClick={() =>
-                        p.onEdit(
-                          clips.map((c) => {
-                            if (!muted) muteHistory.current.set(c.id, c.volume);
-                            return {
-                              type: "setVolume",
-                              clipId: c.id,
-                              volume: muted
-                                ? (muteHistory.current.get(c.id) ?? 1)
-                                : 0,
-                            };
-                          }),
-                          "切换轨道声音",
-                        )
-                      }
-                    >
-                      {muted ? <VolumeX /> : <Volume2 />}
-                    </button>
+        <div className="track-labels" style={{ overflow: "hidden" }}>
+          <div style={{ transform: `translateY(${-scrollY}px)` }}>
+            <div className="track-label-ruler">
+              <span className="mono">{short(p.playhead)}</span>
+            </div>
+            {lanes.map(({ track, layer }) => {
+              const clips = p.project.clips.filter((c) =>
+                  matches(c, track, layer),
+                ),
+                locked = clips.length > 0 && clips.every((c) => c.locked),
+                muted = clips.length > 0 && clips.every((c) => c.volume === 0);
+              return (
+                <div
+                  className={"pro-track-label " + track}
+                  key={`${track}-${layer}`}
+                >
+                  <div className="row">
+                    {track === "video" ? (
+                      <Film />
+                    ) : track === "audio" ? (
+                      <Music2 />
+                    ) : (
+                      <Captions />
+                    )}
+                    <span>
+                      {track === "video"
+                        ? `V${layer + 1} ${layer ? "叠加" : "主画面"}`
+                        : track === "audio"
+                          ? "音频"
+                          : "字幕"}
+                    </span>
                   </div>
-                )}
-              </div>
-            );
-          })}
+                  {track !== "subtitle" && (
+                    <div className="track-switches">
+                      <button
+                        aria-label={
+                          (locked ? "解锁" : "锁定") +
+                          (track === "video" ? "视频轨" : "音频轨")
+                        }
+                        className={locked ? "active" : ""}
+                        disabled={p.disabled || !clips.length}
+                        onClick={() =>
+                          p.onEdit(
+                            clips.map((c) => ({
+                              type: "setLock",
+                              clipId: c.id,
+                              locked: !locked,
+                            })),
+                            "切换轨道锁定",
+                          )
+                        }
+                      >
+                        {locked ? <LockKeyhole /> : <LockKeyholeOpen />}
+                      </button>
+                      <button
+                        aria-label={
+                          (muted ? "取消静音" : "静音") +
+                          (track === "video" ? "视频轨" : "音频轨")
+                        }
+                        className={muted ? "active" : ""}
+                        disabled={p.disabled || !clips.length || locked}
+                        onClick={() =>
+                          p.onEdit(
+                            clips.map((c) => {
+                              if (!muted)
+                                muteHistory.current.set(c.id, c.volume);
+                              return {
+                                type: "setVolume",
+                                clipId: c.id,
+                                volume: muted
+                                  ? (muteHistory.current.get(c.id) ?? 1)
+                                  : 0,
+                              };
+                            }),
+                            "切换轨道声音",
+                          )
+                        }
+                      >
+                        {muted ? <VolumeX /> : <Volume2 />}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
-        <div className="timeline-scroll" ref={scroll}>
+        <div
+          className="timeline-scroll"
+          ref={scroll}
+          onScroll={(e) => setScrollY(e.currentTarget.scrollTop)}
+        >
           <div className="timeline-canvas" style={{ width: canvas }}>
             <div
               className="pro-ruler"
@@ -436,9 +469,9 @@ export function Timeline(p: Props) {
                 ),
               )}
             </div>
-            {(["video", "audio", "subtitle"] as const).map((track) => (
+            {lanes.map(({ track, layer }) => (
               <div
-                key={track}
+                key={`${track}-${layer}`}
                 className={"pro-lane " + track}
                 style={{ backgroundSize: `${tick * pps}px 100%` }}
                 onClick={(e) =>
@@ -453,14 +486,14 @@ export function Timeline(p: Props) {
                   if (track === "subtitle" || p.disabled) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = "move";
-                  setDrop({ track, time: dragTime(e, track) });
+                  setDrop({ track, layer, time: dragTime(e, track, layer) });
                 }}
                 onDragLeave={() => setDrop(null)}
                 onDrop={(e) => {
                   e.preventDefault();
                   const id = e.dataTransfer.getData("text/jingxu-clip");
                   const c = p.project.clips.find(
-                    (c) => c.id === id && c.track === track,
+                    (c) => c.id === id && matches(c, track, layer),
                   );
                   if (c && !c.locked)
                     void p.onEdit(
@@ -468,7 +501,8 @@ export function Timeline(p: Props) {
                         {
                           type: "move",
                           clipId: id,
-                          timelineInMs: drop?.time ?? dragTime(e, track),
+                          timelineInMs: drop?.time ?? dragTime(e, track, layer),
+                          ...(track === "video" ? { ripple: false } : {}),
                         },
                       ],
                       "移动片段",
@@ -507,7 +541,7 @@ export function Timeline(p: Props) {
                         );
                       })
                   : p.project.clips
-                      .filter((c) => c.track === track)
+                      .filter((c) => matches(c, track, layer))
                       .map((c) => {
                         const a = p.project.assets.find(
                             (a) => a.id === c.assetId,
@@ -640,7 +674,7 @@ export function Timeline(p: Props) {
                           </div>
                         );
                       })}
-                {!p.project.clips.some((c) => c.track === track) && (
+                {!p.project.clips.some((c) => matches(c, track, layer)) && (
                   <div className="lane-placeholder">
                     {track === "video" ? (
                       <>
@@ -654,7 +688,7 @@ export function Timeline(p: Props) {
                     )}
                   </div>
                 )}
-                {drop?.track === track && (
+                {drop?.track === track && drop.layer === layer && (
                   <div
                     className="drop-line"
                     style={{ left: (drop.time / 1000) * pps }}

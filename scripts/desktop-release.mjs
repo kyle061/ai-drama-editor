@@ -51,6 +51,18 @@ export function validateReport(report, target, revision) {
     assert.equal(report.editorSubtitlesFixture?.[field], true);
   assert.equal(report.editorSubtitlesFixture.asrCalls, 1);
   assert.equal(report.editorSubtitlesFixture.planCalls, 1);
+  assert.equal(report.videoLayersFixture?.result, "PASS");
+  assert.equal(report.videoLayersFixture.modelRequests, 0);
+  assert.equal(report.videoLayersFixture.layerCount, 2);
+  for (const field of [
+    "atomicCancelConfirmUndoRedo",
+    "canonicalEdl",
+    "reopened",
+    "exported",
+    "fullDecode",
+  ])
+    assert.equal(report.videoLayersFixture[field], true);
+  assert(report.videoLayersFixture.measuredOverlayPixel[0] > 200);
   assert.equal(report.batchEditingFixture?.result, "PASS");
   for (const field of [
     "atomicCancelConfirmUndoRedo",

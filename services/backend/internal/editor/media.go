@@ -301,6 +301,9 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 }
 
 func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string)) (string, error) {
+	if hasVideoLayout(p) {
+		return renderLayers(ctx, p, doc, progress)
+	}
 	assets := map[string]Asset{}
 	for _, a := range p.Assets {
 		assets[a.ID] = a

@@ -109,6 +109,9 @@ func Validate(data []byte) (Edl, error) {
 			if (t.Type == "audio" && a.Type != "audio" && !a.HasAudio) || (t.Type == "video" && a.Type != "video" && a.Type != "image") {
 				return out, fmt.Errorf("track asset type")
 			}
+			if c.Box != nil && (t.Type != "video" || c.Box.X+c.Box.W > float64(out.Project.Resolution.Width) || c.Box.Y+c.Box.H > float64(out.Project.Resolution.Height)) {
+				return out, fmt.Errorf("box range")
+			}
 			if c.SourceDuration != c.TimelineDuration {
 				return out, fmt.Errorf("speed mapping")
 			}

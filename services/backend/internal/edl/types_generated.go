@@ -1,6 +1,12 @@
 // Code generated from edl.schema.json; DO NOT EDIT.
 package edl
 
+type EdlBox struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
 type EdlFrameRate struct {
 	Numerator   int64 `json:"numerator"`
 	Denominator int64 `json:"denominator"`
@@ -52,6 +58,7 @@ type EdlClip struct {
 	ImportedAudioAssetId *string        `json:"importedAudioAssetId,omitempty"`
 	TransitionIn         *EdlTransition `json:"transitionIn,omitempty"`
 	ShotId               *string        `json:"shotId,omitempty"`
+	Box                  *EdlBox        `json:"box,omitempty"`
 }
 type EdlTrack struct {
 	Id     string    `json:"id"`

@@ -45,6 +45,8 @@ type Command struct {
 	DurationMS      *float64        `json:"durationMs,omitempty"`
 	ManualProof     *bool           `json:"manualProof,omitempty"`
 	Style           json.RawMessage `json:"style,omitempty"`
+	VideoLayer      *int            `json:"videoLayer,omitempty"`
+	Box             json.RawMessage `json:"box,omitempty"`
 }
 
 func index(p *Project, clipID string) (int, error) {
@@ -61,10 +63,10 @@ func mutable(c Clip, override bool) error {
 	}
 	return nil
 }
-func shift(p *Project, track string, at, delta float64, except string) error {
+func shift(p *Project, track string, layer int, at, delta float64, except string) error {
 	for i := range p.Clips {
 		c := &p.Clips[i]
-		if c.ID != except && c.Track == track && c.TimelineInMS >= at-0.5 {
+		if c.ID != except && c.Track == track && c.VideoLayer == layer && c.TimelineInMS >= at-0.5 {
 			if c.Locked && delta != 0 {
 				return errors.New("后续片段已锁定，不能进行波纹编辑")
 			}
@@ -156,16 +158,19 @@ func apply(p *Project, cmd Command) error {
 			}
 		}
 		c := *cmd.Clip
+		if (c.VideoLayer != 0 || c.Box != nil) && !VideoLayersEnabled() {
+			return errors.New("画面叠加尚未启用，请先更新兼容版本")
+		}
 		if c.TimelineInMS < 0 {
 			c.TimelineInMS = 0
 			for _, other := range p.Clips {
-				if other.Track == c.Track {
+				if other.Track == c.Track && other.VideoLayer == c.VideoLayer {
 					c.TimelineInMS = math.Max(c.TimelineInMS, other.TimelineInMS+other.Duration())
 				}
 			}
 		}
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err := shift(p, c.Track, c.TimelineInMS, c.Duration(), ""); err != nil {
+			if err := shift(p, c.Track, c.VideoLayer, c.TimelineInMS, c.Duration(), ""); err != nil {
 				return err
 			}
 		}
@@ -201,6 +206,30 @@ func apply(p *Project, cmd Command) error {
 		}
 		p.Clips[i].AudioFadeInMS = *cmd.FadeInMS
 		p.Clips[i].AudioFadeOutMS = *cmd.FadeOutMS
+	case "setVideoLayout":
+		if !VideoLayersEnabled() {
+			return errors.New("画面叠加尚未启用，请先更新兼容版本")
+		}
+		if c.Track != "video" {
+			return errors.New("声音片段不能设置画面布局")
+		}
+		if cmd.VideoLayer != nil {
+			if *cmd.VideoLayer < 0 || *cmd.VideoLayer > 3 {
+				return errors.New("最多支持4层画面")
+			}
+			p.Clips[i].VideoLayer = *cmd.VideoLayer
+		}
+		if cmd.Box != nil {
+			if string(cmd.Box) == "null" {
+				p.Clips[i].Box = nil
+			} else {
+				var box VideoBox
+				if err := strictJSON(cmd.Box, &box); err != nil {
+					return errors.New("画面位置尺寸无效")
+				}
+				p.Clips[i].Box = &box
+			}
+		}
 	case "setCrop":
 		if cmd.CropX == nil || cmd.CropY == nil || *cmd.CropX < 0 || *cmd.CropX > 1 || *cmd.CropY < 0 || *cmd.CropY > 1 {
 			return errors.New("画面焦点必须为 0～1")
@@ -325,7 +354,7 @@ func apply(p *Project, cmd Command) error {
 		p.Clips[i].SourceInMS = start
 		p.Clips[i].SourceOutMS = end
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
+			if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
 				return err
 			}
 		}
@@ -342,7 +371,7 @@ func apply(p *Project, cmd Command) error {
 		}
 		p.Cues = kept
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), -c.Duration(), c.ID); err != nil {
+			if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), -c.Duration(), c.ID); err != nil {
 				return err
 			}
 		}
@@ -358,16 +387,16 @@ func apply(p *Project, cmd Command) error {
 			return errors.New("缺少移动位置")
 		}
 		p.Clips = append(p.Clips[:i], p.Clips[i+1:]...)
-		if err = shift(p, c.Track, c.TimelineInMS+c.Duration(), -c.Duration(), ""); err != nil {
+		if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), -c.Duration(), ""); err != nil {
 			return err
 		}
 		target := math.Max(0, *cmd.TimelineInMS)
 		for _, other := range p.Clips {
-			if other.Track == c.Track && target > other.TimelineInMS && target < other.TimelineInMS+other.Duration() {
+			if other.Track == c.Track && other.VideoLayer == c.VideoLayer && target > other.TimelineInMS && target < other.TimelineInMS+other.Duration() {
 				return errors.New("请移动到片段边界或空白处")
 			}
 		}
-		if err = shift(p, c.Track, target, c.Duration(), ""); err != nil {
+		if err = shift(p, c.Track, c.VideoLayer, target, c.Duration(), ""); err != nil {
 			return err
 		}
 		c.TimelineInMS = target

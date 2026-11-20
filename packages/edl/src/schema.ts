@@ -47,6 +47,38 @@ export const schema = {
     "render"
   ],
   "$defs": {
+    "Box": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 7680
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 7680
+        },
+        "w": {
+          "type": "number",
+          "minimum": 2,
+          "maximum": 7680
+        },
+        "h": {
+          "type": "number",
+          "minimum": 2,
+          "maximum": 7680
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ]
+    },
     "FrameRate": {
       "type": "object",
       "additionalProperties": false,
@@ -302,6 +334,9 @@ export const schema = {
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "box": {
+          "$ref": "#/$defs/Box"
         }
       },
       "required": [

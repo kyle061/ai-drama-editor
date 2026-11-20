@@ -224,6 +224,9 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 			w, h = 960, 540
 		}
 	}
+	if hasVideoLayout(p) {
+		return s.previewLayers(ctx, p, doc, request, temp, w, h)
+	}
 	args := []string{"-hide_banner", "-loglevel", "error"}
 	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*0.5:(ih-oh)*0.5,setsar=1", w, h, w, h)
 	found := false

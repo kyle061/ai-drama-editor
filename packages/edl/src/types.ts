@@ -1,4 +1,10 @@
 // Generated from edl.schema.json. Do not edit by hand.
+export interface EdlBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 export interface EdlFrameRate {
   numerator: number;
   denominator: number;
@@ -50,6 +56,7 @@ export interface EdlClip {
   importedAudioAssetId?: string;
   transitionIn?: EdlTransition;
   shotId?: string;
+  box?: EdlBox;
 }
 export interface EdlTrack {
   id: string;

@@ -39,10 +39,19 @@ type Transition struct {
 	Type       string  `json:"type"`
 	DurationMS float64 `json:"durationMs"`
 }
+type VideoBox struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+	W float64 `json:"w"`
+	H float64 `json:"h"`
+}
+
 type Clip struct {
 	ID                   string      `json:"id"`
 	AssetID              string      `json:"assetId"`
 	Track                string      `json:"track"`
+	VideoLayer           int         `json:"videoLayer,omitempty"`
+	Box                  *VideoBox   `json:"box,omitempty"`
 	TimelineInMS         float64     `json:"timelineInMs"`
 	SourceInMS           float64     `json:"sourceInMs"`
 	SourceOutMS          float64     `json:"sourceOutMs"`

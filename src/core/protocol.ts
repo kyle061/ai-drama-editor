@@ -33,6 +33,19 @@ export function toProtocolEdl(
     | "cues"
   >,
 ): Edl {
+  if (
+    p.clips.some(
+      (c) =>
+        !Number.isInteger(c.videoLayer ?? 0) ||
+        (c.videoLayer ?? 0) < 0 ||
+        (c.videoLayer ?? 0) > 3 ||
+        (c.track !== "video" && ((c.videoLayer ?? 0) !== 0 || c.box)),
+    )
+  )
+    throw new AppError(
+      "edl_capability",
+      "画面层需为0～3，声音轨不能设置画面布局",
+    );
   const resolution = frameSize(p.aspect, "1080");
   return validateEdl({
     schemaVersion: "2.0.0",
@@ -53,15 +66,25 @@ export function toProtocolEdl(
       hasAudio: a.hasAudio,
       status: a.status,
     })),
-    tracks: (["video", "audio"] as const).map((type, order) => ({
-      id: `track-${type}`,
+    tracks: [
+      ...Array.from(
+        { length: Math.max(0, ...p.clips.map((c) => c.videoLayer ?? 0)) + 1 },
+        (_, layer) => ({ type: "video" as const, layer }),
+      ),
+      { type: "audio" as const, layer: 0 },
+    ].map(({ type, layer }, order) => ({
+      id: `track-${type}${type === "video" && layer ? `-${layer}` : ""}`,
       type,
-      name: type === "video" ? "V1" : "A1",
+      name: type === "video" ? `V${layer + 1}` : "A1",
       order,
       muted: false,
       locked: false,
       clips: p.clips
-        .filter((c) => c.track === type)
+        .filter(
+          (c) =>
+            c.track === type &&
+            (type !== "video" || (c.videoLayer ?? 0) === layer),
+        )
         .map((c) => ({
           id: c.id,
           assetId: c.assetId,
@@ -71,6 +94,7 @@ export function toProtocolEdl(
           sourceDuration: msToTicks(c.sourceOutMs) - msToTicks(c.sourceInMs),
           speed: 1,
           volume: c.volume,
+          ...(c.box ? { box: c.box } : {}),
           ...(c.audioFadeInMs !== undefined && c.audioFadeInMs !== 0
             ? { audioFadeInTicks: msToTicks(c.audioFadeInMs) }
             : {}),
@@ -229,10 +253,16 @@ export function restoreEdlContent(p: Project, input: unknown): void {
   if (!aspect)
     throw new AppError("edl_capability", "当前编辑器暂不支持此输出尺寸");
   if (
-    ["video", "audio"].some(
-      (type) => edl.tracks.filter((t) => t.type === type).length > 1,
-    ) ||
-    edl.tracks.some((t) => t.locked || t.muted)
+    edl.tracks.filter((t) => t.type === "audio").length > 1 ||
+    new Set(edl.tracks.filter((t) => t.type === "video").map((t) => t.order))
+      .size !== edl.tracks.filter((t) => t.type === "video").length ||
+    edl.tracks.some(
+      (t) =>
+        t.locked ||
+        t.muted ||
+        (t.type === "video" &&
+          (t.order > 3 || (t.order > 0 && t.id !== `track-video-${t.order}`))),
+    )
   )
     throw new AppError(
       "edl_capability",
@@ -257,6 +287,8 @@ export function restoreEdlContent(p: Project, input: unknown): void {
       id: c.id,
       assetId: c.assetId,
       track: t.type,
+      ...(t.type === "video" && t.order ? { videoLayer: t.order } : {}),
+      ...(c.box ? { box: c.box } : {}),
       timelineInMs: ticksToMs(c.timelineStart),
       sourceInMs: ticksToMs(c.sourceStart),
       sourceOutMs: ticksToMs(c.sourceStart + c.sourceDuration),

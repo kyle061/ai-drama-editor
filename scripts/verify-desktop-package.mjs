@@ -1,3 +1,4 @@
+import { verifyVideoLayersPackage } from "./verify-video-layers-package.mjs";
 import {
   verifyEditorSubtitlesPackage,
   verifyBatchEditingPackage,
@@ -51,6 +52,7 @@ const child = spawn(executable, ["--disable-gpu"], {
     // it only in this isolated workspace before the subsequent activation.
     AUTO_STUDIO_EDITOR_TASKS: "1",
     AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
+    AUTO_STUDIO_VIDEO_LAYERS: "1",
   },
   stdio: ["ignore", fd, fd],
 });
@@ -311,6 +313,13 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    videoLayersFixture: await verifyVideoLayersPackage({
+      call,
+      context: () => ({ base, token }),
+      source: original,
+      ffmpeg,
+      directory,
+    }),
     editorSubtitlesFixture: await verifyEditorSubtitlesPackage({
       call,
       context: () => ({ base, token }),

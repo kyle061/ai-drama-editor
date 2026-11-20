@@ -15,6 +15,9 @@ import (
 // the same editable clip identities, without requesting the model again.
 func expandAssistantRanges(p Project, reply assistantReply) (CommandResult, assistantReply, error) {
 	result := CommandResult{Project: p, Operations: []AtomicRecord{}}
+	if hasVideoLayout(p) {
+		return result, reply, errors.New("当前工程含叠加画面，请先手动调整图层；自动范围重排尚未支持多图层联动，未修改工程")
+	}
 	groups := map[string][]int{}
 	byID := map[string]Clip{}
 	occupied := map[string]bool{}
