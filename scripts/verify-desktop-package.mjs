@@ -127,7 +127,7 @@ try {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const value = await response.json();
-    assert(response.ok, value.error || "Application request failed");
+    assert(response.ok, value?.error || "Application request failed");
     return value;
   }
   const bootstrap = await call("/bootstrap");
