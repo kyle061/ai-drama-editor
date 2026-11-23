@@ -28,6 +28,23 @@ func registerRenderer(mux *http.ServeMux, renderer *editor.Renderer, protect fun
 		}
 		write(w, 200, value)
 	}))
+	mux.HandleFunc("POST /api/v1/editor/rough-cut/select", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Project editor.Project `json:"project"`
+			editor.RoughCutReview
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_input", "error": "无效的停顿候选选择"})
+			return
+		}
+		value, err := editor.SelectRoughCut(r.Context(), body.Project, body.Options, body.Candidates, body.SourceHashes, body.ExcludedIDs)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_selection", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
 	mux.HandleFunc("POST /api/v1/editor/rough-cut/verify", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Project      editor.Project    `json:"project"`

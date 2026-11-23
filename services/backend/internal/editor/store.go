@@ -249,7 +249,7 @@ func (s *Store) Confirm(projectID, previewID string) (Project, error) {
 		next.Redo = []json.RawMessage{}
 	}
 	next.Revision = p.Revision + 1
-	next.History = append(p.History, History{previewID, now(), preview.Preview.Label, "原子提交", preview.Preview.Operations})
+	next.History = append(p.History, History{ID: previewID, At: now(), Label: preview.Preview.Label, Impact: "原子提交", Operations: preview.Preview.Operations})
 	if err = s.save(next); err != nil {
 		return Project{}, err
 	}

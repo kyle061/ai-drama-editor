@@ -33,6 +33,7 @@ export interface OperationChange {
 export interface OperationPreview {
   executionAvailable?: boolean;
   assistantReport?: import("./assistant.js").AssistantReport;
+  roughCut?: import("./assistant.js").RoughCutReview;
   readOnly?: boolean;
   kind: "operation-preview";
   protocolVersion: 1;

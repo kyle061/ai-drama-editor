@@ -251,6 +251,198 @@ describe("真实本地媒体工作流", () => {
     expect(out.durationMs).toBeLessThan(2450);
     expect(await fs.readFile(imported)).toEqual(bytes);
   });
+  it("逐段审阅真实停顿只保存所选裁切和已确认候选", async () => {
+    const source = path.join(root, "multiple-pauses-fixture.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=if(between(t\\,1\\,2)+between(t\\,3\\,5)\\,0\\,0.25*sin(2*PI*440*t)):s=48000",
+      "-t",
+      "6",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      source,
+    ]);
+    const bytes = await fs.readFile(source);
+    const project: Project = await call("/projects", {
+      name: "逐段去停顿验收夹具",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + project.id;
+    const upload = await fetch(
+      service.url + "/api" + route + "/upload?name=multiple-pauses-fixture.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(bytes),
+      },
+    );
+    expect(upload.ok).toBe(true);
+    const imported: Project = await confirmPreview(await upload.json());
+    const baseline: Project = await call(route + "/edit", {
+      label: "裁切验收素材起点",
+      commands: [
+        { type: "trim", clipId: imported.clips[0].id, sourceInMs: 500 },
+      ],
+    });
+    const savedProject = path.join(baseline.directory, "project.json");
+    const savedBeforeReview = await fs.readFile(savedProject);
+    const options = { thresholdDb: -35, minSilenceMs: 650, paddingMs: 120 };
+    const noMatchOptions = { ...options, minSilenceMs: 3000 };
+    const noMatch: OperationPreview = await request(
+      route + "/rough-cut",
+      noMatchOptions,
+    );
+    expect(noMatch.readOnly).toBe(true);
+    expect(noMatch.roughCut).toEqual({
+      options: noMatchOptions,
+      candidates: [],
+      excludedIds: [],
+    });
+    const initial: OperationPreview = await request(
+      route + "/rough-cut",
+      options,
+    );
+    expect(initial.roughCut).toMatchObject({ options, excludedIds: [] });
+    const candidates = initial.roughCut!.candidates;
+    expect(candidates).toHaveLength(2);
+    const [first, second] = candidates;
+    expect(first.id).not.toBe(second.id);
+    for (const candidate of candidates) {
+      expect(candidate.assetId).toBe(baseline.assets[0].id);
+      expect(candidate.clipId).toBe(baseline.clips[0].id);
+      expect(candidate.timelineInMs).toBeCloseTo(candidate.sourceInMs - 500, 2);
+      expect(candidate.timelineOutMs).toBeCloseTo(
+        candidate.sourceOutMs - 500,
+        2,
+      );
+      expect(
+        candidate.sourceInMs - candidate.detectedSourceInMs,
+      ).toBeGreaterThanOrEqual(120);
+      expect(
+        candidate.detectedSourceOutMs - candidate.sourceOutMs,
+      ).toBeGreaterThanOrEqual(120);
+    }
+    expect(first.detectedSourceInMs / 1000).toBeCloseTo(1, 1);
+    expect(first.detectedSourceOutMs / 1000).toBeCloseTo(2, 1);
+    expect(second.detectedSourceInMs / 1000).toBeCloseTo(3, 1);
+    expect(second.detectedSourceOutMs / 1000).toBeCloseTo(5, 1);
+    expect(initial.after.clips).toHaveLength(3);
+    const select = (
+      previewId: string,
+      excludedIds: string[],
+    ): Promise<OperationPreview> =>
+      request(route + "/rough-cut-selection", { previewId, excludedIds });
+
+    await expect(select(initial.id, ["missing-candidate"])).rejects.toThrow();
+    await expect(select(initial.id, [first.id, first.id])).rejects.toThrow();
+    expect((await request(route + "/pending-operation")).preview.id).toBe(
+      initial.id,
+    );
+
+    const overlappingRequests = await Promise.allSettled([
+      select(initial.id, [first.id]),
+      select(initial.id, [second.id]),
+    ]);
+    const winners = overlappingRequests.filter(
+      (result) => result.status === "fulfilled",
+    );
+    expect(winners).toHaveLength(1);
+    const selected = winners[0].value;
+    expect((await request(route + "/pending-operation")).preview.id).toBe(
+      selected.id,
+    );
+
+    const empty = await select(selected.id, [first.id, second.id]);
+    expect(empty.id).not.toBe(initial.id);
+    expect(empty.readOnly).toBe(true);
+    expect(empty.operations).toEqual([]);
+    expect(empty.after.clips).toEqual(baseline.clips);
+    expect(empty.roughCut).toEqual({
+      options,
+      candidates,
+      excludedIds: [first.id, second.id],
+    });
+    await expect(confirmPreview(empty)).rejects.toThrow();
+    await expect(confirmPreview(initial)).rejects.toThrow();
+    await expect(confirmPreview(selected)).rejects.toThrow();
+    expect(await fs.readFile(savedProject)).toEqual(savedBeforeReview);
+
+    const refined = await select(empty.id, [first.id]);
+    expect(refined.readOnly).toBe(false);
+    expect(refined.roughCut).toEqual({
+      options,
+      candidates,
+      excludedIds: [first.id],
+    });
+    expect(refined.after.durationMs).toBeCloseTo(
+      initial.before.durationMs - (second.sourceOutMs - second.sourceInMs),
+      2,
+    );
+    expect(
+      refined.after.clips.map((clip) => [clip.sourceInMs, clip.sourceOutMs]),
+    ).toEqual([
+      [baseline.clips[0].sourceInMs, second.sourceInMs],
+      [second.sourceOutMs, baseline.clips[0].sourceOutMs],
+    ]);
+    await expect(confirmPreview(empty)).rejects.toThrow();
+    const storedMedia = baseline.assets[0].path;
+    await fs.appendFile(storedMedia, Buffer.from([0]));
+    try {
+      await expect(confirmPreview(refined)).rejects.toThrow(/素材|源文件/);
+      expect(await fs.readFile(savedProject)).toEqual(savedBeforeReview);
+    } finally {
+      await fs.writeFile(storedMedia, bytes);
+    }
+
+    const approved: Project = await confirmPreview(refined);
+    expect(approved.clips).toEqual(refined.after.clips);
+    expect(approved.history).toHaveLength(baseline.history.length + 1);
+    expect(approved.history.at(-1)?.roughCut).toEqual(refined.roughCut);
+    expect(approved.history.at(-1)?.operations).toEqual(refined.operations);
+    const reopened = new Store(service.store.directory);
+    await reopened.init();
+    expect(reopened.get(project.id).history.at(-1)?.roughCut).toEqual(
+      refined.roughCut,
+    );
+
+    await call(route + "/export", {});
+    const rendered = await waitForDone(project.id);
+    expect(rendered.jobs.at(-1)?.state).toBe("completed");
+    const output = rendered.deliverables.find(
+      (file) => file.kind === "mp4",
+    )!.path;
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-xerror",
+      "-i",
+      output,
+      "-f",
+      "null",
+      "-",
+    ]);
+    const media = await probe(output, "output.mp4");
+    expect(media.hasAudio).toBe(true);
+    expect(Math.abs(media.durationMs - refined.after.durationMs)).toBeLessThan(
+      100,
+    );
+    expect(await fs.readFile(storedMedia)).toEqual(bytes);
+    expect(await fs.readFile(source)).toEqual(bytes);
+  });
   it("声音淡入淡出经App预览取消/确认、撤销恢复及真实Go导出", async () => {
     let q: Project = await call("/projects", {
       name: "声音渐变验收夹具",

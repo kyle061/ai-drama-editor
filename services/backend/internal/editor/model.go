@@ -113,11 +113,12 @@ type AtomicRecord struct {
 	After        State           `json:"after"`
 }
 type History struct {
-	ID         string         `json:"id"`
-	At         string         `json:"at"`
-	Label      string         `json:"label"`
-	Impact     string         `json:"impact"`
-	Operations []AtomicRecord `json:"operations,omitempty"`
+	ID         string          `json:"id"`
+	At         string          `json:"at"`
+	Label      string          `json:"label"`
+	Impact     string          `json:"impact"`
+	Operations []AtomicRecord  `json:"operations,omitempty"`
+	RoughCut   *RoughCutReview `json:"roughCut,omitempty"`
 }
 type Project struct {
 	FormatVersion   int                        `json:"formatVersion"`

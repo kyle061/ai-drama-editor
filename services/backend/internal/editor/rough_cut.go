@@ -3,6 +3,7 @@ package editor
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -25,10 +26,37 @@ type RoughCutOptions struct {
 
 type RoughCutResult struct {
 	AssistantResult
-	SourceHashes map[string]string `json:"sourceHashes,omitempty"`
+	SourceHashes map[string]string   `json:"sourceHashes,omitempty"`
+	Candidates   []RoughCutCandidate `json:"candidates"`
+}
+
+type RoughCutCandidate struct {
+	ID                  string  `json:"id"`
+	ClipID              string  `json:"clipId"`
+	AssetID             string  `json:"assetId"`
+	DetectedSourceInMS  float64 `json:"detectedSourceInMs"`
+	DetectedSourceOutMS float64 `json:"detectedSourceOutMs"`
+	SourceInMS          float64 `json:"sourceInMs"`
+	SourceOutMS         float64 `json:"sourceOutMs"`
+	TimelineInMS        float64 `json:"timelineInMs"`
+	TimelineOutMS       float64 `json:"timelineOutMs"`
+}
+
+type RoughCutReview struct {
+	Options     RoughCutOptions     `json:"options"`
+	Candidates  []RoughCutCandidate `json:"candidates"`
+	ExcludedIDs []string            `json:"excludedIds"`
 }
 
 type sourceInterval struct{ start, end float64 }
+
+type roughCutTimeline struct {
+	clips         []Clip
+	assets        map[string]Asset
+	cues          map[string][]Cue
+	lockedThrough int
+	durationMS    float64
+}
 
 const (
 	roughCutSourceLimit = 16
@@ -37,46 +65,91 @@ const (
 	roughCutMinimumMS   = 200
 )
 
-// PrepareRoughCut measures interior quiet pauses in source audio, then uses
-// the existing range compiler. It never opens the project Store or writes it.
-func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options RoughCutOptions) (RoughCutResult, error) {
+func prepareRoughCutTimeline(p Project, options RoughCutOptions) (roughCutTimeline, error) {
 	if options.ThresholdDB < -60 || options.ThresholdDB > -18 || options.MinSilenceMS < 250 || options.MinSilenceMS > 3000 || options.PaddingMS < 0 || options.PaddingMS > 500 {
-		return RoughCutResult{}, errors.New("请检查去停顿设置：音量阈值 -60～-18 dB，最短停顿 250～3000 毫秒，两侧保留 0～500 毫秒")
+		return roughCutTimeline{}, errors.New("请检查去停顿设置：音量阈值 -60～-18 dB，最短停顿 250～3000 毫秒，两侧保留 0～500 毫秒")
 	}
 	if p.FormatVersion != 1 || p.Mode != "edit" {
-		return RoughCutResult{}, errors.New("请在素材剪辑工程中使用一键去停顿")
+		return roughCutTimeline{}, errors.New("请在素材剪辑工程中使用一键去停顿")
 	}
 	if _, err := protocol(p); err != nil {
-		return RoughCutResult{}, err
+		return roughCutTimeline{}, err
 	}
 	if hasVideoLayout(p) {
-		return RoughCutResult{}, errors.New("时间线含叠加画面，去停顿会改变同步位置，请先处理画面图层或手动剪辑")
+		return roughCutTimeline{}, errors.New("时间线含叠加画面，去停顿会改变同步位置，请先处理画面图层或手动剪辑")
 	}
 	clips := append([]Clip(nil), p.Clips...)
 	if len(clips) == 0 || len(clips) > roughCutRangeLimit {
-		return RoughCutResult{}, errors.New("去停顿支持 1～100 段连续画面，请先导入素材或缩小工程范围")
+		return roughCutTimeline{}, errors.New("去停顿支持 1～100 段连续画面，请先导入素材或缩小工程范围")
 	}
 	sort.SliceStable(clips, func(i, j int) bool { return clips[i].TimelineInMS < clips[j].TimelineInMS })
-	lockedThrough := -1
-	timelineEnd := 0.0
+	timeline := roughCutTimeline{clips: clips, assets: make(map[string]Asset, len(p.Assets)), cues: make(map[string][]Cue), lockedThrough: -1}
+	for _, asset := range p.Assets {
+		timeline.assets[asset.ID] = asset
+	}
 	for i, clip := range clips {
 		if clip.Track != "video" {
-			return RoughCutResult{}, errors.New("时间线含独立音轨，去停顿会改变同步位置，请先处理独立音轨或手动剪辑")
+			return roughCutTimeline{}, errors.New("时间线含独立音轨，去停顿会改变同步位置，请先处理独立音轨或手动剪辑")
 		}
-		if math.Abs(clip.TimelineInMS-timelineEnd) > 0.001 {
-			return RoughCutResult{}, errors.New("时间线含空白或不连续片段，请先处理空白或手动剪辑")
+		if math.Abs(clip.TimelineInMS-timeline.durationMS) > 0.001 {
+			return roughCutTimeline{}, errors.New("时间线含空白或不连续片段，请先处理空白或手动剪辑")
 		}
-		timelineEnd = clip.TimelineInMS + clip.Duration()
+		if timeline.assets[clip.AssetID].Status != "ready" {
+			return roughCutTimeline{}, errors.New("时间线有素材缺失，请重新导入后再去停顿")
+		}
+		timeline.durationMS = clip.TimelineInMS + clip.Duration()
 		if clip.Locked {
-			lockedThrough = i
+			timeline.lockedThrough = i
 		}
 	}
-	cues := make(map[string][]Cue)
 	for _, cue := range p.Cues {
 		if cue.ClipID == "" {
-			return RoughCutResult{}, errors.New("时间线含绝对时间字幕，去停顿会改变同步位置，请先处理字幕或手动剪辑")
+			return roughCutTimeline{}, errors.New("时间线含绝对时间字幕，去停顿会改变同步位置，请先处理字幕或手动剪辑")
 		}
-		cues[cue.ClipID] = append(cues[cue.ClipID], cue)
+		timeline.cues[cue.ClipID] = append(timeline.cues[cue.ClipID], cue)
+	}
+	return timeline, nil
+}
+
+func (t roughCutTimeline) editable(i int) bool {
+	clip := t.clips[i]
+	asset := t.assets[clip.AssetID]
+	return i > t.lockedThrough && !clip.MustKeep && clip.TransitionIn == nil && clip.AudioFadeInMS <= 0 && clip.AudioFadeOutMS <= 0 && clip.Volume > 0 && clip.AudioStatus == "native" && asset.HasAudio && asset.Kind == "video"
+}
+
+func newRoughCutCandidate(clip Clip, cues []Cue, pause sourceInterval, cursor float64, options RoughCutOptions) (RoughCutCandidate, bool) {
+	// Quiet audio on an already trimmed boundary may be a deliberate hold.
+	if !(pause.start > clip.SourceInMS && pause.end < clip.SourceOutMS) || pause.end-pause.start < float64(options.MinSilenceMS)-1 {
+		return RoughCutCandidate{}, false
+	}
+	start := math.Ceil(pause.start + float64(options.PaddingMS))
+	end := math.Floor(pause.end - float64(options.PaddingMS))
+	if start-cursor < roughCutMinimumMS || clip.SourceOutMS-end < roughCutMinimumMS || end-start < roughCutMinimumMS || overlapsCue(clip, cues, start, end) {
+		return RoughCutCandidate{}, false
+	}
+	key := fmt.Sprintf("%q:%q:%g:%g:%.0f:%.0f", clip.ID, clip.AssetID, pause.start, pause.end, start, end)
+	return RoughCutCandidate{
+		ID:                  fmt.Sprintf("%x", sha256.Sum256([]byte(key))),
+		ClipID:              clip.ID,
+		AssetID:             clip.AssetID,
+		DetectedSourceInMS:  pause.start,
+		DetectedSourceOutMS: pause.end,
+		SourceInMS:          start,
+		SourceOutMS:         end,
+		TimelineInMS:        clip.TimelineInMS + (start - clip.SourceInMS),
+		TimelineOutMS:       clip.TimelineInMS + (end - clip.SourceInMS),
+	}, true
+}
+
+// PrepareRoughCut measures interior quiet pauses once, then uses the existing
+// range compiler. It never opens the Project Store or writes it.
+func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options RoughCutOptions) (RoughCutResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RoughCutResult{}, err
+	}
+	timeline, err := prepareRoughCutTimeline(p, options)
+	if err != nil {
+		return RoughCutResult{}, err
 	}
 	directory, err := s.roughCutDirectory(p)
 	if err != nil {
@@ -84,27 +157,18 @@ func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options Rough
 	}
 	ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
 	defer cancel()
-	assets := make(map[string]Asset, len(p.Assets))
-	for _, asset := range p.Assets {
-		assets[asset.ID] = asset
-	}
 	pauses := make(map[string][]sourceInterval)
 	digests := make(map[string]string)
 	sourceDuration := 0.0
-	removedCount := 0
-	proposal := assistantReply{}
-	for i, clip := range clips {
+	candidates := []RoughCutCandidate{}
+	for i, clip := range timeline.clips {
 		if err := ctx.Err(); err != nil {
 			return RoughCutResult{}, err
 		}
-		asset := assets[clip.AssetID]
-		if asset.Status != "ready" {
-			return RoughCutResult{}, errors.New("时间线有素材缺失，请重新导入后再去停顿")
-		}
-		if i <= lockedThrough || clip.MustKeep || clip.TransitionIn != nil || clip.AudioFadeInMS > 0 || clip.AudioFadeOutMS > 0 || clip.Volume <= 0 || clip.AudioStatus != "native" || !asset.HasAudio || asset.Kind != "video" {
-			proposal.Keep = append(proposal.Keep, keepRange(clip, clip.SourceInMS, clip.SourceOutMS, "保留原片段"))
+		if !timeline.editable(i) {
 			continue
 		}
+		asset := timeline.assets[clip.AssetID]
 		measured, exists := pauses[asset.ID]
 		if !exists {
 			sourceDuration += asset.DurationMS
@@ -134,53 +198,132 @@ func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options Rough
 			digests[asset.ID] = digest
 		}
 		cursor := clip.SourceInMS
-		reason := "保留原片段"
 		for _, pause := range measured {
-			// Quiet audio on an already trimmed clip boundary may represent a
-			// deliberate hold or an entirely silent clip. Preserve both ends.
-			if pause.start <= clip.SourceInMS || pause.end >= clip.SourceOutMS {
+			candidate, ok := newRoughCutCandidate(clip, timeline.cues[clip.ID], pause, cursor, options)
+			if !ok {
 				continue
 			}
-			start := math.Ceil(pause.start + float64(options.PaddingMS))
-			end := math.Floor(pause.end - float64(options.PaddingMS))
-			if start-cursor < roughCutMinimumMS || clip.SourceOutMS-end < roughCutMinimumMS || end-start < roughCutMinimumMS || overlapsCue(clip, cues[clip.ID], start, end) {
-				continue
-			}
-			if len(proposal.Keep) >= roughCutRangeLimit {
+			if len(timeline.clips)+len(candidates) >= roughCutRangeLimit {
 				return RoughCutResult{}, errors.New("去停顿结果超过 100 个保留片段，请提高最短停顿或缩小工程范围")
 			}
-			proposal.Keep = append(proposal.Keep, keepRange(clip, cursor, start, reason))
-			cursor = end
-			reason = fmt.Sprintf("剪去本素材 %.3f–%.3f 秒的低音量停顿后保留", start/1000, end/1000)
-			removedCount++
+			candidates = append(candidates, candidate)
+			cursor = candidate.SourceOutMS
 		}
-		proposal.Keep = append(proposal.Keep, keepRange(clip, cursor, clip.SourceOutMS, reason))
 	}
+	return buildRoughCutResult(ctx, p, options, timeline, candidates, digests, nil)
+}
+
+// SelectRoughCut recompiles an immutable candidate set from the current preview.
+// The caller binds it to the original project fingerprint. This step does not
+// rescan media or touch the Project Store. Confirm still verifies source hashes.
+func SelectRoughCut(ctx context.Context, p Project, options RoughCutOptions, candidates []RoughCutCandidate, sourceHashes map[string]string, excludedIDs []string) (RoughCutResult, error) {
 	if err := ctx.Err(); err != nil {
 		return RoughCutResult{}, err
 	}
-	if removedCount == 0 {
-		summary := "没有找到满足设置且可安全剪除的内部停顿。片段首尾、已有字幕、锁定和淡入淡出会保留。"
-		if len(digests) == 0 {
-			summary = "没有可分析的原声片段。请使用带原声且未静音的视频，检查锁定、必留和淡入淡出设置。"
+	timeline, err := prepareRoughCutTimeline(p, options)
+	if err != nil {
+		return RoughCutResult{}, err
+	}
+	if len(candidates) == 0 || len(candidates)+len(timeline.clips) > roughCutRangeLimit || len(excludedIDs) > len(candidates) || len(sourceHashes) == 0 || len(sourceHashes) > roughCutSourceLimit {
+		return RoughCutResult{}, errors.New("去停顿候选已失效，请重新检测")
+	}
+	for id, expected := range sourceHashes {
+		if !validRoughCutSourceHash(timeline.assets[id], expected) {
+			return RoughCutResult{}, errors.New("去停顿方案的素材记录已过期，请重新预览")
 		}
-		report := assistantReportFor(p, p, assistantReply{Summary: summary, Keep: proposal.Keep})
-		report.SummarySource = "validated-result"
-		return RoughCutResult{AssistantResult: AssistantResult{CommandResult: CommandResult{Project: p, Operations: []AtomicRecord{}}, Report: report}}, nil
 	}
-	if len(proposal.Keep) > roughCutRangeLimit {
-		return RoughCutResult{}, errors.New("去停顿结果超过 100 个保留片段，请提高最短停顿或缩小工程范围")
+	positions := make(map[string]int, len(timeline.clips))
+	for i, clip := range timeline.clips {
+		positions[clip.ID] = i
 	}
-	result, err := compileAssistantRanges(p, AssistantResult{CommandResult: CommandResult{Project: p, Operations: []AtomicRecord{}}}, proposal, timelineEnd)
+	ids := make(map[string]bool, len(candidates))
+	previous := -1
+	cursor := 0.0
+	for _, candidate := range candidates {
+		i, ok := positions[candidate.ClipID]
+		if !ok || i < previous || !timeline.editable(i) || sourceHashes[candidate.AssetID] == "" || ids[candidate.ID] {
+			return RoughCutResult{}, errors.New("去停顿候选与工程不一致，请重新检测")
+		}
+		clip := timeline.clips[i]
+		if i != previous {
+			cursor = clip.SourceInMS
+		}
+		pause := sourceInterval{candidate.DetectedSourceInMS, candidate.DetectedSourceOutMS}
+		canonical, valid := newRoughCutCandidate(clip, timeline.cues[clip.ID], pause, cursor, options)
+		if !valid || candidate != canonical {
+			return RoughCutResult{}, errors.New("去停顿候选与工程不一致，请重新检测")
+		}
+		ids[candidate.ID] = true
+		previous, cursor = i, candidate.SourceOutMS
+	}
+	excluded := make(map[string]bool, len(excludedIDs))
+	for _, id := range excludedIDs {
+		if !ids[id] || excluded[id] {
+			return RoughCutResult{}, errors.New("所选停顿不属于当前候选，或已重复选择")
+		}
+		excluded[id] = true
+	}
+	return buildRoughCutResult(ctx, p, options, timeline, candidates, sourceHashes, excluded)
+}
+
+func buildRoughCutResult(ctx context.Context, p Project, options RoughCutOptions, timeline roughCutTimeline, candidates []RoughCutCandidate, sourceHashes map[string]string, excluded map[string]bool) (RoughCutResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RoughCutResult{}, err
+	}
+	cuts := make(map[string][]RoughCutCandidate)
+	for _, candidate := range candidates {
+		if !excluded[candidate.ID] {
+			cuts[candidate.ClipID] = append(cuts[candidate.ClipID], candidate)
+		}
+	}
+	proposal := assistantReply{}
+	for _, clip := range timeline.clips {
+		cursor := clip.SourceInMS
+		reason := "保留原片段"
+		for _, cut := range cuts[clip.ID] {
+			proposal.Keep = append(proposal.Keep, keepRange(clip, cursor, cut.SourceInMS, reason))
+			cursor = cut.SourceOutMS
+			reason = fmt.Sprintf("剪去本素材 %.3f–%.3f 秒的低音量停顿后保留", cut.SourceInMS/1000, cut.SourceOutMS/1000)
+		}
+		proposal.Keep = append(proposal.Keep, keepRange(clip, cursor, clip.SourceOutMS, reason))
+	}
+	result := RoughCutResult{
+		AssistantResult: AssistantResult{CommandResult: CommandResult{Project: p, Operations: []AtomicRecord{}}},
+		Candidates:      candidates,
+		SourceHashes:    sourceHashes,
+	}
+	removedCount := len(candidates) - len(excluded)
+	if removedCount == 0 {
+		proposal.Summary = "没有找到满足设置且可安全剪除的内部停顿。片段首尾、已有字幕、锁定和淡入淡出会保留。"
+		if len(candidates) > 0 {
+			proposal.Summary = fmt.Sprintf("已保留全部 %d 段候选停顿。", len(candidates))
+		} else {
+			if len(sourceHashes) == 0 {
+				proposal.Summary = "没有可分析的原声片段。请使用带原声且未静音的视频，检查锁定、必留和淡入淡出设置。"
+			}
+			result.SourceHashes = nil
+		}
+		result.Report = assistantReportFor(p, p, proposal)
+		result.Report.SummarySource = "validated-result"
+		return result, nil
+	}
+	compiled, err := compileAssistantRanges(p, result.AssistantResult, proposal, timeline.durationMS)
 	if err != nil {
 		return RoughCutResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return RoughCutResult{}, err
 	}
+	result.AssistantResult = compiled
 	result.Report.SummarySource = "validated-result"
-	result.Report.Summary = fmt.Sprintf("检测到 %d 段可剪停顿，预计从 %.2f 秒缩短到 %.2f 秒，减少 %.2f 秒。保留停顿两侧至少 %d 毫秒。请预览确认剪切位置。", removedCount, timelineEnd/1000, result.Report.DurationMS/1000, (timelineEnd-result.Report.DurationMS)/1000, options.PaddingMS)
-	return RoughCutResult{AssistantResult: result, SourceHashes: digests}, nil
+	var summary string
+	if len(excluded) > 0 {
+		summary = fmt.Sprintf("将剪除 %d 段停顿，保留 %d 段。", removedCount, len(excluded))
+	} else {
+		summary = fmt.Sprintf("检测到 %d 段可剪停顿。", removedCount)
+	}
+	result.Report.Summary = summary + fmt.Sprintf("预计从 %.2f 秒缩短到 %.2f 秒，减少 %.2f 秒。剪除处保留停顿两侧至少 %d 毫秒。", timeline.durationMS/1000, result.Report.DurationMS/1000, (timeline.durationMS-result.Report.DurationMS)/1000, options.PaddingMS)
+	return result, nil
 }
 
 func keepRange(clip Clip, start, end float64, reason string) assistantKeep {
@@ -265,8 +408,8 @@ func (s *Renderer) VerifyRoughCutSources(ctx context.Context, p Project, sourceH
 		assets[asset.ID] = asset
 	}
 	for id, expected := range sourceHashes {
-		asset, exists := assets[id]
-		if _, err := hex.DecodeString(expected); len(expected) != 64 || err != nil || !exists || asset.Status != "ready" || asset.Kind != "video" || !asset.HasAudio {
+		asset := assets[id]
+		if !validRoughCutSourceHash(asset, expected) {
 			return errors.New("去停顿方案的素材记录已过期，请重新预览")
 		}
 		file, err := roughCutFile(p, directory, asset)
@@ -282,6 +425,11 @@ func (s *Renderer) VerifyRoughCutSources(ctx context.Context, p Project, sourceH
 		}
 	}
 	return nil
+}
+
+func validRoughCutSourceHash(asset Asset, expected string) bool {
+	_, err := hex.DecodeString(expected)
+	return len(expected) == 64 && err == nil && asset.Status == "ready" && asset.Kind == "video" && asset.HasAudio && (asset.ContentSHA256 == "" || asset.ContentSHA256 == expected)
 }
 
 func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions) ([]sourceInterval, error) {

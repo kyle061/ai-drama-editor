@@ -15,6 +15,9 @@ import type {
   AssistantExecutor,
   AssistantRun,
   AssistantReport,
+  RoughCutOptions,
+  RoughCutResult,
+  RoughCutReview,
 } from "../core/assistant.js";
 import {
   buildEditPlan,
@@ -321,6 +324,7 @@ export class Engine {
     return this.applyAssistantResult(p, result, taskId);
   }
   roughCutSourceHashes?: Record<string, string>;
+  roughCutReview?: RoughCutReview;
   async openingTitle(
     p: Project,
     options: import("../core/assistant.js").OpeningTitleOptions,
@@ -336,10 +340,7 @@ export class Engine {
       options.cueId ? "更新片头标题" : "添加片头标题",
     );
   }
-  async roughCut(
-    p: Project,
-    options: import("../core/assistant.js").RoughCutOptions,
-  ) {
+  async roughCut(p: Project, options: RoughCutOptions) {
     this.assertIdle(p);
     if (!this.assistant?.roughCut)
       throw new AppError("backend", "缺少本地停顿检测服务");
@@ -348,13 +349,43 @@ export class Engine {
       options,
       this.assistantRun?.signal,
     );
+    return this.stageRoughCut(p, options, [], result);
+  }
+  async selectRoughCut(
+    p: Project,
+    review: RoughCutReview,
+    sourceHashes: Record<string, string>,
+  ) {
+    this.assertIdle(p);
+    if (!this.assistant?.selectRoughCut)
+      throw new AppError("backend", "缺少本地停顿调整服务");
+    const result = await this.assistant.selectRoughCut(
+      p,
+      review,
+      sourceHashes,
+      this.assistantRun?.signal,
+    );
+    return this.stageRoughCut(p, review.options, review.excludedIds, result);
+  }
+  private async stageRoughCut(
+    p: Project,
+    options: RoughCutOptions,
+    excludedIds: string[],
+    result: RoughCutResult,
+  ) {
     this.assistantRun?.signal?.throwIfAborted();
     if (
-      result.operations.length &&
-      !Object.keys(result.sourceHashes || {}).length
+      !Array.isArray(result.candidates) ||
+      ((result.operations.length || result.candidates.length) &&
+        !Object.keys(result.sourceHashes || {}).length)
     )
       throw new AppError("backend", "停顿检测缺少源文件校验结果，请重新检测");
     this.roughCutSourceHashes = result.sourceHashes;
+    this.roughCutReview = {
+      options,
+      candidates: result.candidates,
+      excludedIds,
+    };
     return this.applyAssistantResult(p, result, undefined, "去掉长停顿");
   }
   async validateSavedAssistant(p: Project, taskId: string) {

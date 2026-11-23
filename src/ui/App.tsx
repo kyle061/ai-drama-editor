@@ -239,6 +239,10 @@ export default function App() {
   const [operation, setOperation] = useState<OperationPreview | null>(null);
   const [roughCutOpen, setRoughCutOpen] = useState(false);
   const [roughCutDetecting, setRoughCutDetecting] = useState(false);
+  const [roughCutUpdate, setRoughCutUpdate] = useState<{
+    status: "pending" | "retry";
+    excludedIds: string[];
+  } | null>(null);
   const [auditioningResult, setAuditioningResult] = useState(false);
   const [executionActive, setExecutionActive] = useState(false);
   const [executionView, setExecutionView] = useState<OperationExecution | null>(
@@ -769,6 +773,7 @@ export default function App() {
             setPlaying(false);
             setOperationError("");
             setOperationInvalid(false);
+            setRoughCutUpdate(null);
             const result = new Promise<Project | undefined>((resolve) => {
               pending.current = { preview, resolve };
               setRestoredExecution(null);
@@ -799,9 +804,101 @@ export default function App() {
     if (next) setProject(next);
     return next;
   }
+  async function selectRoughCut(excludedIds: string[]) {
+    const current = pending.current;
+    const original = current?.preview.roughCut;
+    if (!current || !original || requesting.current || operationInvalid) return;
+
+    const route = "/projects/" + current.preview.projectId;
+    requesting.current = true;
+    setPlaying(false);
+    setOperationBusy(true);
+    setOperationError("");
+    setRoughCutUpdate({ status: "pending", excludedIds });
+    try {
+      let replacement: OperationPreview | undefined;
+      try {
+        replacement = await api<OperationPreview>(
+          route + "/rough-cut-selection",
+          {
+            previewId: current.preview.id,
+            excludedIds,
+          },
+        );
+        setRoughCutUpdate(null);
+      } catch (cause) {
+        // A response can be lost after the server replaces a staged preview.
+        // Read its current state before offering a retry.
+        const staged = await api<PendingOperation | null>(
+          route + "/pending-operation",
+        ).catch(() => undefined);
+        if (pending.current !== current) return;
+        const candidates = staged?.preview.roughCut?.candidates;
+        if (
+          staged?.preview.action === "rough-cut" &&
+          staged.preview.baseRevision === current.preview.baseRevision &&
+          candidates?.length === original.candidates.length &&
+          candidates.every(
+            ({ id }, index) => id === original.candidates[index].id,
+          )
+        )
+          replacement = staged.preview;
+
+        const confirmedIds = replacement?.roughCut?.excludedIds;
+        const selectionReceived =
+          confirmedIds?.length === excludedIds.length &&
+          excludedIds.every((id) => confirmedIds.includes(id));
+        if (staged === null || staged?.conflict || (staged && !replacement)) {
+          setOperationInvalid(true);
+          setOperationError(
+            staged?.conflict || "此预览已失效，请关闭后重新检测停顿。",
+          );
+          setRoughCutUpdate(null);
+        } else if (!selectionReceived || staged?.committing) {
+          setOperationError(
+            cause instanceof Error ? cause.message : "无法更新预览，请重试。",
+          );
+          setRoughCutUpdate({ status: "retry", excludedIds });
+        } else {
+          setRoughCutUpdate(null);
+        }
+      }
+      const saved = pRef.current;
+      if (
+        replacement &&
+        pending.current === current &&
+        saved?.id === replacement.projectId
+      ) {
+        pending.current = { ...current, preview: replacement };
+        setOperation(replacement);
+        const reviewingResult = auditioningResult && !replacement.readOnly;
+        const timeline = reviewingResult
+          ? replacement.after
+          : replacement.before;
+        const position = useEditorState.getState().playhead;
+        setPlaying(false);
+        setAuditioningResult(reviewingResult);
+        setSelected("");
+        seek(position, {
+          ...saved,
+          clips: timeline.clips,
+          cues: timeline.cues,
+        });
+      }
+    } finally {
+      requesting.current = false;
+      setOperationBusy(false);
+    }
+  }
   async function finishOperation(confirm: boolean, executionReady = false) {
     const value = pending.current;
     if (!value || requesting.current) return;
+    if (
+      confirm &&
+      value.preview.action === "rough-cut" &&
+      (value.preview.readOnly || operationInvalid || roughCutUpdate)
+    )
+      return;
     if (confirm && value.preview.executionAvailable && !executionReady) {
       setPlaying(false);
       setRightTab("ai");
@@ -842,10 +939,10 @@ export default function App() {
         setAuditioningResult(false);
         setSelected("");
         seek(playhead, next || pRef.current);
-        if (confirm && value.preview.action === "rough-cut")
-          setRoughCutOpen(false);
+        if (value.preview.action === "rough-cut") setRoughCutOpen(!confirm);
       }
       pending.current = null;
+      setRoughCutUpdate(null);
       queryClient.setQueryData(
         [
           "pending-operation",
@@ -2457,6 +2554,14 @@ export default function App() {
                         busy={operationBusy}
                         error={operationError}
                         invalid={operationInvalid}
+                        updatingRoughCut={roughCutUpdate?.status === "pending"}
+                        onRoughCutSelection={selectRoughCut}
+                        onRetryRoughCut={
+                          roughCutUpdate?.status === "retry"
+                            ? () =>
+                                void selectRoughCut(roughCutUpdate.excludedIds)
+                            : undefined
+                        }
                         options={stepApproval}
                         localResult={auditioningResult}
                         onLocalResult={(result) =>
@@ -3309,6 +3414,15 @@ export default function App() {
                                   <div key={h.id}>
                                     <Check size={12} />
                                     {h.label}
+                                    {h.roughCut && (
+                                      <span>
+                                        · 剪除{" "}
+                                        {h.roughCut.candidates.length -
+                                          h.roughCut.excludedIds.length}{" "}
+                                        段 · 保留{" "}
+                                        {h.roughCut.excludedIds.length} 段
+                                      </span>
+                                    )}
                                   </div>
                                 ))}
                             </details>

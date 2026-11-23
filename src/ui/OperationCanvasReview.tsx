@@ -9,7 +9,6 @@ import {
 } from "./OperationTrace";
 import { AssistantReportView } from "./AssistantReportView";
 import { createPortal } from "react-dom";
-import { useMemo } from "react";
 
 export function openingTitlePreviewCue(preview: OperationPreview) {
   const target = preview.operations.find(
@@ -19,43 +18,8 @@ export function openingTitlePreviewCue(preview: OperationPreview) {
   return preview.after.cues.find(({ id }) => id === target?.targetId);
 }
 
-function removedPauses(preview: OperationPreview) {
-  const sourceClips = new Map(
-    preview.before.clips.map((clip) => [clip.id, clip]),
-  );
-  return preview.operations.flatMap((operation) => {
-    if (operation.operationType === "split") {
-      const original = sourceClips.get(operation.targetId);
-      const added = operation.after.clips.find(
-        (clip) =>
-          !operation.before.clips.some((before) => before.id === clip.id),
-      );
-      if (original && added) sourceClips.set(added.id, original);
-      return [];
-    }
-    if (operation.operationType !== "trim") return [];
-    const original = sourceClips.get(operation.targetId);
-    const before = operation.before.clips.find(
-      (clip) => clip.id === operation.targetId,
-    );
-    const after = operation.after.clips.find(
-      (clip) => clip.id === operation.targetId,
-    );
-    if (
-      !original ||
-      !before ||
-      !after ||
-      before.sourceOutMs <= after.sourceOutMs
-    )
-      return [];
-    return [
-      {
-        clipId: original.id,
-        start: original.timelineInMs + after.sourceOutMs - original.sourceInMs,
-        end: original.timelineInMs + before.sourceOutMs - original.sourceInMs,
-      },
-    ];
-  });
+function rangeText(start: number, end: number) {
+  return `${formatTimecode(start)} – ${formatTimecode(end)}`;
 }
 
 export type StepApprovalOptions = { automatic: boolean; seconds: number };
@@ -161,6 +125,9 @@ export function OperationCanvasReview({
   onCancel,
   onConfirm,
   onLocate,
+  updatingRoughCut = false,
+  onRoughCutSelection,
+  onRetryRoughCut,
   detailsHost,
 }: {
   preview: OperationPreview;
@@ -175,6 +142,9 @@ export function OperationCanvasReview({
   onCancel: () => void;
   onConfirm: () => void;
   onLocate: (clipId: string, atMs: number) => void;
+  updatingRoughCut?: boolean;
+  onRoughCutSelection?: (excludedIds: string[]) => Promise<void>;
+  onRetryRoughCut?: () => void;
   detailsHost: HTMLElement | null;
 }) {
   const roughCut = preview.action === "rough-cut";
@@ -184,18 +154,24 @@ export function OperationCanvasReview({
   const updatingTitle =
     !!title && preview.before.cues.some((cue) => cue.id === title.id);
   const fadeIn = title?.style?.animation === "fade-in";
-  const pauses = useMemo(
-    () =>
-      roughCut ? removedPauses(preview).sort((a, b) => a.start - b.start) : [],
-    [preview, roughCut],
-  );
+  const selection = roughCut ? preview.roughCut : undefined;
+  const candidateCount = selection?.candidates.length || 0;
+  const excluded = new Set(selection?.excludedIds);
+  const selectedCount = candidateCount - excluded.size;
+  const assetNames = selection
+    ? new Map(preview.before.assets.map(({ id, name }) => [id, name]))
+    : undefined;
+  const secondsRemoved = (
+    (preview.before.durationMs - preview.after.durationMs) /
+    1000
+  ).toFixed(2);
   return (
     <section className="canvas-review" aria-label="画布方案审阅">
       <div className="canvas-review-heading">
         <div>
           <strong>
             {roughCut
-              ? preview.readOnly
+              ? preview.readOnly && !candidateCount
                 ? "没有可剪除的停顿"
                 : "去停顿预览"
               : openingTitle
@@ -205,14 +181,10 @@ export function OperationCanvasReview({
                   : "审阅本次剪辑"}
           </strong>
           <p>
-            {roughCut && !preview.readOnly ? (
+            {roughCut && candidateCount > 0 ? (
               <>
-                {pauses.length} 段停顿 · 减少{" "}
-                {(
-                  (preview.before.durationMs - preview.after.durationMs) /
-                  1000
-                ).toFixed(2)}{" "}
-                秒
+                剪除 {selectedCount}/{candidateCount} 段 · 保留 {excluded.size}{" "}
+                段 · 减少 {secondsRemoved} 秒
               </>
             ) : openingTitle ? (
               <>
@@ -248,23 +220,108 @@ export function OperationCanvasReview({
                   ? "片头变化"
                   : "完整方案与变化"}
             </h2>
-            {local && preview.assistantReport?.summary && (
+            {local && !candidateCount && preview.assistantReport?.summary && (
               <p>{preview.assistantReport.summary}</p>
             )}
-            {roughCut && pauses.length > 0 && (
-              <ul className="rough-cut-pauses" aria-label="将剪除的停顿">
-                {pauses.map(({ clipId, start, end }) => (
-                  <li key={clipId + ":" + start}>
-                    <button
-                      className="button"
-                      onClick={() => onLocate(clipId, start)}
-                    >
-                      <Crosshair size={14} />
-                      {formatTimecode(start)}–{formatTimecode(end)}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            {selection && candidateCount > 0 && (
+              <>
+                <dl className="rough-cut-totals" aria-live="polite">
+                  <dt>预计时长</dt>
+                  <dd>
+                    <strong>{formatTimecode(preview.after.durationMs)}</strong>
+                  </dd>
+                  <dt>原片时长</dt>
+                  <dd>{formatTimecode(preview.before.durationMs)}</dd>
+                </dl>
+                <p className="rough-cut-caption">
+                  {selection.options.thresholdDb} dB · 最短停顿{" "}
+                  {selection.options.minSilenceMs} ms · 两端各保留{" "}
+                  {selection.options.paddingMs} ms
+                </p>
+                <ul className="rough-cut-pauses" aria-label="停顿候选">
+                  {selection.candidates.map((candidate, index) => {
+                    const included = !excluded.has(candidate.id);
+                    const assetName =
+                      assetNames?.get(candidate.assetId) || "源素材";
+                    const interval = rangeText(
+                      candidate.timelineInMs,
+                      candidate.timelineOutMs,
+                    );
+                    return (
+                      <li key={candidate.id}>
+                        <div className="rough-cut-pause-heading">
+                          <label>
+                            <input
+                              type="checkbox"
+                              aria-label={`剪除第 ${index + 1} 段停顿`}
+                              checked={included}
+                              disabled={busy || invalid || !onRoughCutSelection}
+                              onChange={(event) => {
+                                const control = event.currentTarget;
+                                const focused =
+                                  document.activeElement === control;
+                                void onRoughCutSelection?.(
+                                  control.checked
+                                    ? selection.excludedIds.filter(
+                                        (id) => id !== candidate.id,
+                                      )
+                                    : [...selection.excludedIds, candidate.id],
+                                ).then(() => {
+                                  if (!focused) return;
+                                  requestAnimationFrame(() => {
+                                    if (
+                                      control.isConnected &&
+                                      document.activeElement === document.body
+                                    )
+                                      control.focus({ preventScroll: true });
+                                  });
+                                });
+                              }}
+                            />
+                            {included ? "剪除" : "保留"}
+                          </label>
+                          <strong title={assetName}>{assetName}</strong>
+                        </div>
+                        <dl className="rough-cut-pause-times">
+                          <dt>源检测</dt>
+                          <dd>
+                            {rangeText(
+                              candidate.detectedSourceInMs,
+                              candidate.detectedSourceOutMs,
+                            )}
+                          </dd>
+                          <dt>源剪切</dt>
+                          <dd>
+                            {rangeText(
+                              candidate.sourceInMs,
+                              candidate.sourceOutMs,
+                            )}
+                          </dd>
+                          <dt>拟剪时长</dt>
+                          <dd>
+                            {Math.round(
+                              candidate.sourceOutMs - candidate.sourceInMs,
+                            )}{" "}
+                            ms
+                          </dd>
+                        </dl>
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={busy}
+                          aria-label={`定位第 ${index + 1} 段停顿，原片 ${interval}`}
+                          onClick={() =>
+                            onLocate(candidate.clipId, candidate.timelineInMs)
+                          }
+                        >
+                          <Crosshair size={14} aria-hidden="true" />
+                          {interval}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
             )}
             {!local && preview.assistantReport && (
               <AssistantReportView report={preview.assistantReport} />
@@ -290,8 +347,16 @@ export function OperationCanvasReview({
           </section>,
           detailsHost,
         )}
-      {roughCut && preview.readOnly && (
+      {roughCut && preview.readOnly && !candidateCount && (
         <p className="rough-cut-no-match">{preview.assistantReport?.summary}</p>
+      )}
+      {roughCut && preview.readOnly && candidateCount > 0 && (
+        <p className="rough-cut-no-match">保留全部候选。勾选后可重新预览。</p>
+      )}
+      {updatingRoughCut && (
+        <p className="rough-cut-update-status" role="status">
+          正在重算预览…
+        </p>
       )}
       {local && !preview.readOnly && (
         <div
@@ -333,7 +398,9 @@ export function OperationCanvasReview({
         <button className="button" disabled={busy} onClick={onCancel}>
           {preview.readOnly
             ? roughCut
-              ? "返回设置"
+              ? candidateCount
+                ? "完成"
+                : "返回设置"
               : "完成"
             : local
               ? "取消"
@@ -345,6 +412,7 @@ export function OperationCanvasReview({
             disabled={
               busy ||
               invalid ||
+              !!onRetryRoughCut ||
               (!local &&
                 !!preview.executionAvailable &&
                 (!Number.isInteger(options.seconds) ||
@@ -368,9 +436,21 @@ export function OperationCanvasReview({
         )}
       </div>
       {error && (
-        <p className="warning" role="alert">
-          {error}
-        </p>
+        <div className="canvas-review-error">
+          <p className="warning" role="alert">
+            {error}
+          </p>
+          {onRetryRoughCut && (
+            <button
+              type="button"
+              className="button"
+              disabled={busy || invalid}
+              onClick={onRetryRoughCut}
+            >
+              重试更新
+            </button>
+          )}
+        </div>
       )}
     </section>
   );

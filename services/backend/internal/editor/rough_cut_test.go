@@ -17,17 +17,94 @@ var testRoughCutOptions = RoughCutOptions{ThresholdDB: -35, MinSilenceMS: 650, P
 
 func roughCutFixture(t *testing.T) (*Renderer, Project) {
 	t.Helper()
-	renderer, _, directory := renderFixture(t)
-	file := filepath.Join(directory, "imports", "rough-cut-fixture.mp4")
 	// Exact four-second fixture: quarter-second leading silence, tone, a
 	// one-second pause, another tone, and a terminal one-second silence.
-	audio := "aevalsrc=if(lt(t\\,0.25)+between(t\\,1\\,2)+gte(t\\,3)\\,0\\,0.1*sin(2*PI*440*t)):s=48000:d=4"
-	if _, err := run(context.Background(), "ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:d=4", "-f", "lavfi", "-i", audio, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", file); err != nil {
+	return roughCutFixtureWithSilence(t, 4000, `lt(t\,0.25)+between(t\,1\,2)+gte(t\,3)`)
+}
+
+func roughCutFixtureWithSilence(t *testing.T, durationMS float64, silence string) (*Renderer, Project) {
+	t.Helper()
+	renderer, _, directory := renderFixture(t)
+	file := filepath.Join(directory, "imports", "rough-cut-fixture.mp4")
+	duration := f(durationMS / 1000)
+	audio := `aevalsrc=if(` + silence + `\,0\,0.1*sin(2*PI*440*t)):s=48000:d=` + duration
+	if _, err := run(context.Background(), "ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:d="+duration, "-f", "lavfi", "-i", audio, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", file); err != nil {
 		t.Fatal(err)
 	}
-	asset := Asset{ID: "source_fixture", Kind: "video", Path: file, Name: "rough-cut-fixture.mp4", DurationMS: 4000, HasAudio: true, Status: "ready"}
-	p := Project{FormatVersion: 1, ID: "project_fixture", Name: "停顿检测验收", Directory: directory, Mode: "edit", Aspect: "16:9", FPS: 30, Assets: []Asset{asset}, Clips: []Clip{{ID: "clip_fixture", AssetID: asset.ID, Track: "video", SourceOutMS: 4000, Volume: 1, CropX: .5, CropY: .5, AudioStatus: "native"}}}
+	asset := Asset{ID: "source_fixture", Kind: "video", Path: file, Name: "rough-cut-fixture.mp4", DurationMS: durationMS, HasAudio: true, Status: "ready"}
+	p := Project{FormatVersion: 1, ID: "project_fixture", Name: "停顿检测验收", Directory: directory, Mode: "edit", Aspect: "16:9", FPS: 30, Assets: []Asset{asset}, Clips: []Clip{{ID: "clip_fixture", AssetID: asset.ID, Track: "video", SourceOutMS: durationMS, Volume: 1, CropX: .5, CropY: .5, AudioStatus: "native"}}}
 	return renderer, p
+}
+
+func TestRoughCutSelectAndReselectMeasuredPauses(t *testing.T) {
+	renderer, p := roughCutFixtureWithSilence(t, 6000, `between(t\,1\,2)+between(t\,3\,4.4)`)
+	ctx := context.Background()
+	full, err := renderer.PrepareRoughCut(ctx, p, testRoughCutOptions)
+	if err != nil || len(full.Candidates) != 2 || len(full.Project.Clips) != 3 {
+		t.Fatalf("expected two measured pauses: %+v, %v", full.Candidates, err)
+	}
+	first, second := full.Candidates[0], full.Candidates[1]
+	if first.ID == second.ID || first.AssetID != p.Assets[0].ID || first.ClipID != p.Clips[0].ID || math.Abs(first.DetectedSourceInMS-1000) > 30 || math.Abs(first.DetectedSourceOutMS-2000) > 30 || math.Abs(second.SourceInMS-3120) > 30 || math.Abs(second.SourceOutMS-4280) > 30 || first.SourceInMS != first.TimelineInMS || first.SourceOutMS != first.TimelineOutMS {
+		t.Fatalf("incorrect measured or projected candidate evidence: %+v", full.Candidates)
+	}
+	// The re-selection uses staged measurements. The same missing source must
+	// still block the later confirm-time verification.
+	file := p.Assets[0].Path
+	if err := os.Rename(file, file+".hidden"); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Rename(file+".hidden", file) }()
+	selectCuts := func(excluded ...string) RoughCutResult {
+		t.Helper()
+		result, err := SelectRoughCut(ctx, p, testRoughCutOptions, full.Candidates, full.SourceHashes, excluded)
+		if err != nil || !reflect.DeepEqual(result.Candidates, full.Candidates) || !reflect.DeepEqual(result.SourceHashes, full.SourceHashes) {
+			t.Fatalf("selection discarded original evidence: %+v, %v", result, err)
+		}
+		return result
+	}
+	refined := selectCuts(first.ID)
+	if len(refined.Project.Clips) != 2 || refined.Project.Clips[0].SourceOutMS != second.SourceInMS || refined.Project.Clips[1].SourceInMS != second.SourceOutMS || !strings.Contains(refined.Report.Summary, "保留 1 段") {
+		t.Fatalf("wrong pause was removed: %+v", refined.Project.Clips)
+	}
+	kept := selectCuts(first.ID, second.ID)
+	if len(kept.Operations) != 0 || !reflect.DeepEqual(kept.Project, p) || !strings.Contains(kept.Report.Summary, "全部 2 段") {
+		t.Fatalf("excluding every pause was not read-only: %+v", kept)
+	}
+	reselected := selectCuts()
+	if !reflect.DeepEqual(reselected.Project.Clips, full.Project.Clips) || reselected.Report.DurationMS != full.Report.DurationMS {
+		t.Fatal("reselecting original candidates changed the compiled result")
+	}
+	if err := renderer.VerifyRoughCutSources(ctx, p, refined.SourceHashes); err == nil {
+		t.Fatal("confirmation verification accepted unavailable source")
+	}
+	if _, err := SelectRoughCut(ctx, p, testRoughCutOptions, full.Candidates, full.SourceHashes, []string{"unknown-id"}); err == nil {
+		t.Fatal("unknown candidate was accepted")
+	}
+	if _, err := SelectRoughCut(ctx, p, testRoughCutOptions, full.Candidates, full.SourceHashes, []string{first.ID, first.ID}); err == nil {
+		t.Fatal("duplicate exclusion was accepted")
+	}
+	tampered := append([]RoughCutCandidate(nil), full.Candidates...)
+	tampered[0].TimelineInMS++
+	if _, err := SelectRoughCut(ctx, p, testRoughCutOptions, tampered, full.SourceHashes, nil); err == nil {
+		t.Fatal("manipulated candidate was accepted")
+	}
+	p.Clips[0].MustKeep = true
+	if _, err := SelectRoughCut(ctx, p, testRoughCutOptions, full.Candidates, full.SourceHashes, nil); err == nil {
+		t.Fatal("newly protected clip was accepted")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := SelectRoughCut(cancelled, p, testRoughCutOptions, full.Candidates, full.SourceHashes, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("selection ignored cancellation: %v", err)
+	}
+	p.History = []History{
+		{ID: "prior_history"},
+		{ID: "confirmed_history", RoughCut: &RoughCutReview{Options: testRoughCutOptions, Candidates: refined.Candidates, ExcludedIDs: []string{first.ID}}},
+	}
+	cloned, err := clone(p)
+	if err != nil || !reflect.DeepEqual(cloned.History, p.History) {
+		t.Fatalf("clone lost old or confirmed review metadata: %+v, %v", cloned.History, err)
+	}
 }
 
 func TestRoughCutRealMeasuredPauseAndEditableRanges(t *testing.T) {

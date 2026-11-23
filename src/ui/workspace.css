@@ -5376,17 +5376,84 @@ kbd {
   color: var(--muted);
   font-size: 12px;
 }
-.rough-cut-pauses {
+.rough-cut-update-status,
+.canvas-review-error {
+  grid-column: 1 / -1;
+}
+.canvas-review-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.rough-cut-totals,
+.rough-cut-pause-times {
   display: grid;
-  gap: 6px;
-  margin-block: 10px;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.rough-cut-totals {
+  margin: 0;
+}
+.rough-cut-totals dt,
+.rough-cut-caption,
+.rough-cut-pause-times dt {
+  color: var(--muted);
+}
+.rough-cut-caption {
+  margin: 8px 0;
+  font-size: 12px;
+}
+.rough-cut-pauses {
+  margin: 10px 0 0;
   padding-inline-start: 0;
   list-style: none;
 }
+.rough-cut-pauses > li {
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+}
+.rough-cut-pause-heading,
+.rough-cut-pause-heading label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.rough-cut-pause-heading label {
+  min-height: 26px;
+  flex: none;
+}
+.rough-cut-pause-heading input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.rough-cut-pause-heading strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rough-cut-pause-times {
+  margin: 4px 0 8px;
+}
+.rough-cut-totals dd,
+.rough-cut-pause-times dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .rough-cut-pauses .button {
+  width: 100%;
   min-height: 32px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.rough-cut-pauses .button svg {
+  flex: none;
 }
 .opening-title-form {
   display: grid;

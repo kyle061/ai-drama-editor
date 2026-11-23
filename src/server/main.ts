@@ -597,19 +597,35 @@ export async function startServer(
           }
           return;
         }
-        if (action === "rough-cut") {
+        if (action === "rough-cut" || action === "rough-cut-selection") {
+          const selection =
+            action === "rough-cut-selection"
+              ? z
+                  .object({
+                    previewId: z.string().min(1).max(200),
+                    excludedIds: z.array(z.string().min(1).max(200)).max(100),
+                  })
+                  .strict()
+                  .parse(body)
+              : undefined;
           const controller = new AbortController();
           const closed = () => {
             if (!res.writableEnded) controller.abort();
           };
           res.on("close", closed);
           try {
-            const preview = await operations.prepare(p, action, body, {
-              signal: controller.signal,
-            });
-            if (controller.signal.aborted)
-              await operations.discard(p.id, preview.id);
-            else return apiJson(res, preview);
+            const preview = selection
+              ? await operations.selectRoughCut(
+                  p,
+                  selection.previewId,
+                  selection.excludedIds,
+                  controller.signal,
+                )
+              : await operations.prepare(p, action, body, {
+                  signal: controller.signal,
+                });
+            if (!controller.signal.aborted) return apiJson(res, preview);
+            if (!selection) await operations.discard(p.id, preview.id);
           } catch (error) {
             if (!controller.signal.aborted) throw error;
           } finally {

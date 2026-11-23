@@ -458,6 +458,7 @@ export interface Checkpoint {
 export interface HistoryEntry {
   assistantTaskId?: string;
   assistantReport?: import("./assistant.js").AssistantReport;
+  roughCut?: import("./assistant.js").RoughCutReview;
   id: string;
   at: string;
   label: string;

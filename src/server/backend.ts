@@ -159,6 +159,13 @@ export async function startBackend(directory: string) {
         request("/editor/opening-title", { project, options }),
       roughCut: (project, options, signal) =>
         request("/editor/rough-cut", { project, options }, 125000, signal),
+      selectRoughCut: (project, review, sourceHashes, signal) =>
+        request(
+          "/editor/rough-cut/select",
+          { project, ...review, sourceHashes },
+          30000,
+          signal,
+        ),
       verifyRoughCut: (project, sourceHashes) =>
         request("/editor/rough-cut/verify", { project, sourceHashes }, 125000),
       saved: (project, taskId) =>

@@ -52,6 +52,29 @@ export interface RoughCutOptions {
   minSilenceMs: number;
   paddingMs: number;
 }
+export interface RoughCutCandidate {
+  id: string;
+  clipId: string;
+  assetId: string;
+  detectedSourceInMs: number;
+  detectedSourceOutMs: number;
+  sourceInMs: number;
+  sourceOutMs: number;
+  timelineInMs: number;
+  timelineOutMs: number;
+}
+export interface RoughCutReview {
+  options: RoughCutOptions;
+  candidates: RoughCutCandidate[];
+  excludedIds: string[];
+}
+export interface RoughCutResult {
+  project: Project;
+  operations: AtomicOperationRecord[];
+  report: AssistantReport;
+  candidates: RoughCutCandidate[];
+  sourceHashes?: Record<string, string>;
+}
 export interface OpeningTitleOptions {
   text: string;
   durationMs: number;
@@ -71,12 +94,13 @@ export interface AssistantExecutor {
     project: Project,
     options: RoughCutOptions,
     signal?: AbortSignal,
-  ): Promise<{
-    project: Project;
-    operations: AtomicOperationRecord[];
-    report: AssistantReport;
-    sourceHashes?: Record<string, string>;
-  }>;
+  ): Promise<RoughCutResult>;
+  selectRoughCut?(
+    project: Project,
+    review: RoughCutReview,
+    sourceHashes: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<RoughCutResult>;
   verifyRoughCut?(
     project: Project,
     sourceHashes: Record<string, string>,

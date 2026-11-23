@@ -596,12 +596,38 @@ export class OperationService {
       [file],
     );
   }
+  async selectRoughCut(
+    p: Project,
+    previewId: string,
+    excludedIds: string[],
+    signal?: AbortSignal,
+  ) {
+    const previous = this.requirePreview(p, previewId);
+    const review = previous.preview.roughCut;
+    const hashes = previous.roughCutSourceHashes;
+    if (!review?.candidates.length || !hashes)
+      throw new AppError("rough_cut_selection", "此预览没有可选择的停顿");
+    if (previous.committing)
+      throw new AppError("preview_busy", "粗剪正在保存，请稍后再试");
+    return this.prepareDraft(
+      p,
+      "rough-cut",
+      labels["rough-cut"],
+      (engine, _store, draft) => {
+        engine.assistantRun = { signal };
+        return engine.selectRoughCut(draft, { ...review, excludedIds }, hashes);
+      },
+      [],
+      { previous, signal },
+    );
+  }
   private async prepareDraft(
     p: Project,
     action: string,
     label: string,
     apply: (engine: Engine, store: Store, draft: Project) => Promise<unknown>,
     files: string[] = [],
+    replacement?: { previous: Staged; signal?: AbortSignal },
   ) {
     const baseRevision = revision(p);
     const draft = structuredClone(p);
@@ -624,13 +650,15 @@ export class OperationService {
     try {
       this.engine.assertIdle(p);
       await this.prune();
-      for (const [id, value] of this.staged) {
-        if (value.preview.projectId !== p.id) continue;
-        if (value.committing)
-          throw new AppError("preview_busy", "操作正在保存，请稍后再试");
-        await this.discard(p.id, id);
+      if (!replacement) {
+        for (const [id, value] of this.staged) {
+          if (value.preview.projectId !== p.id) continue;
+          if (value.committing)
+            throw new AppError("preview_busy", "操作正在保存，请稍后再试");
+          await this.discard(p.id, id);
+        }
       }
-      if (this.staged.size >= 20)
+      if (!replacement && this.staged.size >= 20)
         throw new AppError(
           "preview_limit",
           "待确认操作过多，请先确认或取消其他工程的预览",
@@ -650,6 +678,7 @@ export class OperationService {
       const createdAt = new Date().toISOString();
       const preview: OperationPreview = {
         assistantReport: engine.assistantReport,
+        roughCut: engine.roughCutReview,
         readOnly: !changes.length,
         kind: "operation-preview",
         protocolVersion: 1,
@@ -659,7 +688,9 @@ export class OperationService {
         label,
         baseRevision,
         createdAt,
-        expiresAt: new Date(Date.now() + this.ttlMs).toISOString(),
+        expiresAt:
+          replacement?.previous.preview.expiresAt ??
+          new Date(Date.now() + this.ttlMs).toISOString(),
         before: toEdl(p),
         after: toEdl(draft),
         changes,
@@ -733,13 +764,14 @@ export class OperationService {
       draft.history.push({
         assistantTaskId,
         assistantReport: preview.assistantReport,
+        roughCut: preview.roughCut,
         id: preview.id,
         at: createdAt,
         label,
         impact: `经操作预览确认，原子应用 ${changes.length} 项变化`,
         operations: structuredClone(preview.operations),
       });
-      this.staged.set(preview.id, {
+      const next: Staged = {
         roughCutSourceHashes: engine.roughCutSourceHashes,
         assistantTaskId,
         preview,
@@ -747,7 +779,21 @@ export class OperationService {
         files,
         before: structuredClone(p),
         frameFiles: [],
-      });
+      };
+      if (replacement) {
+        replacement.signal?.throwIfAborted();
+        const priorId = replacement.previous.preview.id;
+        const previous = this.requirePreview(this.store.get(p.id), priorId);
+        if (previous.committing)
+          throw new AppError("preview_busy", "粗剪正在保存，请稍后再试");
+        // Replace only after the new selection is fully compiled. A failed
+        // request leaves the old preview available for confirmation or retry.
+        this.staged.delete(priorId);
+        this.staged.set(preview.id, next);
+        await this.releaseFiles(previous);
+      } else {
+        this.staged.set(preview.id, next);
+      }
       return structuredClone(preview);
     } catch (error) {
       if (action === "upload")
@@ -769,7 +815,9 @@ export class OperationService {
     if (staged.preview.readOnly)
       throw new AppError(
         "preview_read_only",
-        "本次方案无需改动时间线，关闭方案即可",
+        staged.preview.roughCut?.candidates.length
+          ? "请至少选择一个停顿再应用粗剪"
+          : "本次方案无需改动时间线，关闭方案即可",
       );
     if (staged.committing) return staged.committing;
     if (Date.now() >= Date.parse(staged.preview.expiresAt)) {
@@ -830,6 +878,9 @@ export class OperationService {
       );
     if (value.executionStarted) await this.execution?.discard(id, projectId);
     this.staged.delete(id);
+    await this.releaseFiles(value);
+  }
+  private async releaseFiles(value: Staged) {
     value.frameAbort?.abort();
     await value.frameJob?.catch(() => {});
     await this.removeFiles(value.frameFiles);
