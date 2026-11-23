@@ -74,6 +74,7 @@ export interface EdlCueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
+  animation?: "fade-in";
 }
 export interface EdlSubtitle {
   id: string;

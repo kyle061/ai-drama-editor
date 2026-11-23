@@ -438,6 +438,10 @@ export const schema = {
           "type": "integer",
           "minimum": 1,
           "maximum": 20
+        },
+        "animation": {
+          "type": "string",
+          "const": "fade-in"
         }
       },
       "required": [

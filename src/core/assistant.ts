@@ -55,6 +55,8 @@ export interface RoughCutOptions {
 export interface OpeningTitleOptions {
   text: string;
   durationMs: number;
+  animation?: "fade-in";
+  cueId?: string;
 }
 export interface AssistantExecutor {
   openingTitle?(

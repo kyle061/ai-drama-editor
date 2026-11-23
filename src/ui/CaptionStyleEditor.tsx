@@ -36,7 +36,7 @@ export function CaptionStyleEditor({
         className="mt-4"
         onSubmit={(e) => {
           e.preventDefault();
-          void onApply(style);
+          void onApply({ ...style, animation: undefined });
         }}
       >
         <div className="row wrap">

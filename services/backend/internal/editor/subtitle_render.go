@@ -18,6 +18,8 @@ import (
 
 var subtitleColor = regexp.MustCompile(`^#[a-fA-F0-9]{6}([a-fA-F0-9]{2})?$`)
 
+const captionFadeInMS = 300
+
 func defaultCueStyle() edl.EdlCueStyle {
 	return edl.EdlCueStyle{FontFamily: "sans-serif", FontSize: 52, Color: "#ffffff", Background: "#00000099", Position: "bottom", MaxLines: 3}
 }
@@ -33,6 +35,9 @@ func validateCueStyle(style edl.EdlCueStyle) error {
 	}
 	if style.Position != "top" && style.Position != "bottom" && style.Position != "center" {
 		return errors.New("字幕位置无效")
+	}
+	if style.Animation != nil && *style.Animation != "fade-in" {
+		return errors.New("暂不支持所选字幕动效")
 	}
 	return nil
 }
@@ -53,7 +58,22 @@ func ApplyCaptionStyle(p Project, style edl.EdlCueStyle) (CommandResult, error) 
 	for index := 0; index < len(p.Cues); index += 200 {
 		commands := []Command{}
 		for _, cue := range p.Cues[index:min(index+200, len(p.Cues))] {
-			commands = append(commands, Command{Type: "updateCue", CueID: cue.ID, Style: data})
+			cueData := data
+			if style.Animation == nil && len(cue.Style) > 0 {
+				var previous edl.EdlCueStyle
+				if err := json.Unmarshal(cue.Style, &previous); err != nil {
+					return CommandResult{}, err
+				}
+				if previous.Animation != nil {
+					updated := style
+					updated.Animation = previous.Animation
+					cueData, err = json.Marshal(updated)
+					if err != nil {
+						return CommandResult{}, err
+					}
+				}
+			}
+			commands = append(commands, Command{Type: "updateCue", CueID: cue.ID, Style: cueData})
 		}
 		result, err := ApplyCommands(current, commands)
 		if err != nil {
@@ -153,6 +173,9 @@ func subtitleASS(doc edl.Edl) (string, error) {
 		text, err := assText(cue.Text, w, style)
 		if err != nil {
 			return "", fmt.Errorf("字幕 %s：%w", cue.Id, err)
+		}
+		if style.Animation != nil {
+			text = fmt.Sprintf(`{\fad(%d,0)}%s`, captionFadeInMS, text)
 		}
 		alignment := map[string]int{"bottom": 2, "top": 8, "center": 5}[style.Position]
 		fmt.Fprintf(&head, "Style: cue%d,%s,%s,%s,%s,%s,%s,0,0,0,0,100,100,0,0,3,4,0,%d,%d,%d,%d,1\n", i, style.FontFamily, f(style.FontSize), assColor(style.Color), assColor(style.Color), assColor(style.Background), assColor(style.Background), alignment, w*8/100, w*8/100, h*8/100)

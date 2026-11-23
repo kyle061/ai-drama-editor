@@ -329,7 +329,12 @@ export class Engine {
     if (!this.assistant?.openingTitle)
       throw new AppError("backend", "缺少本地片头标题服务");
     const result = await this.assistant.openingTitle(p, options);
-    return this.applyAssistantResult(p, result, undefined, "添加片头标题");
+    return this.applyAssistantResult(
+      p,
+      result,
+      undefined,
+      options.cueId ? "更新片头标题" : "添加片头标题",
+    );
   }
   async roughCut(
     p: Project,

@@ -163,6 +163,8 @@ async function applyAction(
         .object({
           text: z.string().trim().min(1).max(120),
           durationMs: number.int().min(1000).max(8000),
+          animation: z.literal("fade-in").optional(),
+          cueId: z.string().min(1).max(200).optional(),
         })
         .strict()
         .parse(body);
@@ -560,12 +562,20 @@ export class OperationService {
   ): Promise<OperationPreview> {
     if (!PREVIEW_ACTIONS.has(action))
       throw new AppError("operation", "不支持的编辑操作");
+    const updatingTitle =
+      action === "opening-title" &&
+      typeof body === "object" &&
+      body !== null &&
+      "cueId" in body &&
+      typeof body.cueId === "string";
     return this.prepareDraft(
       p,
       action,
       action === "edit" && typeof (body as any)?.label === "string"
         ? (body as any).label
-        : labels[action],
+        : updatingTitle
+          ? "更新片头标题"
+          : labels[action],
       (engine, store, draft) => {
         engine.assistantRun = assistantRun;
         return applyAction(engine, store, draft, action, body);

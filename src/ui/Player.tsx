@@ -33,7 +33,7 @@ import type {
 } from "../core/types";
 import { operationTarget, operationNames } from "./OperationTrace";
 import { formatTimecode } from "../core/time";
-import { cueRange } from "../core/subtitles";
+import { CUE_FADE_IN_MS, cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
 import { pictureStyle, layerOf } from "./videoLayout";
 import { clipDurationMs } from "../core/time";
@@ -77,9 +77,11 @@ export function Player(p: Props) {
         Math.max(0, (p.playhead - p.clip!.timelineInMs) / fadeDuration),
       )
     : 1;
-  const visible = p.project.cues.filter((c) => {
-    const r = cueRange(c, p.project.clips);
-    return r && r.inMs <= p.playhead && r.outMs > p.playhead;
+  const visible = p.project.cues.flatMap((cue) => {
+    const range = cueRange(cue, p.project.clips);
+    if (!range || range.inMs > p.playhead || range.outMs <= p.playhead)
+      return [];
+    return [{ cue, elapsedMs: p.playhead - range.inMs }];
   });
   return (
     <div className="preview-player" id="preview-surface">
@@ -216,17 +218,23 @@ export function Player(p: Props) {
                 }}
               >
                 {visible
-                  .filter((c) => (c.style?.position || "bottom") === position)
-                  .map((c) => {
-                    const style = c.style || defaultCaptionStyle;
+                  .filter(
+                    ({ cue }) => (cue.style?.position || "bottom") === position,
+                  )
+                  .map(({ cue, elapsedMs }) => {
+                    const style = cue.style || defaultCaptionStyle;
                     const width = p.project.aspect === "16:9" ? 1920 : 1080;
                     return (
                       <div
-                        key={c.id}
+                        key={cue.id}
                         style={{
                           fontFamily: style.fontFamily,
                           fontSize: `max(12px, ${(style.fontSize / width) * 100}cqw)`,
                           color: style.color,
+                          opacity:
+                            style.animation === "fade-in"
+                              ? Math.min(elapsedMs / CUE_FADE_IN_MS, 1)
+                              : undefined,
                           lineHeight: 1.25,
                           whiteSpace: "pre-wrap",
                           overflowWrap: "anywhere",
@@ -241,7 +249,7 @@ export function Player(p: Props) {
                             padding: "2px 4px",
                           }}
                         >
-                          {c.text}
+                          {cue.text}
                         </span>
                       </div>
                     );

@@ -19,7 +19,7 @@ let root: string;
 let token: string;
 let fixture: Buffer;
 let p: Project;
-async function call(route: string, body?: unknown) {
+async function request(route: string, body?: unknown) {
   const response = await fetch(service.url + "/api" + route, {
     method: body === undefined ? "GET" : "POST",
     headers: {
@@ -30,7 +30,10 @@ async function call(route: string, body?: unknown) {
   });
   const value = await response.json();
   if (!response.ok) throw new Error(value.error);
-  return confirmPreview(value);
+  return value;
+}
+async function call(route: string, body?: unknown) {
+  return confirmPreview(await request(route, body));
 }
 async function confirmPreview(value: any): Promise<any> {
   if (value.kind !== "operation-preview") return value;
@@ -188,19 +191,14 @@ describe("真实本地媒体工作流", () => {
     expect(undone.clips).toEqual(baseline.clips);
     const redone: Project = await call(route + "/redo", {});
     expect(redone.clips).toEqual(approved.clips);
-    const titleResponse = await fetch(
-      service.url + "/api" + route + "/opening-title",
+    const titlePreview: OperationPreview = await request(
+      route + "/opening-title",
       {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ text: "Opening title", durationMs: 1000 }),
+        text: "Opening title",
+        durationMs: 1000,
+        animation: "fade-in",
       },
     );
-    const titlePreview: OperationPreview = await titleResponse.json();
-    expect(titleResponse.ok, JSON.stringify(titlePreview)).toBe(true);
     expect((await call(route)).cues).toHaveLength(0);
     const titled: Project = await confirmPreview(titlePreview);
     expect(titled.clips).toEqual(redone.clips);
@@ -208,8 +206,31 @@ describe("真实本地媒体工作流", () => {
       text: "Opening title",
       clipId: titled.clips[0].id,
       durationMs: 1000,
-      style: { position: "top" },
+      style: { position: "top", animation: "fade-in" },
     });
+    const titleId = titled.cues[0].id;
+    const savedWithTitle = await fs.readFile(savedProject);
+    const update: OperationPreview = await request(route + "/opening-title", {
+      cueId: titleId,
+      text: "Revised title",
+      durationMs: 1100,
+    });
+    expect(update.operations).toMatchObject([
+      { operationType: "updateCue", targetId: titleId },
+    ]);
+    expect(update.after.cues[0].style?.animation).toBeUndefined();
+    expect(await fs.readFile(savedProject)).toEqual(savedWithTitle);
+    const revised: Project = await confirmPreview(update);
+    expect(revised.history.at(-1)?.label).toBe("更新片头标题");
+    expect(revised.cues).toHaveLength(1);
+    expect(revised.cues[0]).toMatchObject({
+      id: titleId,
+      text: "Revised title",
+      durationMs: 1100,
+    });
+    expect(revised.cues[0].style?.animation).toBeUndefined();
+    const restoredTitle: Project = await call(route + "/undo", {});
+    expect(restoredTitle.cues).toEqual(titled.cues);
     await call(route + "/export", { subtitleMode: "burn-in" });
     const rendered = await waitForDone(project.id);
     expect(rendered.jobs.at(-1)?.error).toBeUndefined();

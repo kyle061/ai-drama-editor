@@ -76,6 +76,7 @@ type EdlCueStyle struct {
 	Background string  `json:"background"`
 	Position   string  `json:"position"`
 	MaxLines   int64   `json:"maxLines"`
+	Animation  *string `json:"animation,omitempty"`
 }
 type EdlSubtitle struct {
 	Id            string       `json:"id"`

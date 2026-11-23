@@ -8,6 +8,8 @@
 
 `Project` 是唯一权威。`toEdl(project)` 返回 `ai-auto-studio/edl@1`：工程 ID、单调递增 revision、画幅、fps、总时长、素材摘要、原始 Clip 与 Cue。单位全部为毫秒。clip 的源入出点和时间线起点保留，字幕继续通过 clipId / offsetInClipMs 或 absoluteInMs 绑定。素材摘要不暴露本机路径。
 
+片头采用同一 Cue。可选 `style.animation = "fade-in"` 从字幕起点开始线性淡入 300 毫秒，省略时为静态。播放器用时间线播放头求透明度，Go 使用同一时间语义为导出预览和 MP4 烧录生成 ASS；SRT 继续保存时间与文本。原 `opening-title` 预览支持可选 `cueId`，指定零时刻首个主画面上的绑定顶部字幕时原子更新该记录，省略时创建；更新请求省略动效会设为静态。旧工程和旧 EDL 读取兼容，写入新动效后的 EDL 需要支持此字段的新版本。
+
 `GET /api/projects/:id/edl` 保持旧 @1 返回；`GET /api/v1/projects/:id/edl`（或旧路由带 `?version=2`）返回校验后的 2.0 协议。新协议使用 35280000 ticks/秒、分数帧率与稳定 asset:// 身份，通过 `src/core/protocol.ts` 在现有 Project 上适配，不引入第二份状态。详见 EDL.md。
 
 界面下载新 EDL，支持同工程与已登记素材的确认恢复。不是 CMX3600 或 Premiere 工程互通，不带媒体文件。当前多轨执行、高级速度及效果等能力边界详见 EDL.md，不能静默丢弃未实现字段。

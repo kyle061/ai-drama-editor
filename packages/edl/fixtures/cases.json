@@ -72,7 +72,16 @@
           "stale": false,
           "uncertain": false,
           "origin": "manual",
-          "quality": "source"
+          "quality": "source",
+          "style": {
+            "fontFamily": "sans-serif",
+            "fontSize": 60,
+            "color": "#ffffff",
+            "background": "#00000099",
+            "position": "top",
+            "maxLines": 2,
+            "animation": "fade-in"
+          }
         }
       ],
       "render": {

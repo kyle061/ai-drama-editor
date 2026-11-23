@@ -4,6 +4,8 @@ import { clipDurationMs, formatSrtTime } from "./time.js";
 import type { Clip, Cue, CueStyle, Project, Term } from "./types.js";
 import { VERIFIED_SUBTITLE_LANGS } from "./types.js";
 
+export const CUE_FADE_IN_MS = 300;
+
 export const defaultCueStyle = (): CueStyle => ({
   fontFamily: "PingFang SC",
   fontSize: 42,

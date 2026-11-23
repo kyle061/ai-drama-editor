@@ -12,6 +12,7 @@
 - 服务器归档与桌面安装包优先经同一 Actions run 的 artifact 交接。上传失败时可用独立 Actions cache 传输同一验证产物；发布 job 必须按生产 job 给出的精确键和 SHA-256 验证后才使用，不接受前缀恢复，不缓存工程、日志或凭据。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
+- 片头动效沿用原 Cue 和 OperationPreview。可选 CueStyle.animation 的首个支持值为 fade-in，按字幕起点线性淡入 300 毫秒，播放器、Go 导出预览和 FFmpeg 烧录须共享时间语义，SRT 继续保留纯文本和时间。现有片头仅通过原子 updateCue 更新，详见 docs/EDITING_PROTOCOL.md。
 - 原子命令契约继续复用现有 Command；App 手动编辑及已批准方案的命令已注入 Go `editor.ApplyCommands`，由既有 Go 执行器完成验证、EDL 校验及真实 AtomicOperationRecord。`src/core/edit.ts` 仅保留迁移兼容/测试构造器，不在桌面回退执行。原工程 Store 仍是唯一保存权威；App 撤销/重做与 EDL 恢复通过 Go 无 Store 执行器复用既有内容快照。已提交生成任务、生成素材、导出记录与已发生预算不随撤销丢失。
 - `Engine` 管理编辑、撤销重做、方案和任务；`Store` 通过保存队列和临时文件 rename 持久化。
 - 工程GET响应先等待该工程已排队的Store保存完成，再发布任务状态，保证紧接的Go文件读取使用已落盘基线；等待屏障不新增保存或重发任务，保存失败继续返回真实错误。

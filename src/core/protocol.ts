@@ -212,6 +212,7 @@ export function migrateEdl(input: unknown): Edl {
               background: z.string(),
               position: z.enum(["bottom", "top", "center"]),
               maxLines: z.number().int().positive(),
+              animation: z.literal("fade-in").optional(),
             })
             .optional(),
         }),

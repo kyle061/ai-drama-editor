@@ -115,3 +115,16 @@
 
 - Auto-Editor 的音量阈值、停顿两端留白及最短保留/移除长度可用于剪辑设置。LosslessCut 的检测区间列表和 Kdenlive 的时间码审核可用于工作台定位。本轮以 FFmpeg `silencedetect` 获得真实停顿区间并生成 EDL 原子操作，候选与结果沿用已有画布审批。参考项目分别采用 The Unlicense、GPL-2.0 及 KDE 仓库所列许可。[Auto-Editor 参数](https://auto-editor.com/ref/options) · [Auto-Editor 许可](https://github.com/WyattBlue/auto-editor/blob/master/LICENSE) · [LosslessCut 区间功能](https://losslesscut.app/docs/features) · [LosslessCut 许可](https://github.com/mifi/lossless-cut/blob/master/LICENSE) · [Kdenlive 停顿检测](https://docs.kdenlive.org/en/effects_and_filters/speech_to_text.html#silence-detection) · [FFmpeg silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect)
 - HyperFrames（Apache-2.0）的 HTML/CSS 时间驱动场景可参考动态字幕和信息图。Remotion 的参数化合成仍需按商用场景核对许可。OpenCut 的公开编辑器可作为工作台参考，其 headless automation 当前列在路线图。[HyperFrames](https://github.com/heygen-com/hyperframes) · [Remotion 许可](https://www.remotion.dev/docs/license/pricing) · [OpenCut](https://github.com/OpenCut-app/OpenCut)
+
+## 8. 自动剪辑插件与动态图文设计
+
+最新抖音分享仍缺可播放画面。作者独立发布的 57 秒产品介绍可见模板选择（约 00:10）、时间驱动画面与时间线（约 00:30）、逐处修改和撤回（约 00:45）。本轮从现有片头标题扩展「静态 / 300 毫秒淡入」，文字和时长仍可编辑，选择效果后在原画布按播放头预览，确认后写入字幕轨。素材插槽和逐词高亮随后续模板与词级时间戳任务推进。[抖音作品](https://www.douyin.com/video/7698057713070148883) · [作者官方介绍](https://media.openaicut.com/adudir/site/adudir-intro-720p-525a4411cc21.mp4)
+
+| 工具或能力 | 已核对的能力 | 对本项目的用途 |
+| --- | --- | --- |
+| FireCut、AutoPod | FireCut 在波形标出停顿，可从候选清单逐段定位、排除。AutoPod 在 Premiere 按多路相机及麦克风自动切换机位，另有跳剪和社交比例剪辑。两者依赖各自支持的剪辑器宿主。 | 后续在现有去停顿画布增加逐段排除，再重算时间线并确认。多机位切换可参考独立声道和最短镜头时长的设计。[FireCut 停顿审阅](https://learn.firecut.ai/features/remove-silences) · [AutoPod](https://www.autopod.fm/) |
+| Premiere、Resolve Studio | Premiere 可在转录稿中单次或批量删除口头禅与停顿。MOGRT 可替换指定媒体槽并沿用动效。Resolve Studio 可用脚本匹配原片，动态字幕预设可跟随词级时间高亮。 | 参考转录稿定位、可替换素材和可编辑动效参数。[Premiere 转录剪辑](https://helpx.adobe.com/premiere/desktop/edit-projects/edit-video-using-text-based-editing/detect-and-delete-pauses-in-transcripts.html) · [MOGRT 素材替换](https://helpx.adobe.com/uk/premiere/desktop/add-text-images/use-motion-graphics-templates/media-replacement-in-motion-graphics-templates.html) · [Resolve 20 官方手册](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_20_New_Features_Guide.pdf) |
+| Speaches、Silero VAD | Speaches（MIT）提供 OpenAI 兼容转写服务，`verbose_json` 包含句段和可选词级时间戳。Silero VAD（MIT）可本地检测语音出现的区间。 | 分别作为现有 Model Gateway 的可选本地转写服务和背景噪声场景下的语音检测候选。接入前需用中文素材核对时间精度、模型授权和跨平台运行。[Speaches 文档](https://speaches.ai/usage/speech-to-text/) · [响应源码](https://github.com/speaches-ai/speaches/blob/master/src/speaches/executors/whisper.py) · [Silero VAD](https://github.com/snakers4/silero-vad) |
+| Recut、Gling、OpenTimelineIO | Recut 和 Gling 提供可编辑剪辑交换格式。Gling 的专业编辑器时间线导出要求桌面版及支持该功能的计划。OTIO（Apache-2.0）的 FCP7 XML 适配器支持轨道和剪辑，但其兼容表将转场、特效和变速列为不支持。 | 评估将现有 EDL 剪辑转换为交换格式，逐项验证目标编辑器的往返结果。[Recut 导出](https://getrecut.com/remove-silence-from-video-automatically/) · [Gling 导出](https://www.gling.ai/help/first-video) · [OTIO FCP7 XML](https://github.com/OpenTimelineIO/otio-fcp-adapter) |
+
+Lottie-web（MIT）提供按帧定位的 SVG 或 Canvas 动画预览，可作为后续图文场景的可选渲染组件。采用前需一起验证资源、字体、时间轴定位和导出成片一致性。[Lottie-web 用法](https://github.com/airbnb/lottie-web/wiki/Usage) · [许可](https://github.com/airbnb/lottie-web/blob/master/LICENSE.md)

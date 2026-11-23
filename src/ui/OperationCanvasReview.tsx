@@ -1,6 +1,6 @@
 import type { OperationPreview } from "../core/edl";
 import type { AtomicOperationRecord } from "../core/types";
-import { Check, Crosshair, X } from "lucide-react";
+import { Check, Crosshair, Play, X } from "lucide-react";
 import { formatTimecode } from "../core/time";
 import {
   operationNames,
@@ -10,6 +10,14 @@ import {
 import { AssistantReportView } from "./AssistantReportView";
 import { createPortal } from "react-dom";
 import { useMemo } from "react";
+
+export function openingTitlePreviewCue(preview: OperationPreview) {
+  const target = preview.operations.find(
+    ({ operationType }) =>
+      operationType === "addCue" || operationType === "updateCue",
+  );
+  return preview.after.cues.find(({ id }) => id === target?.targetId);
+}
 
 function removedPauses(preview: OperationPreview) {
   const sourceClips = new Map(
@@ -148,6 +156,7 @@ export function OperationCanvasReview({
   options,
   localResult = false,
   onLocalResult,
+  onReplayOpening,
   onOptions,
   onCancel,
   onConfirm,
@@ -161,6 +170,7 @@ export function OperationCanvasReview({
   options: StepApprovalOptions;
   localResult?: boolean;
   onLocalResult?: (result: boolean) => void;
+  onReplayOpening?: () => void;
   onOptions: (options: StepApprovalOptions) => void;
   onCancel: () => void;
   onConfirm: () => void;
@@ -170,6 +180,10 @@ export function OperationCanvasReview({
   const roughCut = preview.action === "rough-cut";
   const openingTitle = preview.action === "opening-title";
   const local = roughCut || openingTitle;
+  const title = openingTitle ? openingTitlePreviewCue(preview) : undefined;
+  const updatingTitle =
+    !!title && preview.before.cues.some((cue) => cue.id === title.id);
+  const fadeIn = title?.style?.animation === "fade-in";
   const pauses = useMemo(
     () =>
       roughCut ? removedPauses(preview).sort((a, b) => a.start - b.start) : [],
@@ -201,7 +215,11 @@ export function OperationCanvasReview({
                 秒
               </>
             ) : openingTitle ? (
-              <>从 {formatTimecode(0)} 开始 · 画面顶部</>
+              <>
+                画面顶部 ·{" "}
+                {title ? `${title.durationMs / 1000} 秒` : formatTimecode(0)} ·{" "}
+                {fadeIn ? "淡入" : "静态"}
+              </>
             ) : !preview.readOnly ? (
               <>
                 {formatTimecode(preview.before.durationMs)} →{" "}
@@ -223,8 +241,14 @@ export function OperationCanvasReview({
       {detailsHost &&
         createPortal(
           <section className="canvas-plan-details" aria-label="完整方案与变化">
-            <h2>{roughCut ? "停顿检测结果" : "完整方案与变化"}</h2>
-            {roughCut && preview.assistantReport?.summary && (
+            <h2>
+              {roughCut
+                ? "停顿检测结果"
+                : openingTitle
+                  ? "片头变化"
+                  : "完整方案与变化"}
+            </h2>
+            {local && preview.assistantReport?.summary && (
               <p>{preview.assistantReport.summary}</p>
             )}
             {roughCut && pauses.length > 0 && (
@@ -242,7 +266,7 @@ export function OperationCanvasReview({
                 ))}
               </ul>
             )}
-            {!roughCut && preview.assistantReport && (
+            {!local && preview.assistantReport && (
               <AssistantReportView report={preview.assistantReport} />
             )}
             {!roughCut && (
@@ -291,6 +315,12 @@ export function OperationCanvasReview({
           >
             {roughCut ? "预览粗剪" : "预览标题"}
           </button>
+          {fadeIn && (
+            <button disabled={busy} onClick={onReplayOpening}>
+              <Play size={13} />
+              从头播放
+            </button>
+          )}
         </div>
       )}
       {!preview.readOnly && preview.executionAvailable && !local && (
@@ -328,7 +358,9 @@ export function OperationCanvasReview({
               : roughCut
                 ? "应用粗剪"
                 : openingTitle
-                  ? "添加标题"
+                  ? updatingTitle
+                    ? "更新标题"
+                    : "添加标题"
                   : preview.executionAvailable
                     ? "批准方案并开始"
                     : "确认整批应用"}

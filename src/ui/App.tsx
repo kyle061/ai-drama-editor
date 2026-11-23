@@ -78,7 +78,11 @@ import { assistantPreview } from "./api";
 import type { AssistantProgress, RoughCutOptions } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
 import { clipDurationMs, formatTimecode } from "../core/time";
-import { cueRange, timelineDurationMs } from "../core/subtitles";
+import {
+  CUE_FADE_IN_MS,
+  cueRange,
+  timelineDurationMs,
+} from "../core/subtitles";
 import {
   api,
   mediaUrl,
@@ -98,6 +102,7 @@ import { OperationExecutionPanel } from "./OperationExecutionPanel";
 import {
   CanvasOperationHint,
   OperationCanvasReview,
+  openingTitlePreviewCue,
   type StepApprovalOptions,
 } from "./OperationCanvasReview";
 import { operationTarget } from "./OperationTrace";
@@ -771,7 +776,13 @@ export default function App() {
               const openingTitle =
                 preview.action === "opening-title" && !preview.readOnly;
               setAuditioningResult(openingTitle);
-              if (openingTitle) seek(0);
+              if (openingTitle)
+                seek(
+                  openingTitlePreviewCue(preview)?.style?.animation ===
+                    "fade-in"
+                    ? CUE_FADE_IN_MS
+                    : 0,
+                );
               if (
                 preview.action === "rough-cut" ||
                 preview.action === "opening-title"
@@ -2448,7 +2459,19 @@ export default function App() {
                         invalid={operationInvalid}
                         options={stepApproval}
                         localResult={auditioningResult}
-                        onLocalResult={showLocalResult}
+                        onLocalResult={(result) =>
+                          showLocalResult(
+                            result,
+                            operation.action === "opening-title"
+                              ? CUE_FADE_IN_MS
+                              : 0,
+                          )
+                        }
+                        onReplayOpening={() => {
+                          showLocalResult(true);
+                          resumePreviewAudio();
+                          setPlaying(true);
+                        }}
                         onOptions={setStepApproval}
                         onCancel={() => void finishOperation(false)}
                         onConfirm={() => void finishOperation(true)}
@@ -3648,13 +3671,36 @@ function OpeningTitleForm({
   busy: boolean;
   onAction: ProjectAction;
 }) {
-  const [text, setText] = useState("");
-  const [seconds, setSeconds] = useState("2");
   const first = project.clips.find(
     (clip) =>
       clip.track === "video" && !clip.videoLayer && clip.timelineInMs === 0,
   );
   const limit = first ? Math.min(8000, Math.floor(clipDurationMs(first))) : 0;
+  const title =
+    first &&
+    project.cues.find(
+      (cue) =>
+        cue.clipId === first.id &&
+        cue.offsetInClipMs === 0 &&
+        cue.absoluteInMs === undefined &&
+        cue.style?.position === "top",
+    );
+  const titleId = title?.id;
+  const titleText = title?.text || "";
+  const titleSeconds = title
+    ? String(title.durationMs / 1000)
+    : String(Math.min(2, Math.max(1, limit / 1000)));
+  const titleAnimation = title ? title.style?.animation : "fade-in";
+  const [text, setText] = useState(titleText);
+  const [seconds, setSeconds] = useState(titleSeconds);
+  const [animation, setAnimation] = useState<"fade-in" | undefined>(
+    titleAnimation,
+  );
+  useEffect(() => {
+    setText(titleText);
+    setSeconds(titleSeconds);
+    setAnimation(titleAnimation);
+  }, [titleId, titleText, titleSeconds, titleAnimation]);
   const durationMs = Math.round(Number(seconds) * 1000);
   const count = Array.from(text.trim()).length;
   const canPreview =
@@ -3662,7 +3708,11 @@ function OpeningTitleForm({
     count >= 1 &&
     count <= 60 &&
     durationMs >= 1000 &&
-    durationMs <= limit;
+    durationMs <= limit &&
+    (!title ||
+      text.trim() !== titleText ||
+      durationMs !== title.durationMs ||
+      animation !== titleAnimation);
   return (
     <details className="caption-extra-options">
       <summary>片头标题</summary>
@@ -3673,8 +3723,8 @@ function OpeningTitleForm({
           if (!canPreview) return;
           void onAction(
             "opening-title",
-            { text: text.trim(), durationMs },
-            "准备片头标题",
+            { text: text.trim(), durationMs, animation, cueId: titleId },
+            titleId ? "准备更新片头标题" : "准备片头标题",
           );
         }}
       >
@@ -3699,8 +3749,23 @@ function OpeningTitleForm({
             标题最多 60 个字符。
           </p>
         )}
-        <div className="opening-title-actions">
-          <label className="inline-label">
+        <div className="opening-title-controls">
+          <label>
+            动效
+            <select
+              value={animation || "static"}
+              disabled={busy || limit < 1000}
+              onChange={(event) =>
+                setAnimation(
+                  event.target.value === "fade-in" ? "fade-in" : undefined,
+                )
+              }
+            >
+              <option value="fade-in">淡入 · 0.3 秒</option>
+              <option value="static">静态</option>
+            </select>
+          </label>
+          <label>
             显示秒数
             <input
               type="number"
@@ -3712,11 +3777,15 @@ function OpeningTitleForm({
               onChange={(event) => setSeconds(event.target.value)}
             />
           </label>
-          <button type="submit" className="button" disabled={!canPreview}>
-            <Play size={14} />
-            预览片头标题
-          </button>
         </div>
+        <button
+          type="submit"
+          className="button opening-title-preview"
+          disabled={!canPreview}
+        >
+          <Play size={14} />
+          预览片头标题
+        </button>
       </form>
     </details>
   );
