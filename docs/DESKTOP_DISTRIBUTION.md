@@ -25,7 +25,7 @@ README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-dram
 5. 创建 `desktop-v<版本>-<12位SHA>` 草稿、上传后核对 GitHub 每个资产的字节数 / SHA-256，再一次发布。未发布草稿可重建；已发布版本不覆盖，重新运行保持原资产。网络写入失败不自动重放，先读取远端状态。
 6. 同仓库发布 job 串行；通过 GitHub compare 检查祖先关系，较旧 / 分叉构建不替换最新入口。README 的 `releases/latest/download/...` 随成功发布更新；“latest”是开发预览下载入口，不代表稳定版。Release 使用常规发布以支持 GitHub 的 latest 下载路由，标题及正文均明确标记开发预览。
 
-构建 job 只有 contents:read，发布 job 单独拥有 contents:write / actions:read。不需要额外 PAT / SSH 密码，不修改服务器部署凭据或接收器。Actions 临时 artifact 保留 7 天；Release 安装包不采用此过期机制。
+构建 job 只有 contents:read，发布 job 单独拥有 contents:write / actions:read。Actions 临时 artifact 保留 7 天。上传失败时由构建 job 使用同提交、run、attempt 和平台的精确 cache 键交接原安装包与验收报告。发布 job 校验实际收到的四个文件与各构建 job 给出的 SHA-256，再执行原发布门禁。Release 安装包不采用临时产物的过期机制。
 
 ## 验证边界
 

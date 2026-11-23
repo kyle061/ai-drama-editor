@@ -22,6 +22,11 @@ jobs:
   windows-x64:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      transfer-key: ${{ steps.release-files.outputs.transfer-key }}
+      transport: ${{ steps.artifact.outcome == 'success' && 'artifact' || 'cache' }}
+      installer-sha256: ${{ steps.release-files.outputs.installer-sha256 }}
+      report-sha256: ${{ steps.release-files.outputs.report-sha256 }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -61,18 +66,47 @@ jobs:
           New-Item -ItemType Directory -Force .tools/desktop-release | Out-Null
           Copy-Item $installer[0].FullName .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
           Copy-Item .tools/desktop-verification.json .tools/desktop-release/Windows-x64-verification.json
+      - name: Record Windows installer and report digests
+        id: release-files
+        shell: bash
+        run: |
+          installer=$(sha256sum .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe)
+          report=$(sha256sum .tools/desktop-release/Windows-x64-verification.json)
+          {
+            echo "transfer-key=desktop-release-v1-windows-x64-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            echo "installer-sha256=${installer%% *}"
+            echo "report-sha256=${report%% *}"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        id: artifact
+        continue-on-error: true
         with:
-          name: windows-x64-unsigned-${{ github.sha }}
-          path: .tools/desktop-release/*
+          name: ${{ steps.release-files.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
+            .tools/desktop-release/Windows-x64-verification.json
           if-no-files-found: error
           # This exact .tools JSON contains fixture measurements only.
           include-hidden-files: true
           retention-days: 7
+      - name: Cache verified Windows release files when artifact upload fails
+        if: steps.artifact.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.release-files.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
+            .tools/desktop-release/Windows-x64-verification.json
+          enableCrossOsArchive: true
   macos-arm64:
     # Native ARM runner: Go, Python worker, FFmpeg and Electron share an architecture.
     runs-on: macos-15
     timeout-minutes: 30
+    outputs:
+      transfer-key: ${{ steps.release-files.outputs.transfer-key }}
+      transport: ${{ steps.artifact.outcome == 'success' && 'artifact' || 'cache' }}
+      installer-sha256: ${{ steps.release-files.outputs.installer-sha256 }}
+      report-sha256: ${{ steps.release-files.outputs.report-sha256 }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -115,13 +149,37 @@ jobs:
           mkdir -p .tools/desktop-release
           cp "${images[0]}" .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
           cp .tools/desktop-verification.json .tools/desktop-release/macOS-arm64-verification.json
+      - name: Record macOS installer and report digests
+        id: release-files
+        shell: bash
+        run: |
+          installer=$(shasum -a 256 .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg)
+          report=$(shasum -a 256 .tools/desktop-release/macOS-arm64-verification.json)
+          {
+            echo "transfer-key=desktop-release-v1-macos-arm64-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            echo "installer-sha256=${installer%% *}"
+            echo "report-sha256=${report%% *}"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        id: artifact
+        continue-on-error: true
         with:
-          name: macos-arm64-unsigned-${{ github.sha }}
-          path: .tools/desktop-release/*
+          name: ${{ steps.release-files.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
+            .tools/desktop-release/macOS-arm64-verification.json
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 7
+      - name: Cache verified macOS release files when artifact upload fails
+        if: steps.artifact.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.release-files.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
+            .tools/desktop-release/macOS-arm64-verification.json
+          enableCrossOsArchive: true
   publish:
     needs: [windows-x64, macos-arm64]
     if: github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main'
@@ -139,13 +197,79 @@ jobs:
         with:
           node-version: '22'
       - uses: actions/download-artifact@v4
+        if: needs.windows-x64.outputs.transport == 'artifact'
         with:
-          name: windows-x64-unsigned-${{ github.sha }}
+          name: ${{ needs.windows-x64.outputs.transfer-key }}
           path: .tools/desktop-release
       - uses: actions/download-artifact@v4
+        if: needs.macos-arm64.outputs.transport == 'artifact'
         with:
-          name: macos-arm64-unsigned-${{ github.sha }}
+          name: ${{ needs.macos-arm64.outputs.transfer-key }}
           path: .tools/desktop-release
+      - name: Restore verified Windows release files from this run
+        if: needs.windows-x64.outputs.transport == 'cache'
+        id: windows-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ needs.windows-x64.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
+            .tools/desktop-release/Windows-x64-verification.json
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Restore verified macOS release files from this run
+        if: needs.macos-arm64.outputs.transport == 'cache'
+        id: macos-cache
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ needs.macos-arm64.outputs.transfer-key }}
+          path: |
+            .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
+            .tools/desktop-release/macOS-arm64-verification.json
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - name: Verify exact installer and report transfers
+        shell: bash
+        env:
+          WINDOWS_KEY: ${{ needs.windows-x64.outputs.transfer-key }}
+          MACOS_KEY: ${{ needs.macos-arm64.outputs.transfer-key }}
+          WINDOWS_TRANSPORT: ${{ needs.windows-x64.outputs.transport }}
+          MACOS_TRANSPORT: ${{ needs.macos-arm64.outputs.transport }}
+          WINDOWS_CACHE_HIT: ${{ steps.windows-cache.outputs.cache-hit }}
+          MACOS_CACHE_HIT: ${{ steps.macos-cache.outputs.cache-hit }}
+          WINDOWS_INSTALLER: ${{ needs.windows-x64.outputs.installer-sha256 }}
+          WINDOWS_REPORT: ${{ needs.windows-x64.outputs.report-sha256 }}
+          MACOS_INSTALLER: ${{ needs.macos-arm64.outputs.installer-sha256 }}
+          MACOS_REPORT: ${{ needs.macos-arm64.outputs.report-sha256 }}
+        run: |
+          check_transfer() {
+            local platform=$1 key=$2 transport=$3 cache_hit=$4
+            local prefix="desktop-release-v1-$platform-$GITHUB_SHA-$GITHUB_RUN_ID-"
+            if [[ "$key" != "$prefix"* || ! "${key#"$prefix"}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Invalid transfer key for $platform" >&2
+              exit 1
+            fi
+            if [[ "$transport" != artifact && ( "$transport" != cache || "$cache_hit" != true ) ]]; then
+              echo "No exact verified release transfer for $platform" >&2
+              exit 1
+            fi
+            echo "Received $platform release files via $transport ($key)"
+          }
+          check_transfer windows-x64 "$WINDOWS_KEY" "$WINDOWS_TRANSPORT" "$WINDOWS_CACHE_HIT"
+          check_transfer macos-arm64 "$MACOS_KEY" "$MACOS_TRANSPORT" "$MACOS_CACHE_HIT"
+          cd .tools/desktop-release
+          verify_file() {
+            local expected=$1 file=$2
+            if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || ! -f "$file" || -L "$file" ]]; then
+              echo "Expected a verified SHA-256 and regular file for $file" >&2
+              exit 1
+            fi
+            printf '%s  %s\n' "$expected" "$file" | sha256sum --strict --check || exit 1
+          }
+          verify_file "$WINDOWS_INSTALLER" AI-Auto-Studio-Windows-x64.exe
+          verify_file "$WINDOWS_REPORT" Windows-x64-verification.json
+          verify_file "$MACOS_INSTALLER" AI-Auto-Studio-macOS-Apple-Silicon.dmg
+          verify_file "$MACOS_REPORT" macOS-arm64-verification.json
       - name: Check release integrity guards
         run: node --test scripts/desktop-release.test.mjs
       - name: Publish verified installers together

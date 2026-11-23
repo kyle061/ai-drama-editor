@@ -12,6 +12,10 @@ permissions:
 jobs:
   protocol-and-editor:
     runs-on: ubuntu-latest
+    outputs:
+      archive_key: ${{ steps.server_archive.outputs.key }}
+      archive_sha256: ${{ steps.server_archive.outputs.sha256 }}
+      archive_transport: ${{ steps.server_artifact.outcome == 'success' && 'artifact' || steps.server_cache.outcome == 'success' && 'cache' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,12 +37,29 @@ jobs:
       - run: npm run test:python
       - run: python -m unittest discover -s infra/server/tests -v
       - run: sh infra/server/package.sh
-      - uses: actions/upload-artifact@v4
+      - name: Identify verified server archive
+        id: server_archive
         if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main')
+        run: |
+          digest=$(sha256sum .tools/server-release/release.tar.gz)
+          printf 'key=server-%s-%s-%s\nsha256=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: server_artifact
+        if: steps.server_archive.outcome == 'success'
+        continue-on-error: true
         with:
-          name: server-${{ github.sha }}
+          name: ${{ steps.server_archive.outputs.key }}
           path: .tools/server-release/release.tar.gz
+          if-no-files-found: error
+          include-hidden-files: true
           retention-days: 7
+      - name: Save server archive in runner cache
+        id: server_cache
+        if: steps.server_artifact.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          key: ${{ steps.server_archive.outputs.key }}
+          path: .tools/server-release/release.tar.gz
   deploy:
     needs: protocol-and-editor
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main')
@@ -50,9 +71,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: needs.protocol-and-editor.outputs.archive_transport == 'artifact'
         with:
-          name: server-${{ github.sha }}
+          name: ${{ needs.protocol-and-editor.outputs.archive_key }}
           path: .tools/server-release
+      - name: Restore server archive from runner cache
+        id: server_cache
+        if: needs.protocol-and-editor.outputs.archive_transport == 'cache'
+        uses: actions/cache/restore@v4
+        with:
+          key: ${{ needs.protocol-and-editor.outputs.archive_key }}
+          path: .tools/server-release/release.tar.gz
+          fail-on-cache-miss: true
+      - name: Verify server archive before deployment
+        shell: bash
+        env:
+          ARCHIVE_KEY: ${{ needs.protocol-and-editor.outputs.archive_key }}
+          ARCHIVE_TRANSPORT: ${{ needs.protocol-and-editor.outputs.archive_transport }}
+          ARCHIVE_CACHE_HIT: ${{ steps.server_cache.outputs.cache-hit }}
+          ARCHIVE_SHA256: ${{ needs.protocol-and-editor.outputs.archive_sha256 }}
+        run: |
+          prefix="server-$GITHUB_SHA-$GITHUB_RUN_ID-"
+          [[ "$ARCHIVE_KEY" == "$prefix"* && "${ARCHIVE_KEY#"$prefix"}" =~ ^[1-9][0-9]*$ ]]
+          case "$ARCHIVE_TRANSPORT" in
+            artifact) ;;
+            cache) test "$ARCHIVE_CACHE_HIT" = true ;;
+            *) echo 'Verified archive was not transferred.' >&2; exit 1 ;;
+          esac
+          archive=.tools/server-release/release.tar.gz
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ && -f "$archive" && ! -L "$archive" ]]
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$archive" | sha256sum --check --strict
       - name: Deploy verified release
         env:
           DEPLOY_SSH_KEY: ${{ secrets.STUDIO_DEPLOY_SSH_KEY }}

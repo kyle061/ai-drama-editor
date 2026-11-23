@@ -51,7 +51,7 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 ### GitHub 自动发布
 
-`.github/workflows/verify.yml` 对所有 push / PR 运行协议漂移、TypeScript / Go / Python 及部署策略测试，再构建 Linux amd64 归档。只有 `codex/protocol-foundation`、`main` 的 push 或手动触发允许部署；PR 和其他分支不使用部署凭据。deploy job 依赖验证成功，从同一 run 下载 `server-<SHA>` artifact（保留 7 天），使用统一生产 concurrency 串行执行，不中断在途发布。
+`.github/workflows/verify.yml` 对代码 push / PR 运行协议漂移、TypeScript / Go / Python 及部署策略测试，再构建 Linux amd64 归档。只有 `codex/protocol-foundation`、`main` 的 push 或手动触发允许部署；PR 和其他分支不使用部署凭据。部署 job 依赖验证成功，优先从同一 run 下载 artifact（保留 7 天）。上传失败时用包含提交、run 和 attempt 的精确 cache 键交接同一归档。恢复后校验构建 job 的 SHA-256，通过才使用部署凭据。部署使用统一生产 concurrency 串行执行，保留在途发布。
 
 仓库 Actions 配置：Secret `STUDIO_DEPLOY_SSH_KEY`；Variables `STUDIO_DEPLOY_HOST`、`STUDIO_DEPLOY_KNOWN_HOSTS`。私钥使用 GitHub 公钥加密提交；主机密钥来自已核验 SSH 记录，客户端强制校验。先建立不执行远程命令的SSH控制连接，握手/认证失败仅重试连接最多3次（等待5/10秒），不放宽服务端SSH规则；部署命令只提交一次，提交后断连或状态未知不自动重放，应查真实版本/服务/日志再人工决定。仓库不保存 root 密码、AI Key 或登录凭据。
 
