@@ -56,6 +56,7 @@ M0/M1.1已交付；M1.2已先发布兼容读取版本d0ae647，经服务器/双�
   另以 Vera de Kok 的公开 CC0 真人口播与纯色背景进行实测。21.800 秒输入在默认参数下无匹配；改用 −31 dB、550 ms、留白 120 ms 后，确认剪除 7.472–7.921 秒，确认前工程未写入、确认后源素材未改，实际导出 21.373 秒 1080p H.264/AAC 并完整解码。全程在本机，无模型调用。[口播来源](https://commons.wikimedia.org/wiki/File:Richard_Rogers_-_voice_-_en.ogg)
   发布版本 `6b3c657` 的服务器归档经缓存交接和 SHA-256 校验后部署，HTTPS 验证同一提交。macOS arm64 挂载与 Windows x64 安装后包内验收均通过，两份报告与发布清单摘要已核对。[部署流水线](https://github.com/kyle061/ai-drama-editor/actions/runs/45155122444) · [安装包流水线](https://github.com/kyle061/ai-drama-editor/actions/runs/45155122673) · [GitHub Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-6b3c657d032a)
 - [x] **本地停顿逐段审阅**：原画布显示每段的源素材、检测范围、留白后的实际拟剪范围、拟剪时长与原片定位。可逐段剪除或保留，改选复用原检测数据。全部保留可重新勾选。确认后工程历史保留完整候选、检测选项及取舍。浏览器实测两段停顿中保留第一段、剪除第二段，刷新恢复选择，原素材字节一致，时间线 8.00 → 6.24 秒；1080p H.264/AAC 导出完整解码并复测仅第一段长停顿存在。App 140 项、Python 136 项、Go 8 包、编辑/HTTP race 和构建通过。[接口与记录](EDITING_PROTOCOL.md#本地停顿候选的逐段审阅)
+  发布版本 `f5aed8d` 已通过云端全量验证与 HTTPS 版本核验，部署保护的 23 项文件摘要一致。macOS arm64 与 Windows x64 实际包内验收通过，已核对 Release 的两份报告及资产 SHA-256。[部署](https://github.com/kyle061/ai-drama-editor/actions/runs/45167499761) · [安装包](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-f5aed8d80ade)
 
 ### M2～M6 · 后续依次完成的业务闭环
 
