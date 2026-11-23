@@ -54,6 +54,7 @@ M0/M1.1已交付；M1.2已先发布兼容读取版本d0ae647，经服务器/双�
 - [x] 按FR-01～FR-20重新核对当前入口/实现/缺口，修正原矩阵仍将持久对话、四层画面和逐步执行列作未接入的过时状态。未缩减原需求、未重复创建引擎，也未关闭M1.4/M2.2～M6。
 - [x] **本地去停顿**：顶栏直接调节阈值、最短停顿和两侧留白。Go 调用真实 FFmpeg 检测低音量区间，生成源时间切点和 EDL 原子操作。同一画布可定位切点、切换原片和粗剪结果，确认前复核源素材 SHA-256，确认后整批保存和撤销。4 秒合成音频夹具实测删去 1 段，时间线变为 2.24 秒。覆盖取消、无匹配、素材被替换、撤销重做与实际导出。内容语义高光和真实长素材验收留在 M1.4/M6。
   另以 Vera de Kok 的公开 CC0 真人口播与纯色背景进行实测。21.800 秒输入在默认参数下无匹配；改用 −31 dB、550 ms、留白 120 ms 后，确认剪除 7.472–7.921 秒，确认前工程未写入、确认后源素材未改，实际导出 21.373 秒 1080p H.264/AAC 并完整解码。全程在本机，无模型调用。[口播来源](https://commons.wikimedia.org/wiki/File:Richard_Rogers_-_voice_-_en.ogg)
+  发布版本 `6b3c657` 的服务器归档经缓存交接和 SHA-256 校验后部署，HTTPS 验证同一提交。macOS arm64 挂载与 Windows x64 安装后包内验收均通过，两份报告与发布清单摘要已核对。[部署流水线](https://github.com/kyle061/ai-drama-editor/actions/runs/45155122444) · [安装包流水线](https://github.com/kyle061/ai-drama-editor/actions/runs/45155122673) · [GitHub Release](https://github.com/kyle061/ai-drama-editor/releases/tag/desktop-v0.3.0-6b3c657d032a)
 
 ### M2～M6 · 后续依次完成的业务闭环
 
