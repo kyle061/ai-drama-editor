@@ -9,6 +9,46 @@ import {
 } from "./OperationTrace";
 import { AssistantReportView } from "./AssistantReportView";
 import { createPortal } from "react-dom";
+import { useMemo } from "react";
+
+function removedPauses(preview: OperationPreview) {
+  const sourceClips = new Map(
+    preview.before.clips.map((clip) => [clip.id, clip]),
+  );
+  return preview.operations.flatMap((operation) => {
+    if (operation.operationType === "split") {
+      const original = sourceClips.get(operation.targetId);
+      const added = operation.after.clips.find(
+        (clip) =>
+          !operation.before.clips.some((before) => before.id === clip.id),
+      );
+      if (original && added) sourceClips.set(added.id, original);
+      return [];
+    }
+    if (operation.operationType !== "trim") return [];
+    const original = sourceClips.get(operation.targetId);
+    const before = operation.before.clips.find(
+      (clip) => clip.id === operation.targetId,
+    );
+    const after = operation.after.clips.find(
+      (clip) => clip.id === operation.targetId,
+    );
+    if (
+      !original ||
+      !before ||
+      !after ||
+      before.sourceOutMs <= after.sourceOutMs
+    )
+      return [];
+    return [
+      {
+        clipId: original.id,
+        start: original.timelineInMs + after.sourceOutMs - original.sourceInMs,
+        end: original.timelineInMs + before.sourceOutMs - original.sourceInMs,
+      },
+    ];
+  });
+}
 
 export type StepApprovalOptions = { automatic: boolean; seconds: number };
 export function ApprovalOptions({
@@ -106,6 +146,8 @@ export function OperationCanvasReview({
   error,
   invalid,
   options,
+  localResult = false,
+  onLocalResult,
   onOptions,
   onCancel,
   onConfirm,
@@ -117,23 +159,56 @@ export function OperationCanvasReview({
   error: string;
   invalid: boolean;
   options: StepApprovalOptions;
+  localResult?: boolean;
+  onLocalResult?: (result: boolean) => void;
   onOptions: (options: StepApprovalOptions) => void;
   onCancel: () => void;
   onConfirm: () => void;
   onLocate: (clipId: string, atMs: number) => void;
   detailsHost: HTMLElement | null;
 }) {
+  const roughCut = preview.action === "rough-cut";
+  const openingTitle = preview.action === "opening-title";
+  const local = roughCut || openingTitle;
+  const pauses = useMemo(
+    () =>
+      roughCut ? removedPauses(preview).sort((a, b) => a.start - b.start) : [],
+    [preview, roughCut],
+  );
   return (
     <section className="canvas-review" aria-label="画布方案审阅">
       <div className="canvas-review-heading">
         <div>
           <strong>
-            {preview.readOnly ? "当前时间线无需修改" : "审阅本次剪辑"}
+            {roughCut
+              ? preview.readOnly
+                ? "没有可剪除的停顿"
+                : "去停顿预览"
+              : openingTitle
+                ? "片头标题预览"
+                : preview.readOnly
+                  ? "当前时间线无需修改"
+                  : "审阅本次剪辑"}
           </strong>
           <p>
-            {formatTimecode(preview.before.durationMs)} →{" "}
-            {formatTimecode(preview.after.durationMs)} ·{" "}
-            {preview.operations.length} 项操作
+            {roughCut && !preview.readOnly ? (
+              <>
+                {pauses.length} 段停顿 · 减少{" "}
+                {(
+                  (preview.before.durationMs - preview.after.durationMs) /
+                  1000
+                ).toFixed(2)}{" "}
+                秒
+              </>
+            ) : openingTitle ? (
+              <>从 {formatTimecode(0)} 开始 · 画面顶部</>
+            ) : !preview.readOnly ? (
+              <>
+                {formatTimecode(preview.before.durationMs)} →{" "}
+                {formatTimecode(preview.after.durationMs)} ·{" "}
+                {preview.operations.length} 项操作
+              </>
+            ) : null}
           </p>
         </div>
         <button
@@ -148,20 +223,41 @@ export function OperationCanvasReview({
       {detailsHost &&
         createPortal(
           <section className="canvas-plan-details" aria-label="完整方案与变化">
-            <h2>完整方案与变化</h2>
-            {preview.assistantReport && (
+            <h2>{roughCut ? "停顿检测结果" : "完整方案与变化"}</h2>
+            {roughCut && preview.assistantReport?.summary && (
+              <p>{preview.assistantReport.summary}</p>
+            )}
+            {roughCut && pauses.length > 0 && (
+              <ul className="rough-cut-pauses" aria-label="将剪除的停顿">
+                {pauses.map(({ clipId, start, end }) => (
+                  <li key={clipId + ":" + start}>
+                    <button
+                      className="button"
+                      onClick={() => onLocate(clipId, start)}
+                    >
+                      <Crosshair size={14} />
+                      {formatTimecode(start)}–{formatTimecode(end)}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!roughCut && preview.assistantReport && (
               <AssistantReportView report={preview.assistantReport} />
             )}
-            <OperationTrace
-              operations={preview.operations}
-              clips={[...preview.before.clips, ...preview.after.clips]}
-              onLocate={onLocate}
-            />
-            {preview.changes.map((c, i) => (
-              <p key={i}>
-                {c.target}：{c.before} → {c.after}
-              </p>
-            ))}
+            {!roughCut && (
+              <OperationTrace
+                operations={preview.operations}
+                clips={[...preview.before.clips, ...preview.after.clips]}
+                onLocate={onLocate}
+              />
+            )}
+            {!roughCut &&
+              preview.changes.map((c, i) => (
+                <p key={i}>
+                  {c.target}：{c.before} → {c.after}
+                </p>
+              ))}
             {preview.warnings.map((w, i) => (
               <p key={i} className="warning">
                 {w}
@@ -170,7 +266,34 @@ export function OperationCanvasReview({
           </section>,
           detailsHost,
         )}
-      {!preview.readOnly && preview.executionAvailable && (
+      {roughCut && preview.readOnly && (
+        <p className="rough-cut-no-match">{preview.assistantReport?.summary}</p>
+      )}
+      {local && !preview.readOnly && (
+        <div
+          className="segments local-preview-switch"
+          role="group"
+          aria-label="对照预览"
+        >
+          <button
+            aria-pressed={!localResult}
+            className={!localResult ? "active" : ""}
+            disabled={busy}
+            onClick={() => onLocalResult?.(false)}
+          >
+            预览原片
+          </button>
+          <button
+            aria-pressed={localResult}
+            className={localResult ? "active" : ""}
+            disabled={busy}
+            onClick={() => onLocalResult?.(true)}
+          >
+            {roughCut ? "预览粗剪" : "预览标题"}
+          </button>
+        </div>
+      )}
+      {!preview.readOnly && preview.executionAvailable && !local && (
         <ApprovalOptions value={options} onChange={onOptions} disabled={busy} />
       )}
       <div className="canvas-review-actions">
@@ -178,7 +301,13 @@ export function OperationCanvasReview({
           {preview.readOnly ? "未修改工程" : "每步先标注位置，否决后暂停并修订"}
         </span>
         <button className="button" disabled={busy} onClick={onCancel}>
-          {preview.readOnly ? "完成" : "否决方案"}
+          {preview.readOnly
+            ? roughCut
+              ? "返回设置"
+              : "完成"
+            : local
+              ? "取消"
+              : "否决方案"}
         </button>
         {!preview.readOnly && (
           <button
@@ -186,17 +315,23 @@ export function OperationCanvasReview({
             disabled={
               busy ||
               invalid ||
-              !Number.isInteger(options.seconds) ||
-              options.seconds < 1 ||
-              options.seconds > 60
+              (!local &&
+                !!preview.executionAvailable &&
+                (!Number.isInteger(options.seconds) ||
+                  options.seconds < 1 ||
+                  options.seconds > 60))
             }
             onClick={onConfirm}
           >
             {busy
               ? "处理中…"
-              : preview.executionAvailable
-                ? "批准方案并开始"
-                : "确认整批应用"}
+              : roughCut
+                ? "应用粗剪"
+                : openingTitle
+                  ? "添加标题"
+                  : preview.executionAvailable
+                    ? "批准方案并开始"
+                    : "确认整批应用"}
           </button>
         )}
       </div>

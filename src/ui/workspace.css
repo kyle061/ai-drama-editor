@@ -5314,6 +5314,99 @@ kbd {
   padding: 5px 9px;
   font-size: 12px;
 }
+.rough-cut-tool > .button {
+  white-space: nowrap;
+}
+.rough-cut-tool > .button[aria-expanded="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.rough-cut-settings {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.rough-cut-settings p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.rough-cut-settings .button,
+.local-preview-switch > button {
+  min-height: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.rough-cut-fields,
+.opening-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.rough-cut-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.rough-cut-fields label span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.rough-cut-fields input[type="number"],
+.opening-title-form input[type="number"] {
+  width: 64px;
+  min-height: 32px;
+  padding: 4px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.local-preview-switch {
+  justify-self: start;
+}
+.rough-cut-no-match {
+  color: var(--muted);
+  font-size: 12px;
+}
+.rough-cut-pauses {
+  display: grid;
+  gap: 6px;
+  margin-block: 10px;
+  padding-inline-start: 0;
+  list-style: none;
+}
+.rough-cut-pauses .button {
+  min-height: 32px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.opening-title-form {
+  display: grid;
+  gap: 8px;
+  padding-block: 8px;
+}
+.opening-title-form p {
+  margin: 0;
+}
+.opening-title-form > label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+.opening-title-form input[type="text"] {
+  width: 100%;
+  min-width: 0;
+}
 @media (min-width: 901px) and (max-height: 800px) {
   .editor-main:has(.canvas-review),
   .editor-main:has(.canvas-execution) {

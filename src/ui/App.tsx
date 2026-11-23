@@ -75,7 +75,7 @@ import { EditorConversation } from "./EditorConversation";
 import { EditorPlanningTasks } from "./EditorPlanningTasks";
 import type { ProductionTask } from "../core/workflow";
 import { assistantPreview } from "./api";
-import type { AssistantProgress } from "../core/assistant";
+import type { AssistantProgress, RoughCutOptions } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
@@ -88,6 +88,7 @@ import {
 } from "./api";
 
 import { Player } from "./Player";
+import { RoughCutSettings } from "./RoughCutSettings";
 import { Timeline } from "./Timeline";
 import { Inspector } from "./Inspector";
 import { Modal } from "./Modal";
@@ -231,6 +232,9 @@ export default function App() {
   const [showExport, setShowExport] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [operation, setOperation] = useState<OperationPreview | null>(null);
+  const [roughCutOpen, setRoughCutOpen] = useState(false);
+  const [roughCutDetecting, setRoughCutDetecting] = useState(false);
+  const [auditioningResult, setAuditioningResult] = useState(false);
   const [executionActive, setExecutionActive] = useState(false);
   const [executionView, setExecutionView] = useState<OperationExecution | null>(
     null,
@@ -401,12 +405,19 @@ export default function App() {
   }, [page]);
   const pRef = useRef(project);
   pRef.current = project;
-  // A read-only monitor of Go's detached execution; never replace the saved
-  // project or the baseline used by transport/editing with intermediate state.
+  const localReview =
+    operation?.action === "rough-cut" || operation?.action === "opening-title"
+      ? operation
+      : null;
+  const localResult =
+    localReview && auditioningResult ? localReview.after : null;
+  // Audition and execution use detached timelines; all edits use the saved project.
   const monitorProject =
-    project && executionActive && executionView
-      ? { ...project, ...executionView.timeline }
-      : project;
+    project && localResult
+      ? { ...project, clips: localResult.clips, cues: localResult.cues }
+      : project && executionActive && executionView
+        ? { ...project, ...executionView.timeline }
+        : project;
   const monitorRef = useRef(monitorProject);
   monitorRef.current = monitorProject;
   const durationMs = monitorProject
@@ -466,14 +477,18 @@ export default function App() {
   const inlineReview =
     page === "editor" &&
     !!operation &&
-    (!!operation.executionAvailable || !!operation.assistantReport);
+    (!!operation.executionAvailable ||
+      !!operation.assistantReport ||
+      !!localReview);
   const completedHint =
     completedCanvas?.projectId === project?.id &&
     completedCanvas?.generation === project?.mutationGeneration
       ? completedCanvas
       : null;
   const canvasOperation = operation
-    ? operation.operations[executionView?.cursor || 0] || executionView?.last
+    ? localReview
+      ? undefined
+      : operation.operations[executionView?.cursor || 0] || executionView?.last
     : completedHint?.last;
   const canvasApplied = !operation || executionView?.state === "ready";
 
@@ -531,6 +546,8 @@ export default function App() {
     setSelected("");
     setAdvancedAssistant(false);
     setRightTab("ai");
+    setRoughCutOpen(false);
+    setAuditioningResult(false);
     setScript(project?.script?.body || "");
   }, [project?.id]);
   useEffect(() => {
@@ -679,22 +696,28 @@ export default function App() {
     monitorVolume,
     previewRate,
   ]);
-  const seek = (time: number) => {
-    setPlayhead(Math.max(0, Math.min(Math.max(0, durationMs - 1), time)));
-    const p = monitorRef.current;
+  const seek = (time: number, p = monitorRef.current) => {
+    const duration = p ? timelineDurationMs(p.clips) : 0;
+    const at = Math.max(0, Math.min(Math.max(0, duration - 1), time));
+    setPlayhead(at);
     const clip = p?.clips
       .filter((c) => c.track === "video")
       .sort((a, b) => (a.videoLayer ?? 0) - (b.videoLayer ?? 0))
       .find(
-        (c) =>
-          c.track === "video" &&
-          time >= c.timelineInMs &&
-          time < c.timelineInMs + clipDurationMs(c),
+        (c) => at >= c.timelineInMs && at < c.timelineInMs + clipDurationMs(c),
       );
-    if (video.current && clip && clip.id === activeClip?.id)
+    if (video.current && clip && clip.assetId === activeClip?.assetId)
       video.current.currentTime =
-        (clip.sourceInMs + time - clip.timelineInMs) / 1000;
+        (clip.sourceInMs + at - clip.timelineInMs) / 1000;
   };
+  function showLocalResult(result: boolean, at = 0, selectedId = "") {
+    if (!project || !localReview) return;
+    const timeline = result ? localReview.after : localReview.before;
+    setPlaying(false);
+    setAuditioningResult(result);
+    setSelected(selectedId);
+    seek(at, { ...project, clips: timeline.clips, cues: timeline.cues });
+  }
   useEffect(() => {
     if (!executionView || !operation) return;
     const op = operation.operations[executionView.cursor] || executionView.last;
@@ -745,6 +768,15 @@ export default function App() {
               pending.current = { preview, resolve };
               setRestoredExecution(null);
               setCompletedCanvas(null);
+              const openingTitle =
+                preview.action === "opening-title" && !preview.readOnly;
+              setAuditioningResult(openingTitle);
+              if (openingTitle) seek(0);
+              if (
+                preview.action === "rough-cut" ||
+                preview.action === "opening-title"
+              )
+                setRightTab("ai");
               setOperation(preview);
             });
             // The pending gate is installed before enabling the review buttons.
@@ -790,6 +822,17 @@ export default function App() {
           previewId: value.preview.id,
         });
         setInputEpoch((n) => n + 1);
+      }
+      if (
+        value.preview.action === "rough-cut" ||
+        value.preview.action === "opening-title"
+      ) {
+        setPlaying(false);
+        setAuditioningResult(false);
+        setSelected("");
+        seek(playhead, next || pRef.current);
+        if (confirm && value.preview.action === "rough-cut")
+          setRoughCutOpen(false);
       }
       pending.current = null;
       queryClient.setQueryData(
@@ -1024,6 +1067,15 @@ export default function App() {
       needsOperationReview(route, body),
     );
   };
+  async function prepareRoughCut(options: RoughCutOptions) {
+    if (blocked) return;
+    setRoughCutDetecting(true);
+    try {
+      await action("rough-cut", options, "检测原声停顿");
+    } finally {
+      setRoughCutDetecting(false);
+    }
+  }
   async function generateAssistant() {
     if (!project || blocked || savedTaskBusy) return;
     setAssistantError("");
@@ -1211,8 +1263,8 @@ export default function App() {
   }
   function selectClip(id: string) {
     setSelected(id);
-    setRightTab("properties");
-    const c = project?.clips.find((c) => c.id === id);
+    if (!localReview) setRightTab("properties");
+    const c = monitorProject?.clips.find((c) => c.id === id);
     if (
       c &&
       (playhead < c.timelineInMs ||
@@ -2050,6 +2102,20 @@ export default function App() {
                       <Upload />
                       导入素材
                     </Button>
+                    {project.mode === "edit" && (
+                      <div className="rough-cut-tool">
+                        <button
+                          className="button"
+                          aria-expanded={roughCutOpen && !operation}
+                          aria-controls="rough-cut-settings"
+                          disabled={blocked}
+                          onClick={() => setRoughCutOpen((open) => !open)}
+                        >
+                          <Scissors size={15} />
+                          去掉长停顿
+                        </button>
+                      </div>
+                    )}
                     <Button
                       primary
                       disabled={
@@ -2350,6 +2416,29 @@ export default function App() {
                     )}
                   </aside>
                   <section className="preview-column">
+                    {project.mode === "edit" && roughCutOpen && (
+                      <div hidden={!!operation}>
+                        <RoughCutSettings
+                          key={project.id}
+                          available={project.clips.some(
+                            (clip) =>
+                              clip.track === "video" &&
+                              clip.audioStatus === "native" &&
+                              project.assets.some(
+                                (asset) =>
+                                  asset.id === clip.assetId &&
+                                  asset.kind === "video" &&
+                                  asset.status === "ready" &&
+                                  asset.hasAudio,
+                              ),
+                          )}
+                          disabled={blocked}
+                          detecting={roughCutDetecting}
+                          onImport={pickMedia}
+                          onPreview={(options) => void prepareRoughCut(options)}
+                        />
+                      </div>
+                    )}
                     {operation && inlineReview && !executionActive && (
                       <OperationCanvasReview
                         detailsHost={canvasDetailsHost}
@@ -2358,10 +2447,16 @@ export default function App() {
                         error={operationError}
                         invalid={operationInvalid}
                         options={stepApproval}
+                        localResult={auditioningResult}
+                        onLocalResult={showLocalResult}
                         onOptions={setStepApproval}
                         onCancel={() => void finishOperation(false)}
                         onConfirm={() => void finishOperation(true)}
                         onLocate={(id, at) => {
+                          if (localReview) {
+                            showLocalResult(false, at, id);
+                            return;
+                          }
                           setSelected(id);
                           seek(at);
                         }}
@@ -2591,7 +2686,7 @@ export default function App() {
                     >
                       <button
                         role="tab"
-                        disabled={executionActive}
+                        disabled={executionActive || !!localReview}
                         aria-selected={rightTab === "ai"}
                         onClick={() => setRightTab("ai")}
                       >
@@ -2600,7 +2695,7 @@ export default function App() {
                       </button>
                       <button
                         role="tab"
-                        disabled={executionActive}
+                        disabled={executionActive || !!localReview}
                         aria-selected={rightTab === "properties"}
                         onClick={() => setRightTab("properties")}
                       >
@@ -3233,7 +3328,7 @@ export default function App() {
                   operation={canvasOperation}
                   operationApplied={canvasApplied}
                   project={monitorProject || project}
-                  temporary={executionActive}
+                  temporary={executionActive || !!localResult}
                   playhead={playhead}
                   selected={selected}
                   disabled={blocked}
@@ -3261,7 +3356,7 @@ export default function App() {
           <span>
             {(monitorProject || project).clips.length} 个片段 ·{" "}
             {(monitorProject || project).cues.length} 条字幕
-            {executionActive ? "（暂存）" : ""}
+            {executionActive || localResult ? "（暂存）" : ""}
           </span>
         )}
         <span>AI Auto Studio · 本地优先</span>
@@ -3544,6 +3639,89 @@ type ProjectAction = (
   body?: unknown,
   label?: string,
 ) => Promise<unknown>;
+function OpeningTitleForm({
+  project,
+  busy,
+  onAction,
+}: {
+  project: Project;
+  busy: boolean;
+  onAction: ProjectAction;
+}) {
+  const [text, setText] = useState("");
+  const [seconds, setSeconds] = useState("2");
+  const first = project.clips.find(
+    (clip) =>
+      clip.track === "video" && !clip.videoLayer && clip.timelineInMs === 0,
+  );
+  const limit = first ? Math.min(8000, Math.floor(clipDurationMs(first))) : 0;
+  const durationMs = Math.round(Number(seconds) * 1000);
+  const count = Array.from(text.trim()).length;
+  const canPreview =
+    !busy &&
+    count >= 1 &&
+    count <= 60 &&
+    durationMs >= 1000 &&
+    durationMs <= limit;
+  return (
+    <details className="caption-extra-options">
+      <summary>片头标题</summary>
+      <form
+        className="opening-title-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canPreview) return;
+          void onAction(
+            "opening-title",
+            { text: text.trim(), durationMs },
+            "准备片头标题",
+          );
+        }}
+      >
+        <p className="muted small">
+          {limit < 1000
+            ? "请在时间线起点放置至少 1 秒的主画面。"
+            : "从画面顶部显示。导出时选择烧录字幕，将标题写入视频。"}
+        </p>
+        <label>
+          标题
+          <input
+            type="text"
+            placeholder="输入片头标题"
+            value={text}
+            disabled={busy}
+            aria-invalid={count > 60 || undefined}
+            onChange={(event) => setText(event.target.value)}
+          />
+        </label>
+        {count > 60 && (
+          <p className="warning" role="alert">
+            标题最多 60 个字符。
+          </p>
+        )}
+        <div className="opening-title-actions">
+          <label className="inline-label">
+            显示秒数
+            <input
+              type="number"
+              min="1"
+              max={Math.max(1000, limit) / 1000}
+              step="any"
+              value={seconds}
+              disabled={busy || limit < 1000}
+              onChange={(event) => setSeconds(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="button" disabled={!canPreview}>
+            <Play size={14} />
+            预览片头标题
+          </button>
+        </div>
+      </form>
+    </details>
+  );
+}
+
 function CaptionsPage({
   project,
   busy,
@@ -3748,6 +3926,14 @@ function CaptionsPage({
           )}
         </div>
       </div>
+      {project && embedded && (
+        <OpeningTitleForm
+          key={project.id}
+          project={project}
+          busy={busy}
+          onAction={onAction}
+        />
+      )}
       {!embedded && speechControls}
       {embedded ? (
         <details className="caption-extra-options">

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import { startServer } from "../src/server/main.js";
 import { binaries, run, probe } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
+import type { OperationPreview } from "../src/core/edl.js";
 import { Store } from "../src/server/store.js";
 import {
   providerPermissions,
@@ -94,6 +95,141 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("无 Key 本地去停顿可审阅、取消、核对素材、整批撤销并导出成片", async () => {
+    const source = path.join(root, "pause-fixture.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "testsrc2=size=320x180:rate=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "aevalsrc=if(between(t\\,1\\,3)\\,0\\,0.25*sin(2*PI*440*t)):s=48000",
+      "-t",
+      "4",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      source,
+    ]);
+    const bytes = await fs.readFile(source);
+    const project: Project = await call("/projects", {
+      name: "本地停顿检测验收",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + project.id;
+    const upload = await fetch(
+      service.url + "/api" + route + "/upload?name=pause-fixture.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(bytes),
+      },
+    );
+    expect(upload.ok).toBe(true);
+    const baseline: Project = await confirmPreview(await upload.json());
+    const savedProject = path.join(baseline.directory, "project.json");
+    const original = await fs.readFile(savedProject);
+    const prepare = async (): Promise<OperationPreview> => {
+      const response = await fetch(
+        service.url + "/api" + route + "/rough-cut",
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            thresholdDb: -35,
+            minSilenceMs: 650,
+            paddingMs: 120,
+          }),
+        },
+      );
+      const value = await response.json();
+      expect(response.ok, value.error).toBe(true);
+      return value;
+    };
+    let proposed = await prepare();
+    expect(proposed.assistantReport?.summarySource).toBe("validated-result");
+    expect(proposed.readOnly).toBe(false);
+    expect(proposed.operations.length).toBeGreaterThan(1);
+    expect(proposed.after.clips).toHaveLength(2);
+    expect(await fs.readFile(savedProject)).toEqual(original);
+    await call(route + "/discard-operation", { previewId: proposed.id });
+    expect(await fs.readFile(savedProject)).toEqual(original);
+
+    proposed = await prepare();
+    const imported = baseline.assets[0].path;
+    await fs.appendFile(imported, Buffer.from([0]));
+    try {
+      await expect(confirmPreview(proposed)).rejects.toThrow(/素材|源文件/);
+      expect(await fs.readFile(savedProject)).toEqual(original);
+    } finally {
+      await fs.writeFile(imported, bytes);
+    }
+    proposed = await prepare();
+    const approved: Project = await confirmPreview(proposed);
+    expect(approved.clips).toHaveLength(2);
+    expect(approved.clips[0].sourceOutMs).toBeGreaterThan(1050);
+    expect(approved.clips[0].sourceOutMs).toBeLessThan(1190);
+    expect(approved.clips[1].sourceInMs).toBeGreaterThan(2800);
+    expect(approved.clips[1].sourceInMs).toBeLessThan(2950);
+    expect(approved.history.at(-1)?.operations).toEqual(proposed.operations);
+    const undone: Project = await call(route + "/undo", {});
+    expect(undone.clips).toEqual(baseline.clips);
+    const redone: Project = await call(route + "/redo", {});
+    expect(redone.clips).toEqual(approved.clips);
+    const titleResponse = await fetch(
+      service.url + "/api" + route + "/opening-title",
+      {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text: "Opening title", durationMs: 1000 }),
+      },
+    );
+    const titlePreview: OperationPreview = await titleResponse.json();
+    expect(titleResponse.ok, JSON.stringify(titlePreview)).toBe(true);
+    expect((await call(route)).cues).toHaveLength(0);
+    const titled: Project = await confirmPreview(titlePreview);
+    expect(titled.clips).toEqual(redone.clips);
+    expect(titled.cues[0]).toMatchObject({
+      text: "Opening title",
+      clipId: titled.clips[0].id,
+      durationMs: 1000,
+      style: { position: "top" },
+    });
+    await call(route + "/export", { subtitleMode: "burn-in" });
+    const rendered = await waitForDone(project.id);
+    expect(rendered.jobs.at(-1)?.error).toBeUndefined();
+    const file = rendered.deliverables.at(-1)!.path;
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-xerror",
+      "-i",
+      file,
+      "-f",
+      "null",
+      "-",
+    ]);
+    const out = await probe(file, "output.mp4");
+    expect(out.hasAudio).toBe(true);
+    expect(out.durationMs).toBeGreaterThan(2100);
+    expect(out.durationMs).toBeLessThan(2450);
+    expect(await fs.readFile(imported)).toEqual(bytes);
+  });
   it("声音淡入淡出经App预览取消/确认、撤销恢复及真实Go导出", async () => {
     let q: Project = await call("/projects", {
       name: "声音渐变验收夹具",

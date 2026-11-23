@@ -2,11 +2,52 @@ package httpapi
 
 import (
 	"auto-studio/backend/internal/editor"
+	"context"
 	"errors"
 	"net/http"
 )
 
 func registerRenderer(mux *http.ServeMux, renderer *editor.Renderer, protect func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /api/v1/editor/rough-cut", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Project editor.Project         `json:"project"`
+			Options editor.RoughCutOptions `json:"options"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_input", "error": "无效的去停顿请求"})
+			return
+		}
+		value, err := renderer.PrepareRoughCut(r.Context(), body.Project, body.Options)
+		if errors.Is(err, context.DeadlineExceeded) {
+			write(w, http.StatusGatewayTimeout, map[string]string{"code": "rough_cut_timeout", "error": "检测停顿超时，请缩小工程范围后重试"})
+			return
+		}
+		if err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_input", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
+	mux.HandleFunc("POST /api/v1/editor/rough-cut/verify", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Project      editor.Project    `json:"project"`
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_input", "error": "无效的去停顿素材验证请求"})
+			return
+		}
+		err := renderer.VerifyRoughCutSources(r.Context(), body.Project, body.SourceHashes)
+		if errors.Is(err, context.DeadlineExceeded) {
+			write(w, http.StatusGatewayTimeout, map[string]string{"code": "rough_cut_timeout", "error": "检查源素材超时，请缩小工程范围后重新预览"})
+			return
+		}
+		if err != nil {
+			write(w, 422, map[string]string{"code": "rough_cut_source", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]bool{"verified": true})
+	}))
 	mux.HandleFunc("POST /api/v1/media/prepare-import", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body editor.ImportRequest
 		if err := decode(w, r, &body); err != nil {

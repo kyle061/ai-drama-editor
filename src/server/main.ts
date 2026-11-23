@@ -597,6 +597,26 @@ export async function startServer(
           }
           return;
         }
+        if (action === "rough-cut") {
+          const controller = new AbortController();
+          const closed = () => {
+            if (!res.writableEnded) controller.abort();
+          };
+          res.on("close", closed);
+          try {
+            const preview = await operations.prepare(p, action, body, {
+              signal: controller.signal,
+            });
+            if (controller.signal.aborted)
+              await operations.discard(p.id, preview.id);
+            else return apiJson(res, preview);
+          } catch (error) {
+            if (!controller.signal.aborted) throw error;
+          } finally {
+            res.removeListener("close", closed);
+          }
+          return;
+        }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
         if (action === "operation-execution") {

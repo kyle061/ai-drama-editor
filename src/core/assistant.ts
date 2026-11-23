@@ -47,7 +47,38 @@ export interface AssistantRun {
   signal?: AbortSignal;
   onProgress?: (value: AssistantProgress) => void;
 }
+export interface RoughCutOptions {
+  thresholdDb: number;
+  minSilenceMs: number;
+  paddingMs: number;
+}
+export interface OpeningTitleOptions {
+  text: string;
+  durationMs: number;
+}
 export interface AssistantExecutor {
+  openingTitle?(
+    project: Project,
+    options: OpeningTitleOptions,
+  ): Promise<{
+    project: Project;
+    operations: AtomicOperationRecord[];
+    report: AssistantReport;
+  }>;
+  roughCut?(
+    project: Project,
+    options: RoughCutOptions,
+    signal?: AbortSignal,
+  ): Promise<{
+    project: Project;
+    operations: AtomicOperationRecord[];
+    report: AssistantReport;
+    sourceHashes?: Record<string, string>;
+  }>;
+  verifyRoughCut?(
+    project: Project,
+    sourceHashes: Record<string, string>,
+  ): Promise<{ verified: true }>;
   saved?(
     project: Project,
     taskId: string,

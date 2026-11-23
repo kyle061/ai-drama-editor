@@ -320,6 +320,38 @@ export class Engine {
     const result = await this.assistant.saved(p, taskId);
     return this.applyAssistantResult(p, result, taskId);
   }
+  roughCutSourceHashes?: Record<string, string>;
+  async openingTitle(
+    p: Project,
+    options: import("../core/assistant.js").OpeningTitleOptions,
+  ) {
+    this.assertIdle(p);
+    if (!this.assistant?.openingTitle)
+      throw new AppError("backend", "缺少本地片头标题服务");
+    const result = await this.assistant.openingTitle(p, options);
+    return this.applyAssistantResult(p, result, undefined, "添加片头标题");
+  }
+  async roughCut(
+    p: Project,
+    options: import("../core/assistant.js").RoughCutOptions,
+  ) {
+    this.assertIdle(p);
+    if (!this.assistant?.roughCut)
+      throw new AppError("backend", "缺少本地停顿检测服务");
+    const result = await this.assistant.roughCut(
+      p,
+      options,
+      this.assistantRun?.signal,
+    );
+    this.assistantRun?.signal?.throwIfAborted();
+    if (
+      result.operations.length &&
+      !Object.keys(result.sourceHashes || {}).length
+    )
+      throw new AppError("backend", "停顿检测缺少源文件校验结果，请重新检测");
+    this.roughCutSourceHashes = result.sourceHashes;
+    return this.applyAssistantResult(p, result, undefined, "去掉长停顿");
+  }
   async validateSavedAssistant(p: Project, taskId: string) {
     if (!this.assistant?.saved)
       throw new AppError("backend", "缺少已保存方案执行服务");
@@ -333,6 +365,7 @@ export class Engine {
       report: AssistantReport;
     },
     taskId?: string,
+    label = "AI剪辑与字幕",
   ) {
     this.assistantReport = result.report;
     this.snapshot(p);
@@ -344,8 +377,8 @@ export class Engine {
       at: new Date().toISOString(),
       assistantReport: result.report,
       assistantTaskId: taskId,
-      label: "AI剪辑与字幕",
-      impact: "使用真实模型结果生成整体操作预览；尚需确认",
+      label,
+      impact: result.report.summary,
       operations: result.operations,
     });
     await this.store.save(p);

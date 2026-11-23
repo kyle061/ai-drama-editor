@@ -154,6 +154,22 @@ func New(options ...Options) http.Handler {
 			}
 			write(w, 200, value)
 		}))
+		mux.HandleFunc("POST /api/v1/editor/opening-title", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project             `json:"project"`
+				Options editor.OpeningTitleOptions `json:"options"`
+			}
+			if decode(w, r, &body) != nil {
+				write(w, 422, map[string]string{"code": "opening_title_input", "error": "无效的片头标题请求"})
+				return
+			}
+			value, err := editor.PrepareOpeningTitle(body.Project, body.Options)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "opening_title_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, value)
+		}))
 
 		mux.HandleFunc("POST /api/v1/editor/overlay", protect(func(w http.ResponseWriter, r *http.Request) {
 			var body struct {

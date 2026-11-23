@@ -123,6 +123,8 @@ export const PREVIEW_ACTIONS = new Set([
   "production-assembly",
   "ai-edit",
   "saved-ai-edit",
+  "rough-cut",
+  "opening-title",
   "caption-style",
   "batch-edit",
 ]);
@@ -142,6 +144,29 @@ async function applyAction(
     case "saved-ai-edit": {
       const b = z.object({ taskId: z.string() }).strict().parse(body);
       await engine.savedAssistant(p, b.taskId);
+      break;
+    }
+    case "rough-cut": {
+      const options = z
+        .object({
+          thresholdDb: number.int().min(-60).max(-18),
+          minSilenceMs: number.int().min(250).max(3000),
+          paddingMs: number.int().min(0).max(500),
+        })
+        .strict()
+        .parse(body);
+      await engine.roughCut(p, options);
+      break;
+    }
+    case "opening-title": {
+      const options = z
+        .object({
+          text: z.string().trim().min(1).max(120),
+          durationMs: number.int().min(1000).max(8000),
+        })
+        .strict()
+        .parse(body);
+      await engine.openingTitle(p, options);
       break;
     }
     case "ai-edit": {
@@ -471,6 +496,8 @@ class PreviewStore extends Store {
   }
 }
 const labels: Record<string, string> = {
+  "rough-cut": "去掉长停顿",
+  "opening-title": "添加片头标题",
   "saved-ai-edit": "预览已保存的AI剪辑方案",
   "ai-edit": "AI自动剪辑与字幕",
   append: "添加素材到时间线",
@@ -495,6 +522,7 @@ const labels: Record<string, string> = {
 const revision = (p: Project) =>
   createHash("sha256").update(JSON.stringify(p)).digest("hex");
 type Staged = {
+  roughCutSourceHashes?: Record<string, string>;
   executionStarted?: boolean;
   assistantTaskId?: string;
   preview: OperationPreview;
@@ -702,6 +730,7 @@ export class OperationService {
         operations: structuredClone(preview.operations),
       });
       this.staged.set(preview.id, {
+        roughCutSourceHashes: engine.roughCutSourceHashes,
         assistantTaskId,
         preview,
         project: draft,
@@ -758,6 +787,14 @@ export class OperationService {
         }
         if (staged.assistantTaskId)
           await this.engine.validateSavedAssistant(p, staged.assistantTaskId);
+        if (staged.roughCutSourceHashes) {
+          const verification = await this.engine.assistant?.verifyRoughCut?.(
+            p,
+            staged.roughCutSourceHashes,
+          );
+          if (!verification?.verified)
+            throw new AppError("backend", "停顿粗剪需要确认源文件未修改");
+        }
         await this.store.save(next);
         this.store.projects.set(p.id, next);
         staged.frameAbort?.abort();

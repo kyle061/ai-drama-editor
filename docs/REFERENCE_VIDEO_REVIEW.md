@@ -69,7 +69,7 @@
 | --- | --- | --- |
 | 同一工作台AI制作和手动调整 | 连续持久对话、抽样分析、字幕组合、方案确认/真实逐项暂存及暂停接管已接；完整供应商质量仍待验收 | FR-02/11，M1，R01/R03 |
 | 内容分析后自动选段 | ASR/字幕多段裁切、切镜基础和实际抽样视觉；完整语义/自动高光与长素材质量仍缺 | FR-03/04/05，M1，R02/R03 |
-| 多图层包装和素材叠加 | 当前执行仅单视频/单音频加字幕 | FR-09，R04 |
+| 多图层包装和素材叠加 | 已支持四层图片/视频合成、独立音轨及字幕，可在工作台调整和导出 | FR-09，R04，[多画面合成](VIDEO_LAYERS.md) |
 | 动态字幕和重点词 | 静态统一字幕/翻译/烧录已有，动态强调待补 | FR-08，R05 |
 | 代码式动态图文 | 尚无受限场景运行时或真实模板引擎 | FR-07，R06 |
 | 选模板/替素材/存模板 | 工作流模板已有，但不等于视频视觉模板 | FR-06，R07 |
@@ -99,4 +99,19 @@
 | [adunext/adu-motion-video](https://github.com/adunext/adu-motion-video/tree/4ae737a04107083288c02eab5c0861834fcc0364) | 有真实旧版DOM/CSS/JS模板与渲染工具；已读LICENSE、THIRD_PARTY及template/main.js | 工具自身MIT；字体/媒体/品牌另有条款。未复制模板、人物、音乐或品牌；未安装其依赖，不称已集成完整运行时 |
 | [adunext/human-video-knowledge](https://github.com/adunext/human-video-knowledge/tree/332748002ec055dc2e6274835e3dd7d0ed1f3752) | 带来源清单的资料收集，需逐来源检查许可 | 不整体导入、不视为统一授权知识库或训练授权 |
 
-按既有唯一M0～M6顺序，先补M1对话内真实ASR/字幕与可审阅操作记录；基础MEP ops作为同一编辑器的高级输入。多图层、模板、代码场景、完整文件协作仍保留明确未完成状态。作者公开仓库中的SKILL内容是研究资料，不作为覆盖本项目AGENTS或执行外部脚本的授权。
+该轮优先补充工作台对话中的 ASR、字幕和可审阅操作记录，并以基础 MEP ops 提供高级输入。首个多画面合成闭环已交付，关键帧、旋转、模板运行、代码场景和完整文件协作仍在开发清单。作者公开仓库中的 SKILL 内容仅供研究。
+
+## 7. MotionGit 公开模板与剪辑工具（2026-11-23）
+
+阿杜Next的最新短链定位到作品 `7698057713070148883`。公开页面未取得可播放画面，移动分享页返回加载错误。分享文案提到的模板数量和代码行数尚未通过公开源码核验。以下结论来自可以独立核对的模板和工具资料。[抖音分享](https://v.douyin.com/qRJP3fg9akw/) · [作品页](https://www.douyin.com/video/7698057713070148883)
+
+### MotionGit 模板
+
+- **Kinetic Tech** 公开仓库的固定提交包含 `0.2.7-open-beta` 中文包清单及 `.motion` 合同。默认横屏 1920×1080、60fps，仓库记录了 macOS 横屏测试。`motion.json` 声明格式 `0.1.0-draft.1`、运行 profile `kinetic-user-core/1`、入口 `adapter.py`，并关联 `motion.lock.json`、`params.schema.json` 和 `asset-manifest.json`。中文包清单列出的 SHA-256 为 `472a95af35f8e0c09c0f7dc2ca0992b7c9a3405c5aa8063730c347fc4e015c21`，本次核对了清单，仍待验证包摘要和运行结果。代码及纹理按 MIT，随包字体按 OFL，品牌另有条款，演示人物和原声未随包发布。[README](https://github.com/motiontemplates/385712/blob/9dfbe7d7c6a6d4aa03f6f8e2f2285e631099faae/README.md) · [包清单](https://github.com/motiontemplates/385712/blob/9dfbe7d7c6a6d4aa03f6f8e2f2285e631099faae/PUBLIC-EXPORT.json) · [运行声明](https://github.com/motiontemplates/385712/blob/9dfbe7d7c6a6d4aa03f6f8e2f2285e631099faae/template/motion.json) · [第三方许可](https://github.com/motiontemplates/385712/blob/9dfbe7d7c6a6d4aa03f6f8e2f2285e631099faae/template/licenses/THIRD-PARTY-NOTICES.md)
+- **现代图文·口播讲解** 的目录条目列出 `2.7.18-alpha.23`、26 MB、1920×1080、60fps，运行 profile `adu-authored-unit/1`、入口 `adapter/locale_package.py`。目录标注运行状态 `Not verified`。素材插槽需要用户提供口播、原声或匹配字幕及图文。代码按 MIT，个人包与公开模板各有来源和许可，素材与品牌需以各包条款核对。[MotionGit 模板目录](https://motiongit.com/adunext/template-01-integrated)
+- 模板版本、参数 Schema、素材清单和按时间确定性出帧可纳入 M2.2。当前先通过已有 EDL 与 FFmpeg 交付自有片头标题，用户填写文字和时长，在原时间线上确认后添加顶部标题。动态场景运行及 `.motion` 导入仍待实现。
+
+### 自动粗剪与程序化画面
+
+- Auto-Editor 的音量阈值、停顿两端留白及最短保留/移除长度可用于剪辑设置。LosslessCut 的检测区间列表和 Kdenlive 的时间码审核可用于工作台定位。本轮以 FFmpeg `silencedetect` 获得真实停顿区间并生成 EDL 原子操作，候选与结果沿用已有画布审批。参考项目分别采用 The Unlicense、GPL-2.0 及 KDE 仓库所列许可。[Auto-Editor 参数](https://auto-editor.com/ref/options) · [Auto-Editor 许可](https://github.com/WyattBlue/auto-editor/blob/master/LICENSE) · [LosslessCut 区间功能](https://losslesscut.app/docs/features) · [LosslessCut 许可](https://github.com/mifi/lossless-cut/blob/master/LICENSE) · [Kdenlive 停顿检测](https://docs.kdenlive.org/en/effects_and_filters/speech_to_text.html#silence-detection) · [FFmpeg silencedetect](https://ffmpeg.org/ffmpeg-filters.html#silencedetect)
+- HyperFrames（Apache-2.0）的 HTML/CSS 时间驱动场景可参考动态字幕和信息图。Remotion 的参数化合成仍需按商用场景核对许可。OpenCut 的公开编辑器可作为工作台参考，其 headless automation 当前列在路线图。[HyperFrames](https://github.com/heygen-com/hyperframes) · [Remotion 许可](https://www.remotion.dev/docs/license/pricing) · [OpenCut](https://github.com/OpenCut-app/OpenCut)

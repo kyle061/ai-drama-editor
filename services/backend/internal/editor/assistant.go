@@ -175,6 +175,12 @@ func PrepareAssistant(p Project, input AssistantInput, transcripts []AssistantTr
 	if len(proposed.Keep) == 0 || len(proposed.Keep) > 100 {
 		return AssistantResult{}, errors.New("AI未返回有效剪辑范围，请检查模型结果后手动重试")
 	}
+	return compileAssistantRanges(p, result, proposed, input.DurationMS)
+}
+
+// Compile validated source ranges using the same command path for model and
+// local plans. The caller still owns staging, review, and the single commit.
+func compileAssistantRanges(p Project, result AssistantResult, proposed assistantReply, limitMS float64) (AssistantResult, error) {
 	// Reuse the same atomic split executor before compiling trim/delete/move.
 	// Copy the proposal because normalization must not mutate caller-owned data.
 	proposed.Keep = append([]assistantKeep(nil), proposed.Keep...)
@@ -228,7 +234,7 @@ func PrepareAssistant(p Project, input AssistantInput, transcripts []AssistantTr
 		}
 		at += k.SourceOutMS - k.SourceInMS
 	}
-	if at > input.DurationMS+1 {
+	if at > limitMS+1 {
 		return AssistantResult{}, errors.New("完整内容超过目标时长，请自行延长时长或调整保留内容")
 	}
 	for _, c := range result.Project.Clips {
