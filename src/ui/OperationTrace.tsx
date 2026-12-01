@@ -15,22 +15,22 @@ export const operationNames: Record<string, string> = {
   setCrop: "调整画面焦点",
   setVideoLayout: "调整画面层与位置尺寸",
   setAudioFades: "声音淡入淡出",
+  "rough-cut": "去掉长停顿",
+  "opening-title": "更新片头标题",
 };
 export function operationTarget(
   op: AtomicOperationRecord,
   clips: Clip[] = [],
   saved = false,
 ) {
-  const before =
-    op.before.clips.find((c) => c.id === op.targetId) || op.before.clips[0];
-  const after =
-    op.after.clips.find((c) => c.id === op.targetId) || op.after.clips[0];
-  const cue =
-    op.after.cues.find((c) => c.id === op.targetId) ||
-    op.before.cues.find((c) => c.id === op.targetId);
+  const beforeCue = op.before.cues.find((c) => c.id === op.targetId);
+  const afterCue = op.after.cues.find((c) => c.id === op.targetId);
+  const cue = saved ? afterCue || beforeCue : beforeCue || afterCue;
+  const before = op.before.clips.find((c) => c.id === op.targetId);
+  const after = op.after.clips.find((c) => c.id === op.targetId);
   const clip =
     (saved ? after || before : before || after) ||
-    clips.find((c) => c.id === cue?.clipId);
+    clips.find((c) => c.id === (cue ? cue.clipId : op.targetId));
   const params =
     typeof op.parameters === "object" && op.parameters !== null
       ? (op.parameters as Record<string, unknown>)
@@ -117,7 +117,7 @@ export function OperationTrace({
               className="border-b border-[var(--line)] pb-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <strong>
+                <strong data-action-step={op.operationId}>
                   {offset + start + i + 1}.{" "}
                   {operationNames[op.operationType] || op.operationType}
                 </strong>

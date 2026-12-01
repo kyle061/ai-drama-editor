@@ -43,6 +43,7 @@ setLanguage("zh-CN");
 type Props = {
   canvasHint?: ReactNode;
   operation?: AtomicOperationRecord;
+  operationApplied?: boolean;
   project: Project;
   rate: number;
   clip?: Clip;
@@ -70,6 +71,9 @@ type Props = {
 export function Player(p: Props) {
   const [guides, setGuides] = useState(false);
   const [subtitles, setSubtitles] = useState(true);
+  const operationAt = p.operation
+    ? operationTarget(p.operation, p.project.clips, p.operationApplied).at
+    : undefined;
   const fadeDuration = p.clip?.transitionIn?.durationMs || 0;
   const opacity = fadeDuration
     ? Math.min(
@@ -87,9 +91,7 @@ export function Player(p: Props) {
     <div className="preview-player" id="preview-surface">
       <div className="preview-meta">
         <div className="row">
-          <span className="panel-dot" />
-          <strong>播放器</strong>
-          <span className="preview-quality">预览</span>
+          <strong>画面预览</strong>
         </div>
         <span>
           {p.project.aspect} <span className="meta-separator">/</span>{" "}
@@ -280,11 +282,15 @@ export function Player(p: Props) {
         {p.asset && <span className="stage-file">{p.asset.name}</span>}
       </div>
       <div className="player-controls">
-        {p.operation && (
-          <div className="player-operation-target" aria-label="播放器操作定位">
+        {p.operation && operationAt !== undefined && (
+          <div
+            className="player-operation-target"
+            data-applied={p.operationApplied}
+            aria-label="播放器操作定位"
+          >
             <span
               style={{
-                left: `${Math.max(0, Math.min(98, ((operationTarget(p.operation).at || 0) / Math.max(1, p.duration)) * 100))}%`,
+                left: `${Math.max(0, Math.min(100, (operationAt / Math.max(1, p.duration)) * 100))}%`,
               }}
             >
               {operationNames[p.operation.operationType] ||

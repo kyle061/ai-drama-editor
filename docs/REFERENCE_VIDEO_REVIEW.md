@@ -128,3 +128,11 @@
 | Recut、Gling、OpenTimelineIO | Recut 和 Gling 提供可编辑剪辑交换格式。Gling 的专业编辑器时间线导出要求桌面版及支持该功能的计划。OTIO（Apache-2.0）的 FCP7 XML 适配器支持轨道和剪辑，但其兼容表将转场、特效和变速列为不支持。 | 评估将现有 EDL 剪辑转换为交换格式，逐项验证目标编辑器的往返结果。[Recut 导出](https://getrecut.com/remove-silence-from-video-automatically/) · [Gling 导出](https://www.gling.ai/help/first-video) · [OTIO FCP7 XML](https://github.com/OpenTimelineIO/otio-fcp-adapter) |
 
 Lottie-web（MIT）提供按帧定位的 SVG 或 Canvas 动画预览，可作为后续图文场景的可选渲染组件。采用前需一起验证资源、字体、时间轴定位和导出成片一致性。[Lottie-web 用法](https://github.com/airbnb/lottie-web/wiki/Usage) · [许可](https://github.com/airbnb/lottie-web/blob/master/LICENSE.md)
+
+## 9. 胖胖（ai自动剪辑）工作台演示
+
+正常播放约 10 秒的作品，在约 00:02、00:05、00:08、00:09 查看画面。可见大幅视频预览、旁边的执行记录、底部多色轨道，以及轨道中的缩略图、波形和时间范围附近的彩色标记或连线。细小的文字、声音、连线生成条件和自动化操作语义未核实。项目首页、模型设置和管理后台未在抽样画面中出现。[抖音原作品](https://www.douyin.com/video/7711185414136808114)
+
+12 月 1 日复看约 00:03–00:04，镜头从预览和多轨时间线移向预览左侧的操作列表，能看到多条彩色连接线从左侧列表延伸至时间线附近。操作的具体文字和产品内部执行方式仍无法从画面核实。
+
+工作台采用同屏预览、全宽多轨时间线和侧边记录。桌面执行期间把动作列表放在预览左侧，连线按动作的真实时间和轨道定位。收到引擎回执后展示分割、裁切、移位、删除和字幕的实际轨道变化。已保存的操作可从记录定位。具体审批流程见[画布审批](CANVAS_APPROVAL.md)。

@@ -2,6 +2,9 @@ import {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
+  useMemo,
+  type CSSProperties,
   type DragEvent,
   type PointerEvent,
 } from "react";
@@ -30,16 +33,28 @@ import type {
   Clip,
   Command,
   AtomicOperationRecord,
+  Cue,
 } from "../core/types";
 import { operationTarget, operationNames } from "./OperationTrace";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
+import {
+  timelineClipRange,
+  timelineReceiptMotion,
+  type TimelineChange,
+  type TimelineEndpoint,
+} from "./timelineReceiptMotion";
 import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
+import "./timeline-action-motion.css";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
+const actionDuration = 550;
+const actionReducedDuration = 420;
 type Props = {
   operation?: AtomicOperationRecord;
   operationApplied?: boolean;
+  upcomingOperations?: AtomicOperationRecord[];
+  completedOperation?: AtomicOperationRecord;
   temporary?: boolean;
   project: Project;
   playhead: number;
@@ -52,6 +67,52 @@ type Props = {
   onImport: () => void;
   onCaptions: () => void;
 };
+
+function animateTimelineChange(
+  element: HTMLElement,
+  item: TimelineChange<Clip | Cue>,
+  pxPerMs: number,
+  minimumWidth: number,
+  reduceMotion: boolean,
+  deltaY: number,
+) {
+  const outline = { outlineColor: "#b8efda", outlineWidth: "2px" };
+  let from: Keyframe = outline;
+  let to: Keyframe = { outlineColor: "transparent", outlineWidth: "2px" };
+  if (!reduceMotion && item.before && item.after) {
+    const before = item.before;
+    const after = item.after;
+    const delta = (before.inMs - after.inMs) * pxPerMs;
+    const scale =
+      Math.max(minimumWidth, (before.outMs - before.inMs) * pxPerMs) /
+      Math.max(minimumWidth, (after.outMs - after.inMs) * pxPerMs);
+    if (delta || deltaY || scale !== 1) {
+      from = {
+        ...outline,
+        transform: `translate(${delta}px, ${deltaY}px) scaleX(${scale})`,
+        transformOrigin: "left center",
+      };
+      to = { ...to, transform: "none", transformOrigin: "left center" };
+    }
+  } else if (!reduceMotion && item.kind === "split") {
+    from = { ...outline, clipPath: "inset(0 100% 0 0)" };
+    to = { ...to, clipPath: "inset(0)" };
+  } else if (!reduceMotion && item.kind === "add") {
+    from = { ...outline, opacity: 0.25, transform: "translateY(5px)" };
+    to = { ...to, opacity: 1, transform: "none" };
+  }
+  return element.animate(
+    [
+      { ...from, outlineStyle: "solid", outlineOffset: "-2px" },
+      { ...to, outlineStyle: "solid", outlineOffset: "-2px" },
+    ],
+    {
+      duration: reduceMotion ? actionReducedDuration : actionDuration,
+      easing: "cubic-bezier(0.18, 0.82, 0.28, 1)",
+    },
+  );
+}
+
 export function Timeline(p: Props) {
   const [zoom, setZoom] = useState(1),
     [width, setWidth] = useState(760),
@@ -67,6 +128,8 @@ export function Timeline(p: Props) {
       end: number;
     } | null>(null);
   const [scrollY, setScrollY] = useState(0);
+  const [settledReceipt, setSettledReceipt] = useState("");
+  const previousLanes = useRef(new Map<string, number>());
   const dragId = useRef("");
   const scroll = useRef<HTMLDivElement>(null),
     muteHistory = useRef(new Map<string, number>()),
@@ -77,11 +140,168 @@ export function Timeline(p: Props) {
       source: number;
       out: number;
     } | null>(null);
+  const activeOperation = p.operation;
+  const target =
+    activeOperation &&
+    operationTarget(activeOperation, p.project.clips, p.operationApplied);
+  const targetAt = target?.at;
+  const targetClip = target?.clip;
+  const targetCue = target?.cue;
+  const targetRange = targetCue
+    ? cueRange(targetCue, targetClip ? [targetClip] : p.project.clips)
+    : targetClip && timelineClipRange(targetClip);
+  const targetTrack = targetCue ? "subtitle" : targetClip?.track;
+  const targetLayer = targetCue || !targetClip ? 0 : layerOf(targetClip);
+  const upcomingMarkers = (p.upcomingOperations || [])
+    .slice(0, 2)
+    .flatMap((op) => {
+      if (op.operationId === activeOperation?.operationId) return [];
+      const { at, clip, cue } = operationTarget(op, p.project.clips);
+      if (at === undefined || (!clip && !cue)) return [];
+      return [
+        {
+          id: op.operationId,
+          at,
+          track: cue ? "subtitle" : clip?.track,
+          layer: clip && !cue ? layerOf(clip) : 0,
+        },
+      ];
+    });
   const duration = timelineDurationMs(p.project.clips),
     seconds = Math.max(10, duration / 1000 + 2),
     pps = (width / seconds) * zoom,
-    canvas = Math.max(width, seconds * pps),
     selected = p.project.clips.find((c) => c.id === p.selected);
+  const receipt = p.completedOperation;
+  const receiptId = receipt?.operationId;
+  const receiptMotion = useMemo(
+    () => receipt && timelineReceiptMotion(receipt, p.project),
+    [receipt, p.project.id, p.project.clips, p.project.cues],
+  );
+  const moving = !!receiptId && settledReceipt !== receiptId;
+  const leavingClips = moving
+    ? (receiptMotion?.clips.flatMap((item) =>
+        item.kind === "remove" && item.before ? [item.before] : [],
+      ) ?? [])
+    : [];
+  const leavingCues = moving
+    ? (receiptMotion?.cues.flatMap((item) =>
+        item.kind === "remove" && item.before ? [item.before] : [],
+      ) ?? [])
+    : [];
+  const maxLayer = Math.max(
+    0,
+    ...p.project.clips.map(layerOf),
+    ...leavingClips.map(({ item }) => layerOf(item)),
+    targetTrack === "video" && !p.operationApplied ? targetLayer : 0,
+  );
+  const canvasEnd = Math.max(
+    seconds,
+    ((targetRange?.outMs ?? targetAt ?? 0) + 500) / 1000,
+    ...leavingClips.map(({ outMs }) => outMs / 1000),
+    ...leavingCues.map(({ outMs }) => outMs / 1000),
+  );
+  const canvas = Math.max(width, canvasEnd * pps);
+  const targetKey = activeOperation?.operationId;
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!el || !targetKey || targetAt === undefined) return;
+    const x = (targetAt / 1000) * pps;
+    if (x > el.scrollLeft + el.clientWidth - 38 || x < el.scrollLeft)
+      el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
+    const marker = el.querySelector<HTMLElement>(
+      `[data-action-marker="${CSS.escape(targetKey)}"]`,
+    );
+    const lane = marker?.closest<HTMLElement>(".pro-lane");
+    if (!lane) return;
+    if (lane.offsetTop < el.scrollTop) el.scrollTop = lane.offsetTop;
+    else if (
+      lane.offsetTop + lane.clientHeight >
+      el.scrollTop + el.clientHeight
+    )
+      el.scrollTop = lane.offsetTop + lane.clientHeight - el.clientHeight;
+    setScrollY(el.scrollTop);
+  }, [targetKey, targetAt, pps]);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (!receiptId || !receiptMotion || !el) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const finish = window.setTimeout(
+      () => setSettledReceipt(receiptId),
+      reduced ? actionReducedDuration : actionDuration,
+    );
+    if (typeof el.animate !== "function")
+      return () => window.clearTimeout(finish);
+    const animations: Animation[] = [];
+    const animateTiles = (
+      attribute: "data-clip-id" | "data-cue-id",
+      items: TimelineChange<Clip | Cue>[],
+      minimumWidth: number,
+    ) => {
+      const byId = new Map(
+        items.filter((item) => item.after).map((item) => [item.id, item]),
+      );
+      if (!byId.size) return;
+      for (const node of el.querySelectorAll<HTMLElement>(`[${attribute}]`)) {
+        const item = byId.get(node.getAttribute(attribute) || "");
+        if (!item?.after) continue;
+        const inMs = Math.min(
+          item.before?.inMs ?? item.after.inMs,
+          item.after.inMs,
+        );
+        const outMs = Math.max(
+          item.before?.outMs ?? item.after.outMs,
+          item.after.outMs,
+        );
+        const pxPerMs = pps / 1000;
+        if (
+          inMs * pxPerMs > el.scrollLeft + el.clientWidth ||
+          outMs * pxPerMs < el.scrollLeft
+        )
+          continue;
+        const before = item.before?.item;
+        const lane = node.closest<HTMLElement>(".pro-lane");
+        const previousLaneTop =
+          before && "track" in before
+            ? previousLanes.current.get(`${before.track}-${layerOf(before)}`)
+            : undefined;
+        const deltaY =
+          lane && previousLaneTop !== undefined
+            ? previousLaneTop - lane.offsetTop
+            : 0;
+        animations.push(
+          animateTimelineChange(
+            node,
+            item,
+            pxPerMs,
+            minimumWidth,
+            reduced,
+            deltaY,
+          ),
+        );
+      }
+    };
+    animateTiles("data-clip-id", receiptMotion.clips, 6);
+    animateTiles("data-cue-id", receiptMotion.cues, 8);
+    return () => {
+      window.clearTimeout(finish);
+      animations.forEach((animation) => animation.cancel());
+    };
+    // A new receipt is the only reason to replay a visual change.
+  }, [receiptId]);
+  useLayoutEffect(() => {
+    const lanes = scroll.current?.querySelectorAll<HTMLElement>(
+      "[data-timeline-lane]",
+    );
+    if (!lanes) return;
+    previousLanes.current = new Map(
+      Array.from(lanes, (lane) => [
+        lane.dataset.timelineLane || "",
+        lane.offsetTop,
+      ]),
+    );
+  }, [maxLayer, width]);
   const tick =
     pps >= 100
       ? 0.5
@@ -128,7 +348,6 @@ export function Timeline(p: Props) {
         "分割片段",
       );
   };
-  const maxLayer = Math.max(0, ...p.project.clips.map(layerOf));
   const lanes = [
     ...Array.from({ length: maxLayer + 1 }, (_, i) => ({
       track: "video" as const,
@@ -139,6 +358,71 @@ export function Timeline(p: Props) {
   ];
   const matches = (c: Clip, track: string, layer: number) =>
     c.track === track && (track !== "video" || layerOf(c) === layer);
+  const rangeStyle = (
+    range: { inMs: number; outMs: number },
+    minWidth: number,
+  ): CSSProperties => ({
+    left: (range.inMs / 1000) * pps,
+    width: Math.max(minWidth, ((range.outMs - range.inMs) / 1000) * pps),
+  });
+  const actionOnLane = (track: string, layer: number) =>
+    track === targetTrack && (track !== "video" || layer === targetLayer);
+  function actionMarker() {
+    if (!activeOperation || targetAt === undefined) return null;
+    const left = (targetAt / 1000) * pps;
+    return (
+      <div
+        key={activeOperation.operationId}
+        className={
+          "timeline-operation-marker timeline-action-anchor" +
+          (p.operationApplied ? " applied" : "")
+        }
+        data-action-marker={activeOperation.operationId}
+        data-label-side={left > canvas * 0.7 ? "left" : "right"}
+        style={{ left }}
+        aria-label="时间线操作标注"
+      >
+        <span>
+          {p.operationApplied ? "已执行" : "下一步"} ·{" "}
+          {operationNames[activeOperation.operationType] ||
+            activeOperation.operationType}
+        </span>
+      </div>
+    );
+  }
+  function departingClip({ item, ...range }: TimelineEndpoint<Clip>) {
+    const asset = p.project.assets.find((entry) => entry.id === item.assetId);
+    return (
+      <div
+        key={receiptId + ":" + item.id}
+        aria-hidden="true"
+        className="timeline-clip timeline-action-departure"
+        style={rangeStyle(range, 6)}
+      >
+        {item.track === "video" && asset && (
+          <div
+            className="clip-filmstrip"
+            style={{
+              backgroundImage: `url("${thumbUrl(p.project.id, asset.id)}")`,
+            }}
+          />
+        )}
+        {asset?.hasAudio && (
+          <div
+            className="clip-waveform"
+            style={{
+              backgroundImage: `url("/api/projects/${p.project.id}/waveform?id=${asset.id}")`,
+              backgroundSize: `${(asset.durationMs / 1000) * pps}px 100%`,
+              backgroundPositionX: `${(-item.sourceInMs / 1000) * pps}px`,
+            }}
+          />
+        )}
+        <div className="clip-label">
+          <span>{asset?.name || "素材缺失"}</span>
+        </div>
+      </div>
+    );
+  }
   function dragTime(e: DragEvent, track: string, layer: number) {
     const raw = Math.max(
       0,
@@ -366,6 +650,7 @@ export function Timeline(p: Props) {
               return (
                 <div
                   className={"pro-track-label " + track}
+                  data-layer={layer}
                   key={`${track}-${layer}`}
                 >
                   <div className="row">
@@ -444,32 +729,14 @@ export function Timeline(p: Props) {
           ref={scroll}
           onScroll={(e) => setScrollY(e.currentTarget.scrollTop)}
         >
-          <div className="timeline-canvas" style={{ width: canvas }}>
-            {p.operation && (
-              <div
-                className={
-                  "timeline-operation-marker" +
-                  (p.operationApplied ? " applied" : "")
-                }
-                style={{
-                  left:
-                    ((operationTarget(
-                      p.operation,
-                      p.project.clips,
-                      p.operationApplied,
-                    ).at || 0) /
-                      1000) *
-                    pps,
-                }}
-                aria-label="时间线操作标注"
-              >
-                <span>
-                  {p.operationApplied ? "已执行" : "下一步"} ·{" "}
-                  {operationNames[p.operation.operationType] ||
-                    p.operation.operationType}
-                </span>
-              </div>
-            )}
+          <div
+            className="timeline-canvas"
+            style={{ width: canvas }}
+            data-action-moving={moving || undefined}
+          >
+            {(!targetTrack ||
+              !lanes.some(({ track, layer }) => actionOnLane(track, layer))) &&
+              actionMarker()}
             <div
               className="pro-ruler"
               onPointerDown={(e) => {
@@ -491,7 +758,7 @@ export function Timeline(p: Props) {
               }}
             >
               {Array.from(
-                { length: Math.min(600, Math.ceil(seconds / tick) + 1) },
+                { length: Math.min(600, Math.ceil(canvasEnd / tick) + 1) },
                 (_, i) => (
                   <span key={i} style={{ left: i * tick * pps }}>
                     {tick < 1
@@ -506,6 +773,8 @@ export function Timeline(p: Props) {
               <div
                 key={`${track}-${layer}`}
                 className={"pro-lane " + track}
+                data-layer={layer}
+                data-timeline-lane={`${track}-${layer}`}
                 style={{ backgroundSize: `${tick * pps}px 100%` }}
                 onClick={(e) =>
                   p.onSeek(
@@ -543,6 +812,37 @@ export function Timeline(p: Props) {
                   setDrop(null);
                 }}
               >
+                {upcomingMarkers
+                  .filter(
+                    (marker) =>
+                      marker.track === track && marker.layer === layer,
+                  )
+                  .map(({ at, id }) => (
+                    <div
+                      key={id}
+                      data-action-marker={id}
+                      className="timeline-action-upcoming"
+                      style={{ left: (at / 1000) * pps }}
+                      aria-hidden="true"
+                    />
+                  ))}
+                {actionOnLane(track, layer) && (
+                  <>
+                    {targetRange &&
+                      activeOperation?.operationType !== "split" && (
+                        <div
+                          key={activeOperation?.operationId}
+                          className={
+                            "timeline-action-range" +
+                            (p.operationApplied ? " applied" : "")
+                          }
+                          style={rangeStyle(targetRange, 6)}
+                          aria-hidden="true"
+                        />
+                      )}
+                    {actionMarker()}
+                  </>
+                )}
                 {track === "subtitle"
                   ? p.project.cues
                       .filter((c) => c.role === "source")
@@ -552,6 +852,7 @@ export function Timeline(p: Props) {
                           r && (
                             <button
                               className="timeline-cue"
+                              data-cue-id={c.id}
                               key={c.id}
                               title={c.text}
                               style={{
@@ -584,6 +885,7 @@ export function Timeline(p: Props) {
                           <div
                             role="button"
                             tabIndex={0}
+                            data-clip-id={c.id}
                             aria-label={"片段 " + (a?.name || c.id)}
                             aria-pressed={p.selected === c.id}
                             className={
@@ -707,7 +1009,24 @@ export function Timeline(p: Props) {
                           </div>
                         );
                       })}
-                {!p.project.clips.some((c) => matches(c, track, layer)) && (
+                {track === "subtitle"
+                  ? leavingCues.map(({ item, ...range }) => (
+                      <div
+                        key={receiptId + ":" + item.id}
+                        aria-hidden="true"
+                        className="timeline-cue timeline-action-departure"
+                        style={rangeStyle(range, 8)}
+                      >
+                        <Captions />
+                        {item.text}
+                      </div>
+                    ))
+                  : leavingClips
+                      .filter(({ item }) => matches(item, track, layer))
+                      .map(departingClip)}
+                {!(track === "subtitle"
+                  ? p.project.cues.some((c) => c.role === "source")
+                  : p.project.clips.some((c) => matches(c, track, layer))) && (
                   <div className="lane-placeholder">
                     {track === "video" ? (
                       <>

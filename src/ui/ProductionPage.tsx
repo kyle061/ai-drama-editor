@@ -8,6 +8,7 @@ import {
   Clock3,
   Download,
   GitBranch,
+  ListChecks,
   Loader2,
   Pause,
   Play,
@@ -37,6 +38,7 @@ import { ScriptNarration } from "./ScriptNarration";
 import { VoiceTranscription, TranscriptionResult } from "./VoiceTranscription";
 import { ProductionAssembly } from "./ProductionAssembly";
 import { useEditorState, emptyProductionDraft } from "./editorState";
+import "./workflow-surfaces.css";
 
 const labels: Record<WorkflowState, string> = {
   pending: "待开始",
@@ -95,6 +97,7 @@ export function ProductionPage({
     refetchInterval: 5000,
   });
   const [selected, setSelected] = useState("");
+  const [view, setView] = useState<"setup" | "tasks" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -109,6 +112,16 @@ export function ProductionPage({
     refetchInterval: 1500,
   });
   const data = query.data;
+  const activeTask = data?.tasks.find((item) =>
+    ["running", "queued", "waiting_approval", "paused"].includes(item.state),
+  );
+  const activeTaskId = activeTask?.id;
+  const activeView = view ?? (activeTask ? "tasks" : "setup");
+  useEffect(() => {
+    if (view !== null || !activeTaskId) return;
+    setView("tasks");
+    setSelected(activeTaskId);
+  }, [activeTaskId, view]);
   // Timestamped captions must originate from a reviewed, imported voice task.
   const creatableTemplates = data?.templates.filter(
     (d) => !d.nodes.some((n) => n.toolId === "transcribe_audio"),
@@ -117,7 +130,8 @@ export function ProductionPage({
     creatableTemplates?.find((d) => d.id + ":" + d.version === templateKey) ||
     creatableTemplates?.find((d) => d.id === "project-readiness") ||
     creatableTemplates?.[0];
-  const task = data?.tasks.find((t) => t.id === selected) || data?.tasks[0];
+  const task =
+    data?.tasks.find((t) => t.id === selected) || activeTask || data?.tasks[0];
   const [retryProvider, setRetryProvider] = useState("");
   useEffect(() => setRetryProvider(""), [task?.id]);
   const transcribesVoice = !!task?.input.agent?.voiceSource;
@@ -239,6 +253,7 @@ export function ProductionPage({
         },
       );
       setSelected(saved.id);
+      setView("tasks");
       await api("/production/tasks/" + saved.id + "/control", {
         action: "start",
         revision: saved.revision,
@@ -312,19 +327,38 @@ export function ProductionPage({
   };
   return (
     <div className="content-page production-page">
-      <div className="page-heading">
+      <header className="page-heading production-page-heading">
         <div>
           <h1>自动化生产中心</h1>
-          <p className="muted">
-            把每一步保存下来，让任务可以审核、暂停和继续。
-          </p>
+          {project && <p title={project.name}>{project.name}</p>}
         </div>
+      </header>
+      <div className="production-toolbar">
+        <nav className="workflow-nav" aria-label="生产中心">
+          <button
+            type="button"
+            aria-pressed={activeView === "setup"}
+            onClick={() => setView("setup")}
+          >
+            <Plus size={16} aria-hidden="true" />
+            新建任务
+          </button>
+          <button
+            type="button"
+            aria-pressed={activeView === "tasks"}
+            onClick={() => setView("tasks")}
+          >
+            <ListChecks size={16} aria-hidden="true" />
+            执行记录
+            {data && <span>{data.tasks.length}</span>}
+          </button>
+        </nav>
         <button
           className="button"
           onClick={() => void query.refetch()}
-          disabled={busy}
+          disabled={busy || query.isFetching}
         >
-          <RefreshCw size={16} />
+          <RefreshCw size={15} aria-hidden="true" />
           刷新
         </button>
       </div>
@@ -339,23 +373,27 @@ export function ProductionPage({
               : "无法读取工作流")}
         </div>
       )}
-      <section className="mb-6 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-5">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-4">
+      <section
+        className="production-setup"
+        aria-label="新建生产任务"
+        hidden={activeView !== "setup"}
+      >
+        <div className="production-setup-intro">
           <div>
             <h2 className="mb-1 text-base font-semibold">
               {usesImage
-                ? "让描述变成可编辑的图像素材"
+                ? "生成图像素材"
                 : usesVoice
-                  ? "把正文变成可以试听的配音"
+                  ? "文字配音"
                   : usesPublication
-                    ? "让发布文案与内容保持一致"
+                    ? "制作发布文案"
                     : usesModels
-                      ? "把文章整理成可制作的脚本"
+                      ? "文章策划"
                       : checksExport
-                        ? "交付之前，再检查一遍成片"
+                        ? "成片检查"
                         : checksScenes
-                          ? "先看清素材的画面切换"
-                          : "从工程就绪检查开始"}
+                          ? "检测场景切换"
+                          : "工程检查"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {usesImage
@@ -381,8 +419,8 @@ export function ProductionPage({
                 : "本地执行 · 不调用模型 · 费用 ¥0"}
           </span>
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="flex min-w-64 flex-1 flex-col gap-2 text-xs text-[var(--muted)]">
+        <div className="production-setup-inputs">
+          <label className="grid gap-2 text-xs text-[var(--muted)]">
             工作流模板
             <select
               aria-label="工作流模板"
@@ -400,40 +438,7 @@ export function ProductionPage({
               ))}
             </select>
           </label>
-          <div className="min-w-48 flex-1 text-sm">
-            <span className="mb-2 block text-xs text-[var(--muted)]">
-              当前工程
-            </span>
-            <strong>{project?.name || "先从项目页打开一个工程"}</strong>
-          </div>
-          <button
-            className="button primary"
-            disabled={busy || query.isPending}
-            onClick={() => {
-              if (startIssue) {
-                setError(startIssue);
-                return;
-              }
-              void create();
-            }}
-          >
-            {busy ? <Loader2 className="spin" /> : <Plus />}新建并运行
-          </button>
         </div>
-        {startIssue && (
-          <div className="production-start-help">
-            <p role="status">{startIssue}</p>
-            {usesModels && !modelReady && (
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() => onConfigureAI(selectedProvider)}
-              >
-                在 App 配置 AI 服务
-              </button>
-            )}
-          </div>
-        )}
         {usesModels && (
           <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
             <label className="grid gap-2 text-sm">
@@ -579,25 +584,54 @@ export function ProductionPage({
             </p>
           </div>
         )}
-        <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-[var(--muted)]">
-          <p className="grow">
-            {template?.description || "正在读取已保存模板…"}
-          </p>
+        <div className="production-setup-footer">
+          {startIssue && (
+            <div className="production-start-help">
+              <p role="status">{startIssue}</p>
+              {usesModels && !modelReady && (
+                <button
+                  className="button"
+                  disabled={busy}
+                  onClick={() => onConfigureAI(selectedProvider)}
+                >
+                  在 App 配置 AI 服务
+                </button>
+              )}
+            </div>
+          )}
           <button
-            className="button"
-            disabled={!template || busy}
-            onClick={() => editTemplate(true)}
+            className="button primary"
+            disabled={busy || !!startIssue}
+            onClick={() => void create()}
           >
-            复制模板
-          </button>
-          <button
-            className="button"
-            disabled={!template || busy}
-            onClick={() => editTemplate(false)}
-          >
-            编辑新版本
+            {busy ? <Loader2 className="spin" /> : <Play />}
+            新建并运行
           </button>
         </div>
+        <details className="production-template-options">
+          <summary>模板维护</summary>
+          <div className="flex flex-wrap items-center gap-2">
+            {template?.description && (
+              <p className="w-full text-xs text-[var(--muted)]">
+                {template.description}
+              </p>
+            )}
+            <button
+              className="button"
+              disabled={!template || busy}
+              onClick={() => editTemplate(true)}
+            >
+              复制模板
+            </button>
+            <button
+              className="button"
+              disabled={!template || busy}
+              onClick={() => editTemplate(false)}
+            >
+              编辑新版本
+            </button>
+          </div>
+        </details>
         {editing && (
           <div className="mt-5 border-t border-[var(--line)] pt-4">
             <label
@@ -637,24 +671,18 @@ export function ProductionPage({
           </div>
         )}
       </section>
-      <div className="production-layout">
-        <aside className="production-history rounded-xl border border-[var(--line)] bg-[var(--panel)]">
-          <div className="border-b border-[var(--line)] p-4">
-            <h2 className="text-sm font-semibold">
-              生产任务{" "}
-              <span className="ml-1 text-[var(--muted)]">
-                {data?.tasks.length || 0}
-              </span>
-            </h2>
-          </div>
-          {query.isPending ? (
-            <p className="p-4 text-sm text-[var(--muted)]">正在读取任务…</p>
-          ) : !data?.tasks.length ? (
-            <div className="p-5 text-sm leading-7 text-[var(--muted)]">
-              还没有生产任务。选择当前工程，运行第一份检查；执行记录会保留在本地。
+      <div
+        className={
+          "production-layout" + (task ? "" : " production-layout-empty")
+        }
+        hidden={activeView !== "tasks"}
+      >
+        {!!data?.tasks.length && (
+          <aside className="production-history" aria-label="生产任务列表">
+            <div className="border-b border-[var(--line)] p-4">
+              <h2 className="text-sm font-semibold">生产任务</h2>
             </div>
-          ) : (
-            data.tasks.map((t) => (
+            {data.tasks.map((t) => (
               <button
                 key={t.id}
                 className={
@@ -674,19 +702,22 @@ export function ProductionPage({
                   {t.workflow.version}
                 </p>
               </button>
-            ))
-          )}
-        </aside>
-        <section className="min-w-0 rounded-xl border border-[var(--line)] bg-[var(--panel)]">
+            ))}
+          </aside>
+        )}
+        <section className="production-task-detail" aria-label="任务详情">
           {!task ? (
             <div className="flex min-h-80 flex-col items-center justify-center gap-3 p-6 text-center text-[var(--muted)]">
               <GitBranch size={32} />
               <h2 className="text-base font-semibold text-[var(--text)]">
-                每一步都有记录
+                {query.isPending ? "正在读取任务" : "还没有生产任务"}
               </h2>
-              <p className="max-w-md text-sm leading-7">
-                这里会显示真实节点、依赖、执行结果与日志。可运行工程检查、文章策划、文字配音或本地成片检查，结果经审核后保存为报告。
-              </p>
+              {!query.isPending && (
+                <button className="button" onClick={() => setView("setup")}>
+                  <Plus size={15} aria-hidden="true" />
+                  新建任务
+                </button>
+              )}
             </div>
           ) : (
             <>

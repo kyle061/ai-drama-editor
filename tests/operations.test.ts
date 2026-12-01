@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Store } from "../src/server/store.js";
 import { ModelGateway } from "../src/server/ai.js";
 import { Engine, newClip } from "../src/server/engine.js";
@@ -9,13 +11,16 @@ import { OperationService } from "../src/server/operations.js";
 import { startBackend } from "../src/server/backend.js";
 import { contentSnapshot, restoreContent } from "../src/core/content.js";
 import { cueRange } from "../src/core/subtitles.js";
-import { toEdl } from "../src/core/edl.js";
+import { toEdl, type OperationPreview } from "../src/core/edl.js";
+import type { OperationExecution } from "../src/core/operationExecution.js";
 import type { Project } from "../src/core/types.js";
 import * as previewFrames from "../src/server/previewFrame.js";
 import {
   needsOperationReview,
   resolveOperationResult,
 } from "../src/ui/operationFlow.js";
+import { OperationExecutionPanel } from "../src/ui/OperationExecutionPanel.js";
+import { timelineReceiptMotion } from "../src/ui/timelineReceiptMotion.js";
 let root: string,
   store: Store,
   gateway: ModelGateway,
@@ -25,6 +30,25 @@ let root: string,
 let backend: Awaited<ReturnType<typeof startBackend>>;
 const readSaved = () =>
   fs.readFile(path.join(p.directory, "project.json"), "utf8");
+function renderExecution(preview: OperationPreview, view: OperationExecution) {
+  const noop = () => {};
+  return renderToStaticMarkup(
+    createElement(OperationExecutionPanel, {
+      preview,
+      initialView: view,
+      busy: false,
+      saveError: "",
+      onProgress: noop,
+      onCommit: noop,
+      onDiscard: noop,
+      onLocate: noop,
+      options: { automatic: false, seconds: 5 },
+      onOptions: noop,
+      onRevise: async () => {},
+      detailsHost: null,
+    }),
+  );
+}
 const split = {
   commands: [{ type: "split", clipId: "clip", atMs: 1500, rightId: "right" }],
   label: "分割片段",
@@ -79,7 +103,12 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 describe("EDL 与原子操作预览", () => {
-  async function executionPreview() {
+  async function executionPreview(
+    ops: object[] = [
+      { op: "cut", clip: "clip", at: 1.5 },
+      { op: "set", clip: "clip-cut1", field: "volume", value: 0.4 },
+    ],
+  ) {
     await operations.dispose();
     engine.commandExecutor = backend.applyCommands;
     engine.batchExecutor = backend.batchPrepare;
@@ -93,10 +122,7 @@ describe("EDL 与原子操作预览", () => {
     const context = (await backend.batchContext(p)) as { base: string };
     return operations.prepare(p, "batch-edit", {
       base: context.base,
-      ops: [
-        { op: "cut", clip: "clip", at: 1.5 },
-        { op: "set", clip: "clip-cut1", field: "volume", value: 0.4 },
-      ],
+      ops,
     });
   }
   it("发现原预览、运行/暂停/完成暂存均只读，保留原ID、真实进度和独立工程边界", async () => {
@@ -116,12 +142,52 @@ describe("EDL 与原子操作预览", () => {
     );
     expect(start).not.toHaveBeenCalled();
     let state = await operations.executionControl(p, preview.id, "start");
+    const waiting = renderExecution(preview, state);
+    expect(waiting).toContain('aria-label="当前执行步骤"');
+    expect(waiting).toContain(
+      `data-execution-target="${preview.operations[0].operationId}"`,
+    );
+    expect(waiting).toContain("切割片段");
+    expect(waiting).toContain("00:00:01.500");
+    expect(waiting).not.toContain('aria-label="真实执行效果"');
+    expect(state.last).toBeUndefined();
     state = await operations.executionControl(
       p,
       preview.id,
       "advance",
       state.version,
     );
+    const splitReceipt = state.last;
+    expect(splitReceipt?.operationId).toBe(preview.operations[0].operationId);
+    expect(splitReceipt?.before.clips).toHaveLength(1);
+    expect(splitReceipt?.after.clips).toHaveLength(2);
+    expect(
+      timelineReceiptMotion(splitReceipt!, { id: p.id, ...state.timeline })
+        .clips,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "clip",
+          kind: "resize",
+          before: expect.objectContaining({ inMs: 0, outMs: 3000 }),
+          after: expect.objectContaining({ inMs: 0, outMs: 1500 }),
+        }),
+        expect.objectContaining({
+          id: "clip-cut1",
+          kind: "split",
+          after: expect.objectContaining({ inMs: 1500, outMs: 3000 }),
+        }),
+      ]),
+    );
+    const next = renderExecution(preview, state);
+    expect(next).toContain('aria-label="当前执行步骤"');
+    expect(next).toContain("调整音量");
+    expect(next).toContain('aria-label="真实执行效果"');
+    expect(next).toContain("切割片段");
+    expect(next).toContain(
+      `data-execution-result="${splitReceipt!.operationId}"`,
+    );
+    expect(next).not.toContain('data-animated="true"');
     for (let i = 0; i < 2; i++) {
       const recovered = await operations.pendingOperation(p);
       expect(recovered?.execution).toEqual(state);
@@ -133,6 +199,8 @@ describe("EDL 与原子操作预览", () => {
       "pause",
       state.version,
     );
+    expect(state.last).toEqual(splitReceipt);
+    expect(renderExecution(preview, state)).toContain("执行已暂停");
     expect((await operations.pendingOperation(p))?.execution).toEqual(state);
     state = await operations.executionControl(
       p,
@@ -140,6 +208,7 @@ describe("EDL 与原子操作预览", () => {
       "resume",
       state.version,
     );
+    expect(state.last).toEqual(splitReceipt);
     state = await operations.executionControl(
       p,
       preview.id,
@@ -147,6 +216,21 @@ describe("EDL 与原子操作预览", () => {
       state.version,
     );
     expect(state.state).toBe("ready");
+    expect(state.last?.operationId).toBe(preview.operations[1].operationId);
+    expect(
+      timelineReceiptMotion(state.last!, { id: p.id, ...state.timeline }).clips,
+    ).toEqual([
+      expect.objectContaining({
+        id: "clip-cut1",
+        kind: "update",
+        before: expect.objectContaining({ inMs: 1500, outMs: 3000 }),
+        after: expect.objectContaining({ inMs: 1500, outMs: 3000 }),
+      }),
+    ]);
+    const ready = renderExecution(preview, state);
+    expect(ready).not.toContain('aria-label="当前执行步骤"');
+    expect(ready).toContain('aria-label="真实执行效果"');
+    expect(ready).toContain("调整音量");
     expect((await operations.pendingOperation(p))?.execution).toEqual(state);
     expect(await readSaved()).toBe(baseline);
     expect(store.get(p.id).history).toHaveLength(0);
@@ -157,6 +241,55 @@ describe("EDL 与原子操作预览", () => {
     expect(saved.clips).toHaveLength(2);
     expect(saved.history).toHaveLength(1);
     expect(await operations.pendingOperation(saved)).toBeNull();
+  });
+  it("删除与波纹补位用真实回执的位置，随片字幕同步，跨工程回执不产生轨道动画", async () => {
+    const preview = await executionPreview([
+      { op: "cut", clip: "clip", at: 1.5 },
+      { op: "remove", clip: "clip", ripple: true },
+    ]);
+    const started = await operations.executionControl(p, preview.id, "start");
+    const split = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      started.version,
+    );
+    const removed = await operations.executionControl(
+      p,
+      preview.id,
+      "advance",
+      split.version,
+    );
+    expect(removed.last?.operationType).toBe("delete");
+    const staged = { id: p.id, ...removed.timeline };
+    const receipt = removed.last!;
+    const motion = timelineReceiptMotion(receipt, staged);
+    expect(motion.clips).toEqual([
+      expect.objectContaining({
+        id: "clip",
+        kind: "remove",
+        before: expect.objectContaining({ inMs: 0, outMs: 1500 }),
+      }),
+      expect.objectContaining({
+        id: "clip-cut1",
+        kind: "move",
+        before: expect.objectContaining({ inMs: 1500, outMs: 3000 }),
+        after: expect.objectContaining({ inMs: 0, outMs: 1500 }),
+      }),
+    ]);
+    expect(motion.clips[0].after).toBeUndefined();
+    expect(motion.cues).toEqual([
+      expect.objectContaining({ id: "cue", kind: "remove" }),
+      expect.objectContaining({
+        kind: "move",
+        before: expect.objectContaining({ inMs: 1500, outMs: 2500 }),
+        after: expect.objectContaining({ inMs: 0, outMs: 1000 }),
+      }),
+    ]);
+    expect(timelineReceiptMotion(receipt, { ...staged, id: "other" })).toEqual({
+      clips: [],
+      cues: [],
+    });
   });
   it("失效基线提供明确放弃入口，显式放弃只清理暂存；重新预览原本就会替换旧批次", async () => {
     const preview = await executionPreview();

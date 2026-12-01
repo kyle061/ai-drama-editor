@@ -1,0 +1,68 @@
+.operation-connector {
+  --connector-color: #f2d198;
+  position: fixed;
+  inset: 0;
+  z-index: 7;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.operation-connector[data-applied="true"] {
+  --connector-color: var(--accent);
+}
+
+.operation-connector[data-secondary="true"] {
+  --connector-color: #9cb6e1;
+  opacity: 0.64;
+}
+
+.operation-connector[data-secondary="true"] .operation-connector-line {
+  stroke-width: 1.5;
+}
+
+.operation-connector path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.operation-connector-outline {
+  stroke: var(--studio-stage);
+  stroke-width: 5;
+  opacity: 0.8;
+}
+
+.operation-connector-line {
+  stroke: var(--connector-color);
+  stroke-width: 2;
+  stroke-dasharray: 1;
+  animation: reveal-operation-link 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.operation-connector circle {
+  fill: var(--studio-stage);
+  stroke: var(--connector-color);
+  stroke-width: 2;
+}
+
+@keyframes reveal-operation-link {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .operation-connector-line {
+    animation: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .operation-connector {
+    display: none;
+  }
+}

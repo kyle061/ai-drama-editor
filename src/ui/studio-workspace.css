@@ -1,0 +1,471 @@
+:root {
+  --bg: #141518;
+  --panel: #1a1c20;
+  --surface: #22252a;
+  --line: #2b2e35;
+  --text: #eff1f4;
+  --muted: #a0a6b1;
+  --mint: #b8efda;
+  --accent: #83dbba;
+  --studio-stage: #101114;
+  --studio-radius: 8px;
+}
+
+.studio-workspace,
+.studio-workspace .shell {
+  background: var(--bg);
+}
+
+.studio-workspace .titlebar {
+  height: 46px;
+  min-height: 46px;
+  padding-inline: 16px;
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.studio-workspace .brand {
+  gap: 9px;
+  font-size: 14px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.studio-workspace .brand-mark {
+  height: 24px;
+  width: 24px;
+  border-radius: 6px;
+}
+
+.studio-workspace .brand-mark svg {
+  width: 15px;
+  height: 15px;
+}
+
+.studio-workspace .workspace-breadcrumb {
+  margin-inline-start: 16px;
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid #42454d;
+}
+
+.studio-workspace .workspace-breadcrumb strong,
+.studio-workspace .titlebar-right {
+  color: var(--muted);
+}
+
+.studio-workspace .titlebar-right .staged-dot {
+  background: #f2d198;
+}
+
+.studio-workspace .rail {
+  width: 58px;
+  padding: 8px 5px;
+  gap: 4px;
+  background: var(--bg);
+  border-color: var(--line);
+}
+
+.studio-workspace .rail button {
+  width: 47px;
+  min-height: 45px;
+  gap: 4px;
+  border-radius: var(--studio-radius);
+}
+
+.studio-workspace .rail button.active::before {
+  content: none;
+}
+
+.studio-workspace .projectbar {
+  min-height: 54px;
+  height: 54px;
+  gap: 12px;
+  padding: 7px 14px;
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.studio-workspace .project-heading > div {
+  min-width: 0;
+}
+
+.studio-workspace .project-name {
+  width: min(24vw, 260px);
+  border-radius: 4px;
+  padding-block: 0 3px;
+  font-size: 15px;
+}
+
+.studio-workspace .project-heading .small {
+  color: var(--muted);
+}
+
+.studio-workspace .project-actions {
+  gap: 7px;
+}
+
+.studio-workspace .project-actions .button,
+.studio-workspace .project-actions select {
+  min-height: 34px;
+  padding-block: 5px;
+  border-radius: var(--studio-radius);
+}
+
+.studio-workspace .project-actions .button:not(.primary) {
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.studio-workspace .project-actions .button:not(.primary):hover:enabled {
+  background: #2b2f36;
+}
+
+.studio-workspace .editor-grid {
+  background: var(--studio-stage);
+}
+
+.studio-workspace .library,
+.studio-workspace .workspace-tool-panel,
+.studio-workspace .inspector-panel {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.studio-workspace .library {
+  padding: 12px;
+}
+
+.studio-workspace .library > .section-heading {
+  margin-bottom: 10px;
+}
+
+.studio-workspace .workspace-tool-heading {
+  padding: 9px 12px;
+  border-color: var(--line);
+}
+
+.studio-workspace .panel-tabs {
+  min-height: 40px;
+  gap: 0;
+  padding: 0 7px;
+  border-color: var(--line);
+}
+
+.studio-workspace .panel-tabs button {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.studio-workspace .panel-tabs button[aria-selected="true"] {
+  color: var(--mint);
+  opacity: 1;
+}
+
+.studio-workspace .ai-panel {
+  padding: 13px;
+}
+
+.studio-workspace .manual-edit-help {
+  padding: 13px 0;
+}
+
+.studio-workspace .manual-edit-help > svg {
+  margin-bottom: 6px;
+}
+
+.studio-workspace .preview-column,
+.studio-workspace .player-stage {
+  background: var(--studio-stage);
+}
+
+.studio-workspace .preview-meta {
+  height: 34px;
+  min-height: 34px;
+  padding-inline: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-workspace .player-stage {
+  padding: 4px 12px 14px;
+}
+
+.studio-workspace .video-frame {
+  border-color: var(--line);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+.studio-workspace .player-controls {
+  background: var(--studio-stage);
+  border-color: var(--line);
+}
+
+.studio-workspace .statusbar {
+  min-height: 24px;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+.studio-workspace .pro-timeline {
+  background: var(--bg);
+  border-color: var(--line);
+}
+
+.studio-workspace .timeline-toolbar,
+.studio-workspace .timeline-footer,
+.studio-workspace .track-labels,
+.studio-workspace .track-label-ruler,
+.studio-workspace .pro-ruler {
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+.studio-workspace .timeline-canvas {
+  background: #17191d;
+}
+
+.studio-workspace .pro-ruler > span {
+  color: var(--muted);
+}
+
+.studio-workspace .pro-track-label,
+.studio-workspace .pro-lane {
+  --track-ink: #a4c6fc;
+  --track-fill: #263753;
+  border-color: var(--line);
+}
+
+.studio-workspace .pro-track-label.video:not([data-layer="0"]),
+.studio-workspace .pro-lane.video:not([data-layer="0"]) {
+  --track-ink: #cab8f0;
+  --track-fill: #38304d;
+}
+
+.studio-workspace .pro-track-label.audio,
+.studio-workspace .pro-lane.audio {
+  --track-ink: #90d3be;
+  --track-fill: #25463e;
+}
+
+.studio-workspace .pro-track-label.subtitle,
+.studio-workspace .pro-lane.subtitle {
+  --track-ink: #f2d198;
+  --track-fill: #4c3b24;
+}
+
+.studio-workspace .pro-track-label .row,
+.studio-workspace .pro-track-label .row svg {
+  color: var(--track-ink);
+}
+
+.studio-workspace .pro-lane .timeline-clip,
+.studio-workspace .pro-lane .timeline-cue {
+  border-color: var(--track-ink);
+  background-color: var(--track-fill);
+}
+
+.studio-workspace .pro-lane .timeline-clip.selected,
+.studio-workspace .pro-lane .timeline-cue:hover {
+  outline: 1px solid var(--mint);
+  outline-offset: -2px;
+}
+
+.studio-workspace .pro-lane .timeline-clip:focus-visible,
+.studio-workspace .pro-lane .timeline-cue:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+
+.edit-activity {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.edit-activity header,
+.edit-activity li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.edit-activity header {
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+.edit-activity h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.edit-activity header span,
+.edit-activity p,
+.edit-activity time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.edit-activity ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.edit-activity li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.edit-activity-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.edit-activity-entry p {
+  margin: 3px 0 0;
+}
+
+.edit-activity-locate {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-activity-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 15px;
+}
+
+.edit-activity-more {
+  margin-top: 10px;
+}
+
+@media (min-width: 901px) {
+  .studio-workspace .editor-main {
+    --studio-library-width: clamp(188px, 17.5vw, 254px);
+  }
+
+  .studio-workspace .editor-main.tool-open {
+    --studio-library-width: clamp(210px, 24vw, 342px);
+  }
+
+  .studio-workspace .editor-main .editor-grid {
+    grid-template-columns:
+      var(--studio-library-width) minmax(0, 1fr)
+      clamp(267px, 24vw, 337px);
+    margin-inline-end: 0;
+    overflow: hidden;
+  }
+
+  .studio-workspace .editor-main .inspector-panel {
+    position: static;
+    width: auto;
+    min-width: 0;
+  }
+
+  .studio-workspace .editor-main.action-review .inspector-panel {
+    order: -1;
+    border-left: 0;
+    border-right: 1px solid var(--line);
+  }
+
+  .studio-workspace .editor-main.action-review .editor-grid {
+    grid-template-columns: clamp(267px, 25vw, 326px) minmax(0, 1fr) var(
+        --studio-library-width
+      );
+  }
+
+  .studio-workspace .editor-main.action-review .preview-column {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .studio-workspace .editor-main > .pro-timeline {
+    margin-inline-end: 0;
+    height: clamp(204px, 32vh, 280px);
+    min-height: clamp(204px, 32vh, 280px);
+  }
+
+  .studio-workspace .editor-main:has(.canvas-review) > .pro-timeline,
+  .studio-workspace .editor-main:has(.canvas-execution) > .pro-timeline {
+    height: clamp(158px, 26vh, 224px);
+    min-height: clamp(158px, 26vh, 224px);
+  }
+}
+
+.studio-workspace .player-operation-target[data-applied="true"] span {
+  color: var(--mint);
+  border-color: var(--mint);
+}
+
+@media (max-width: 900px) {
+  .studio-workspace .projectbar {
+    height: auto;
+  }
+
+  .studio-workspace .project-name {
+    width: min(58vw, 270px);
+  }
+}
+
+@media (max-width: 640px) {
+  .studio-workspace .titlebar {
+    padding-inline: 10px;
+  }
+
+  .studio-workspace .workspace-breadcrumb {
+    display: none;
+  }
+
+  .studio-workspace .titlebar-right > [aria-live] {
+    display: inline;
+    font-size: 12px;
+  }
+
+  .studio-workspace .rail {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 4px 6px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .studio-workspace .rail button {
+    flex: 1 0 46px;
+    width: auto;
+    min-height: 39px;
+    white-space: nowrap;
+  }
+
+  .studio-workspace .rail button:last-child {
+    margin-top: 0;
+  }
+
+  .studio-workspace .shell {
+    flex-direction: column;
+  }
+
+  .studio-workspace .projectbar {
+    padding-inline: 10px;
+  }
+
+  .studio-workspace .projectbar .project-actions > .button:not(.primary) {
+    width: auto;
+    gap: 5px;
+    font-size: 12px;
+  }
+}

@@ -25,22 +25,17 @@ export function CaptionStyleEditor({
   const patch = (update: Partial<CueStyle>) =>
     setStyle({ ...style, ...update });
   return (
-    <details className="mb-5 rounded-xl border border-white/10 p-4">
-      <summary className="cursor-pointer text-sm font-semibold">
-        字幕样式{" "}
-        <span className="ml-2 text-xs font-normal opacity-60">
-          字体、颜色与位置
-        </span>
-      </summary>
+    <details className="tool-disclosure">
+      <summary>字幕样式</summary>
       <form
-        className="mt-4"
+        className="tool-form-section"
         onSubmit={(e) => {
           e.preventDefault();
           void onApply({ ...style, animation: undefined });
         }}
       >
-        <div className="row wrap">
-          <label className="text-xs">
+        <div className="tool-field-grid">
+          <label>
             字体
             <select
               aria-label="字幕字体"
@@ -53,7 +48,7 @@ export function CaptionStyleEditor({
               <option value="monospace">等宽</option>
             </select>
           </label>
-          <label className="text-xs">
+          <label>
             字号 / 输出像素
             <input
               aria-label="字幕字号"
@@ -65,7 +60,7 @@ export function CaptionStyleEditor({
               onChange={(e) => patch({ fontSize: +e.target.value })}
             />
           </label>
-          <label className="text-xs">
+          <label>
             文字颜色
             <input
               aria-label="字幕文字颜色"
@@ -75,7 +70,7 @@ export function CaptionStyleEditor({
               onChange={(e) => patch({ color: e.target.value })}
             />
           </label>
-          <label className="text-xs">
+          <label>
             背景颜色
             <input
               aria-label="字幕背景颜色"
@@ -85,7 +80,7 @@ export function CaptionStyleEditor({
               onChange={(e) => patch({ background: e.target.value + "99" })}
             />
           </label>
-          <label className="text-xs">
+          <label>
             位置
             <select
               aria-label="字幕位置"
@@ -100,7 +95,7 @@ export function CaptionStyleEditor({
               <option value="top">顶部</option>
             </select>
           </label>
-          <label className="text-xs">
+          <label>
             最大行数
             <input
               aria-label="字幕最大行数"
@@ -113,8 +108,8 @@ export function CaptionStyleEditor({
             />
           </label>
         </div>
-        <p className="my-3 text-xs leading-relaxed opacity-60">
-          应用到当前全部字幕，保留文字和校对状态，可撤销。锁定片段需先解锁。字体随系统可用字体解析，导出弹窗提供实际画面预览。
+        <p className="tool-hint">
+          应用到全部字幕，可撤销。锁定片段需先解锁。最终字体以导出预览为准。
         </p>
         <button
           className="button"

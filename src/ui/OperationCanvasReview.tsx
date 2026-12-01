@@ -1,5 +1,5 @@
 import type { OperationPreview } from "../core/edl";
-import type { AtomicOperationRecord } from "../core/types";
+import type { AtomicOperationRecord, Clip } from "../core/types";
 import { Check, Crosshair, Play, X } from "lucide-react";
 import { formatTimecode } from "../core/time";
 import {
@@ -64,21 +64,24 @@ export function ApprovalOptions({
 
 export function CanvasOperationHint({
   operation,
+  clips = [],
   applied = false,
   count,
   total,
   compact = false,
 }: {
   operation: AtomicOperationRecord;
+  clips?: Clip[];
   applied?: boolean;
   count: number;
   total: number;
   compact?: boolean;
 }) {
-  const { before, after, cue, at } = operationTarget(operation, [], applied);
+  const { before, after, cue, at } = operationTarget(operation, clips, applied);
   return (
     <div
       className={"canvas-operation-hint" + (applied ? " applied" : "")}
+      data-execution-target={applied ? undefined : operation.operationId}
       role="status"
       aria-label={applied ? "真实执行效果" : "画布下一步提示"}
     >

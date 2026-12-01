@@ -55,6 +55,7 @@ import {
   PictureInPicture2,
   CheckCircle2,
   Settings2,
+  History,
 } from "lucide-react";
 import type {
   Project,
@@ -72,6 +73,7 @@ import { ProjectContextPicker } from "./ProjectContextPicker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AssistantReportView } from "./AssistantReportView";
 import { EditorConversation } from "./EditorConversation";
+import { EditActivity } from "./EditActivity";
 import { EditorPlanningTasks } from "./EditorPlanningTasks";
 import type { ProductionTask } from "../core/workflow";
 import { assistantPreview } from "./api";
@@ -99,6 +101,7 @@ import { Modal } from "./Modal";
 import { useEditorState } from "./editorState";
 import { OperationPreviewDialog } from "./OperationPreviewDialog";
 import { OperationExecutionPanel } from "./OperationExecutionPanel";
+import { OperationConnector } from "./OperationConnector";
 import {
   CanvasOperationHint,
   OperationCanvasReview,
@@ -117,6 +120,7 @@ import {
   withProviderPermissions,
 } from "../core/permissions";
 import type { ProviderDataKind } from "../core/types";
+import "./project-hub.css";
 
 const ProductionPage = lazy(() =>
   import("./ProductionPage").then((module) => ({
@@ -226,7 +230,9 @@ export default function App() {
   const { selected, setSelected, playhead, setPlayhead, playing, setPlaying } =
     useEditorState();
   const [advancedAssistant, setAdvancedAssistant] = useState(false);
-  const [rightTab, setRightTab] = useState<"ai" | "properties">("ai");
+  const [rightTab, setRightTab] = useState<"ai" | "properties" | "activity">(
+    "ai",
+  );
   const [mediaFilter, setMediaFilter] = useState("all");
   const [mediaQuery, setMediaQuery] = useState("");
   const [mediaView, setMediaView] = useState<"grid" | "list">("grid");
@@ -248,6 +254,10 @@ export default function App() {
   const [executionView, setExecutionView] = useState<OperationExecution | null>(
     null,
   );
+  const [completedOperation, setCompletedOperation] =
+    useState<AtomicOperationRecord>();
+  const [showingReceipt, setShowingReceipt] = useState(false);
+  const editorRoot = useRef<HTMLElement>(null);
   const [restoredExecution, setRestoredExecution] =
     useState<OperationExecution | null>(null);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
@@ -497,9 +507,24 @@ export default function App() {
   const canvasOperation = operation
     ? localReview
       ? undefined
-      : operation.operations[executionView?.cursor || 0] || executionView?.last
+      : (showingReceipt ? completedOperation : undefined) ||
+        operation.operations[executionView?.cursor || 0] ||
+        executionView?.last
     : completedHint?.last;
-  const canvasApplied = !operation || executionView?.state === "ready";
+  const canvasApplied =
+    !operation ||
+    canvasOperation === completedOperation ||
+    executionView?.state === "ready";
+  const motionReceipt =
+    executionActive || completedHint ? completedOperation : undefined;
+  const operationKey = canvasOperation?.operationId;
+  const upcomingCanvasOperations =
+    operation && !localReview && inlineReview
+      ? operation.operations
+          .slice(executionView?.cursor || 0, (executionView?.cursor || 0) + 3)
+          .filter((step) => step.operationId !== operationKey)
+          .slice(0, 2)
+      : [];
 
   const run = useCallback(
     async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
@@ -553,6 +578,8 @@ export default function App() {
     setPlaying(false);
     setPlayhead(0);
     setSelected("");
+    setCompletedOperation(undefined);
+    setShowingReceipt(false);
     setAdvancedAssistant(false);
     setRightTab("ai");
     setRoughCutOpen(false);
@@ -727,19 +754,38 @@ export default function App() {
     setSelected(selectedId);
     seek(at, { ...project, clips: timeline.clips, cues: timeline.cues });
   }
+  function focusOperation(
+    op: AtomicOperationRecord,
+    p: Project,
+    applied = false,
+  ) {
+    const target = operationTarget(op, p.clips, applied);
+    const clip = p.clips.find((item) => item.id === target.clip?.id);
+    setSelected(clip?.id || "");
+    if (target.at !== undefined) seek(target.at, p);
+  }
   useEffect(() => {
-    if (!executionView || !operation) return;
-    const op = operation.operations[executionView.cursor] || executionView.last;
-    if (!op) return;
-    const target = operationTarget(op, executionView.timeline.clips);
-    const existing =
-      executionView.timeline.clips.find((c) => c.id === target.clip?.id) ||
-      executionView.timeline.clips.find((c) =>
-        op.after.clips.some((a) => a.id === c.id),
+    if (canvasOperation && monitorRef.current)
+      focusOperation(canvasOperation, monitorRef.current, canvasApplied);
+  }, [operationKey, canvasApplied]);
+  useEffect(() => {
+    if (!completedOperation || !showingReceipt) return;
+    const timer = window.setTimeout(() => setShowingReceipt(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [completedOperation, showingReceipt]);
+
+  function acceptExecutionProgress(
+    view: OperationExecution,
+    receipt?: AtomicOperationRecord,
+  ) {
+    setExecutionView(view);
+    if (receipt) {
+      setCompletedOperation(receipt);
+      setShowingReceipt(
+        !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
       );
-    setSelected(existing?.id || "");
-    if (target.at !== undefined) seek(target.at);
-  }, [executionView?.version]);
+    }
+  }
   useEffect(() => {
     if (!project || project.execution.phase !== "previewing") return;
     const step = plan?.steps.find(
@@ -778,6 +824,8 @@ export default function App() {
               pending.current = { preview, resolve };
               setRestoredExecution(null);
               setCompletedCanvas(null);
+              setCompletedOperation(undefined);
+              setShowingReceipt(false);
               const openingTitle =
                 preview.action === "opening-title" && !preview.readOnly;
               setAuditioningResult(openingTitle);
@@ -917,18 +965,13 @@ export default function App() {
           previewId: value.preview.id,
         });
         setProject(next);
-        if (executionView?.last)
-          setCompletedCanvas({
-            projectId: next.id,
-            generation: next.mutationGeneration,
-            last: executionView.last,
-            total: executionView.total,
-          });
         setNotice(value.preview.label + "已应用并保存，可通过撤销恢复。");
       } else {
         await api(route + "/discard-operation", {
           previewId: value.preview.id,
         });
+        setCompletedOperation(undefined);
+        setShowingReceipt(false);
         setInputEpoch((n) => n + 1);
       }
       if (
@@ -940,6 +983,22 @@ export default function App() {
         setSelected("");
         seek(playhead, next || pRef.current);
         if (value.preview.action === "rough-cut") setRoughCutOpen(!confirm);
+      }
+      if (next) {
+        const saved = next.history.find(
+          (entry) => entry.id === value.preview.id,
+        );
+        const last = executionView?.last || saved?.operations?.at(-1);
+        if (last && (executionView || inlineReview)) {
+          setCompletedCanvas({
+            projectId: next.id,
+            generation: next.mutationGeneration,
+            last,
+            total: executionView?.total || saved?.operations?.length || 1,
+          });
+          if (!executionView) setCompletedOperation(last);
+          setRightTab("activity");
+        }
       }
       pending.current = null;
       setRoughCutUpdate(null);
@@ -1576,6 +1635,7 @@ export default function App() {
             onRefresh={refresh}
             run={run}
             busy={!!busy}
+            embedded={page === "editor"}
           />
         )}
       {(page === "trends" ||
@@ -1586,6 +1646,7 @@ export default function App() {
           cite={(id) => action("cite", { id }, "引用热点")}
           busy={blocked}
           onRequireProject={setPendingTrendId}
+          embedded={page === "editor"}
           projectPicker={
             !project && pendingTrendId ? projectPicker("trends") : null
           }
@@ -1660,98 +1721,16 @@ export default function App() {
         </Suspense>
       )}
       {(page === "tasks" || (page === "editor" && editorTool === "tasks")) && (
-        <div className="content-page">
-          <div className="page-heading">
-            <div>
-              <h1>任务与导出</h1>
-              <p className="muted">真实任务进度和本机输出文件。</p>
-            </div>
-            {project && (
-              <a
-                className="button"
-                href={"/api/projects/" + project.id + "/project-file"}
-                download
-              >
-                <Download />
-                下载工程记录
-              </a>
-            )}
-          </div>
-          {project?.jobs.length ? (
-            <div className="job-list">
-              {project.jobs
-                .slice()
-                .reverse()
-                .map((j) => (
-                  <div className="job-row" key={j.id}>
-                    <div className={"job-icon " + j.state}>
-                      {j.state === "running" ? (
-                        <Loader2 className="spin" />
-                      ) : j.state === "completed" ? (
-                        <Check />
-                      ) : (
-                        <AlertCircle />
-                      )}
-                    </div>
-                    <div className="grow">
-                      <strong>{j.phase}</strong>
-                      <p className="muted small">
-                        {j.error ||
-                          (j.state === "running"
-                            ? "处理中"
-                            : j.state === "completed"
-                              ? "已完成"
-                              : "未完成")}
-                      </p>
-                      {j.state === "running" && (
-                        <progress max={100} value={j.progress ?? undefined} />
-                      )}
-                    </div>
-                    {j.state === "running" && j.kind === "export" && (
-                      <Button onClick={() => void action("cancel-export")}>
-                        取消
-                      </Button>
-                    )}
-                  </div>
-                ))}
-            </div>
-          ) : (
-            <Empty icon={<Clapperboard />} title="还没有任务">
-              素材分析、翻译和导出进度会显示在这里。
-            </Empty>
-          )}
-          {project?.deliverables.map((d) => (
-            <div className="download-row" key={d.id}>
-              <Film />
-              <div className="grow">
-                <strong>已导出成片</strong>
-                <p className="muted small">
-                  {new Date(d.createdAt).toLocaleString("zh-CN")}
-                </p>
-              </div>
-              <a
-                className="button primary"
-                href={"/api/projects/" + project.id + "/download?id=" + d.id}
-                download
-              >
-                <Download />
-                保存 MP4
-              </a>
-              <a
-                className="button"
-                href={"/api/projects/" + project.id + "/srt"}
-                download
-              >
-                SRT
-              </a>
-            </div>
-          ))}
-        </div>
+        <TasksPage
+          project={project}
+          embedded={page === "editor"}
+          onCancel={() => void action("cancel-export")}
+        />
       )}
     </>
   );
   return (
-    <div className="app">
+    <div className="app studio-workspace" data-page={page}>
       <input
         ref={input}
         type="file"
@@ -1772,37 +1751,40 @@ export default function App() {
           <span className="brand-mark">
             <Clapperboard />
           </span>
-          <strong>AI</strong>
-          <span className="brand-en">AUTO STUDIO</span>
+          <strong>AI Auto Studio</strong>
         </button>
         <div className="workspace-breadcrumb">
-          <span>创作空间</span>
-          <ChevronRight size={12} />
           <strong>
             {page === "editor"
-              ? project?.name || "剪辑工作台"
+              ? "剪辑工作台"
               : nav.find((n) => n.id === page)?.title}
           </strong>
         </div>
         <div className="titlebar-right">
-          {project && (
+          {project && page === "editor" && (
             <>
               <span
                 className={
                   "save-dot " +
-                  (project.saveState === "save_failed" ? "error-dot" : "")
+                  (project.saveState === "save_failed"
+                    ? "error-dot"
+                    : operation
+                      ? "staged-dot"
+                      : "")
                 }
               />
-              <span>
-                {savingEdit || operationBusy
+              <span aria-live="polite">
+                {savingEdit
                   ? "正在保存…"
                   : executionActive
                     ? "暂存执行 · 尚未保存"
-                    : project.saveState === "saved"
-                      ? "工程已保存"
-                      : project.saveState === "save_failed"
-                        ? "保存失败"
-                        : "等待保存"}
+                    : operation
+                      ? "预览暂存 · 未保存"
+                      : project.saveState === "saved"
+                        ? "工程已保存"
+                        : project.saveState === "save_failed"
+                          ? "保存失败"
+                          : "等待保存"}
               </span>
             </>
           )}
@@ -1813,8 +1795,7 @@ export default function App() {
           >
             <CircleHelp />
           </button>
-          <span className="version-badge">PREVIEW 0.3</span>
-          {!project && (
+          {page === "projects" && (
             <a
               className="button subtle"
               href="/admin"
@@ -1862,12 +1843,16 @@ export default function App() {
           ))}
         </nav>
         <main
+          ref={editorRoot}
           className={
             "main " +
             (page === "editor"
               ? "editor-main" +
                 (editorTool ? " tool-open" : "") +
-                (chatEnabled ? " conversation-open" : "")
+                (chatEnabled ? " conversation-open" : "") +
+                ((inlineReview && !localReview) || completedHint
+                  ? " action-review"
+                  : "")
               : "")
           }
           onDragOver={(e) => {
@@ -1896,146 +1881,171 @@ export default function App() {
             </div>
           )}
           {page === "projects" && (
-            <div className="projects-page">
-              <div className="page-heading">
-                <div>
-                  <h1>我的项目</h1>
-                  <p className="muted">打开已有工程，或从素材和脚本开始。</p>
-                </div>
-                <span className="local-project-tag">
-                  <HardDrive />
-                  所有项目保存在本机
-                </span>
-              </div>
-              <section className="create-project">
-                <div className="create-copy">
-                  <h2>
-                    下一部作品，
-                    <br />
-                    从这里开场。
-                  </h2>
-                  <p>
-                    剪辑素材，或用剧本创造新画面。
-                    <br />
-                    AI 处理繁琐，你把握故事。
-                  </p>
-                  <div className="creation-steps">
-                    <span>
-                      <b>01</b>整理素材
-                    </span>
-                    <i />
-                    <span>
-                      <b>02</b>剪辑创作
-                    </span>
-                    <i />
-                    <span>
-                      <b>03</b>分享成片
-                    </span>
-                  </div>
-                </div>
-                <div className="create-form">
-                  <label>
-                    项目名称
+            <div className="project-hub">
+              <h1>我的项目</h1>
+              <section
+                className="project-hub-create"
+                aria-labelledby="create-project-heading"
+              >
+                <h2 id="create-project-heading">新建项目</h2>
+                <form
+                  className="project-hub-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!busy && name.trim()) void createProject();
+                  }}
+                >
+                  <label className="project-hub-name">
+                    <span>项目名称</span>
                     <input
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={(event) => setName(event.target.value)}
                       maxLength={100}
-                      placeholder="为这个故事取个名字"
+                      placeholder="输入项目名称"
+                      disabled={!!busy}
+                      required
                     />
                   </label>
-                  <div className="mode-choices">
-                    <button
-                      className={newMode === "edit" ? "selected" : ""}
-                      onClick={() => setNewMode("edit")}
-                    >
-                      <Film />
-                      <strong>已有素材剪辑</strong>
-                      <span>导入视频，剪辑与精修</span>
-                    </button>
-                    <button
-                      className={newMode === "generate" ? "selected" : ""}
-                      onClick={() => setNewMode("generate")}
-                    >
-                      <BookOpen />
-                      <strong>从剧本生成</strong>
-                      <span>编写分镜，生成新画面</span>
-                    </button>
-                  </div>
-                  <div className="row between">
-                    <label className="inline-label">
-                      画幅
-                      <select
-                        value={newAspect}
-                        onChange={(e) =>
-                          setNewAspect(e.target.value as Project["aspect"])
-                        }
+                  <fieldset className="project-hub-modes" disabled={!!busy}>
+                    <legend>创作方式</legend>
+                    <div>
+                      <button
+                        type="button"
+                        aria-pressed={newMode === "edit"}
+                        onClick={() => setNewMode("edit")}
                       >
-                        <option>9:16</option>
-                        <option>16:9</option>
-                        <option>1:1</option>
-                      </select>
-                    </label>
-                    <Button
-                      primary
-                      disabled={!!busy || !name.trim()}
-                      onClick={createProject}
+                        <Film size={16} aria-hidden="true" />
+                        已有素材剪辑
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={newMode === "generate"}
+                        onClick={() => setNewMode("generate")}
+                      >
+                        <BookOpen size={16} aria-hidden="true" />
+                        从剧本生成
+                      </button>
+                    </div>
+                  </fieldset>
+                  <label className="project-hub-aspect">
+                    <span>画幅</span>
+                    <select
+                      value={newAspect}
+                      disabled={!!busy}
+                      onChange={(event) =>
+                        setNewAspect(event.target.value as Project["aspect"])
+                      }
                     >
-                      <Plus />
-                      创建项目
-                    </Button>
-                  </div>
-                </div>
+                      <option>9:16</option>
+                      <option>16:9</option>
+                      <option>1:1</option>
+                    </select>
+                  </label>
+                  <Button
+                    type="submit"
+                    primary
+                    disabled={!!busy || !name.trim()}
+                  >
+                    <Plus aria-hidden="true" />
+                    创建项目
+                  </Button>
+                </form>
               </section>
-              <div className="section-heading">
-                <h2>最近项目</h2>
-                <span className="muted">{projects.length} 个工程</span>
-              </div>
-              {projects.length ? (
-                <div className="project-list">
-                  {projects.map((p) => (
-                    <button
-                      className="project-row"
-                      key={p.id}
-                      onClick={() => void openProject(p.id)}
-                    >
-                      <div
-                        className={
-                          "project-symbol " +
-                          (p.thumbnailAssetId ? "has-thumbnail" : "")
-                        }
-                      >
-                        {p.thumbnailAssetId ? (
-                          <img
-                            src={thumbUrl(p.id, p.thumbnailAssetId)}
-                            alt=""
-                          />
-                        ) : p.mode === "generate" ? (
-                          <BookOpen />
-                        ) : (
-                          <Film />
-                        )}
-                        <span>{p.aspect}</span>
-                      </div>
-                      <div>
-                        <strong>{p.name}</strong>
-                        <p>
-                          {p.mode === "generate" ? "剧本生成" : "素材剪辑"} ·{" "}
-                          {p.assetCount || 0} 个素材
-                          {p.durationMs ? " · " + shortTime(p.durationMs) : ""}
-                        </p>
-                      </div>
-                      <time>
-                        {new Date(p.updatedAt).toLocaleString("zh-CN")}
-                      </time>
-                      <ChevronRight />
-                    </button>
-                  ))}
+              <section
+                className="project-hub-index"
+                aria-labelledby="recent-projects-heading"
+              >
+                <div className="project-hub-index-head">
+                  <h2 id="recent-projects-heading">最近项目</h2>
+                  {!!projects.length && <span>{projects.length} 个项目</span>}
                 </div>
-              ) : (
-                <div className="quiet-empty">
-                  还没有项目。上方创建的工程会自动保存在本机。
-                </div>
-              )}
+                {projects.length ? (
+                  <ul className="project-hub-list">
+                    {projects.map((p, index) => (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          className="project-hub-row"
+                          onClick={() => void openProject(p.id)}
+                          disabled={!!busy}
+                        >
+                          <span className="project-hub-thumbnail">
+                            {p.mode === "generate" ? (
+                              <BookOpen size={20} aria-hidden="true" />
+                            ) : (
+                              <Film size={20} aria-hidden="true" />
+                            )}
+                            {p.thumbnailAssetId && (
+                              <img
+                                key={p.thumbnailAssetId}
+                                src={thumbUrl(p.id, p.thumbnailAssetId)}
+                                alt=""
+                                loading={index < 3 ? "eager" : "lazy"}
+                                onError={(event) => {
+                                  event.currentTarget.hidden = true;
+                                }}
+                              />
+                            )}
+                          </span>
+                          <span className="project-hub-project">
+                            <strong title={p.name}>{p.name}</strong>
+                            <span className="project-hub-meta">
+                              <span>
+                                {p.mode === "generate"
+                                  ? "剧本生成"
+                                  : "素材剪辑"}
+                              </span>
+                              <span>{p.aspect}</span>
+                              {p.assetCount !== undefined && (
+                                <span>{p.assetCount} 个素材</span>
+                              )}
+                              {!!p.durationMs && (
+                                <span>{shortTime(p.durationMs)}</span>
+                              )}
+                            </span>
+                          </span>
+                          <time dateTime={p.updatedAt}>
+                            {new Date(p.updatedAt).toLocaleString("zh-CN", {
+                              year: "numeric",
+                              month: "2-digit",
+                              day: "2-digit",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </time>
+                          <span className="project-hub-open">
+                            {index === 0 && <span>继续编辑</span>}
+                            {index === 0 ? (
+                              <ArrowRight size={16} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={16} aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <div className="project-hub-empty" role="status">
+                    <FolderOpen size={22} aria-hidden="true" />
+                    <div>
+                      <strong>
+                        {boot
+                          ? "还没有项目"
+                          : error && !busy
+                            ? "项目列表暂不可用"
+                            : "正在读取项目…"}
+                      </strong>
+                      {boot && <p>创建项目后，可在这里继续编辑。</p>}
+                      {!boot && error && !busy && (
+                        <Button onClick={() => void run("刷新项目", refresh)}>
+                          重新读取
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -2150,7 +2160,7 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-                  <div className="row wrap">
+                  <div className="row wrap project-actions">
                     <select
                       aria-label="画幅"
                       value={project.aspect}
@@ -2660,10 +2670,11 @@ export default function App() {
                       <>
                         <Player
                           canvasHint={
-                            canvasOperation ? (
+                            canvasOperation && !executionActive ? (
                               <CanvasOperationHint
                                 compact
                                 operation={canvasOperation}
+                                clips={(monitorProject || project).clips}
                                 applied={canvasApplied}
                                 count={
                                   executionView?.cursor
@@ -2683,6 +2694,7 @@ export default function App() {
                             ) : undefined
                           }
                           operation={canvasOperation}
+                          operationApplied={canvasApplied}
                           project={monitorProject || project}
                           rate={previewRate}
                           clip={activeClip}
@@ -2750,7 +2762,7 @@ export default function App() {
                             saveError={operationError}
                             options={stepApproval}
                             onOptions={setStepApproval}
-                            onProgress={setExecutionView}
+                            onProgress={acceptExecutionProgress}
                             onCommit={() => void finishOperation(true, true)}
                             onRevise={reviseCanvasPlan}
                             onDiscard={(takeover) =>
@@ -2763,7 +2775,13 @@ export default function App() {
                           />
                         )}
                         {completedHint && !operation && (
-                          <div className="canvas-saved-result" role="status">
+                          <div
+                            className="canvas-saved-result"
+                            role="status"
+                            data-execution-result={
+                              completedHint.last.operationId
+                            }
+                          >
                             <Check size={16} /> {completedHint.total}{" "}
                             步已执行并原子保存，可整批撤销。
                             <button
@@ -2814,8 +2832,8 @@ export default function App() {
                     >
                       <button
                         role="tab"
-                        disabled={executionActive || !!localReview}
-                        aria-selected={rightTab === "ai"}
+                        disabled={inlineReview || executionActive}
+                        aria-selected={rightTab === "ai" && !inlineReview}
                         onClick={() => setRightTab("ai")}
                       >
                         <Sparkles />
@@ -2823,12 +2841,23 @@ export default function App() {
                       </button>
                       <button
                         role="tab"
-                        disabled={executionActive || !!localReview}
-                        aria-selected={rightTab === "properties"}
+                        disabled={inlineReview || executionActive}
+                        aria-selected={
+                          rightTab === "properties" && !inlineReview
+                        }
                         onClick={() => setRightTab("properties")}
                       >
                         <SlidersHorizontal />
                         片段属性
+                      </button>
+                      <button
+                        role="tab"
+                        disabled={inlineReview || executionActive}
+                        aria-selected={inlineReview || rightTab === "activity"}
+                        onClick={() => setRightTab("activity")}
+                      >
+                        <History />
+                        编辑记录
                       </button>
                     </div>
                     {inlineReview && operation && (
@@ -2837,7 +2866,18 @@ export default function App() {
                         className="canvas-details-host"
                       />
                     )}
-                    {rightTab === "properties" ? (
+                    {rightTab === "activity" && !inlineReview && (
+                      <EditActivity
+                        key={project.id}
+                        project={project}
+                        onLocate={(clipId, atMs) => {
+                          setPlaying(false);
+                          setSelected(clipId);
+                          seek(atMs);
+                        }}
+                      />
+                    )}
+                    {rightTab === "properties" && !inlineReview ? (
                       <Inspector
                         key={selected + inputEpoch}
                         clip={selectedClip}
@@ -2848,7 +2888,7 @@ export default function App() {
                         disabled={blocked}
                         onSave={edit}
                       />
-                    ) : (
+                    ) : rightTab === "ai" ? (
                       <div
                         hidden={inlineReview && !!operation}
                         style={
@@ -3402,35 +3442,11 @@ export default function App() {
                               />
                             </div>
                           )}
-                          {!!project.history.length && (
-                            <details className="history">
-                              <summary>
-                                操作历史 · {project.history.length}
-                              </summary>
-                              {project.history
-                                .slice(-8)
-                                .reverse()
-                                .map((h) => (
-                                  <div key={h.id}>
-                                    <Check size={12} />
-                                    {h.label}
-                                    {h.roughCut && (
-                                      <span>
-                                        · 剪除{" "}
-                                        {h.roughCut.candidates.length -
-                                          h.roughCut.excludedIds.length}{" "}
-                                        段 · 保留{" "}
-                                        {h.roughCut.excludedIds.length} 段
-                                      </span>
-                                    )}
-                                  </div>
-                                ))}
-                            </details>
-                          )}
                         </div>
                       </div>
-                    )}
+                    ) : null}
                     {!executionActive &&
+                      !inlineReview &&
                       rightTab === "ai" &&
                       (project.mode !== "edit" || advancedAssistant) && (
                         <div className="assistant-primary-action">
@@ -3464,6 +3480,8 @@ export default function App() {
                 <Timeline
                   operation={canvasOperation}
                   operationApplied={canvasApplied}
+                  completedOperation={motionReceipt}
+                  upcomingOperations={upcomingCanvasOperations}
                   project={monitorProject || project}
                   temporary={executionActive || !!localResult}
                   playhead={playhead}
@@ -3476,6 +3494,23 @@ export default function App() {
                   onImport={pickMedia}
                   onCaptions={() => openEditorTool("captions")}
                 />
+                {upcomingCanvasOperations.map((step) => (
+                  <OperationConnector
+                    key={step.operationId}
+                    root={editorRoot}
+                    operationId={step.operationId}
+                    applied={false}
+                    secondary
+                  />
+                ))}
+                {operationKey && (
+                  <OperationConnector
+                    key={`${operationKey}:${canvasApplied}`}
+                    root={editorRoot}
+                    operationId={operationKey}
+                    applied={canvasApplied}
+                  />
+                )}
               </>
             ))}
           {page !== "editor" && (
@@ -3489,14 +3524,13 @@ export default function App() {
         <span className={"status-dot " + (busy ? "working" : "")} />
         <span>{busy || (boot ? "本地服务已连接" : "正在连接本地服务")}</span>
         <span className="status-spacer" />
-        {project && (
+        {project && page === "editor" && (
           <span>
             {(monitorProject || project).clips.length} 个片段 ·{" "}
             {(monitorProject || project).cues.length} 条字幕
             {executionActive || localResult ? "（暂存）" : ""}
           </span>
         )}
-        <span>AI Auto Studio · 本地优先</span>
       </footer>
       {error && (
         <div className="toast error-toast" role="alert">
@@ -3828,7 +3862,7 @@ function OpeningTitleForm({
       durationMs !== title.durationMs ||
       animation !== titleAnimation);
   return (
-    <details className="caption-extra-options">
+    <details className="caption-extra-options tool-disclosure">
       <summary>片头标题</summary>
       <form
         className="opening-title-form"
@@ -3978,14 +4012,13 @@ function CaptionsPage({
       scroller.scrollTop += target.bottom - bounds.bottom + 12;
   }, [activeCueId, embedded, followPlayback]);
   const speechControls = (
-    <section className="mb-5 rounded-xl border border-white/10 bg-white/[0.025] p-4">
-      <h2 className="mb-2 text-base font-semibold">从声音生成字幕</h2>
-      <p className="mb-3 text-xs leading-relaxed opacity-70">
-        选择时间线中的素材，转写结果先预览，再保存到字幕轨道。请在 AI
-        设置中配置语音识别模型并允许发送音频。
+    <section className="tool-form-section">
+      {!embedded && <h2>从声音生成字幕</h2>}
+      <p className="tool-hint">
+        使用 AI 设置中已授权的语音识别模型。确认识别结果后加入字幕轨。
       </p>
-      <div className="row wrap">
-        <label className="inline-label">
+      <div className="tool-field-grid">
+        <label>
           音频来源
           <select
             aria-label="转写素材"
@@ -4003,7 +4036,7 @@ function CaptionsPage({
             ))}
           </select>
         </label>
-        <label className="inline-label">
+        <label>
           原声语言
           <select
             aria-label="转写原声语言"
@@ -4020,6 +4053,8 @@ function CaptionsPage({
             <option value="fr">法语</option>
           </select>
         </label>
+      </div>
+      <div className="tool-action-bar">
         <Button
           primary
           disabled={busy || !speechAsset}
@@ -4036,25 +4071,15 @@ function CaptionsPage({
           生成字幕并预览
         </Button>
       </div>
-      <p className="mt-3 text-xs leading-relaxed opacity-60">
+      <p className="tool-hint">
         已有字幕会保留。失败会停止并说明原因，由你选择重试或在设置中更换模型；重试会复用已完成分段。
       </p>
     </section>
   );
-  const captionOptions = (
-    <>
-      {project && (
-        <CaptionStyleEditor
-          key={project.id}
-          project={project}
-          busy={busy}
-          onApply={(style) =>
-            onAction("caption-style", { style }, "统一字幕样式")
-          }
-        />
-      )}
-      <div className="caption-toolbar row wrap">
-        <label className="inline-label">
+  const translateControls = (
+    <section className="tool-form-section">
+      <div className="tool-action-bar">
+        <label className="tool-inline-field">
           目标语言
           <select
             value={language}
@@ -4076,55 +4101,68 @@ function CaptionsPage({
           <Sparkles />
           翻译未校对字幕
         </Button>
-        <span className="muted small">
-          需要配置在线翻译模型；保留已人工校对译文。
-        </span>
       </div>
-    </>
+      <p className="tool-hint">
+        需要配置在线翻译模型，已人工校对的译文会保留。
+      </p>
+    </section>
   );
   return (
     <div
       ref={captionsRoot}
-      className={"content-page" + (embedded ? " embedded-captions" : "")}
+      className={
+        "content-page studio-tool studio-caption-tool" +
+        (embedded ? " embedded-captions" : "")
+      }
     >
-      <div className="page-heading">
-        <div>
-          <h1>字幕与翻译</h1>
-          <p className="muted">对照校对每一句，让表达准确抵达。</p>
-        </div>
-        <div className="row wrap">
-          <Button disabled={busy || !project} onClick={importSrt}>
+      {!embedded && <h1 className="tool-page-title">字幕与翻译</h1>}
+      {project && (
+        <div className="tool-action-bar">
+          <Button disabled={busy} onClick={importSrt}>
             <Upload />
             导入 SRT / VTT
           </Button>
-          {project && (
-            <a
-              className="button"
-              href={"/api/projects/" + project.id + "/srt"}
-              download
-            >
-              <Download />
-              导出 SRT
-            </a>
-          )}
+          <a
+            className="button"
+            href={"/api/projects/" + project.id + "/srt"}
+            download
+          >
+            <Download />
+            导出 SRT
+          </a>
         </div>
-      </div>
-      {project && embedded && (
-        <OpeningTitleForm
-          key={project.id}
-          project={project}
-          busy={busy}
-          onAction={onAction}
-        />
       )}
-      {!embedded && speechControls}
-      {embedded ? (
-        <details className="caption-extra-options">
-          <summary>字幕样式与翻译</summary>
-          {captionOptions}
-        </details>
-      ) : (
-        captionOptions
+      {project && (
+        <div className="tool-disclosures">
+          {embedded && (
+            <OpeningTitleForm
+              key={"title:" + project.id}
+              project={project}
+              busy={busy}
+              onAction={onAction}
+            />
+          )}
+          {embedded ? (
+            <details className="tool-disclosure embedded-speech-options">
+              <summary>从声音生成字幕</summary>
+              {speechControls}
+            </details>
+          ) : (
+            speechControls
+          )}
+          <CaptionStyleEditor
+            key={"style:" + project.id}
+            project={project}
+            busy={busy}
+            onApply={(style) =>
+              onAction("caption-style", { style }, "统一字幕样式")
+            }
+          />
+          <details className="tool-disclosure">
+            <summary>字幕翻译</summary>
+            {translateControls}
+          </details>
+        </div>
       )}
       {embedded && timedSources.length > 0 && (
         <div className="caption-follow-toolbar">
@@ -4167,17 +4205,23 @@ function CaptionsPage({
                 }
               >
                 <time className="mono small">
-                  {onSeek && (
+                  {onSeek && r && (
                     <button
                       className="caption-seek"
-                      onClick={() => onSeek(r?.inMs || 0)}
+                      onClick={() => onSeek(r.inMs)}
                     >
                       定位画面
                     </button>
                   )}
-                  {shortTime(r?.inMs || 0)}
-                  <br />
-                  <span className="muted">{shortTime(r?.outMs || 0)}</span>
+                  {r ? (
+                    <>
+                      {shortTime(r.inMs)}
+                      <br />
+                      <span className="muted">{shortTime(r.outMs)}</span>
+                    </>
+                  ) : (
+                    <span className="muted">未定位</span>
+                  )}
                 </time>
                 <div>
                   {embedded && (
@@ -4261,15 +4305,12 @@ function CaptionsPage({
             );
           })}
         </div>
-      ) : (
-        <div className="quiet-empty">
-          导入 SRT / VTT
-          字幕、添加对白字幕，或选择带音轨的素材生成字幕。语音识别结果需要校对。
-        </div>
-      )}
+      ) : project ? (
+        <p className="tool-empty">还没有字幕。导入字幕文件，或添加一句对白。</p>
+      ) : null}
       {project && (
         <form
-          className="add-caption"
+          className="add-caption tool-list-section"
           onSubmit={(e) => {
             e.preventDefault();
             void onAction("add-cue", {
@@ -4281,8 +4322,8 @@ function CaptionsPage({
             });
           }}
         >
-          <h3>添加一句字幕</h3>
-          <div className="row wrap">
+          <h3>添加字幕</h3>
+          <div className="tool-add-caption">
             <label>
               开始 / 秒
               <input
@@ -4293,7 +4334,7 @@ function CaptionsPage({
                 onChange={(e) => setStart(+e.target.value)}
               />
             </label>
-            <label className="grow">
+            <label>
               字幕内容
               <input
                 value={draft}
@@ -4308,12 +4349,6 @@ function CaptionsPage({
           </div>
         </form>
       )}
-      {embedded && (
-        <details className="embedded-speech-options">
-          <summary>重新识别指定素材的字幕</summary>
-          {speechControls}
-        </details>
-      )}
     </div>
   );
 }
@@ -4323,12 +4358,14 @@ function SettingsPage({
   run,
   onRefresh,
   busy,
+  embedded,
 }: {
   boot: Bootstrap;
   initialProviderId?: string;
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
   onRefresh: () => Promise<Bootstrap>;
   busy: boolean;
+  embedded: boolean;
 }) {
   const [settings, setSettings] = useState<AppSettings>(() =>
     structuredClone(boot.settings),
@@ -4346,6 +4383,9 @@ function SettingsPage({
   const [key, setKey] = useState("");
   const [message, setMessage] = useState("");
   const [models, setModels] = useState<string[]>([]);
+  const [section, setSection] = useState<"connection" | "assignments">(
+    "connection",
+  );
   const p = settings.providers.find((p) => p.id === selected)!;
   const patch = (update: Partial<typeof p>) =>
     setSettings({
@@ -4380,11 +4420,24 @@ function SettingsPage({
       };
     });
   return (
-    <div className="content-page">
-      <div className="page-heading">
-        <div>
-          <h1>AI 服务设置</h1>
-          <p className="muted">让擅长的模型，负责合适的任务。</p>
+    <div className="content-page studio-tool studio-settings-tool">
+      {!embedded && <h1 className="tool-page-title">AI 服务设置</h1>}
+      <div className="settings-toolbar">
+        <div className="tool-switch" role="group" aria-label="AI 设置分类">
+          <button
+            type="button"
+            aria-pressed={section === "connection"}
+            onClick={() => setSection("connection")}
+          >
+            服务连接
+          </button>
+          <button
+            type="button"
+            aria-pressed={section === "assignments"}
+            onClick={() => setSection("assignments")}
+          >
+            任务分配
+          </button>
         </div>
         <Button
           primary
@@ -4395,339 +4448,346 @@ function SettingsPage({
           保存设置
         </Button>
       </div>
-      <div className="settings-layout">
-        <nav className="provider-nav" aria-label="AI 服务">
-          {settings.providers.map((x) => (
-            <button
-              className={x.id === selected ? "active" : ""}
-              key={x.id}
-              onClick={() => {
-                setSelected(x.id);
-                setKey("");
-                setModels([]);
-                setMessage("");
-              }}
-            >
-              <span>{x.name}</span>
-              <span
-                className={
-                  "connection-dot " + (boot.hasKeys[x.id] ? "configured" : "")
-                }
-              />
-            </button>
-          ))}
-        </nav>
-        <div className="settings-main">
-          <div className="section-heading">
-            <h2>{p.name}</h2>
-            <span className="outlined-tag">
-              {boot.hasKeys[p.id] ? "已保存凭据" : "未配置凭据"}
-            </span>
-          </div>
-          <div className="settings-form">
-            <label className="check-label">
-              <input
-                type="checkbox"
-                checked={p.enabled}
-                onChange={(e) => patch({ enabled: e.target.checked })}
-              />
-              启用此服务
-            </label>
-            <label>
-              API 地址
-              <input
-                type="url"
-                value={p.baseUrl}
-                onChange={(e) => patch({ baseUrl: e.target.value })}
-                placeholder="https://服务地址/v1"
-              />
-            </label>
-            <label>
-              API Key
-              <input
-                type="password"
-                autoComplete="off"
-                value={key}
-                onChange={(e) => setKey(e.target.value)}
-                placeholder={
-                  boot.hasKeys[p.id]
-                    ? "已保存，留空保持原密钥"
-                    : "输入服务提供的 API Key"
-                }
-              />
-            </label>
-            <p className="hint">
-              {boot.encryptedStorage
-                ? "凭据使用加密存储，保存成功后可在服务重启时恢复；工程和导出文件不包含密钥。"
-                : "当前没有可用的加密凭据存储。临时密钥在服务重启后需重新填写；若保存失败，请检查服务存储配置。"}
-            </p>
-            <label>
-              模型
-              <input
-                list="model-list"
-                value={p.model}
-                onChange={(e) => patch({ model: e.target.value })}
-                placeholder="先获取可用模型，或填写准确的模型名"
-              />
-              <datalist id="model-list">
-                {models.map((m) => (
-                  <option value={m} key={m} />
-                ))}
-              </datalist>
-            </label>
-            {["openai", "compatible", "local"].includes(p.kind) && (
+      {message && (
+        <p role="status" className="tool-success">
+          {message}
+        </p>
+      )}
+      {section === "connection" ? (
+        <div className="settings-layout">
+          <nav className="provider-nav" aria-label="AI 服务">
+            {settings.providers.map((x) => (
+              <button
+                className={x.id === selected ? "active" : ""}
+                key={x.id}
+                aria-pressed={x.id === selected}
+                onClick={() => {
+                  setSelected(x.id);
+                  setKey("");
+                  setModels([]);
+                  setMessage("");
+                }}
+              >
+                <span>{x.name}</span>
+                <span
+                  className={
+                    "connection-dot " + (boot.hasKeys[x.id] ? "configured" : "")
+                  }
+                />
+              </button>
+            ))}
+          </nav>
+          <div className="settings-main">
+            <div className="section-heading">
+              <h2>{p.name}</h2>
+              <span className="outlined-tag">
+                {boot.hasKeys[p.id] ? "已保存凭据" : "未配置凭据"}
+              </span>
+            </div>
+            <div className="settings-form">
               <label className="check-label">
                 <input
                   type="checkbox"
-                  checked={!!p.supportsSpeech}
-                  onChange={(e) => patch({ supportsSpeech: e.target.checked })}
+                  checked={p.enabled}
+                  onChange={(e) => patch({ enabled: e.target.checked })}
                 />
-                此服务及模型支持语音合成（audio/speech）
+                启用此服务
               </label>
-            )}
-            {p.supportsSpeech && (
+              <label>
+                API 地址
+                <input
+                  type="url"
+                  value={p.baseUrl}
+                  onChange={(e) => patch({ baseUrl: e.target.value })}
+                  placeholder="https://服务地址/v1"
+                />
+              </label>
+              <label>
+                API Key
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={key}
+                  onChange={(e) => setKey(e.target.value)}
+                  placeholder={
+                    boot.hasKeys[p.id]
+                      ? "已保存，留空保持原密钥"
+                      : "输入服务提供的 API Key"
+                  }
+                />
+              </label>
               <p className="hint">
-                请依据服务方文档确认语音模型和音色ID，并授权发送文字。此勾选为能力声明，实际合成后才验证结果；不会将普通文字模型自动视为配音模型。
+                {boot.encryptedStorage
+                  ? "凭据使用加密存储，保存成功后可在服务重启时恢复；工程和导出文件不包含密钥。"
+                  : "当前没有可用的加密凭据存储。临时密钥在服务重启后需重新填写；若保存失败，请检查服务存储配置。"}
               </p>
-            )}
-            {["openai", "compatible", "local"].includes(p.kind) && (
-              <>
+              <label>
+                模型
+                <input
+                  list="model-list"
+                  value={p.model}
+                  onChange={(e) => patch({ model: e.target.value })}
+                  placeholder="先获取可用模型，或填写准确的模型名"
+                />
+                <datalist id="model-list">
+                  {models.map((m) => (
+                    <option value={m} key={m} />
+                  ))}
+                </datalist>
+              </label>
+              {["openai", "compatible", "local"].includes(p.kind) && (
                 <label className="check-label">
                   <input
                     type="checkbox"
-                    checked={!!p.supportsImageGeneration}
+                    checked={!!p.supportsSpeech}
                     onChange={(e) =>
-                      patch({ supportsImageGeneration: e.target.checked })
+                      patch({ supportsSpeech: e.target.checked })
                     }
                   />
-                  此服务支持GPT图像生成（images/generations）
+                  此服务及模型支持语音合成（audio/speech）
                 </label>
-                {p.supportsImageGeneration && (
-                  <label>
-                    图像模型（独立于文字模型）
-                    <select
-                      aria-label="GPT图像模型"
-                      value={p.imageModel || ""}
-                      onChange={(e) => patch({ imageModel: e.target.value })}
-                    >
-                      <option value="">从当前可用列表自动选择</option>
-                      {p.imageModel && !models.includes(p.imageModel) && (
-                        <option value={p.imageModel}>
-                          {p.imageModel}（尚未重新核对）
-                        </option>
-                      )}
-                      {models
-                        .filter((m) => m.startsWith("gpt-image-"))
-                        .map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                    </select>
-                    <span className="hint">
-                      生成前会重新获取模型列表；未找到GPT图像模型则暂停。只发送图像描述，结果审核后通过操作预览入轨。
-                    </span>
-                    {models.length > 0 &&
-                      !models.some((m) => m.startsWith("gpt-image-")) && (
-                        <span className="hint" role="status">
-                          此次返回的模型列表未包含GPT图像模型。请先在服务方开通相应能力；当前不会向文字模型发送图像生成请求。
-                        </span>
-                      )}
-                  </label>
-                )}
-              </>
-            )}
-            {models.length > 0 && (
-              <label>
-                从服务返回的模型中选择
-                <select
-                  aria-label="可用模型"
-                  value={models.includes(p.model) ? p.model : ""}
-                  onChange={(e) => {
-                    patch({ model: e.target.value });
-                    setMessage(
-                      "已选择模型，请保存设置；如用于剪辑，请同时检查下方任务分配。",
-                    );
-                  }}
-                >
-                  <option value="" disabled>
-                    选择此账号实际可用的模型
-                  </option>
-                  {models.map((model) => (
-                    <option key={model} value={model}>
-                      {model}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <div className="row wrap">
-              <Button
-                disabled={busy || !p.baseUrl}
-                onClick={() =>
-                  void run("获取模型", async () => {
-                    await save();
-                    const data = await api<{ models: string[] }>(
-                      "/providers/" + p.id + "/models",
-                    );
-                    setModels(data.models);
-                    setMessage(
-                      "获得 " +
-                        data.models.length +
-                        " 个模型，请从下拉列表选择后保存。",
-                    );
-                  })
-                }
-              >
-                获取可用模型
-              </Button>
-              <Button
-                disabled={busy || !p.baseUrl}
-                onClick={() =>
-                  void run("测试连接", async () => {
-                    await save();
-                    const data = await api<{ message: string }>(
-                      "/providers/" + p.id + "/test",
-                      {},
-                    );
-                    setMessage(data.message);
-                  })
-                }
-              >
-                测试连接
-              </Button>
-              {boot.hasKeys[p.id] && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void run("移除密钥", async () => {
-                      await api("/providers/" + p.id + "/key", { key: "" });
-                      await onRefresh();
-                      setMessage("已移除此服务的密钥。");
-                    })
-                  }
-                >
-                  移除密钥
-                </Button>
               )}
-            </div>
-            {p.kind === "video" && (
-              <>
-                <p className="info-note">
-                  当前适配 OpenAI 风格 Videos 接口：POST /videos、GET
-                  /videos/任务、GET
-                  /videos/任务/content。其他视频服务需匹配此协议或增加适配器。暂不上传角色参考图。
+              {p.supportsSpeech && (
+                <p className="hint">
+                  请依据服务方文档确认语音模型和音色ID，并授权发送文字。此勾选为能力声明，实际合成后才验证结果；不会将普通文字模型自动视为配音模型。
                 </p>
-                <label>
-                  预计每秒单价（与预算使用相同币种）
-                  <input
-                    type="number"
-                    min={0}
-                    step={0.01}
-                    value={p.pricePerSecond ?? ""}
-                    onChange={(e) =>
-                      patch({
-                        pricePerSecond: e.target.value
-                          ? +e.target.value
-                          : undefined,
-                      })
-                    }
-                  />
-                </label>
-              </>
-            )}
-            <fieldset className="provider-permissions" disabled={busy}>
-              <legend>此服务的发送授权</legend>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={permissions.text}
-                  onChange={(e) => authorize("text", e.target.checked)}
-                />
-                允许发送文字、字幕与生成要求
-              </label>
-              {p.kind !== "video" && (
+              )}
+              {["openai", "compatible", "local"].includes(p.kind) && (
                 <>
                   <label className="check-label">
                     <input
                       type="checkbox"
-                      checked={permissions.audio}
-                      onChange={(e) => authorize("audio", e.target.checked)}
+                      checked={!!p.supportsImageGeneration}
+                      onChange={(e) =>
+                        patch({ supportsImageGeneration: e.target.checked })
+                      }
                     />
-                    允许发送必要的音频片段
+                    此服务支持GPT图像生成（images/generations）
                   </label>
-                  <label className="check-label">
-                    <input
-                      type="checkbox"
-                      checked={permissions.frames}
-                      onChange={(e) => authorize("frames", e.target.checked)}
-                    />
-                    允许发送必要的视频关键帧
-                  </label>
+                  {p.supportsImageGeneration && (
+                    <label>
+                      图像模型（独立于文字模型）
+                      <select
+                        aria-label="GPT图像模型"
+                        value={p.imageModel || ""}
+                        onChange={(e) => patch({ imageModel: e.target.value })}
+                      >
+                        <option value="">从当前可用列表自动选择</option>
+                        {p.imageModel && !models.includes(p.imageModel) && (
+                          <option value={p.imageModel}>
+                            {p.imageModel}（尚未重新核对）
+                          </option>
+                        )}
+                        {models
+                          .filter((m) => m.startsWith("gpt-image-"))
+                          .map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                      </select>
+                      <span className="hint">
+                        生成前会重新获取模型列表；未找到GPT图像模型则暂停。只发送图像描述，结果审核后通过操作预览入轨。
+                      </span>
+                      {models.length > 0 &&
+                        !models.some((m) => m.startsWith("gpt-image-")) && (
+                          <span className="hint" role="status">
+                            此次返回的模型列表未包含GPT图像模型。请先在服务方开通相应能力；当前不会向文字模型发送图像生成请求。
+                          </span>
+                        )}
+                    </label>
+                  )}
                 </>
               )}
-              {p.kind === "video" && (
-                <label className="check-label">
-                  <input
-                    type="checkbox"
-                    checked={permissions.video}
-                    onChange={(e) => authorize("video", e.target.checked)}
-                  />
-                  允许提交视频生成任务
+              {models.length > 0 && (
+                <label>
+                  从服务返回的模型中选择
+                  <select
+                    aria-label="可用模型"
+                    value={models.includes(p.model) ? p.model : ""}
+                    onChange={(e) => {
+                      patch({ model: e.target.value });
+                      setMessage(
+                        "已选择模型，请保存设置；如用于剪辑，请同时检查下方任务分配。",
+                      );
+                    }}
+                  >
+                    <option value="" disabled>
+                      选择此账号实际可用的模型
+                    </option>
+                    {models.map((model) => (
+                      <option key={model} value={model}>
+                        {model}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               )}
-              <p className="hint">
-                保存后仅在此服务的授权范围内调用，不再逐次询问。保存授权不会立即上传素材，可随时取消勾选并保存以停止后续发送。
-              </p>
-              {p.kind !== "video" && (
-                <p className="hint">
-                  音频授权用于语音转写；请选择支持时间戳的语音模型。关键帧分析仅为抽样，不代表完整检查视频。已发送内容的保存与删除由服务方规则决定。
-                </p>
-              )}
-            </fieldset>
-            {message && (
-              <p role="status" className="success-text">
-                {message}
-              </p>
-            )}
-            {p.kind !== "video" && (
-              <div className="ai-model-status">
-                <p>
-                  剪辑规划当前使用：
-                  {settings.providers.find(
-                    (item) => item.id === settings.assignments.plan,
-                  )?.name || "未分配"}
-                  。在其他服务中填写模型不会自动更换任务分配。
-                </p>
+              <div className="row wrap">
                 <Button
-                  disabled={busy || !p.model.trim() || !p.enabled}
+                  disabled={busy || !p.baseUrl}
                   onClick={() =>
-                    void run("保存剪辑规划设置", async () => {
-                      const next = {
-                        ...settings,
-                        assignments: { ...settings.assignments, plan: p.id },
-                      };
-                      setSettings(next);
-                      const latest = await save(next);
+                    void run("获取模型", async () => {
+                      await save();
+                      const data = await api<{ models: string[] }>(
+                        "/providers/" + p.id + "/models",
+                      );
+                      setModels(data.models);
                       setMessage(
-                        "剪辑规划已分配给 " +
-                          p.name +
-                          " · " +
-                          p.model +
-                          (latest.aiTextTasks.plan.ready
-                            ? "。可返回剪辑页生成在线方案。"
-                            : "。" + latest.aiTextTasks.plan.message),
+                        "获得 " +
+                          data.models.length +
+                          " 个模型，请从下拉列表选择后保存。",
                       );
                     })
                   }
                 >
-                  保存并用于剪辑规划
+                  获取可用模型
                 </Button>
+                <Button
+                  disabled={busy || !p.baseUrl}
+                  onClick={() =>
+                    void run("测试连接", async () => {
+                      await save();
+                      const data = await api<{ message: string }>(
+                        "/providers/" + p.id + "/test",
+                        {},
+                      );
+                      setMessage(data.message);
+                    })
+                  }
+                >
+                  测试连接
+                </Button>
+                {boot.hasKeys[p.id] && (
+                  <Button
+                    disabled={busy}
+                    onClick={() =>
+                      void run("移除密钥", async () => {
+                        await api("/providers/" + p.id + "/key", { key: "" });
+                        await onRefresh();
+                        setMessage("已移除此服务的密钥。");
+                      })
+                    }
+                  >
+                    移除密钥
+                  </Button>
+                )}
               </div>
-            )}
+              {p.kind === "video" && (
+                <>
+                  <p className="info-note">
+                    当前适配 OpenAI 风格 Videos 接口：POST /videos、GET
+                    /videos/任务、GET
+                    /videos/任务/content。其他视频服务需匹配此协议或增加适配器。暂不上传角色参考图。
+                  </p>
+                  <label>
+                    预计每秒单价（与预算使用相同币种）
+                    <input
+                      type="number"
+                      min={0}
+                      step={0.01}
+                      value={p.pricePerSecond ?? ""}
+                      onChange={(e) =>
+                        patch({
+                          pricePerSecond: e.target.value
+                            ? +e.target.value
+                            : undefined,
+                        })
+                      }
+                    />
+                  </label>
+                </>
+              )}
+              <fieldset className="provider-permissions" disabled={busy}>
+                <legend>此服务的发送授权</legend>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={permissions.text}
+                    onChange={(e) => authorize("text", e.target.checked)}
+                  />
+                  允许发送文字、字幕与生成要求
+                </label>
+                {p.kind !== "video" && (
+                  <>
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={permissions.audio}
+                        onChange={(e) => authorize("audio", e.target.checked)}
+                      />
+                      允许发送必要的音频片段
+                    </label>
+                    <label className="check-label">
+                      <input
+                        type="checkbox"
+                        checked={permissions.frames}
+                        onChange={(e) => authorize("frames", e.target.checked)}
+                      />
+                      允许发送必要的视频关键帧
+                    </label>
+                  </>
+                )}
+                {p.kind === "video" && (
+                  <label className="check-label">
+                    <input
+                      type="checkbox"
+                      checked={permissions.video}
+                      onChange={(e) => authorize("video", e.target.checked)}
+                    />
+                    允许提交视频生成任务
+                  </label>
+                )}
+                <p className="hint">
+                  保存后仅在此服务的授权范围内调用，不再逐次询问。保存授权不会立即上传素材，可随时取消勾选并保存以停止后续发送。
+                </p>
+                {p.kind !== "video" && (
+                  <p className="hint">
+                    音频授权用于语音转写；请选择支持时间戳的语音模型。关键帧分析仅为抽样，不代表完整检查视频。已发送内容的保存与删除由服务方规则决定。
+                  </p>
+                )}
+              </fieldset>
+              {p.kind !== "video" && (
+                <div className="ai-model-status">
+                  <p>
+                    剪辑规划当前使用：
+                    {settings.providers.find(
+                      (item) => item.id === settings.assignments.plan,
+                    )?.name || "未分配"}
+                    。在其他服务中填写模型不会自动更换任务分配。
+                  </p>
+                  <Button
+                    disabled={busy || !p.model.trim() || !p.enabled}
+                    onClick={() =>
+                      void run("保存剪辑规划设置", async () => {
+                        const next = {
+                          ...settings,
+                          assignments: { ...settings.assignments, plan: p.id },
+                        };
+                        setSettings(next);
+                        const latest = await save(next);
+                        setMessage(
+                          "剪辑规划已分配给 " +
+                            p.name +
+                            " · " +
+                            p.model +
+                            (latest.aiTextTasks.plan.ready
+                              ? "。可返回剪辑页生成在线方案。"
+                              : "。" + latest.aiTextTasks.plan.message),
+                        );
+                      })
+                    }
+                  >
+                    保存并用于剪辑规划
+                  </Button>
+                </div>
+              )}
+            </div>
           </div>
-          <div className="divider" />
-          <h2>任务分配与执行</h2>
+        </div>
+      ) : (
+        <section className="tool-list-section" aria-label="模型分配与执行">
+          <h2>模型分配与执行</h2>
           <div className="assignment-grid">
             {(
               [
@@ -4797,8 +4857,8 @@ function SettingsPage({
           <p className="hint">
             默认整体确认后连续执行。费用由服务方收取，应用中的单价与消耗仅为估算。
           </p>
-        </div>
-      </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -4808,6 +4868,7 @@ function TrendsPage({
   busy,
   onRequireProject,
   projectPicker,
+  embedded,
 }: {
   project: Project | null;
   busy: boolean;
@@ -4815,6 +4876,7 @@ function TrendsPage({
   cite: (id: string) => Promise<unknown>;
   onRequireProject: (id: string) => void;
   projectPicker: ReactNode;
+  embedded: boolean;
 }) {
   const [search, setSearch] = useState("");
   const picker = useRef<HTMLDivElement>(null);
@@ -4834,29 +4896,37 @@ function TrendsPage({
           .includes(search.toLowerCase()),
     ) || [];
   return (
-    <div className="content-page">
-      <div className="page-heading">
-        <div>
-          <h1>热点与参考</h1>
-          <p className="muted">
-            先浏览内容与出处，再引用到工程。来源和资料由管理后台维护。
-          </p>
-        </div>
+    <div className="content-page studio-tool studio-reference-tool">
+      {!embedded && <h1 className="tool-page-title">热点与参考</h1>}
+      <div className="tool-action-bar">
+        <label className="tool-search">
+          <span className="sr-only">搜索热点</span>
+          <Search size={15} aria-hidden="true" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="搜索标题、摘要或来源"
+          />
+        </label>
         <button
           className="button"
           disabled={query.isFetching}
           onClick={() => void query.refetch()}
         >
-          刷新资料
+          {query.isFetching ? "正在刷新…" : "刷新资料"}
         </button>
       </div>
       <div ref={picker}>{projectPicker}</div>
-      <p className="info-note">
-        订阅资料保留真实来源与时间，不作为平台实时热度排名。
+      <div className="tool-reference-meta">
+        <span className="tool-hint">
+          {library ? `${items.length} 条参考资料` : "平台订阅与人工资料"}
+        </span>
         <a href="/admin" target="_blank" rel="noreferrer">
           管理来源与资料
+          <ArrowUpRight size={13} aria-hidden="true" />
         </a>
-      </p>
+      </div>
       {query.error && (
         <p role="alert" className="admin-error">
           {query.error instanceof Error ? query.error.message : "资料读取失败"}{" "}
@@ -4865,7 +4935,7 @@ function TrendsPage({
       )}
       {query.isPending && <p role="status">正在读取热点资料…</p>}
       {!!library?.sources.length && (
-        <details className="reference-sources">
+        <details className="reference-sources tool-disclosure">
           <summary>来源状态 · {library.sources.length}</summary>
           {library.sources.map((source) => (
             <p key={source.id}>
@@ -4891,73 +4961,191 @@ function TrendsPage({
           ))}
         </details>
       )}
-      <label className="admin-search">
-        搜索热点
-        <input
-          aria-label="搜索热点"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="标题、摘要或来源"
-        />
-      </label>
-      {items.map((item) => (
-        <article className="trend-row" key={item.id}>
-          <div className="grow">
-            <h3>{item.title}</h3>
-            <p>{item.summary || "来源未提供摘要"}</p>
-            <a href={item.url} target="_blank" rel="noreferrer">
-              查看原始来源
-              <ArrowUpRight size={13} />
-            </a>
-            <p className="small muted">
-              {item.sourceName} ·{" "}
-              {item.summaryOrigin === "source"
-                ? "订阅资料"
-                : item.summaryOrigin === "ai"
-                  ? "AI摘要"
-                  : "人工记录／校对"}{" "}
-              · 采集于 {new Date(item.collectedAt).toLocaleString("zh-CN")}
-              {item.publishedAt
-                ? " · 发布于 " +
-                  new Date(item.publishedAt).toLocaleString("zh-CN")
-                : ""}
-            </p>
-            {item.license && (
-              <p className="small muted">来源授权说明：{item.license}</p>
-            )}
-          </div>
-          <Button
-            disabled={
-              busy ||
-              !!project?.trendSnapshots.some((s) => s.trendId === item.id)
-            }
-            onClick={() => {
-              if (project) void cite(item.id);
-              else {
-                onRequireProject(item.id);
-                picker.current?.scrollIntoView({ block: "start" });
+      <div className="tool-reference-list">
+        {items.map((item) => (
+          <article className="trend-row" key={item.id}>
+            <div className="grow">
+              <h3>{item.title}</h3>
+              <p>{item.summary || "来源未提供摘要"}</p>
+              <a href={item.url} target="_blank" rel="noreferrer">
+                查看原始来源
+                <ArrowUpRight size={13} />
+              </a>
+              <p className="small muted">
+                {item.sourceName} ·{" "}
+                {item.summaryOrigin === "source"
+                  ? "订阅资料"
+                  : item.summaryOrigin === "ai"
+                    ? "AI摘要"
+                    : "人工记录／校对"}{" "}
+                · 采集于 {new Date(item.collectedAt).toLocaleString("zh-CN")}
+                {item.publishedAt
+                  ? " · 发布于 " +
+                    new Date(item.publishedAt).toLocaleString("zh-CN")
+                  : ""}
+              </p>
+              {item.license && (
+                <p className="small muted">来源授权说明：{item.license}</p>
+              )}
+            </div>
+            <Button
+              disabled={
+                busy ||
+                !!project?.trendSnapshots.some((s) => s.trendId === item.id)
               }
-            }}
-          >
-            {project?.trendSnapshots.some((s) => s.trendId === item.id) ? (
-              <>
-                <Check />
-                已引用
-              </>
-            ) : project ? (
-              "引用到当前工程"
-            ) : (
-              "选择工程并引用"
-            )}
-          </Button>
-        </article>
-      ))}
+              onClick={() => {
+                if (project) void cite(item.id);
+                else {
+                  onRequireProject(item.id);
+                  picker.current?.scrollIntoView({ block: "start" });
+                }
+              }}
+            >
+              {project?.trendSnapshots.some((s) => s.trendId === item.id) ? (
+                <>
+                  <Check />
+                  已引用
+                </>
+              ) : project ? (
+                "引用到当前工程"
+              ) : (
+                "选择工程并引用"
+              )}
+            </Button>
+          </article>
+        ))}
+      </div>
       {library && !items.length && (
-        <div className="quiet-empty">
+        <p className="tool-empty">
           {search
             ? "没有匹配的资料。"
             : "尚无可用资料。请在管理后台配置来源并采集，或维护人工参考记录。"}
-        </div>
+        </p>
+      )}
+    </div>
+  );
+}
+
+const jobStateLabels = {
+  queued: "排队中",
+  running: "处理中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+function TasksPage({
+  project,
+  embedded,
+  onCancel,
+}: {
+  project: Project | null;
+  embedded: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="content-page studio-tool studio-task-tool">
+      {!embedded && <h1 className="tool-page-title">任务与导出</h1>}
+      {project && (
+        <>
+          <div className="tool-action-bar">
+            <a
+              className="button"
+              href={"/api/projects/" + project.id + "/project-file"}
+              download
+            >
+              <Download />
+              下载工程记录
+            </a>
+          </div>
+          <section className="tool-list-section" aria-label="导出文件">
+            <h3>导出文件</h3>
+            {project.deliverables.length ? (
+              <ul className="tool-record-list">
+                {project.deliverables
+                  .slice()
+                  .reverse()
+                  .map((file) => (
+                    <li className="tool-delivery" key={file.id}>
+                      <Film size={17} aria-hidden="true" />
+                      <div className="tool-record-body">
+                        <strong>已导出成片</strong>
+                        <time dateTime={file.createdAt}>
+                          {new Date(file.createdAt).toLocaleString("zh-CN")}
+                        </time>
+                      </div>
+                      <div className="tool-action-bar">
+                        <a
+                          className="button primary"
+                          href={
+                            "/api/projects/" +
+                            project.id +
+                            "/download?id=" +
+                            file.id
+                          }
+                          download
+                        >
+                          <Download />
+                          保存 MP4
+                        </a>
+                        <a
+                          className="button"
+                          href={"/api/projects/" + project.id + "/srt"}
+                          download
+                        >
+                          SRT
+                        </a>
+                      </div>
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="tool-empty">请从剪辑页右上角导出视频。</p>
+            )}
+          </section>
+          <section className="tool-list-section" aria-label="任务记录">
+            <h3>任务记录</h3>
+            {project.jobs.length ? (
+              <ul className="tool-record-list">
+                {project.jobs
+                  .slice()
+                  .reverse()
+                  .map((job) => (
+                    <li className="tool-job" key={job.id}>
+                      <div
+                        className={"job-icon " + job.state}
+                        aria-hidden="true"
+                      >
+                        {job.state === "running" ? (
+                          <Loader2 className="spin" />
+                        ) : job.state === "completed" ? (
+                          <Check />
+                        ) : (
+                          <AlertCircle />
+                        )}
+                      </div>
+                      <div className="tool-record-body">
+                        <strong>{job.phase}</strong>
+                        <span>{job.error || jobStateLabels[job.state]}</span>
+                        {job.state === "running" && (
+                          <progress
+                            aria-label={job.phase}
+                            max={100}
+                            value={job.progress ?? undefined}
+                          />
+                        )}
+                      </div>
+                      {job.state === "running" && job.kind === "export" && (
+                        <Button onClick={onCancel}>取消导出</Button>
+                      )}
+                    </li>
+                  ))}
+              </ul>
+            ) : (
+              <p className="tool-empty">分析、字幕和导出任务会在这里更新。</p>
+            )}
+          </section>
+        </>
       )}
     </div>
   );

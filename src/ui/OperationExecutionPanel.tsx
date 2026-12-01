@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { Pause, Play, Square, Hand, RefreshCw } from "lucide-react";
+import {
+  Check,
+  Crosshair,
+  Pause,
+  Play,
+  Square,
+  Hand,
+  RefreshCw,
+} from "lucide-react";
 import type { OperationPreview } from "../core/edl";
 import type {
   ExecutionControl,
   OperationExecution,
 } from "../core/operationExecution";
+import { clipDurationMs, formatTimecode } from "../core/time";
+import type { AtomicOperationRecord, Clip } from "../core/types";
 import { api } from "./api";
-import { OperationTrace } from "./OperationTrace";
+import {
+  operationNames,
+  operationTarget,
+  OperationTrace,
+} from "./OperationTrace";
 import {
   ApprovalOptions,
   CanvasOperationHint,
@@ -14,6 +28,50 @@ import {
 } from "./OperationCanvasReview";
 import { StepApprovalGate } from "./stepApproval";
 import { createPortal } from "react-dom";
+import "./action-execution.css";
+
+function timelineRange(inMs: number, outMs: number) {
+  return `${formatTimecode(inMs)}–${formatTimecode(outMs)}`;
+}
+
+function operationLocation(operation: AtomicOperationRecord, clips: Clip[]) {
+  const { at } = operationTarget(operation, clips);
+  if (operation.operationType === "split" && at !== undefined)
+    return `切点 ${formatTimecode(at)}`;
+
+  const range = ({
+    clips: changedClips,
+    cues,
+  }: AtomicOperationRecord["before"]) => {
+    const cue = cues.find(({ id }) => id === operation.targetId);
+    const clip = cue
+      ? changedClips.find(({ id }) => id === cue.clipId) ||
+        clips.find(({ id }) => id === cue.clipId)
+      : changedClips.find(({ id }) => id === operation.targetId);
+    if (cue) {
+      const start =
+        cue.clipId && clip
+          ? clip.timelineInMs + cue.offsetInClipMs
+          : cue.absoluteInMs;
+      if (start !== undefined)
+        return timelineRange(start, start + cue.durationMs);
+    } else if (clip) {
+      return timelineRange(
+        clip.timelineInMs,
+        clip.timelineInMs + clipDurationMs(clip),
+      );
+    }
+    return null;
+  };
+  const before = range(operation.before);
+  const after = range(operation.after);
+  if (before && after && before !== after) return `${before} → ${after}`;
+  return before || after || (at !== undefined ? formatTimecode(at) : "");
+}
+
+function operationName(operation: AtomicOperationRecord) {
+  return operationNames[operation.operationType] || operation.operationType;
+}
 
 export function OperationExecutionPanel({
   preview,
@@ -32,7 +90,10 @@ export function OperationExecutionPanel({
   preview: OperationPreview;
   busy: boolean;
   saveError: string;
-  onProgress: (view: OperationExecution) => void;
+  onProgress: (
+    view: OperationExecution,
+    completedOperation?: AtomicOperationRecord,
+  ) => void;
   onCommit: () => void;
   onDiscard: (takeover: boolean) => void;
   onLocate: (clipId: string, atMs: number) => void;
@@ -42,33 +103,46 @@ export function OperationExecutionPanel({
   detailsHost: HTMLElement | null;
   initialView?: OperationExecution | null;
 }) {
-  const [view, setView] = useState<OperationExecution | null>(null);
-  const [error, setError] = useState("");
+  const [view, setView] = useState<OperationExecution | null>(
+    initialView ?? null,
+  );
+  const [recentReceipt, setRecentReceipt] = useState<string>();
+  const [error, setError] = useState(
+    initialView?.state === "failed"
+      ? initialView.error || "此前执行失败，工程尚未保存"
+      : "",
+  );
   const [pendingControl, setPendingControl] = useState(false);
   const [working, setWorking] = useState(false);
-  const [needsSave, setNeedsSave] = useState(false);
+  const [needsSave, setNeedsSave] = useState(initialView?.state === "ready");
   const [remaining, setRemaining] = useState<number | null>(null);
-  const [backgroundPaused, setBackgroundPaused] = useState(false);
+  const [backgroundPaused, setBackgroundPaused] = useState(
+    initialView?.state === "running",
+  );
   const [denied, setDenied] = useState(false);
   const [revisionGoal, setRevisionGoal] = useState("");
   const gate = useRef(new StepApprovalGate());
-  const latest = useRef<OperationExecution | null>(null);
+  const latest = useRef<OperationExecution | null>(initialView ?? null);
   const inFlight = useRef<Promise<void> | null>(null);
   const uncertain = useRef(false);
-  const halt = useRef(false);
-  const committed = useRef(false);
+  const halt = useRef(Boolean(initialView));
+  const committed = useRef(initialView?.state === "ready");
   const begin = useRef<Promise<OperationExecution> | null>(null);
   const callbacks = useRef({ onProgress, onCommit, onDiscard });
   callbacks.current = { onProgress, onCommit, onDiscard };
   const route = "/projects/" + preview.projectId + "/operation-execution";
-  function accept(next: OperationExecution) {
+  function accept(
+    next: OperationExecution,
+    completedOperation?: AtomicOperationRecord,
+  ) {
     latest.current = next;
     setView(next);
-    callbacks.current.onProgress(next);
+    setRecentReceipt(completedOperation?.operationId);
+    callbacks.current.onProgress(next, completedOperation);
   }
   useEffect(() => {
     let active = true;
-    halt.current = false;
+    halt.current = Boolean(initialView);
     begin.current ??= initialView
       ? Promise.resolve(initialView)
       : api<OperationExecution>(route, {
@@ -116,7 +190,12 @@ export function OperationExecutionPanel({
           version: current.version,
           action,
         });
-        accept(next);
+        accept(
+          next,
+          action === "advance" && next.cursor === current.cursor + 1
+            ? next.last
+            : undefined,
+        );
         if (next.state === "failed") {
           halt.current = true;
           setError(next.error || "步骤执行失败，工程尚未保存");
@@ -242,6 +321,7 @@ export function OperationExecutionPanel({
         route + "?previewId=" + encodeURIComponent(preview.id),
       );
       uncertain.current = false;
+      setBackgroundPaused(next.state === "running");
       setError(
         next.state === "failed" ? next.error || "执行失败，工程尚未保存" : "",
       );
@@ -257,45 +337,80 @@ export function OperationExecutionPanel({
     }
   }
   const count = view?.cursor || 0;
+  const total = view?.total ?? preview.operations.length;
+  const operation = count < total ? preview.operations[count] : undefined;
+  const clips = view?.timeline.clips || preview.before.clips;
+  const location = operation && operationLocation(operation, clips);
+  const last = view?.last;
+  const lastLocation = last && operationLocation(last, clips);
   const disabled = busy || pendingControl;
+  const title = busy
+    ? "正在原子保存"
+    : error
+      ? "执行已停止推进"
+      : view?.state === "ready"
+        ? "暂存已完成，等待保存"
+        : pendingControl
+          ? "正在更新执行状态…"
+          : denied
+            ? "已否决，暂停本批"
+            : view?.state === "paused"
+              ? "执行已暂停"
+              : backgroundPaused
+                ? "已暂停，请手动继续"
+                : !view
+                  ? "正在建立暂存执行…"
+                  : working
+                    ? "正在实际执行…"
+                    : options.automatic && remaining !== null
+                      ? `${remaining} 秒后执行第 ${count + 1} 步`
+                      : `等待批准第 ${count + 1} 步`;
   return (
     <>
       <section
-        className="execution-panel canvas-execution"
+        className="execution-panel canvas-execution execution-director"
         aria-label="画布逐步审批"
       >
-        <div>
-          <h2 className="font-semibold text-[15px]">
-            {busy
-              ? "正在原子保存"
-              : view?.state === "ready"
-                ? "暂存已完成，等待保存"
-                : view?.state === "paused"
-                  ? "执行已暂停"
-                  : error
-                    ? "执行已停止推进"
-                    : backgroundPaused
-                      ? "已停止倒计时"
-                      : "逐步执行剪辑"}
-          </h2>
-        </div>
-        <div
-          className="flex justify-between gap-3"
-          role="status"
-          aria-live="polite"
-        >
-          <strong>
-            已实际暂存 {count} / {view?.total ?? preview.operations.length}
-          </strong>
-          <span className="text-[var(--muted)]">尚未保存</span>
-        </div>
-        <progress
-          className="h-1.5 w-full accent-[var(--accent)]"
-          aria-label="实际暂存进度"
-          value={count}
-          max={view?.total || preview.operations.length}
-        />
-        {!view && !error && <p>正在建立已批准方案的暂存执行…</p>}
+        {operation && (
+          <section
+            key={operation.operationId}
+            className="execution-director-target"
+            data-execution-target={operation.operationId}
+            aria-label="当前执行步骤"
+          >
+            <Crosshair aria-hidden="true" size={16} />
+            <div>
+              <h2>{operationName(operation)}</h2>
+              {location && <p>{location}</p>}
+            </div>
+          </section>
+        )}
+        {last && (
+          <section
+            key={last.operationId}
+            className="execution-director-receipt"
+            data-execution-result={last.operationId}
+            data-animated={
+              recentReceipt === last.operationId ? "true" : undefined
+            }
+            aria-label="真实执行效果"
+          >
+            <Check aria-hidden="true" size={14} />
+            <div>
+              <strong>
+                已执行第 {count} 步 · {operationName(last)}
+              </strong>
+              {lastLocation && <p>{lastLocation}</p>}
+            </div>
+          </section>
+        )}
+        <header className="execution-director-status" role="status">
+          <strong>{title}</strong>
+          <span>
+            已实际暂存 {count} / {total}
+          </span>
+        </header>
+        <progress aria-label="实际暂存进度" value={count} max={total} />
         <ApprovalOptions
           value={options}
           onChange={(value) => {
@@ -305,21 +420,7 @@ export function OperationExecutionPanel({
           }}
           disabled={disabled || working}
         />
-        {view?.state === "running" && !error && (
-          <div className="canvas-countdown" role="status" aria-live="polite">
-            <strong>
-              {working
-                ? "正在实际执行…"
-                : backgroundPaused
-                  ? "已暂停，请手动继续"
-                  : options.automatic && remaining !== null
-                    ? `${remaining} 秒后执行第 ${count + 1} 步`
-                    : `等待批准第 ${count + 1} 步`}
-            </strong>
-            <span>倒计时内可否决；执行结果来自真实引擎</span>
-          </div>
-        )}
-        <div className="flex flex-wrap gap-2">
+        <div className="execution-director-controls flex flex-wrap gap-2">
           <button
             className="button primary"
             disabled={
@@ -327,7 +428,8 @@ export function OperationExecutionPanel({
               working ||
               view?.state !== "running" ||
               !!error ||
-              backgroundPaused
+              backgroundPaused ||
+              denied
             }
             onClick={() => {
               gate.current.stop();
@@ -338,7 +440,13 @@ export function OperationExecutionPanel({
           </button>
           <button
             className="button canvas-veto"
-            disabled={disabled || !view || view.state !== "running"}
+            disabled={
+              disabled ||
+              working ||
+              !!error ||
+              denied ||
+              view?.state !== "running"
+            }
             onClick={() => {
               setDenied(true);
               void control("pause");
@@ -441,7 +549,10 @@ export function OperationExecutionPanel({
               </button>
             )}
             {view?.last && (
-              <details className="canvas-receipt-details">
+              <details
+                className="canvas-receipt-details"
+                data-execution-result={view.last.operationId}
+              >
                 <summary>已执行第 {count} 步 · 查看真实效果</summary>
                 <CanvasOperationHint
                   operation={view.last}
