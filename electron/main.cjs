@@ -1,4 +1,11 @@
-const { app, BrowserWindow, safeStorage, shell, dialog } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  dialog,
+  safeStorage,
+  session,
+  shell,
+} = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 // Isolate package verification from an already running editor and its projects.
@@ -8,7 +15,7 @@ if (process.env.AUTO_STUDIO_USER_DATA_DIR) {
 }
 let service;
 let window;
-if (!app.requestSingleInstanceLock()) app.quit();
+const primaryInstance = app.requestSingleInstanceLock();
 app.on("second-instance", () => {
   if (window) {
     if (window.isMinimized()) window.restore();
@@ -114,16 +121,38 @@ async function openWindow() {
   });
   await window.loadURL(service.url);
 }
-app
-  .whenReady()
-  .then(openWindow)
-  .catch((error) => {
-    dialog.showErrorBox("AI Auto Studio启动失败", error.message);
-    app.quit();
-  });
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) void openWindow();
-});
+function handleStartupError(error) {
+  dialog.showErrorBox("AI Auto Studio启动失败", error.message);
+  app.quit();
+}
+
+if (primaryInstance) {
+  app
+    .whenReady()
+    .then(async () => {
+      // Leave workspace files and persistent browser storage intact.
+      const editorSession = session.defaultSession;
+      const results = await Promise.allSettled([
+        editorSession.clearCache(),
+        editorSession.clearCodeCaches({ urls: [] }),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected")
+          console.warn(
+            "AI Auto Studio could not clear its startup cache",
+            result.reason,
+          );
+      }
+      await openWindow();
+      app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0)
+          void openWindow().catch(handleStartupError);
+      });
+    })
+    .catch(handleStartupError);
+} else {
+  app.quit();
+}
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

@@ -14,6 +14,8 @@ README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-dram
 
 如需核验，下载同一 Release 的 `SHA256SUMS.txt`，macOS 运行 `shasum -a 256 <安装包>`；Windows PowerShell 运行 `Get-FileHash <安装包> -Algorithm SHA256`，与清单比较。`release-manifest.json` 记录完整源码 SHA、各文件大小和摘要；清单还包含两个包内验收 JSON 的摘要。
 
+桌面 App 每次启动清理可重建的 HTTP 缓存与 JavaScript 编译缓存。工程、导入素材、API Key 与常用设置继续使用原有数据目录。
+
 ## 发布流程
 
 复用 `.github/workflows/desktop-windows.yml`，工作流名为 Desktop installers and release；可信 `main` / `codex/protocol-foundation` 分支的相关代码变更自动构建，也可手动触发。纯 README / docs 更新不重建安装包，不重启服务器。

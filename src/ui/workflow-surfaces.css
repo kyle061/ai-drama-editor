@@ -12,19 +12,19 @@
   min-height: 36px;
   padding-inline: 12px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--studio-radius);
   background: transparent;
   color: var(--muted);
   font-size: 13px;
-  font-weight: 600;
-  text-align: left;
+  font-weight: 500;
+  text-align: start;
   transition:
-    background 140ms,
-    color 140ms,
-    border-color 140ms;
+    background-color 140ms ease-out,
+    color 140ms ease-out,
+    border-color 140ms ease-out;
 }
 
-.workflow-nav > button:hover {
+.workflow-nav > button:hover:enabled {
   background: var(--surface);
   color: var(--text);
 }
@@ -44,11 +44,8 @@
 }
 
 .workflow-nav > button > span:not(.admin-unsaved) {
-  min-width: 20px;
-  border-radius: 5px;
-  background: var(--surface);
+  margin-inline-start: 4px;
   color: var(--muted);
-  text-align: center;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -83,7 +80,7 @@
 .production-toolbar {
   align-items: center;
   margin-bottom: 16px;
-  padding-bottom: 10px;
+  padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -96,7 +93,7 @@
 .production-page .production-history {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--studio-radius);
   background: var(--panel);
 }
 
@@ -119,6 +116,12 @@
 
 .production-setup-inputs {
   max-width: 460px;
+}
+
+.production-page .production-tag {
+  padding: 0;
+  border: 0;
+  line-height: 1.5;
 }
 
 .production-setup-footer {
@@ -161,6 +164,14 @@
   box-shadow: none;
 }
 
+.production-page .production-task:hover:enabled {
+  background: var(--surface);
+}
+
+.production-page .production-task:focus-visible {
+  outline-offset: -2px;
+}
+
 .production-page .production-task.selected strong {
   color: var(--mint);
 }
@@ -175,13 +186,52 @@
 }
 
 .production-page .production-node-icon {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
+  width: 24px;
+  height: 24px;
+}
+
+.production-page .production-nodes {
+  gap: 0;
+}
+
+.production-page .production-node {
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.production-page .production-node + .production-node {
+  border-top: 1px solid var(--line);
+}
+
+:is(.production-page, .admin-workspace)
+  :is(input:not([type="checkbox"]), select, textarea) {
+  max-width: 100%;
+  padding: 8px;
+  border-color: var(--line);
+  border-radius: var(--studio-radius);
+  background: var(--bg);
+  color: var(--text);
+}
+
+:is(.production-page, .admin-workspace)
+  :is(input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 1px;
+}
+
+.workspace-tool-panel .production-page {
+  padding: 12px;
+}
+
+.workspace-tool-panel .production-setup,
+.workspace-tool-panel .production-task-detail {
+  border: 0;
 }
 
 .workspace-tool-panel .production-setup {
-  padding: 14px;
+  padding: 0;
 }
 
 .workspace-tool-panel .production-page .workflow-nav > button {
@@ -225,7 +275,7 @@
 .admin-workspace .admin-navigation {
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--studio-radius);
   background: var(--panel);
 }
 
@@ -249,8 +299,8 @@
 }
 
 .admin-workspace .admin-boundary {
-  margin: 10px 4px 0;
-  padding: 10px 4px 2px;
+  margin: 8px 4px 0;
+  padding: 8px 4px 4px;
   border: 0;
   border-top: 1px solid var(--line);
   font-size: 12px;
@@ -260,7 +310,7 @@
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--studio-radius);
   background: var(--panel);
 }
 
@@ -272,13 +322,13 @@
 .admin-workspace .admin-source {
   margin-bottom: 12px;
   padding: 16px;
-  border-radius: 8px;
-  background: var(--bg);
+  border-radius: var(--studio-radius);
 }
 
 .admin-workspace .admin-source legend {
   max-width: 100%;
   overflow-wrap: anywhere;
+  padding-inline: 4px;
   font-weight: 600;
 }
 
@@ -296,7 +346,8 @@
 }
 
 .admin-workspace .admin-empty {
-  background: var(--bg);
+  padding: 16px 0;
+  background: transparent;
 }
 
 .admin-workspace .admin-record-directory,
@@ -333,10 +384,9 @@
 
 .admin-workspace .admin-record-form {
   margin: 0;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--bg);
+  border-radius: var(--studio-radius);
 }
 
 .admin-workspace .admin-record-form .admin-form-grid {
@@ -348,7 +398,7 @@
 }
 
 .admin-workspace .admin-record {
-  padding: 14px 0;
+  padding: 12px 0;
 }
 
 .admin-workspace .admin-audit {

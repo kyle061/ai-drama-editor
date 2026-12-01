@@ -99,7 +99,7 @@ export function Player(p: Props) {
     <div className="preview-player" id="preview-surface">
       <div className="preview-meta">
         <div className="preview-heading">
-          <strong>画面预览</strong>
+          <strong>预览</strong>
           {p.asset && (
             <span className="preview-source" title={p.asset.name}>
               {p.asset.name}
@@ -261,7 +261,7 @@ export function Player(p: Props) {
         {!hasPicture && (
           <div className="preview-empty">
             <Clapperboard size={26} aria-hidden="true" />
-            <strong>时间线还没有画面</strong>
+            <strong>添加素材开始剪辑</strong>
             <button
               className="button"
               onClick={p.onImport}

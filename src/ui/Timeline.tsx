@@ -1072,31 +1072,26 @@ export function Timeline(p: Props) {
                   : leavingClips
                       .filter(({ item }) => matches(item, track, layer))
                       .map(departingClip)}
-                {!(track === "subtitle"
-                  ? p.project.cues.some((c) => c.role === "source")
-                  : p.project.clips.some((c) => matches(c, track, layer))) && (
-                  <div className="lane-placeholder">
-                    {track === "video" && layer === 0 ? (
-                      <button
-                        className="timeline-import"
-                        disabled={p.disabled}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          p.onImport();
-                        }}
-                      >
-                        <Plus aria-hidden="true" />
-                        导入素材
-                      </button>
-                    ) : track === "video" ? (
-                      "从素材面板添加画中画"
-                    ) : track === "audio" ? (
-                      "暂无独立音频"
-                    ) : (
-                      "暂无字幕"
-                    )}
-                  </div>
-                )}
+                {track === "video" &&
+                  !p.project.clips.some((c) => matches(c, track, layer)) && (
+                    <div className="lane-placeholder">
+                      {layer === 0 ? (
+                        <button
+                          className="timeline-import"
+                          disabled={p.disabled}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            p.onImport();
+                          }}
+                        >
+                          <Plus aria-hidden="true" />
+                          导入素材
+                        </button>
+                      ) : (
+                        "从素材添加画中画"
+                      )}
+                    </div>
+                  )}
                 {drop?.track === track && drop.layer === layer && (
                   <div
                     className="drop-line"
@@ -1122,7 +1117,7 @@ export function Timeline(p: Props) {
           </span>
         </span>
         {p.temporary && (
-          <span className="timeline-temporary">暂存结果 · 未保存</span>
+          <span className="timeline-temporary">暂存 · 未保存</span>
         )}
         {(trim || selected) && (
           <span className="timeline-tip">

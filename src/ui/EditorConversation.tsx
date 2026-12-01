@@ -3,7 +3,7 @@ import { OperationTrace } from "./OperationTrace";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
+  ChevronRight,
   Send,
   Settings2,
   Video,
@@ -41,11 +41,11 @@ type Receipt = {
   usage?: { inputTokens?: number; outputTokens?: number } | null;
 };
 const states: Record<WorkflowState, string> = {
-  pending: "消息已保存，等待开始",
+  pending: "等待开始",
   queued: "已排队",
-  running: "正在读取素材并请求模型",
+  running: "处理中",
   waiting_approval: "等待审核",
-  succeeded: "回答已保存",
+  succeeded: "已回复",
   failed: "处理失败",
   cancelled: "已取消",
   paused: "已暂停",
@@ -327,17 +327,18 @@ export function EditorConversation({
         {!query.isPending && !query.error && !tasks.length && (
           <div className="conversation-start">
             <h3>
-              {project.clips.length ? "想把视频剪成什么样？" : "先导入一段素材"}
+              {project.clips.length ? "告诉 AI 怎么剪" : "将素材添加到时间线"}
             </h3>
             <p>
               {project.clips.length
-                ? "填写要保留的内容，或从一个示例开始。"
-                : "把素材添加到时间线，即可使用 AI 分析画面、规划剪辑或生成字幕。"}
+                ? "告诉它要保留什么、删去什么。"
+                : "素材入轨后，可分析画面、规划剪辑或生成字幕。"}
             </p>
             {project.clips.length > 0 && (
               <div className="conversation-starters">
                 {hasVisual && (
                   <button
+                    type="button"
                     className="button"
                     disabled={busy || sending || batchOpen}
                     onClick={() =>
@@ -347,11 +348,12 @@ export function EditorConversation({
                     }
                   >
                     <Eye size={15} aria-hidden="true" />
-                    先分析视频
-                    <ArrowUpRight size={13} aria-hidden="true" />
+                    分析视频内容
+                    <ChevronRight size={14} aria-hidden="true" />
                   </button>
                 )}
                 <button
+                  type="button"
                   className="button"
                   disabled={busy || sending || batchOpen}
                   onClick={() =>
@@ -361,8 +363,8 @@ export function EditorConversation({
                   }
                 >
                   <Scissors size={15} aria-hidden="true" />
-                  精剪到目标时长
-                  <ArrowUpRight size={13} aria-hidden="true" />
+                  剪到目标时长
+                  <ChevronRight size={14} aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -399,16 +401,18 @@ export function EditorConversation({
               </p>
               <p role="status" className="conversation-message-state">
                 {applied
-                  ? "方案已应用过"
+                  ? "已应用过此方案"
                   : currentLabel
                     ? `${states[task.state]} · ${currentLabel}`
-                    : states[task.state]}
+                    : task.state === "succeeded" && result?.report
+                      ? "方案已生成"
+                      : states[task.state]}
               </p>
               {task.id === latest?.id &&
                 !["succeeded", "cancelled"].includes(task.state) && (
                   <ol
                     className="conversation-task-steps"
-                    aria-label="当前任务真实步骤"
+                    aria-label="当前任务步骤"
                   >
                     {task.workflow.nodes.map((node) => {
                       const step = task.steps.find((s) => s.nodeId === node.id);
@@ -463,10 +467,20 @@ export function EditorConversation({
                 <div className="conversation-preview-action">
                   <button
                     className="button primary"
+                    aria-label="预览剪辑方案"
+                    aria-describedby={`conversation-preview-${task.id}`}
                     disabled={busy || sending || working}
                     onClick={() => onPreview(task.id)}
                   >
-                    <Eye size={15} aria-hidden="true" /> 预览剪辑方案
+                    <Eye size={16} aria-hidden="true" />
+                    <span className="conversation-preview-text">
+                      <span>预览剪辑方案</span>
+                      <small id={`conversation-preview-${task.id}`}>
+                        {result.report.clips.length} 个片段 ·{" "}
+                        {formatTimecode(result.report.durationMs)}
+                      </small>
+                    </span>
+                    <ChevronRight size={15} aria-hidden="true" />
                   </button>
                 </div>
               )}
@@ -749,7 +763,7 @@ export function EditorConversation({
               value={draft}
               maxLength={10000}
               onChange={(e) => setDraft(project.id, e.target.value)}
-              placeholder="例如：保留制作过程，去掉重复片段…"
+              placeholder="例如：保留制作过程，剪掉重复片段"
               disabled={sending}
               onKeyDown={(e) => {
                 if (
@@ -880,7 +894,7 @@ export function EditorConversation({
               ? "目标时长为 1～3600 整数秒。"
               : prerequisite === "speech"
                 ? "自动字幕需要配置语音识别服务。"
-                : "方案通过预览确认后才会修改时间线。"}
+                : "确认方案后才会修改时间线。"}
           </p>
         </form>
       )}

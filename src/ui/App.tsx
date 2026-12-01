@@ -3022,9 +3022,8 @@ export default function App() {
                         {project.mode === "edit" && !chatEnabled && (
                           <div className="manual-edit-help">
                             <Scissors size={24} />
-                            <h3>在时间线上直接剪辑</h3>
                             <p>
-                              选中片段后可分割、裁切、调整画面和声音。修改自动保存，随时撤销。
+                              选中片段即可分割、裁切或调节声音。修改自动保存，可随时撤销。
                             </p>
                             <button
                               className="button"
@@ -3033,12 +3032,7 @@ export default function App() {
                             >
                               <Captions size={15} /> 校对字幕
                             </button>
-                            {!useAI && (
-                              <p>
-                                需要自动分析和剪辑时，勾选上方「启用 AI」。无
-                                Key 也能手动编辑和导出。
-                              </p>
-                            )}
+                            {!useAI && <p>启用 AI 后可在这里输入剪辑要求。</p>}
                             {useAI && (
                               <p>
                                 对话入口尚未就绪，可在下方专业工具中查看已有任务和生成方案。
@@ -3568,13 +3562,6 @@ export default function App() {
         <span className={"status-dot " + (busy ? "working" : "")} />
         <span>{busy || (boot ? "本地服务已连接" : "正在连接本地服务")}</span>
         <span className="status-spacer" />
-        {project && page === "editor" && (
-          <span>
-            {(monitorProject || project).clips.length} 个片段 ·{" "}
-            {(monitorProject || project).cues.length} 条字幕
-            {executionActive || localResult ? "（暂存）" : ""}
-          </span>
-        )}
       </footer>
       {error && (
         <div className="toast error-toast" role="alert">
