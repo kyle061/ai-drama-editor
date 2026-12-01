@@ -1,3 +1,101 @@
+.edit-action-list {
+  margin-block: 12px;
+  color: var(--text);
+}
+
+.edit-action-list-heading {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-action-item,
+.edit-action-receipt {
+  --step-ink: #a8bce8;
+  --step-tint: #252d3d;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--studio-stage);
+}
+
+.edit-action-item[data-current="true"] {
+  --step-ink: #f2d198;
+  --step-tint: #3e3225;
+  border-color: #716044;
+}
+
+.edit-action-receipt {
+  --step-ink: var(--mint);
+  --step-tint: #233e34;
+  border-color: #36594d;
+}
+
+.edit-action-row {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto 10px;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  font-size: 12px;
+}
+
+.edit-action-row strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.edit-action-glyph {
+  display: grid;
+  width: 25px;
+  height: 25px;
+  place-items: center;
+  border-radius: 5px;
+  background: var(--step-tint, #3e3225);
+  color: var(--step-ink, var(--action-pending));
+}
+
+.edit-action-time {
+  grid-column: 3;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  color: var(--step-ink);
+  background: transparent;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+button.edit-action-time:hover:enabled {
+  background: var(--step-tint);
+}
+
+.edit-action-port {
+  grid-column: 4;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--step-ink);
+  border-radius: 50%;
+  background: var(--studio-stage);
+}
+
+.edit-action-receipt details {
+  margin: 4px 0 0 31px;
+  font-size: 12px;
+}
+
+.studio-workspace .canvas-saved-result > .button {
+  margin-inline-start: auto;
+}
+
+.studio-workspace .canvas-saved-result > .icon-button {
+  margin-inline-start: 0;
+}
+
 .canvas-execution.execution-director {
   --action-pending: #f2d198;
   --action-confirmed: var(--mint, #b8efda);

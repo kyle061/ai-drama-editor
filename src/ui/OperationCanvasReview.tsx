@@ -326,15 +326,15 @@ export function OperationCanvasReview({
                 </ul>
               </>
             )}
-            {!local && preview.assistantReport && (
-              <AssistantReportView report={preview.assistantReport} />
-            )}
             {!roughCut && (
               <OperationTrace
                 operations={preview.operations}
                 clips={[...preview.before.clips, ...preview.after.clips]}
                 onLocate={onLocate}
               />
+            )}
+            {!local && preview.assistantReport && (
+              <AssistantReportView report={preview.assistantReport} />
             )}
             {!roughCut &&
               preview.changes.map((c, i) => (

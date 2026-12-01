@@ -1,13 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  Crosshair,
-  Pause,
-  Play,
-  Square,
-  Hand,
-  RefreshCw,
-} from "lucide-react";
+import { Check, Pause, Play, Square, Hand, RefreshCw } from "lucide-react";
 import type { OperationPreview } from "../core/edl";
 import type {
   ExecutionControl,
@@ -19,6 +11,7 @@ import { api } from "./api";
 import {
   operationNames,
   operationTarget,
+  OperationGlyph,
   OperationTrace,
 } from "./OperationTrace";
 import {
@@ -78,6 +71,7 @@ export function OperationExecutionPanel({
   busy,
   saveError,
   onProgress,
+  onReplay,
   onCommit,
   onDiscard,
   onLocate,
@@ -94,6 +88,7 @@ export function OperationExecutionPanel({
     view: OperationExecution,
     completedOperation?: AtomicOperationRecord,
   ) => void;
+  onReplay?: (receipt: AtomicOperationRecord) => void;
   onCommit: () => void;
   onDiscard: (takeover: boolean) => void;
   onLocate: (clipId: string, atMs: number) => void;
@@ -378,7 +373,9 @@ export function OperationExecutionPanel({
             data-execution-target={operation.operationId}
             aria-label="当前执行步骤"
           >
-            <Crosshair aria-hidden="true" size={16} />
+            <span className="edit-action-glyph">
+              <OperationGlyph type={operation.operationType} />
+            </span>
             <div>
               <h2>{operationName(operation)}</h2>
               {location && <p>{location}</p>}
@@ -549,18 +546,40 @@ export function OperationExecutionPanel({
               </button>
             )}
             {view?.last && (
-              <details
-                className="canvas-receipt-details"
-                data-execution-result={view.last.operationId}
-              >
-                <summary>已执行第 {count} 步 · 查看真实效果</summary>
-                <CanvasOperationHint
-                  operation={view.last}
-                  applied
-                  count={count}
-                  total={view.total}
-                />
-              </details>
+              <div className="edit-action-receipt">
+                <div className="edit-action-row">
+                  <span className="edit-action-glyph">
+                    <Check size={15} aria-hidden="true" />
+                  </span>
+                  <strong>{operationName(view.last)}</strong>
+                  {onReplay && (
+                    <button
+                      className="edit-action-time"
+                      title="重播上一步"
+                      aria-label="重播上一步"
+                      disabled={disabled || working || remaining !== null}
+                      onClick={() => onReplay(view.last!)}
+                    >
+                      <Play size={14} aria-hidden="true" />
+                    </button>
+                  )}
+                  <span
+                    className="edit-action-port"
+                    data-execution-result={view.last.operationId}
+                    aria-hidden="true"
+                  />
+                </div>
+                <details className="canvas-receipt-details">
+                  <summary>第 {count} 步执行回执</summary>
+                  <CanvasOperationHint
+                    operation={view.last}
+                    clips={view.timeline.clips}
+                    applied
+                    count={count}
+                    total={view.total}
+                  />
+                </details>
+              </div>
             )}
             {(error || saveError || needsSave) && (
               <div role="alert" className="space-y-2 break-words leading-5">

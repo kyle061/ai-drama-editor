@@ -1,7 +1,18 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Crosshair } from "lucide-react";
+import {
+  Captions,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Move,
+  Plus,
+  Scissors,
+  Trash2,
+  Volume2,
+} from "lucide-react";
 import type { AtomicOperationRecord, Clip } from "../core/types";
 import { formatTimecode } from "../core/time";
+import "./action-execution.css";
 export const operationNames: Record<string, string> = {
   split: "切割片段",
   trim: "裁切源范围",
@@ -18,6 +29,22 @@ export const operationNames: Record<string, string> = {
   "rough-cut": "去掉长停顿",
   "opening-title": "更新片头标题",
 };
+const operationIcons = {
+  split: Scissors,
+  trim: Scissors,
+  move: Move,
+  delete: Trash2,
+  addClip: Plus,
+  addCue: Captions,
+  updateCue: Captions,
+  deleteCue: Captions,
+  setVolume: Volume2,
+};
+
+export function OperationGlyph({ type }: { type: string }) {
+  const Icon = operationIcons[type as keyof typeof operationIcons] || Crosshair;
+  return <Icon size={15} aria-hidden="true" />;
+}
 export function operationTarget(
   op: AtomicOperationRecord,
   clips: Clip[] = [],
@@ -65,20 +92,17 @@ export function OperationTrace({
   const [cursor, setCursor] = useState(0);
   if (!operations.length) return null;
   const start = live ? 0 : Math.min(cursor, Math.max(0, operations.length - 1));
+  const actionList = !saved;
   return (
     <section
-      className="mt-3 text-xs"
+      className={actionList ? "edit-action-list" : "mt-3 text-xs"}
       aria-label={
         live ? "未来三步" : saved ? "已保存原子操作" : "待确认原子操作"
       }
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[var(--muted)]">
-          {live
-            ? "接下来三步"
-            : saved
-              ? "实际保存的操作"
-              : "已校验，等待整体确认"}{" "}
+      <div className="edit-action-list-heading mb-2 flex items-center justify-between gap-2">
+        <span>
+          {live ? "接下来" : saved ? "实际保存的操作" : "已校验，等待整体确认"}{" "}
           · {offset + start + 1}–
           {offset + Math.min(start + 3, operations.length)} /{" "}
           {offset + operations.length}
@@ -114,22 +138,52 @@ export function OperationTrace({
           return (
             <li
               key={op.operationId}
-              className="border-b border-[var(--line)] pb-2"
+              className={
+                actionList
+                  ? "edit-action-item"
+                  : "border-b border-[var(--line)] pb-2"
+              }
+              data-current={actionList && start === 0 && i === 0}
             >
-              <div className="flex items-center justify-between gap-2">
-                <strong data-action-step={op.operationId}>
+              <div
+                className={
+                  actionList
+                    ? "edit-action-row"
+                    : "flex items-center justify-between gap-2"
+                }
+              >
+                {actionList && (
+                  <span className="edit-action-glyph">
+                    <OperationGlyph type={op.operationType} />
+                  </span>
+                )}
+                <strong>
                   {offset + start + i + 1}.{" "}
                   {operationNames[op.operationType] || op.operationType}
                 </strong>
-                {onLocate && at !== undefined && (
-                  <button
-                    className="button"
-                    onClick={() => onLocate(clip?.id || cue?.clipId || "", at)}
-                    aria-label={`定位第${offset + start + i + 1}项操作`}
-                  >
-                    <Crosshair size={13} />
-                    {formatTimecode(at)}
-                  </button>
+                {at !== undefined &&
+                  (onLocate ? (
+                    <button
+                      className={actionList ? "edit-action-time" : "button"}
+                      onClick={() =>
+                        onLocate(clip?.id || cue?.clipId || "", at)
+                      }
+                      aria-label={`定位第${offset + start + i + 1}项操作 · ${formatTimecode(at)}`}
+                    >
+                      {!actionList && <Crosshair size={13} />}
+                      {formatTimecode(at).replace(/^00:/, "")}
+                    </button>
+                  ) : (
+                    <span className="edit-action-time">
+                      {formatTimecode(at).replace(/^00:/, "")}
+                    </span>
+                  ))}
+                {actionList && at !== undefined && (
+                  <span
+                    className="edit-action-port"
+                    data-action-step={op.operationId}
+                    aria-hidden="true"
+                  />
                 )}
               </div>
               {clip && !compact && (

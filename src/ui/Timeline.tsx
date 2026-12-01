@@ -48,13 +48,14 @@ import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 import "./timeline-action-motion.css";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
-const actionDuration = 550;
-const actionReducedDuration = 420;
+const actionDuration = 760;
+const actionReducedDuration = 360;
 type Props = {
   operation?: AtomicOperationRecord;
   operationApplied?: boolean;
   upcomingOperations?: AtomicOperationRecord[];
   completedOperation?: AtomicOperationRecord;
+  replayVersion?: number;
   temporary?: boolean;
   project: Project;
   playhead: number;
@@ -76,7 +77,7 @@ function animateTimelineChange(
   reduceMotion: boolean,
   deltaY: number,
 ) {
-  const outline = { outlineColor: "#b8efda", outlineWidth: "2px" };
+  const outline = { outlineColor: "#9ee5c7", outlineWidth: "2px" };
   let from: Keyframe = outline;
   let to: Keyframe = { outlineColor: "transparent", outlineWidth: "2px" };
   if (!reduceMotion && item.before && item.after) {
@@ -101,16 +102,19 @@ function animateTimelineChange(
     from = { ...outline, opacity: 0.25, transform: "translateY(5px)" };
     to = { ...to, opacity: 1, transform: "none" };
   }
-  return element.animate(
-    [
-      { ...from, outlineStyle: "solid", outlineOffset: "-2px" },
-      { ...to, outlineStyle: "solid", outlineOffset: "-2px" },
-    ],
-    {
-      duration: reduceMotion ? actionReducedDuration : actionDuration,
-      easing: "cubic-bezier(0.18, 0.82, 0.28, 1)",
-    },
-  );
+  const start = { ...from, outlineStyle: "solid", outlineOffset: "-2px" };
+  const finish = { ...to, outlineStyle: "solid", outlineOffset: "-2px" };
+  const keyframes = reduceMotion
+    ? [start, finish]
+    : [
+        { ...start, offset: 0 },
+        { ...start, offset: 0.11, easing: "cubic-bezier(0.22, 0.78, 0.36, 1)" },
+        { ...finish, ...outline, offset: 0.72 },
+        { ...finish, offset: 1 },
+      ];
+  return element.animate(keyframes, {
+    duration: reduceMotion ? actionReducedDuration : actionDuration,
+  });
 }
 
 export function Timeline(p: Props) {
@@ -128,8 +132,10 @@ export function Timeline(p: Props) {
       end: number;
     } | null>(null);
   const [scrollY, setScrollY] = useState(0);
+  const [scrollX, setScrollX] = useState(0);
   const [settledReceipt, setSettledReceipt] = useState("");
   const previousLanes = useRef(new Map<string, number>());
+  const receiptLanes = useRef<{ id: string; positions: Map<string, number> }>();
   const dragId = useRef("");
   const scroll = useRef<HTMLDivElement>(null),
     muteHistory = useRef(new Map<string, number>()),
@@ -173,11 +179,12 @@ export function Timeline(p: Props) {
     selected = p.project.clips.find((c) => c.id === p.selected);
   const receipt = p.completedOperation;
   const receiptId = receipt?.operationId;
+  const animationKey = receiptId ? `${receiptId}:${p.replayVersion ?? 0}` : "";
   const receiptMotion = useMemo(
     () => receipt && timelineReceiptMotion(receipt, p.project),
     [receipt, p.project.id, p.project.clips, p.project.cues],
   );
-  const moving = !!receiptId && settledReceipt !== receiptId;
+  const moving = !!animationKey && settledReceipt !== animationKey;
   const leavingClips = moving
     ? (receiptMotion?.clips.flatMap((item) =>
         item.kind === "remove" && item.before ? [item.before] : [],
@@ -208,6 +215,7 @@ export function Timeline(p: Props) {
     const x = (targetAt / 1000) * pps;
     if (x > el.scrollLeft + el.clientWidth - 38 || x < el.scrollLeft)
       el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
+    setScrollX(el.scrollLeft);
     const marker = el.querySelector<HTMLElement>(
       `[data-action-marker="${CSS.escape(targetKey)}"]`,
     );
@@ -220,15 +228,22 @@ export function Timeline(p: Props) {
     )
       el.scrollTop = lane.offsetTop + lane.clientHeight - el.clientHeight;
     setScrollY(el.scrollTop);
-  }, [targetKey, targetAt, pps]);
+  }, [targetKey, targetAt, pps, p.replayVersion]);
   useLayoutEffect(() => {
     const el = scroll.current;
-    if (!receiptId || !receiptMotion || !el) return;
+    if (!receiptId || !receiptMotion || !el || !animationKey) return;
+    if (receiptLanes.current?.id !== receiptId) {
+      receiptLanes.current = {
+        id: receiptId,
+        positions: previousLanes.current,
+      };
+    }
+    const startLanes = receiptLanes.current.positions;
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     ).matches;
     const finish = window.setTimeout(
-      () => setSettledReceipt(receiptId),
+      () => setSettledReceipt(animationKey),
       reduced ? actionReducedDuration : actionDuration,
     );
     if (typeof el.animate !== "function")
@@ -264,7 +279,7 @@ export function Timeline(p: Props) {
         const lane = node.closest<HTMLElement>(".pro-lane");
         const previousLaneTop =
           before && "track" in before
-            ? previousLanes.current.get(`${before.track}-${layerOf(before)}`)
+            ? startLanes.get(`${before.track}-${layerOf(before)}`)
             : undefined;
         const deltaY =
           lane && previousLaneTop !== undefined
@@ -288,8 +303,8 @@ export function Timeline(p: Props) {
       window.clearTimeout(finish);
       animations.forEach((animation) => animation.cancel());
     };
-    // A new receipt is the only reason to replay a visual change.
-  }, [receiptId]);
+    // An execution receipt or an explicit replay starts a visual change.
+  }, [animationKey]);
   useLayoutEffect(() => {
     const lanes = scroll.current?.querySelectorAll<HTMLElement>(
       "[data-timeline-lane]",
@@ -370,22 +385,36 @@ export function Timeline(p: Props) {
   function actionMarker() {
     if (!activeOperation || targetAt === undefined) return null;
     const left = (targetAt / 1000) * pps;
+    const labelOnLeft = left - scrollX > width / 2;
+    const labelRoom = labelOnLeft ? left - scrollX : width - left + scrollX;
+    const title = `${p.operationApplied ? "已执行" : "下一步"} · ${
+      operationNames[activeOperation.operationType] ||
+      activeOperation.operationType
+    }`;
     return (
       <div
-        key={activeOperation.operationId}
+        key={
+          p.operationApplied
+            ? animationKey || activeOperation.operationId
+            : activeOperation.operationId
+        }
         className={
           "timeline-operation-marker timeline-action-anchor" +
           (p.operationApplied ? " applied" : "")
         }
         data-action-marker={activeOperation.operationId}
-        data-label-side={left > canvas * 0.7 ? "left" : "right"}
+        data-label-side={labelOnLeft ? "left" : "right"}
+        data-animating={p.operationApplied && moving ? "true" : undefined}
         style={{ left }}
-        aria-label="时间线操作标注"
+        aria-hidden="true"
       >
-        <span>
-          {p.operationApplied ? "已执行" : "下一步"} ·{" "}
-          {operationNames[activeOperation.operationType] ||
-            activeOperation.operationType}
+        <i className="timeline-action-port" />
+        <span
+          className="timeline-action-label"
+          style={{ maxWidth: Math.max(68, Math.min(192, labelRoom - 10)) }}
+        >
+          <b>{title}</b>
+          <time>{short(targetAt)}</time>
         </span>
       </div>
     );
@@ -394,7 +423,7 @@ export function Timeline(p: Props) {
     const asset = p.project.assets.find((entry) => entry.id === item.assetId);
     return (
       <div
-        key={receiptId + ":" + item.id}
+        key={animationKey + ":" + item.id}
         aria-hidden="true"
         className="timeline-clip timeline-action-departure"
         style={rangeStyle(range, 6)}
@@ -727,7 +756,10 @@ export function Timeline(p: Props) {
         <div
           className="timeline-scroll"
           ref={scroll}
-          onScroll={(e) => setScrollY(e.currentTarget.scrollTop)}
+          onScroll={(e) => {
+            if (activeOperation) setScrollX(e.currentTarget.scrollLeft);
+            setScrollY(e.currentTarget.scrollTop);
+          }}
         >
           <div
             className="timeline-canvas"
@@ -824,7 +856,9 @@ export function Timeline(p: Props) {
                       className="timeline-action-upcoming"
                       style={{ left: (at / 1000) * pps }}
                       aria-hidden="true"
-                    />
+                    >
+                      <i className="timeline-action-port" />
+                    </div>
                   ))}
                 {actionOnLane(track, layer) && (
                   <>
@@ -1012,7 +1046,7 @@ export function Timeline(p: Props) {
                 {track === "subtitle"
                   ? leavingCues.map(({ item, ...range }) => (
                       <div
-                        key={receiptId + ":" + item.id}
+                        key={animationKey + ":" + item.id}
                         aria-hidden="true"
                         className="timeline-cue timeline-action-departure"
                         style={rangeStyle(range, 8)}

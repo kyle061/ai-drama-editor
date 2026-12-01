@@ -257,6 +257,7 @@ export default function App() {
   const [completedOperation, setCompletedOperation] =
     useState<AtomicOperationRecord>();
   const [showingReceipt, setShowingReceipt] = useState(false);
+  const [replayVersion, setReplayVersion] = useState(0);
   const editorRoot = useRef<HTMLElement>(null);
   const [restoredExecution, setRestoredExecution] =
     useState<OperationExecution | null>(null);
@@ -767,12 +768,29 @@ export default function App() {
   useEffect(() => {
     if (canvasOperation && monitorRef.current)
       focusOperation(canvasOperation, monitorRef.current, canvasApplied);
-  }, [operationKey, canvasApplied]);
+  }, [operationKey, canvasApplied, replayVersion]);
   useEffect(() => {
     if (!completedOperation || !showingReceipt) return;
-    const timer = window.setTimeout(() => setShowingReceipt(false), 700);
+    const holdMs =
+      executionActive && stepApproval.automatic
+        ? Math.min(1200, Math.max(800, stepApproval.seconds * 1000 - 180))
+        : 1200;
+    const timer = window.setTimeout(() => setShowingReceipt(false), holdMs);
     return () => window.clearTimeout(timer);
-  }, [completedOperation, showingReceipt]);
+  }, [
+    completedOperation,
+    showingReceipt,
+    replayVersion,
+    executionActive,
+    stepApproval,
+  ]);
+
+  function replayOperation(receipt: AtomicOperationRecord) {
+    setPlaying(false);
+    setCompletedOperation(receipt);
+    setShowingReceipt(true);
+    setReplayVersion((version) => version + 1);
+  }
 
   function acceptExecutionProgress(
     view: OperationExecution,
@@ -2763,6 +2781,7 @@ export default function App() {
                             options={stepApproval}
                             onOptions={setStepApproval}
                             onProgress={acceptExecutionProgress}
+                            onReplay={replayOperation}
                             onCommit={() => void finishOperation(true, true)}
                             onRevise={reviseCanvasPlan}
                             onDiscard={(takeover) =>
@@ -2784,6 +2803,14 @@ export default function App() {
                           >
                             <Check size={16} /> {completedHint.total}{" "}
                             步已执行并原子保存，可整批撤销。
+                            <button
+                              className="button"
+                              onClick={() =>
+                                replayOperation(completedHint.last)
+                              }
+                            >
+                              重播最后一步
+                            </button>
                             <button
                               className="icon-button"
                               aria-label="关闭执行效果标注"
@@ -3481,6 +3508,7 @@ export default function App() {
                   operation={canvasOperation}
                   operationApplied={canvasApplied}
                   completedOperation={motionReceipt}
+                  replayVersion={replayVersion}
                   upcomingOperations={upcomingCanvasOperations}
                   project={monitorProject || project}
                   temporary={executionActive || !!localResult}
@@ -3505,7 +3533,7 @@ export default function App() {
                 ))}
                 {operationKey && (
                   <OperationConnector
-                    key={`${operationKey}:${canvasApplied}`}
+                    key={`${operationKey}:${canvasApplied}:${replayVersion}`}
                     root={editorRoot}
                     operationId={operationKey}
                     applied={canvasApplied}
