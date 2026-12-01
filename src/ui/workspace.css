@@ -1275,19 +1275,6 @@ kbd {
   gap: 7px;
   min-height: 39px;
 }
-.player-time {
-  font-size: 12px;
-  color: #657587;
-  flex: 1;
-  white-space: nowrap;
-}
-.player-time b {
-  font-weight: 450;
-  color: #c0d0df;
-}
-.player-time > span {
-  margin-left: 4px;
-}
 .playback-buttons {
   display: flex;
   align-items: center;
@@ -1335,13 +1322,6 @@ kbd {
 .monitor-controls .icon-button svg {
   width: 14px;
   height: 14px;
-}
-.monitor-volume {
-  max-width: 45px;
-  width: 45px;
-  height: 13px !important;
-  margin: 0 6px 0 2px;
-  accent-color: #99bfb6;
 }
 .monitor-controls media-playback-rate-button,
 .monitor-controls media-fullscreen-button {
@@ -3139,12 +3119,6 @@ kbd {
   .player-controls {
     padding: 6px 12px;
   }
-  .monitor-volume {
-    display: none;
-  }
-  .player-time {
-    font-size: 12px;
-  }
   .monitor-controls .icon-button {
     width: 22px;
   }
@@ -3221,13 +3195,6 @@ kbd {
   }
   .player-controls {
     padding: 6px 7px;
-  }
-  .player-time {
-    font-size: 12px;
-  }
-  .player-time > span {
-    display: block;
-    margin: 3px 0 0;
   }
   .playback-buttons {
     gap: 2px;
@@ -3385,12 +3352,6 @@ kbd {
   }
   .project-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .player-time > span {
-    display: inline;
-  }
-  .monitor-volume {
-    display: none;
   }
   .timeline-footer-help {
     display: none;
@@ -3679,14 +3640,6 @@ kbd {
   .player-controls {
     padding: 5px 10px 8px;
   }
-  .player-time {
-    font-size: 12px;
-    flex: 0.9;
-  }
-  .player-time > span {
-    display: block;
-    margin: 3px 0 0;
-  }
   .playback-buttons {
     gap: 1px;
   }
@@ -3701,9 +3654,6 @@ kbd {
   }
   .monitor-controls .icon-button {
     width: 21px;
-  }
-  .monitor-volume {
-    display: none;
   }
   .monitor-controls media-playback-rate-button {
     min-width: 27px;
@@ -4325,10 +4275,6 @@ kbd {
     flex-wrap: wrap;
     row-gap: 8px;
   }
-  .player-time {
-    flex: 1 1 120px;
-    min-width: 0;
-  }
   .playback-buttons {
     flex: 0 0 auto;
   }
@@ -4371,9 +4317,6 @@ kbd {
   .editor-grid .library .import-dropzone,
   .editor-grid .library .library-help {
     display: none;
-  }
-  .player-time {
-    flex: 1 0 100%;
   }
   .monitor-controls {
     flex: 1 1 auto;
@@ -4512,9 +4455,6 @@ kbd {
   .player-controls .transport {
     flex-wrap: wrap;
     row-gap: 6px;
-  }
-  .player-time {
-    flex: 1 0 100%;
   }
   .monitor-controls {
     flex: 1 1 auto;

@@ -25,6 +25,7 @@ import {
   Volume2,
   VolumeX,
   Captions,
+  ChevronUp,
 } from "lucide-react";
 import type {
   Project,
@@ -297,17 +298,21 @@ export function Player(p: Props) {
         )}
       </div>
       <div className="player-controls">
-        <MonitorProgress
-          duration={p.duration}
-          playhead={p.playhead}
-          marker={marker}
-          onSeek={p.onSeek}
-        />
-        <div className="transport">
-          <span className="mono player-time">
-            <b>{time(p.playhead)}</b>
-            <span> / {time(p.duration)}</span>
+        <div className="monitor-scrub-row">
+          <span className="mono monitor-current" title="当前播放时间">
+            {time(p.playhead)}
           </span>
+          <MonitorProgress
+            duration={p.duration}
+            playhead={p.playhead}
+            marker={marker}
+            onSeek={p.onSeek}
+          />
+          <span className="mono monitor-duration" title="总时长">
+            {time(p.duration)}
+          </span>
+        </div>
+        <div className="transport">
           <div className="playback-buttons">
             <button
               className="icon-button"
@@ -338,7 +343,7 @@ export function Player(p: Props) {
           </div>
           <div className="monitor-controls">
             <button
-              className={"icon-button " + (p.loop ? "active" : "")}
+              className="icon-button monitor-loop"
               aria-label="循环播放"
               aria-pressed={p.loop}
               title="循环播放"
@@ -354,24 +359,11 @@ export function Player(p: Props) {
                 title="预览播放速度"
               />
             )}
-            <button
-              className="icon-button preview-mute"
-              onClick={p.onMute}
-              aria-label={p.muted ? "取消预览静音" : "预览静音"}
-              title="仅控制预览声音"
-            >
-              {p.muted ? <VolumeX /> : <Volume2 />}
-            </button>
-            <input
-              className="monitor-volume"
-              aria-label="预览音量"
-              title="预览音量"
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={p.volume}
-              onChange={(e) => p.onVolume(+e.target.value)}
+            <MonitorAudio
+              muted={p.muted}
+              volume={p.volume}
+              onMute={p.onMute}
+              onVolume={p.onVolume}
             />
             {p.asset?.kind === "video" && (
               <MediaFullscreenButton
@@ -383,6 +375,83 @@ export function Player(p: Props) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function MonitorAudio({
+  muted,
+  volume,
+  onMute,
+  onVolume,
+}: Pick<Props, "muted" | "volume" | "onMute" | "onVolume">) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const toggle = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      const details = menu.current;
+      if (details?.open && !details.contains(event.target as Node))
+        details.open = false;
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, []);
+
+  return (
+    <div className="monitor-audio">
+      <button
+        className="icon-button preview-mute"
+        onClick={onMute}
+        aria-label={muted ? "取消预览静音" : "预览静音"}
+        title={muted ? "取消预览静音" : "预览静音"}
+      >
+        {muted ? <VolumeX /> : <Volume2 />}
+      </button>
+      <details
+        className="monitor-volume-menu"
+        ref={menu}
+        onBlur={(event) => {
+          if (
+            event.relatedTarget &&
+            !event.currentTarget.contains(event.relatedTarget)
+          )
+            event.currentTarget.open = false;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === " " && event.target === toggle.current)
+            event.stopPropagation();
+          if (event.key === "Escape" && event.currentTarget.open) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            toggle.current?.focus();
+          }
+        }}
+      >
+        <summary
+          ref={toggle}
+          className="icon-button"
+          aria-label="调节预览音量"
+          title="调节预览音量"
+        >
+          <ChevronUp />
+        </summary>
+        <label className="monitor-volume-panel">
+          <span>预览音量</span>
+          <output aria-hidden="true">{Math.round(volume * 100)}%</output>
+          <input
+            aria-label="预览音量"
+            aria-valuetext={`${Math.round(volume * 100)}%`}
+            type="range"
+            min={0}
+            max={1}
+            step={0.05}
+            value={volume}
+            onChange={(event) => onVolume(event.currentTarget.valueAsNumber)}
+          />
+        </label>
+      </details>
     </div>
   );
 }
