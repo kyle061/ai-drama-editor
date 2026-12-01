@@ -50,7 +50,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Keyboard,
-  HardDrive,
   MonitorPlay,
   PictureInPicture2,
   CheckCircle2,
@@ -453,6 +452,12 @@ export default function App() {
         playhead < c.timelineInMs + clipDurationMs(c),
     );
   const activeAsset = project?.assets.find((a) => a.id === activeClip?.assetId);
+  const visibleAssets =
+    project?.assets.filter(
+      (asset) =>
+        (mediaFilter === "all" || asset.kind === mediaFilter) &&
+        asset.name.toLowerCase().includes(mediaQuery.trim().toLowerCase()),
+    ) || [];
   const selectedClip = monitorProject?.clips.find((c) => c.id === selected);
   const plan = project?.plans.find((p) => p.id === project.activePlanId);
   const planModel = boot?.aiTextTasks.plan;
@@ -2292,15 +2297,21 @@ export default function App() {
                       </div>
                     </section>
                   )}
-                  <aside className="library" hidden={!!editorTool}>
+                  <aside
+                    className="library"
+                    hidden={!!editorTool}
+                    aria-label={
+                      project.mode === "edit" ? "项目素材" : "剧本与分镜"
+                    }
+                  >
                     <div className="section-heading">
                       <h2>
                         {project.mode === "edit" ? "项目素材" : "剧本与分镜"}
                       </h2>
-                      <span className="muted small">
+                      <span className="library-count">
                         {project.mode === "edit"
-                          ? project.assets.length
-                          : project.shots.length}
+                          ? `${project.assets.length} 个素材`
+                          : `${project.shots.length} 个分镜`}
                       </span>
                     </div>
                     {project.mode === "edit" ? (
@@ -2315,16 +2326,22 @@ export default function App() {
                           />
                         </div>
                         <div className="media-filterbar">
-                          <div className="media-filters">
+                          <div
+                            className="media-filters"
+                            role="group"
+                            aria-label="素材类型"
+                          >
                             {[
                               ["all", "全部"],
                               ["video", "视频"],
                               ["audio", "音频"],
                               ["image", "图片"],
+                              ["subtitle", "字幕"],
                             ].map(([id, label]) => (
                               <button
                                 key={id}
                                 className={mediaFilter === id ? "active" : ""}
+                                aria-pressed={mediaFilter === id}
                                 onClick={() => setMediaFilter(id)}
                               >
                                 {label}
@@ -2347,16 +2364,11 @@ export default function App() {
                           </button>
                         </div>
                         <div className={"media-list " + mediaView}>
-                          {project.assets
-                            .filter(
-                              (a) =>
-                                (mediaFilter === "all" ||
-                                  a.kind === mediaFilter) &&
-                                a.name
-                                  .toLowerCase()
-                                  .includes(mediaQuery.toLowerCase()),
-                            )
-                            .map((a) => (
+                          {visibleAssets.map((a) => {
+                            const clip = project.clips.find(
+                              (item) => item.assetId === a.id,
+                            );
+                            return (
                               <div
                                 key={a.id}
                                 className={
@@ -2368,20 +2380,22 @@ export default function App() {
                               >
                                 <button
                                   className="media-card-main"
-                                  title={"查看 " + a.name}
+                                  title={
+                                    clip ? "在时间线定位 " + a.name : a.name
+                                  }
+                                  disabled={!clip}
                                   onClick={() => {
-                                    const c = project.clips.find(
-                                      (c) => c.assetId === a.id,
-                                    );
-                                    if (c) {
-                                      selectClip(c.id);
-                                      seek(c.timelineInMs);
+                                    if (clip) {
+                                      selectClip(clip.id);
+                                      seek(clip.timelineInMs);
                                     }
                                   }}
                                 >
                                   <div className={"media-thumb " + a.kind}>
                                     {a.kind === "audio" ? (
                                       <Music2 />
+                                    ) : a.kind === "subtitle" ? (
+                                      <Captions />
                                     ) : (
                                       <img
                                         alt=""
@@ -2405,74 +2419,80 @@ export default function App() {
                                           ? "音频"
                                           : a.kind === "image"
                                             ? "图片"
-                                            : (a.width || "") +
-                                              " × " +
-                                              (a.height || "")}
+                                            : a.kind === "subtitle"
+                                              ? "字幕文件"
+                                              : a.width && a.height
+                                                ? `${a.width} × ${a.height}`
+                                                : "视频"}
                                     </span>
                                   </div>
                                 </button>
-                                <button
-                                  className="media-add"
-                                  title="再添加到时间线"
-                                  aria-label={"添加 " + a.name + " 到时间线"}
-                                  disabled={blocked || a.status !== "ready"}
-                                  onClick={() =>
-                                    void action(
-                                      "append",
-                                      { assetId: a.id },
-                                      "添加到时间线",
-                                    )
-                                  }
-                                >
-                                  <Plus />
-                                </button>
-                                {(a.kind === "video" || a.kind === "image") && (
-                                  <button
-                                    className="button subtle mt-1 w-full justify-center text-xs"
-                                    aria-label={
-                                      "将 " + a.name + " 添加为画中画"
-                                    }
-                                    disabled={blocked || a.status !== "ready"}
-                                    onClick={() =>
-                                      void action(
-                                        "overlay",
-                                        {
-                                          assetId: a.id,
-                                          atMs: Math.round(playhead),
-                                        },
-                                        "添加画中画",
-                                      ).then((next) => {
-                                        const added = next?.clips.find(
-                                          (c) =>
-                                            !project.clips.some(
-                                              (old) => old.id === c.id,
-                                            ),
-                                        );
-                                        if (added) {
-                                          setSelected(added.id);
-                                          setRightTab("properties");
-                                        }
-                                      })
-                                    }
-                                  >
-                                    <PictureInPicture2 size={14} />
-                                    画中画
-                                  </button>
-                                )}
+                                <div className="media-card-actions">
+                                  {a.kind !== "subtitle" && (
+                                    <button
+                                      className="media-add"
+                                      title="添加到时间线"
+                                      aria-label={
+                                        "添加 " + a.name + " 到时间线"
+                                      }
+                                      disabled={blocked || a.status !== "ready"}
+                                      onClick={() =>
+                                        void action(
+                                          "append",
+                                          { assetId: a.id },
+                                          "添加到时间线",
+                                        )
+                                      }
+                                    >
+                                      <Plus />
+                                    </button>
+                                  )}
+                                  {(a.kind === "video" ||
+                                    a.kind === "image") && (
+                                    <button
+                                      className="media-overlay"
+                                      title="添加为画中画"
+                                      aria-label={
+                                        "将 " + a.name + " 添加为画中画"
+                                      }
+                                      disabled={blocked || a.status !== "ready"}
+                                      onClick={() =>
+                                        void action(
+                                          "overlay",
+                                          {
+                                            assetId: a.id,
+                                            atMs: Math.round(playhead),
+                                          },
+                                          "添加画中画",
+                                        ).then((next) => {
+                                          const added = next?.clips.find(
+                                            (c) =>
+                                              !project.clips.some(
+                                                (old) => old.id === c.id,
+                                              ),
+                                          );
+                                          if (added) {
+                                            setSelected(added.id);
+                                            setRightTab("properties");
+                                          }
+                                        })
+                                      }
+                                    >
+                                      <PictureInPicture2 size={14} />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
-                            ))}
+                            );
+                          })}
                         </div>
                         {!project.assets.length && (
                           <div className="media-empty">
                             <div className="upload-glyph">
                               <Upload />
                             </div>
-                            <h3>你的故事素材库</h3>
-                            <p>
-                              拖入视频、音乐或图片
-                              <br />
-                              让创作从这里开始
-                            </p>
+                            <h3>素材库为空</h3>
+                            <p>拖入视频、音频、图片或字幕。</p>
                             <Button
                               primary
                               disabled={blocked}
@@ -2483,27 +2503,9 @@ export default function App() {
                             </Button>
                           </div>
                         )}
-                        {!!project.assets.length &&
-                          !project.assets.some(
-                            (a) =>
-                              (mediaFilter === "all" ||
-                                a.kind === mediaFilter) &&
-                              a.name
-                                .toLowerCase()
-                                .includes(mediaQuery.toLowerCase()),
-                          ) && <p className="quiet-empty">没有匹配的素材</p>}
-                        <button
-                          className="import-dropzone"
-                          disabled={blocked}
-                          onClick={pickMedia}
-                        >
-                          <Upload />
-                          <span>点击或拖入更多素材</span>
-                        </button>
-                        <div className="library-help">
-                          <HardDrive size={13} />
-                          本地保存 · 源文件保持完整
-                        </div>
+                        {project.assets.length > 0 && !visibleAssets.length && (
+                          <p className="quiet-empty">没有匹配的素材</p>
+                        )}
                       </>
                     ) : (
                       <>
@@ -2851,42 +2853,56 @@ export default function App() {
                         </div>
                       )}
                   </section>
-                  <aside className="inspector-panel">
-                    <div
-                      className="panel-tabs"
-                      role="tablist"
-                      aria-label="右侧面板"
-                    >
-                      <button
-                        role="tab"
-                        disabled={inlineReview || executionActive}
-                        aria-selected={rightTab === "ai" && !inlineReview}
-                        onClick={() => setRightTab("ai")}
+                  <aside
+                    className="inspector-panel"
+                    aria-label={inlineReview ? "剪辑审阅" : "剪辑面板"}
+                  >
+                    {inlineReview && operation ? (
+                      <div className="review-panel-heading">
+                        <h2>
+                          {operation.action === "rough-cut"
+                            ? "停顿审阅"
+                            : operation.action === "opening-title"
+                              ? "片头审阅"
+                              : "剪辑审阅"}
+                        </h2>
+                        {operation.executionAvailable && (
+                          <span>
+                            {executionView
+                              ? `${executionView.cursor} / ${executionView.total} 已暂存`
+                              : `${operation.operations.length} 项操作`}
+                          </span>
+                        )}
+                      </div>
+                    ) : (
+                      <div
+                        className="panel-tabs"
+                        role="group"
+                        aria-label="剪辑面板视图"
                       >
-                        <Sparkles />
-                        AI 助手
-                      </button>
-                      <button
-                        role="tab"
-                        disabled={inlineReview || executionActive}
-                        aria-selected={
-                          rightTab === "properties" && !inlineReview
-                        }
-                        onClick={() => setRightTab("properties")}
-                      >
-                        <SlidersHorizontal />
-                        片段属性
-                      </button>
-                      <button
-                        role="tab"
-                        disabled={inlineReview || executionActive}
-                        aria-selected={inlineReview || rightTab === "activity"}
-                        onClick={() => setRightTab("activity")}
-                      >
-                        <History />
-                        编辑记录
-                      </button>
-                    </div>
+                        <button
+                          aria-pressed={rightTab === "ai"}
+                          onClick={() => setRightTab("ai")}
+                        >
+                          <Sparkles />
+                          AI 助手
+                        </button>
+                        <button
+                          aria-pressed={rightTab === "properties"}
+                          onClick={() => setRightTab("properties")}
+                        >
+                          <SlidersHorizontal />
+                          片段属性
+                        </button>
+                        <button
+                          aria-pressed={rightTab === "activity"}
+                          onClick={() => setRightTab("activity")}
+                        >
+                          <History />
+                          编辑记录
+                        </button>
+                      </div>
+                    )}
                     {inlineReview && operation && (
                       <div
                         ref={setCanvasDetailsHost}

@@ -3,15 +3,18 @@ import { OperationTrace } from "./OperationTrace";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ArrowUpRight,
   Send,
   Settings2,
   Video,
   Captions,
   Check,
   Circle,
+  Eye,
   Pause,
   AlertCircle,
   Loader2,
+  Scissors,
   Upload,
 } from "lucide-react";
 import { api, type Bootstrap } from "./api";
@@ -25,6 +28,7 @@ import type {
 import type { AssistantReport } from "../core/assistant";
 import { formatTimecode } from "../core/time";
 import { speechFailure, withoutSubtitlesRequest } from "./conversationRecovery";
+import "./editor-conversation.css";
 
 type Receipt = {
   message?: string;
@@ -94,7 +98,9 @@ export function EditorConversation({
   const [sending, setSending] = useState(false),
     [error, setError] = useState("");
   const [retryProvider, setRetryProvider] = useState("");
-  const end = useRef<HTMLElement>(null);
+  const messages = useRef<HTMLDivElement>(null);
+  const newestMessage = useRef<HTMLElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const query = useQuery({
     queryKey: ["editor-conversation", project.id],
     queryFn: () =>
@@ -119,12 +125,42 @@ export function EditorConversation({
         : null;
   const invalidSeconds =
     !Number.isInteger(seconds) || seconds < 1 || seconds > 3600;
+  const modelLabel = status.ready
+    ? `${status.providerName} · ${status.model}`
+    : status.message;
+  const sendLabel = sending
+    ? "正在保存…"
+    : working
+      ? "正在处理消息"
+      : prerequisite === "media"
+        ? "导入素材"
+        : prerequisite === "plan"
+          ? "配置 AI 服务"
+          : prerequisite === "speech"
+            ? "配置语音识别"
+            : "发送给 AI";
+  const SendIcon =
+    sending || working
+      ? Loader2
+      : prerequisite === "media"
+        ? Upload
+        : prerequisite
+          ? Settings2
+          : Send;
+
   useEffect(() => {
-    end.current?.scrollIntoView({ block: "start" });
-  }, [tasks.length, latest?.state]);
+    if (messages.current && newestMessage.current)
+      messages.current.scrollTop = newestMessage.current.offsetTop;
+  }, [latest?.id]);
   useEffect(() => {
     if (!advanced) setBatchOpen(false);
   }, [advanced]);
+
+  function useStarter(goal: string) {
+    setDraft(project.id, goal);
+    composer.current?.focus();
+  }
+
   async function control(task: ProductionTask, action: string) {
     if (sending) return;
     setSending(true);
@@ -212,7 +248,7 @@ export function EditorConversation({
     } catch (cause) {
       setError(
         (cause instanceof Error ? cause.message : "消息未能完成") +
-          "；请核对下方已保存记录，操作不会自动重发。",
+          "；请核对已保存的对话，操作不会自动重发。",
       );
     } finally {
       await query.refetch();
@@ -254,38 +290,40 @@ export function EditorConversation({
     }
   }
   return (
-    <section
-      aria-label="AI剪辑对话"
-      className="editor-conversation flex min-h-0 flex-col gap-3 text-[13px]"
-    >
-      <div className="flex items-center justify-between gap-2 text-xs text-[var(--muted)]">
-        <span className="min-w-0 break-words">
-          {status.ready
-            ? status.providerName + " · " + status.model
-            : status.message}
+    <section aria-label="AI剪辑对话" className="editor-conversation">
+      <div className="conversation-model" data-ready={status.ready}>
+        <span className="conversation-model-state" aria-hidden="true" />
+        <span className="conversation-model-label" title={modelLabel}>
+          {modelLabel}
         </span>
         <button
-          className="button shrink-0"
+          className="icon-button"
+          type="button"
           aria-label="对话模型设置"
+          title="对话模型设置"
           onClick={() => onSettings(status.providerId)}
         >
-          <Settings2 size={14} />
+          <Settings2 size={15} aria-hidden="true" />
         </button>
       </div>
-      {query.error && (
-        <p role="alert" className="warning">
-          对话记录读取失败。
-          <button className="button" onClick={() => void query.refetch()}>
-            重新读取
-          </button>
-        </p>
-      )}
       <div
+        ref={messages}
         aria-label="对话记录"
-        aria-busy={working}
-        className="conversation-messages flex flex-col gap-5"
+        className="conversation-messages"
       >
-        {query.isPending && <p role="status">正在读取对话…</p>}
+        {query.error && (
+          <div className="conversation-read-error">
+            <p role="alert">对话记录读取失败。</p>
+            <button className="button" onClick={() => void query.refetch()}>
+              重新读取
+            </button>
+          </div>
+        )}
+        {query.isPending && (
+          <p role="status" className="conversation-loading">
+            <Loader2 size={14} aria-hidden="true" /> 正在读取对话…
+          </p>
+        )}
         {!query.isPending && !query.error && !tasks.length && (
           <div className="conversation-start">
             <h3>
@@ -293,35 +331,41 @@ export function EditorConversation({
             </h3>
             <p>
               {project.clips.length
-                ? "说明要保留的内容和目标时长，或点选示例后发送。方案先审阅，再执行。"
-                : "导入后可分析画面、生成剪辑方案和字幕，播放器与时间线会一直保留。"}
+                ? "填写要保留的内容，或从一个示例开始。"
+                : "把素材添加到时间线，即可使用 AI 分析画面、规划剪辑或生成字幕。"}
             </p>
-            <div className="conversation-starters">
-              <button
-                className="button"
-                disabled={busy || sending}
-                onClick={() =>
-                  setDraft(
-                    project.id,
-                    "分析这段视频的画面，告诉我有哪些内容，先不要修改时间线。",
-                  )
-                }
-              >
-                先分析视频
-              </button>
-              <button
-                className="button"
-                disabled={busy || sending}
-                onClick={() =>
-                  setDraft(
-                    project.id,
-                    `保留核心内容，去掉重复片段，剪成约${seconds}秒；关键事件放不下时先告诉我。`,
-                  )
-                }
-              >
-                精剪到目标时长
-              </button>
-            </div>
+            {project.clips.length > 0 && (
+              <div className="conversation-starters">
+                {hasVisual && (
+                  <button
+                    className="button"
+                    disabled={busy || sending || batchOpen}
+                    onClick={() =>
+                      useStarter(
+                        "分析这段视频的画面，告诉我有哪些内容，先不要修改时间线。",
+                      )
+                    }
+                  >
+                    <Eye size={15} aria-hidden="true" />
+                    先分析视频
+                    <ArrowUpRight size={13} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  className="button"
+                  disabled={busy || sending || batchOpen}
+                  onClick={() =>
+                    useStarter(
+                      `保留核心内容，去掉重复片段，剪成约${seconds}秒；关键事件放不下时先告诉我。`,
+                    )
+                  }
+                >
+                  <Scissors size={15} aria-hidden="true" />
+                  精剪到目标时长
+                  <ArrowUpRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         )}
         {tasks.map((task) => {
@@ -346,15 +390,16 @@ export function EditorConversation({
           return (
             <article
               key={task.id}
-              ref={task.id === latest?.id ? end : undefined}
-              className="min-w-0 border-b border-[var(--line)] pb-4"
+              ref={task.id === latest?.id ? newestMessage : undefined}
+              className="conversation-message"
+              data-state={task.state}
             >
-              <p className="mb-3 whitespace-pre-wrap break-words rounded-lg bg-[var(--surface)] p-3 leading-6">
+              <p className="conversation-request">
                 {task.input.editor!.input.goal}
               </p>
-              <p role="status" className="mb-2 text-xs text-[var(--muted)]">
+              <p role="status" className="conversation-message-state">
                 {applied
-                  ? "方案曾应用，当前以时间线为准"
+                  ? "方案已应用过"
                   : currentLabel
                     ? `${states[task.state]} · ${currentLabel}`
                     : states[task.state]}
@@ -387,7 +432,7 @@ export function EditorConversation({
                                 : Circle;
                       return (
                         <li key={node.id} data-state={state}>
-                          <Icon size={14} />
+                          <Icon size={14} aria-hidden="true" />
                           <div>
                             <span>{node.label}</span>
                             {binding && (
@@ -414,16 +459,27 @@ export function EditorConversation({
                     })}
                   </ol>
                 )}
+              {result?.report && task.state === "succeeded" && !applied && (
+                <div className="conversation-preview-action">
+                  <button
+                    className="button primary"
+                    disabled={busy || sending || working}
+                    onClick={() => onPreview(task.id)}
+                  >
+                    <Eye size={15} aria-hidden="true" /> 预览剪辑方案
+                  </button>
+                </div>
+              )}
               {result?.message && (
-                <p className="whitespace-pre-wrap break-words leading-6">
+                <p className="conversation-response">
                   {applied && result.report
                     ? result.report.summary
                     : result.message}
                 </p>
               )}
               {result?.evidence && (
-                <details className="mt-3 text-xs text-[var(--muted)]">
-                  <summary className="cursor-pointer">
+                <details className="conversation-receipt">
+                  <summary>
                     {result.evidence.frames.length
                       ? `实际分析 ${result.evidence.frames.length} 张抽样画面${asr.length ? " · 原声另经ASR识别" : " · 未发送音频"}`
                       : asr.length
@@ -447,8 +503,8 @@ export function EditorConversation({
                 </details>
               )}
               {asr.length > 0 && (
-                <details className="mt-3 text-xs text-[var(--muted)]">
-                  <summary className="cursor-pointer">
+                <details className="conversation-receipt">
+                  <summary>
                     原声识别与字幕 ·{" "}
                     {asr.filter((s) => s.state === "succeeded").length}/
                     {asr.length} 份
@@ -521,8 +577,8 @@ export function EditorConversation({
                 </details>
               )}
               {applied && (
-                <details className="mt-3 text-xs text-[var(--muted)]">
-                  <summary className="cursor-pointer">已保存的原子操作</summary>
+                <details className="conversation-receipt">
+                  <summary>已保存的原子操作</summary>
                   <OperationTrace
                     operations={
                       project.history.find((h) => h.assistantTaskId === task.id)
@@ -533,22 +589,8 @@ export function EditorConversation({
                   />
                 </details>
               )}
-              {result?.report && task.state === "succeeded" && !applied && (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <button
-                    className="button primary"
-                    disabled={busy || sending || working}
-                    onClick={() => onPreview(task.id)}
-                  >
-                    预览剪辑方案
-                  </button>
-                  <span className="text-xs text-[var(--muted)]">
-                    确认后才应用
-                  </span>
-                </div>
-              )}
               {task.error && (
-                <p role="alert" className="warning mt-2">
+                <p role="alert" className="warning conversation-error">
                   {task.error}
                 </p>
               )}
@@ -575,8 +617,8 @@ export function EditorConversation({
                   </button>
                 </div>
               )}
-              <details className="mt-3 text-xs text-[var(--muted)]">
-                <summary className="cursor-pointer">执行记录与用量</summary>
+              <details className="conversation-receipt">
+                <summary>执行记录与用量</summary>
                 <p className="mt-2 break-words">
                   {task.input.editor!.providerId} ·{" "}
                   {task.input.editor!.providerModel}
@@ -617,7 +659,7 @@ export function EditorConversation({
                   );
                 })}
               </details>
-              <div className="mt-2 flex flex-wrap gap-2">
+              <div className="conversation-task-actions">
                 {task.state === "pending" && (
                   <button
                     className="button"
@@ -683,65 +725,102 @@ export function EditorConversation({
           );
         })}
       </div>
+      {error && (
+        <p className="warning conversation-error" role="alert">
+          {error}
+        </p>
+      )}
       {!batchOpen && (
         <form
-          className="mt-1 flex flex-col gap-3 border-t border-[var(--line)] pt-3"
+          className="conversation-composer"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
           }}
         >
-          <div className="conversation-options">
-            <label className="flex items-center gap-2 text-xs">
-              <input
-                type="checkbox"
-                checked={frames && framesAllowed && hasVisual}
-                disabled={!framesAllowed || !hasVisual || sending || working}
-                onChange={(e) => patchOptions({ frames: e.target.checked })}
-              />
-              <Video size={14} />
-              分析实际画面
+          <div className="conversation-draft">
+            <label className="sr-only" htmlFor="editor-chat-message">
+              向 AI 说明剪辑要求
             </label>
-            {transcriptionEnabled && (
-              <label className="flex items-center gap-2 text-xs">
+            <textarea
+              ref={composer}
+              id="editor-chat-message"
+              rows={2}
+              value={draft}
+              maxLength={10000}
+              onChange={(e) => setDraft(project.id, e.target.value)}
+              placeholder="例如：保留制作过程，去掉重复片段…"
+              disabled={sending}
+              onKeyDown={(e) => {
+                if (
+                  (e.ctrlKey || e.metaKey) &&
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            <div className="conversation-options">
+              {hasVisual && !framesAllowed ? (
+                <button
+                  type="button"
+                  className="conversation-frame-access"
+                  onClick={() => onSettings(status.providerId)}
+                >
+                  <Video size={14} aria-hidden="true" /> 授权画面分析
+                </button>
+              ) : (
+                <label
+                  className="conversation-check"
+                  title={hasVisual ? undefined : "当前时间线没有视频片段"}
+                >
+                  <input
+                    type="checkbox"
+                    checked={frames && framesAllowed && hasVisual}
+                    disabled={!hasVisual || sending || working}
+                    onChange={(e) => patchOptions({ frames: e.target.checked })}
+                  />
+                  画面分析
+                </label>
+              )}
+              {transcriptionEnabled && (
+                <label className="conversation-check">
+                  <input
+                    type="checkbox"
+                    checked={subtitles}
+                    disabled={sending || working}
+                    onChange={(e) =>
+                      patchOptions({ subtitles: e.target.checked })
+                    }
+                  />
+                  自动字幕
+                </label>
+              )}
+              <label className="conversation-duration">
+                时长
                 <input
-                  type="checkbox"
-                  checked={subtitles}
-                  disabled={sending || working}
+                  aria-label="对话剪辑目标时长（秒）"
+                  aria-invalid={invalidSeconds}
+                  aria-describedby={
+                    invalidSeconds ? "editor-chat-hint" : undefined
+                  }
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={seconds}
                   onChange={(e) =>
-                    patchOptions({ subtitles: e.target.checked })
+                    patchOptions({ seconds: Number(e.target.value) })
                   }
                 />
-                <Captions size={14} /> 自动字幕
+                秒
               </label>
-            )}
-            {!framesAllowed && (
-              <button
-                type="button"
-                className="conversation-inline-link"
-                onClick={() => onSettings(status.providerId)}
-              >
-                授权画面分析
-              </button>
-            )}
-            <label className="flex items-center justify-between gap-2 text-xs">
-              时长（秒）
-              <input
-                aria-label="对话剪辑目标时长"
-                className="w-20"
-                type="number"
-                min={1}
-                max={3600}
-                value={seconds}
-                onChange={(e) =>
-                  patchOptions({ seconds: Number(e.target.value) })
-                }
-              />
-            </label>
+            </div>
           </div>
           {subtitles && (
-            <details className="conversation-subtitle-options">
-              <summary>字幕语言与识别服务</summary>
+            <details className="conversation-receipt conversation-subtitle-options">
+              <summary>字幕设置</summary>
               <label>
                 原声语言
                 <select
@@ -766,39 +845,12 @@ export function EditorConversation({
               </p>
             </details>
           )}
-          <label className="sr-only" htmlFor="editor-chat-message">
-            向AI说明剪辑要求
-          </label>
-          <textarea
-            id="editor-chat-message"
-            className="resize-y text-[13px] leading-6"
-            rows={3}
-            value={draft}
-            maxLength={10000}
-            onChange={(e) => setDraft(project.id, e.target.value)}
-            placeholder="例如：分析视频，保留制作过程，去掉重复片段…"
-            disabled={sending}
-            onKeyDown={(e) => {
-              if (
-                (e.ctrlKey || e.metaKey) &&
-                e.key === "Enter" &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          {error && (
-            <p className="warning" role="alert">
-              {error}
-            </p>
-          )}
           <div className="conversation-actions">
             <button
               className="button primary"
               type={prerequisite ? "button" : "submit"}
               onClick={prerequisite ? () => void send() : undefined}
+              aria-busy={sending || working}
               disabled={
                 sending ||
                 working ||
@@ -810,38 +862,25 @@ export function EditorConversation({
                     invalidSeconds))
               }
             >
-              {prerequisite === "media" ? (
-                <Upload size={14} />
-              ) : (
-                <Send size={14} />
-              )}
-              {sending
-                ? "正在保存…"
-                : working
-                  ? "正在处理已保存消息"
-                  : prerequisite === "media"
-                    ? "导入素材"
-                    : prerequisite === "plan"
-                      ? "配置 AI 服务"
-                      : prerequisite === "speech"
-                        ? "配置语音识别"
-                        : "发送给 AI"}
+              <SendIcon size={14} aria-hidden="true" />
+              {sendLabel}
             </button>
             <button
               className="button"
               type="button"
               aria-label="字幕识别与校对"
+              title="字幕识别与校对"
               onClick={onCaptions}
             >
-              <Captions size={16} />
+              <Captions size={16} aria-hidden="true" />
             </button>
           </div>
-          <p className="text-xs leading-5 text-[var(--muted)]">
-            {prerequisite === "speech"
-              ? "所选字幕需要语音识别服务；草稿和勾选会保留。"
-              : invalidSeconds
-                ? "目标时长需为1～3600整数秒。"
-                : "勾选不启动任务；发送后处理，确认方案再修改。"}
+          <p id="editor-chat-hint" className="conversation-hint">
+            {invalidSeconds
+              ? "目标时长为 1～3600 整数秒。"
+              : prerequisite === "speech"
+                ? "自动字幕需要配置语音识别服务。"
+                : "方案通过预览确认后才会修改时间线。"}
           </p>
         </form>
       )}

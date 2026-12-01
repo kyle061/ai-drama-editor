@@ -19,7 +19,6 @@ import {
   Copy,
   Plus,
   Magnet,
-  MousePointer2,
   ZoomIn,
   ZoomOut,
   Scan,
@@ -47,7 +46,11 @@ import {
 import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 import "./timeline-action-motion.css";
+import "./timeline-workspace.css";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
+const rulerSteps = [
+  0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600,
+];
 const actionDuration = 760;
 const actionReducedDuration = 360;
 type Props = {
@@ -318,17 +321,8 @@ export function Timeline(p: Props) {
     );
   }, [maxLayer, width]);
   const tick =
-    pps >= 100
-      ? 0.5
-      : pps >= 50
-        ? 1
-        : pps >= 20
-          ? 2
-          : pps >= 8
-            ? 5
-            : pps >= 2
-              ? 15
-              : 60;
+    rulerSteps.find((step) => step * pps >= 68) ??
+    Math.ceil(68 / (pps * 3600)) * 3600;
   useEffect(() => {
     if (!scroll.current) return;
     const observer = new ResizeObserver(([e]) =>
@@ -542,96 +536,107 @@ export function Timeline(p: Props) {
     setTrim(null);
   }
   return (
-    <section className="timeline pro-timeline" aria-label="多轨时间线">
+    <section
+      className="timeline pro-timeline timeline-workspace"
+      aria-label="多轨时间线"
+    >
       <div className="timeline-toolbar">
-        <div className="timeline-tools">
-          <button
-            className="icon-button active"
-            title="选择工具"
-            aria-label="选择工具"
-          >
-            <MousePointer2 />
-          </button>
-          <span className="tool-separator" />
-          <button
-            className="icon-button"
-            title="撤销（⌘/Ctrl Z）"
-            aria-label="撤销"
-            disabled={p.disabled || !p.project.undoStack.length}
-            onClick={() => p.onAction("undo")}
-          >
-            <Undo2 />
-          </button>
-          <button
-            className="icon-button"
-            title="重做"
-            aria-label="重做"
-            disabled={p.disabled || !p.project.redoStack.length}
-            onClick={() => p.onAction("redo")}
-          >
-            <Redo2 />
-          </button>
-          <span className="tool-separator" />
-          <button
-            className="timeline-tool"
-            disabled={p.disabled || !canSplit}
-            onClick={split}
-            title="分割（S）"
-          >
-            <Scissors />
-            <span>分割</span>
-          </button>
-          <button
-            className="icon-button"
-            title="复制片段"
-            aria-label="复制片段"
-            disabled={p.disabled || !selected || selected.locked}
-            onClick={() => {
-              if (selected)
-                void p.onAction("duplicate", { clipId: selected.id });
-            }}
-          >
-            <Copy />
-          </button>
-          <button
-            className="icon-button"
-            title="删除片段（Delete）"
-            aria-label="删除片段"
-            disabled={
-              p.disabled || !selected || selected.locked || selected.mustKeep
-            }
-            onClick={() => {
-              if (selected)
-                void p.onEdit(
-                  [{ type: "delete", clipId: selected.id, ripple: true }],
-                  "删除片段",
-                );
-            }}
-          >
-            <Trash2 />
-          </button>
-          <span className="tool-separator" />
-          <button
-            className={"icon-button " + (snap ? "active" : "")}
-            aria-label="切换时间线吸附"
-            aria-pressed={snap}
-            title="拖动吸附到片段边界"
-            onClick={() => setSnap(!snap)}
-          >
-            <Magnet />
-          </button>
-          <span className="timeline-tip">
-            {trim
-              ? "松开以应用裁切"
-              : selected
-                ? "拖动可调整顺序，边缘可裁切"
-                : "选择片段开始精修"}
-          </span>
+        <div className="timeline-heading">
+          <h2>时间线</h2>
+          <div className="timeline-timecode mono">
+            <span title="播放位置">{short(p.playhead)}</span>
+            <span className="timeline-total" title="时间线总时长">
+              / {short(duration)}
+            </span>
+          </div>
         </div>
-        <div className="timeline-zoom">
+        <div className="timeline-tools" role="group" aria-label="编辑工具">
+          <div
+            className="timeline-tool-group"
+            role="group"
+            aria-label="编辑历史"
+          >
+            <button
+              className="icon-button"
+              title="撤销（⌘/Ctrl Z）"
+              aria-label="撤销"
+              disabled={p.disabled || !p.project.undoStack.length}
+              onClick={() => p.onAction("undo")}
+            >
+              <Undo2 />
+            </button>
+            <button
+              className="icon-button"
+              title="重做"
+              aria-label="重做"
+              disabled={p.disabled || !p.project.redoStack.length}
+              onClick={() => p.onAction("redo")}
+            >
+              <Redo2 />
+            </button>
+          </div>
+          <div
+            className="timeline-tool-group"
+            role="group"
+            aria-label="剪辑片段"
+          >
+            <button
+              className="timeline-tool"
+              disabled={p.disabled || !canSplit}
+              onClick={split}
+              title="分割（S）"
+              aria-label="分割片段"
+            >
+              <Scissors />
+              <span>分割</span>
+            </button>
+            <button
+              className="icon-button"
+              title="复制片段"
+              aria-label="复制片段"
+              disabled={p.disabled || !selected || selected.locked}
+              onClick={() => {
+                if (selected)
+                  void p.onAction("duplicate", { clipId: selected.id });
+              }}
+            >
+              <Copy />
+            </button>
+            <button
+              className="icon-button"
+              title="删除片段（Delete）"
+              aria-label="删除片段"
+              disabled={
+                p.disabled || !selected || selected.locked || selected.mustKeep
+              }
+              onClick={() => {
+                if (selected)
+                  void p.onEdit(
+                    [{ type: "delete", clipId: selected.id, ripple: true }],
+                    "删除片段",
+                  );
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+          <div className="timeline-tool-group">
+            <button
+              className={"icon-button " + (snap ? "active" : "")}
+              aria-label="切换时间线吸附"
+              aria-pressed={snap}
+              title="拖动吸附到片段边界"
+              onClick={() => setSnap(!snap)}
+            >
+              <Magnet />
+            </button>
+          </div>
+        </div>
+        <div className="timeline-zoom" role="group" aria-label="时间线缩放">
           <button
             className="icon-button"
             aria-label="缩小时间线"
+            title="缩小时间线"
             disabled={zoom <= 1}
             onClick={() => setZoom(Math.max(1, zoom - 0.5))}
           >
@@ -649,6 +654,7 @@ export function Timeline(p: Props) {
           <button
             className="icon-button"
             aria-label="放大时间线"
+            title="放大时间线"
             disabled={zoom >= 8}
             onClick={() => setZoom(Math.min(8, zoom + 0.5))}
           >
@@ -658,6 +664,7 @@ export function Timeline(p: Props) {
             className="icon-button"
             aria-label="时间线适应窗口"
             title="适应窗口"
+            disabled={zoom === 1}
             onClick={() => setZoom(1)}
           >
             <Scan />
@@ -667,9 +674,7 @@ export function Timeline(p: Props) {
       <div className="timeline-layout">
         <div className="track-labels" style={{ overflow: "hidden" }}>
           <div style={{ transform: `translateY(${-scrollY}px)` }}>
-            <div className="track-label-ruler">
-              <span className="mono">{short(p.playhead)}</span>
-            </div>
+            <div className="track-label-ruler">轨道</div>
             {lanes.map(({ track, layer }) => {
               const clips = p.project.clips.filter((c) =>
                   matches(c, track, layer),
@@ -706,6 +711,8 @@ export function Timeline(p: Props) {
                           (track === "video" ? "视频轨" : "音频轨")
                         }
                         className={locked ? "active" : ""}
+                        title={locked ? "解锁轨道" : "锁定轨道"}
+                        aria-pressed={locked}
                         disabled={p.disabled || !clips.length}
                         onClick={() =>
                           p.onEdit(
@@ -726,6 +733,8 @@ export function Timeline(p: Props) {
                           (track === "video" ? "视频轨" : "音频轨")
                         }
                         className={muted ? "active" : ""}
+                        title={muted ? "取消轨道静音" : "轨道静音"}
+                        aria-pressed={muted}
                         disabled={p.disabled || !clips.length || locked}
                         onClick={() =>
                           p.onEdit(
@@ -791,14 +800,15 @@ export function Timeline(p: Props) {
             >
               {Array.from(
                 { length: Math.min(600, Math.ceil(canvasEnd / tick) + 1) },
-                (_, i) => (
-                  <span key={i} style={{ left: i * tick * pps }}>
-                    {tick < 1
-                      ? short(i * tick * 1000).slice(0, -1)
-                      : short(i * tick * 1000).split(".")[0]}
-                    <i />
-                  </span>
-                ),
+                (_, i) => {
+                  const time = short(i * tick * 1000);
+                  return (
+                    <span key={i} style={{ left: i * tick * pps }}>
+                      {tick >= 1 ? time.split(".")[0] : time}
+                      <i />
+                    </span>
+                  );
+                },
               )}
             </div>
             {lanes.map(({ track, layer }) => (
@@ -903,7 +913,7 @@ export function Timeline(p: Props) {
                               }}
                             >
                               <Captions />
-                              {c.text}
+                              <span>{c.text}</span>
                             </button>
                           )
                         );
@@ -928,7 +938,11 @@ export function Timeline(p: Props) {
                               (c.locked ? "locked" : "")
                             }
                             key={c.id}
-                            title={a?.name}
+                            title={
+                              a
+                                ? `${a.name} · ${short(clipDurationMs(c))}`
+                                : "素材缺失"
+                            }
                             draggable={!p.disabled && !c.locked}
                             onDragStart={(e) => {
                               dragId.current = c.id;
@@ -1052,7 +1066,7 @@ export function Timeline(p: Props) {
                         style={rangeStyle(range, 8)}
                       >
                         <Captions />
-                        {item.text}
+                        <span>{item.text}</span>
                       </div>
                     ))
                   : leavingClips
@@ -1062,17 +1076,24 @@ export function Timeline(p: Props) {
                   ? p.project.cues.some((c) => c.role === "source")
                   : p.project.clips.some((c) => matches(c, track, layer))) && (
                   <div className="lane-placeholder">
-                    {track === "video" ? (
-                      <>
-                        <Plus />
-                        {layer
-                          ? "从素材卡片添加画中画"
-                          : "导入素材，开始你的剪辑"}
-                      </>
+                    {track === "video" && layer === 0 ? (
+                      <button
+                        className="timeline-import"
+                        disabled={p.disabled}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          p.onImport();
+                        }}
+                      >
+                        <Plus aria-hidden="true" />
+                        导入素材
+                      </button>
+                    ) : track === "video" ? (
+                      "从素材面板添加画中画"
                     ) : track === "audio" ? (
-                      "添加音乐或配音"
+                      "暂无独立音频"
                     ) : (
-                      "对白字幕会显示在这里"
+                      "暂无字幕"
                     )}
                   </div>
                 )}
@@ -1094,16 +1115,22 @@ export function Timeline(p: Props) {
         </div>
       </div>
       <div className="timeline-footer">
-        <span className="row">
-          <span className="status-dot" />
-          {p.temporary ? "暂存结果 · 未保存" : "工程自动保存"}
+        <span className="timeline-counts">
+          <span>{p.project.clips.length} 个片段</span>
+          <span>
+            {p.project.cues.filter((c) => c.role === "source").length} 条字幕
+          </span>
         </span>
-        <span>
-          {p.project.clips.length} 个片段 <i />{" "}
-          {p.project.cues.filter((c) => c.role === "source").length} 条字幕
-        </span>
+        {p.temporary && (
+          <span className="timeline-temporary">暂存结果 · 未保存</span>
+        )}
+        {(trim || selected) && (
+          <span className="timeline-tip">
+            {trim ? "松开以应用裁切" : "拖动片段调整位置，拖动边缘裁切"}
+          </span>
+        )}
         <span className="timeline-footer-help">
-          空格 播放 <kbd>← →</kbd> 逐帧 <kbd>S</kbd> 分割
+          <kbd>空格</kbd> 播放 <kbd>← →</kbd> 逐帧 <kbd>S</kbd> 分割
         </span>
       </div>
     </section>

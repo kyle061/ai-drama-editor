@@ -74,6 +74,14 @@ export function Player(p: Props) {
   const operationAt = p.operation
     ? operationTarget(p.operation, p.project.clips, p.operationApplied).at
     : undefined;
+  const operationPosition =
+    operationAt === undefined
+      ? undefined
+      : Math.max(
+          0,
+          Math.min(100, (operationAt / Math.max(1, p.duration)) * 100),
+        );
+  const hasPicture = p.project.clips.some((clip) => clip.track === "video");
   const fadeDuration = p.clip?.transitionIn?.durationMs || 0;
   const opacity = fadeDuration
     ? Math.min(
@@ -90,18 +98,23 @@ export function Player(p: Props) {
   return (
     <div className="preview-player" id="preview-surface">
       <div className="preview-meta">
-        <div className="row">
+        <div className="preview-heading">
           <strong>画面预览</strong>
+          {p.asset && (
+            <span className="preview-source" title={p.asset.name}>
+              {p.asset.name}
+            </span>
+          )}
         </div>
-        <span>
-          {p.project.aspect} <span className="meta-separator">/</span>{" "}
-          {p.project.fps} fps
-        </span>
+        <div className="preview-format">
+          <span>{p.project.aspect}</span>
+          <span>{p.project.fps} fps</span>
+        </div>
       </div>
       {p.canvasHint && (
         <div className="canvas-context-slot">{p.canvasHint}</div>
       )}
-      <div className="player-stage">
+      <div className="player-stage" data-empty={!hasPicture}>
         <div
           className={"video-frame aspect-" + p.project.aspect.replace(":", "-")}
         >
@@ -147,23 +160,9 @@ export function Player(p: Props) {
                   objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
                 }}
               />
-            ) : (
-              <div className="monitor-empty">
-                <div className="empty-frame-icon">
-                  <Clapperboard />
-                </div>
-                <strong>好故事，从第一帧开始</strong>
-                <span>导入素材，或从剧本生成画面</span>
-                <button
-                  className="button"
-                  onClick={p.onImport}
-                  disabled={p.disabled}
-                >
-                  <Plus />
-                  导入素材
-                </button>
-              </div>
-            )}
+            ) : hasPicture ? (
+              <div className="preview-gap">当前位置无画面</div>
+            ) : null}
           </div>
           {p.project.clips
             .filter(
@@ -259,6 +258,19 @@ export function Player(p: Props) {
               </div>
             ))}
         </div>
+        {!hasPicture && (
+          <div className="preview-empty">
+            <Clapperboard size={26} aria-hidden="true" />
+            <strong>时间线还没有画面</strong>
+            <button
+              className="button"
+              onClick={p.onImport}
+              disabled={p.disabled}
+            >
+              <Plus size={15} aria-hidden="true" /> 导入素材
+            </button>
+          </div>
+        )}
         <div className="stage-tools">
           <button
             aria-label="切换安全参考线"
@@ -279,18 +291,18 @@ export function Player(p: Props) {
             <Captions />
           </button>
         </div>
-        {p.asset && <span className="stage-file">{p.asset.name}</span>}
       </div>
       <div className="player-controls">
-        {p.operation && operationAt !== undefined && (
+        {p.operation && operationPosition !== undefined && (
           <div
             className="player-operation-target"
             data-applied={p.operationApplied}
+            data-align={operationPosition > 55 ? "end" : "start"}
             aria-label="播放器操作定位"
           >
             <span
               style={{
-                left: `${Math.max(0, Math.min(100, (operationAt / Math.max(1, p.duration)) * 100))}%`,
+                left: `${operationPosition}%`,
               }}
             >
               {operationNames[p.operation.operationType] ||
