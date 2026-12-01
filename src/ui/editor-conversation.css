@@ -399,6 +399,16 @@
   outline-offset: 1px;
 }
 
+@media (width >= 900px) {
+  .studio-workspace .ai-panel > .editor-conversation {
+    min-height: min-content;
+  }
+
+  .editor-conversation .conversation-messages {
+    contain: size;
+  }
+}
+
 @media (width < 900px) {
   .editor-conversation .conversation-messages {
     flex: 0 1 auto;
