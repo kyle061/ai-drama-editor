@@ -427,6 +427,10 @@ body:has(.studio-workspace) {
   background: var(--studio-stage);
 }
 
+.studio-workspace .preview-player {
+  container: preview-monitor / inline-size;
+}
+
 .studio-workspace .preview-meta {
   height: 38px;
   min-height: 38px;
@@ -439,6 +443,7 @@ body:has(.studio-workspace) {
 }
 
 .studio-workspace .preview-heading,
+.studio-workspace .preview-tools,
 .studio-workspace .preview-format {
   display: flex;
   align-items: center;
@@ -447,7 +452,7 @@ body:has(.studio-workspace) {
 }
 
 .studio-workspace .preview-heading strong,
-.studio-workspace .preview-format {
+.studio-workspace .preview-tools {
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -458,8 +463,25 @@ body:has(.studio-workspace) {
   font-weight: 650;
 }
 
+.studio-workspace .preview-tools {
+  gap: 4px;
+}
+
+.studio-workspace .preview-tools .icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 6px;
+  color: var(--muted);
+}
+
+.studio-workspace .preview-tools .icon-button[aria-pressed="true"] {
+  color: var(--mint);
+  background: var(--surface);
+}
+
 .studio-workspace .preview-format {
   gap: 7px;
+  margin-inline-end: 6px;
   font-size: 12px;
 }
 
@@ -475,7 +497,7 @@ body:has(.studio-workspace) {
 }
 
 .studio-workspace .preview-column .player-stage {
-  padding: 8px 11px;
+  padding: 8px;
 }
 
 .studio-workspace .player-stage[data-empty="true"] .video-frame {
@@ -493,6 +515,132 @@ body:has(.studio-workspace) {
   background: var(--panel);
   border-color: var(--line);
   padding: 5px 12px 6px;
+}
+
+.studio-workspace .monitor-progress {
+  --monitor-rail-height: 24px;
+  --monitor-thumb-size: 12px;
+  --monitor-thumb-radius: calc(var(--monitor-thumb-size) / 2);
+  position: relative;
+  height: var(--monitor-rail-height);
+}
+
+.studio-workspace .monitor-progress[data-marker="true"] {
+  height: calc(var(--monitor-rail-height) + 20px);
+}
+
+.studio-workspace .monitor-progress-scale {
+  position: absolute;
+  inset-inline: var(--monitor-thumb-radius);
+  bottom: 0;
+  height: var(--monitor-rail-height);
+  pointer-events: none;
+}
+
+.studio-workspace .monitor-progress-track {
+  position: absolute;
+  top: 50%;
+  inset-inline: 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  transform: translateY(-50%);
+}
+
+.studio-workspace .monitor-progress-track::before {
+  content: "";
+  display: block;
+  width: var(--monitor-played);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.studio-workspace
+  .monitor-progress:not(:has(:disabled)):hover
+  .monitor-progress-track,
+.studio-workspace
+  .monitor-progress:has(.player-scrub:focus-visible)
+  .monitor-progress-track {
+  height: 6px;
+  background: var(--muted);
+}
+
+.studio-workspace .player-scrub {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  inset-inline-start: 0;
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: var(--monitor-rail-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.studio-workspace .player-scrub:disabled {
+  cursor: default;
+  opacity: 0;
+}
+
+.studio-workspace .player-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+.studio-workspace .player-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--monitor-thumb-size);
+  height: var(--monitor-thumb-size);
+  margin-top: -4px;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--mint);
+}
+
+.studio-workspace .player-scrub::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+.studio-workspace .player-scrub::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--monitor-thumb-size);
+  height: var(--monitor-thumb-size);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  background: var(--mint);
+}
+
+.studio-workspace .monitor-seek-time {
+  --monitor-time-half: min(48px, 50%);
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% - 1px);
+  left: clamp(
+    var(--monitor-time-half),
+    var(--monitor-hover),
+    calc(100% - var(--monitor-time-half))
+  );
+  width: min(96px, 100%);
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.studio-workspace .monitor-progress[data-marker="true"] .monitor-seek-time {
+  bottom: calc(100% + 22px);
 }
 
 .studio-workspace .player-controls .transport {
@@ -523,16 +671,54 @@ body:has(.studio-workspace) {
   display: inline-flex;
 }
 
-.studio-workspace .player-operation-target[data-align="end"] span {
-  transform: translateX(-100%);
-  border-left: 0;
-  border-right: 1px solid currentColor;
-  padding-inline: 0 5px;
+.studio-workspace .player-operation-target {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  color: #f2d198;
 }
 
-.studio-workspace .player-operation-target span {
-  max-width: 50%;
+.studio-workspace .player-operation-target::before {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: -1px;
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
+}
+
+.studio-workspace .monitor-operation-label {
+  position: absolute;
+  bottom: calc(50% + 8px);
+  left: 0;
+  max-width: min(132px, calc(50cqw - 24px));
+  padding: 2px 6px;
+  overflow: hidden;
+  border-color: var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 12px;
+  line-height: 16px;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.studio-workspace .monitor-operation-label:hover:enabled {
+  border-color: currentColor;
+}
+
+.studio-workspace
+  .player-operation-target[data-align="end"]
+  .monitor-operation-label {
+  transform: translateX(-100%);
+}
+
+.studio-workspace .player-operation-target[data-applied="true"] {
+  color: var(--mint);
 }
 
 .studio-workspace .preview-empty {
@@ -560,7 +746,10 @@ body:has(.studio-workspace) {
 }
 
 .studio-workspace .preview-gap {
+  display: grid;
+  place-items: center;
   max-width: 100%;
+  height: 100%;
   padding: 6px;
   text-align: center;
   font-size: 12px;
@@ -806,13 +995,40 @@ body:has(.studio-workspace) {
   }
 }
 
-.studio-workspace .action-review .canvas-details-host {
-  padding: 14px 16px;
+@media (width >= 900px) and (height <= 800px) {
+  .studio-workspace
+    .editor-main:has(:is(.canvas-review, .canvas-execution))
+    > .pro-timeline {
+    height: 170px;
+    min-height: 170px;
+  }
+
+  .studio-workspace
+    .preview-column:has(:is(.canvas-review, .canvas-execution))
+    .preview-meta {
+    height: 30px;
+    min-height: 30px;
+  }
+
+  .studio-workspace
+    .preview-column:has(:is(.canvas-review, .canvas-execution))
+    .canvas-context-slot,
+  .studio-workspace
+    .preview-column:has(:is(.canvas-review, .canvas-execution))
+    .canvas-context-slot
+    .canvas-operation-hint {
+    padding-block: 2px;
+  }
+
+  .studio-workspace
+    .preview-column:has(:is(.canvas-review, .canvas-execution))
+    .player-stage {
+    min-height: 72px;
+  }
 }
 
-.studio-workspace .player-operation-target[data-applied="true"] span {
-  color: var(--mint);
-  border-color: var(--mint);
+.studio-workspace .action-review .canvas-details-host {
+  padding: 14px 16px;
 }
 
 @media (width < 900px) {
@@ -854,11 +1070,7 @@ body:has(.studio-workspace) {
   }
 }
 
-@container (width < 450px) {
-  .studio-workspace .player-controls .transport {
-    grid-template-columns: 1fr auto;
-  }
-
+@container preview-monitor (width < 490px) {
   .studio-workspace .player-time {
     grid-column: 1 / -1;
   }
@@ -870,6 +1082,31 @@ body:has(.studio-workspace) {
 
   .studio-workspace .monitor-volume {
     display: none;
+  }
+
+  .studio-workspace .playback-buttons {
+    grid-column: 2;
+  }
+}
+
+@container preview-monitor (width < 340px) {
+  .studio-workspace .player-controls .transport {
+    grid-template-columns: 1fr auto;
+  }
+
+  .studio-workspace .playback-buttons {
+    grid-column: 1;
+    justify-self: start;
+  }
+
+  .studio-workspace .preview-format span + span {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .studio-workspace .monitor-progress {
+    --monitor-rail-height: 36px;
   }
 }
 

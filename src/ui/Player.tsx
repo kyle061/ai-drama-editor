@@ -2,6 +2,7 @@ import {
   useState,
   useRef,
   useEffect,
+  type CSSProperties,
   type RefObject,
   type ReactNode,
 } from "react";
@@ -74,13 +75,16 @@ export function Player(p: Props) {
   const operationAt = p.operation
     ? operationTarget(p.operation, p.project.clips, p.operationApplied).at
     : undefined;
-  const operationPosition =
-    operationAt === undefined
-      ? undefined
-      : Math.max(
-          0,
-          Math.min(100, (operationAt / Math.max(1, p.duration)) * 100),
-        );
+  const marker =
+    p.operation && operationAt !== undefined
+      ? {
+          at: operationAt,
+          name:
+            operationNames[p.operation.operationType] ||
+            p.operation.operationType,
+          applied: !!p.operationApplied,
+        }
+      : undefined;
   const hasPicture = p.project.clips.some((clip) => clip.track === "video");
   const fadeDuration = p.clip?.transitionIn?.durationMs || 0;
   const opacity = fadeDuration
@@ -106,9 +110,29 @@ export function Player(p: Props) {
             </span>
           )}
         </div>
-        <div className="preview-format">
-          <span>{p.project.aspect}</span>
-          <span>{p.project.fps} fps</span>
+        <div className="preview-tools">
+          <div className="preview-format">
+            <span>{p.project.aspect}</span>
+            <span>{p.project.fps} fps</span>
+          </div>
+          <button
+            className="icon-button"
+            aria-label="切换安全参考线"
+            aria-pressed={guides}
+            onClick={() => setGuides(!guides)}
+            title="安全参考线"
+          >
+            <ScanLine />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="显示预览字幕"
+            aria-pressed={subtitles}
+            onClick={() => setSubtitles(!subtitles)}
+            title="预览字幕"
+          >
+            <Captions />
+          </button>
         </div>
       </div>
       {p.canvasHint && (
@@ -271,55 +295,13 @@ export function Player(p: Props) {
             </button>
           </div>
         )}
-        <div className="stage-tools">
-          <button
-            aria-label="切换安全参考线"
-            aria-pressed={guides}
-            className={guides ? "active" : ""}
-            onClick={() => setGuides(!guides)}
-            title="安全参考线"
-          >
-            <ScanLine />
-          </button>
-          <button
-            aria-label="显示预览字幕"
-            aria-pressed={subtitles}
-            className={subtitles ? "active" : ""}
-            onClick={() => setSubtitles(!subtitles)}
-            title="预览字幕"
-          >
-            <Captions />
-          </button>
-        </div>
       </div>
       <div className="player-controls">
-        {p.operation && operationPosition !== undefined && (
-          <div
-            className="player-operation-target"
-            data-applied={p.operationApplied}
-            data-align={operationPosition > 55 ? "end" : "start"}
-            aria-label="播放器操作定位"
-          >
-            <span
-              style={{
-                left: `${operationPosition}%`,
-              }}
-            >
-              {operationNames[p.operation.operationType] ||
-                p.operation.operationType}
-            </span>
-          </div>
-        )}
-        <input
-          className="player-scrub"
-          aria-label="预览播放位置"
-          type="range"
-          min="0"
-          max={p.duration || 1}
-          step={1}
-          value={Math.min(p.playhead, p.duration)}
-          onChange={(e) => p.onSeek(+e.target.value)}
-          disabled={!p.duration}
+        <MonitorProgress
+          duration={p.duration}
+          playhead={p.playhead}
+          marker={marker}
+          onSeek={p.onSeek}
         />
         <div className="transport">
           <span className="mono player-time">
@@ -401,6 +383,93 @@ export function Player(p: Props) {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function MonitorProgress({
+  duration,
+  playhead,
+  marker,
+  onSeek,
+}: {
+  duration: number;
+  playhead: number;
+  marker?: { at: number; name: string; applied: boolean };
+  onSeek: (ms: number) => void;
+}) {
+  const [pointerPosition, setPointerPosition] = useState<number | null>(null);
+  const scale = useRef<HTMLDivElement>(null);
+  const max = Math.max(0, Math.ceil(duration) - 1);
+  const position = Math.min(max, Math.max(0, Math.round(playhead)));
+  const percent = (at: number) =>
+    max ? Math.min(100, Math.max(0, (at / max) * 100)) : 0;
+  const style: CSSProperties & { "--monitor-played": string } = {
+    "--monitor-played": `${percent(position)}%`,
+  };
+  const markerPercent = marker ? percent(marker.at) : 0;
+  const hoverPosition =
+    max && pointerPosition !== null ? pointerPosition : null;
+
+  return (
+    <div className="monitor-progress" data-marker={!!marker} style={style}>
+      <div className="monitor-progress-scale" ref={scale}>
+        <div className="monitor-progress-track" aria-hidden="true" />
+        {marker && (
+          <div
+            className="player-operation-target"
+            data-applied={marker.applied}
+            data-align={markerPercent >= 50 ? "end" : "start"}
+            style={{ left: `${markerPercent}%` }}
+          >
+            <button
+              type="button"
+              className="monitor-operation-label"
+              disabled={!max}
+              title={`${marker.name} · ${time(marker.at)}`}
+              aria-label={`定位${marker.name} · ${time(marker.at)}`}
+              onClick={() => onSeek(marker.at)}
+            >
+              {marker.name}
+            </button>
+          </div>
+        )}
+        {hoverPosition !== null && (
+          <div
+            className="monitor-seek-time mono"
+            aria-hidden="true"
+            style={
+              { "--monitor-hover": `${hoverPosition * 100}%` } as CSSProperties
+            }
+          >
+            {time(hoverPosition * max)}
+          </div>
+        )}
+      </div>
+      <input
+        className="player-scrub"
+        aria-label="预览播放位置"
+        aria-valuetext={formatTimecode(position)}
+        type="range"
+        min={0}
+        max={max || 1}
+        step={1}
+        value={position}
+        onChange={(event) => onSeek(event.currentTarget.valueAsNumber)}
+        onPointerMove={(event) => {
+          const bounds = scale.current?.getBoundingClientRect();
+          if (event.pointerType !== "mouse" || !bounds?.width) return;
+          setPointerPosition(
+            Math.max(
+              0,
+              Math.min(1, (event.clientX - bounds.left) / bounds.width),
+            ),
+          );
+        }}
+        onPointerLeave={() => setPointerPosition(null)}
+        onPointerCancel={() => setPointerPosition(null)}
+        disabled={!max}
+      />
     </div>
   );
 }

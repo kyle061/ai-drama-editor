@@ -1250,32 +1250,6 @@ kbd {
   bottom: 0;
   left: 66.66%;
 }
-.stage-tools {
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.stage-tools button {
-  width: 25px;
-  height: 25px;
-  padding: 5px;
-  background: #20252b;
-  border: 1px solid #303844;
-  border-radius: 5px;
-  color: #667889;
-}
-.stage-tools button svg {
-  width: 13px;
-  height: 13px;
-}
-.stage-tools button.active {
-  color: #a0c4bd;
-  background: #b8efda09;
-  border-color: #3a5652;
-}
 .stage-file {
   position: absolute;
   bottom: 5px;
@@ -1294,13 +1268,6 @@ kbd {
   background: #16191d;
   border-top: 1px solid #262e37;
   flex-shrink: 0;
-}
-.player-scrub {
-  width: 100%;
-  height: 12px !important;
-  display: block;
-  margin: 0;
-  accent-color: #9cdcc7;
 }
 .transport {
   padding: 7px 0 0;
@@ -5074,20 +5041,6 @@ kbd {
 .canvas-operation-hint.applied {
   background: #20312c;
 }
-.player-operation-target {
-  position: relative;
-  height: 20px;
-  font-size: 12px;
-  color: #b8efda;
-}
-.player-operation-target span {
-  position: absolute;
-  white-space: nowrap;
-  max-width: 100%;
-  overflow: hidden;
-  padding-left: 5px;
-  border-left: 1px solid #b8efda;
-}
 .timeline-operation-marker {
   position: absolute;
   top: 0;
@@ -5543,15 +5496,12 @@ kbd {
 @media (min-width: 901px) and (max-height: 800px) {
   .editor-main:has(.canvas-review) .projectbar,
   .editor-main:has(.canvas-execution) .projectbar { height: 48px; min-height: 48px; padding-block: 5px; }
-  .editor-main:has(.canvas-review) .preview-meta,
-  .editor-main:has(.canvas-execution) .preview-meta { height: 0; min-height: 0; overflow: hidden; padding: 0; visibility: hidden; }
   .editor-main:has(.canvas-review) .player-controls,
   .editor-main:has(.canvas-execution) .player-controls { padding: 4px 12px; }
   .editor-main:has(.canvas-review) .transport,
   .editor-main:has(.canvas-execution) .transport { min-height: 34px; padding-top: 2px; }
   .canvas-context-slot { padding-block: 2px; }
   .canvas-context-slot .canvas-operation-hint { padding-block: 2px; }
-  .player-operation-target { height: 16px; }
 }
 .operation-recovery-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: #202b29; color: #d6eee3; font-size: 13px; flex: none; }
 .operation-recovery-notice > div { flex: 1; min-width: 230px; }
