@@ -41,6 +41,8 @@ func TestDetachedRenderRoutesRequireServiceSession(t *testing.T) {
 		{"POST", "/editor/captions", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
 		{"POST", "/editor/apply", "{}", "127.0.0.1:3792", "", "", 401},
 		{"POST", "/editor/apply", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
+		{"POST", "/editor/music-fit", "{}", "127.0.0.1:3792", "", "", 401},
+		{"POST", "/editor/music-fit", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
 		{"POST", "/media/inspect", "{}", "127.0.0.1:3792", "", "", 401},
 		{"POST", "/media/inspect", "{}", "127.0.0.1:3792", "render-test-session", "", 422},
 		{"POST", "/render-jobs", "not-json", "127.0.0.1:3792", "", "", 401},

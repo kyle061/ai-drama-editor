@@ -125,6 +125,7 @@ export const PREVIEW_ACTIONS = new Set([
   "saved-ai-edit",
   "rough-cut",
   "scene-split",
+  "fit-music",
   "opening-title",
   "caption-style",
   "batch-edit",
@@ -138,6 +139,14 @@ async function applyAction(
   body: any,
 ) {
   switch (action) {
+    case "fit-music": {
+      const input = z
+        .object({ clipId: z.string().min(1).max(200) })
+        .strict()
+        .parse(body);
+      await engine.fitMusic(p, input.clipId);
+      break;
+    }
     case "batch-edit": {
       await engine.batchEdit(p, body);
       break;
@@ -509,6 +518,7 @@ class PreviewStore extends Store {
 const labels: Record<string, string> = {
   "rough-cut": "去掉长停顿",
   "scene-split": "按镜头分割",
+  "fit-music": "对齐视频结尾",
   "opening-title": "添加片头标题",
   "saved-ai-edit": "预览已保存的AI剪辑方案",
   "ai-edit": "AI自动剪辑与字幕",
@@ -657,6 +667,7 @@ export class OperationService {
         this.engine.assistant,
         this.engine.batchExecutor,
         this.engine.overlayPreparer,
+        this.engine.musicFitPreparer,
       );
     try {
       this.engine.assertIdle(p);

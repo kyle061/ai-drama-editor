@@ -90,6 +90,7 @@ export async function startServer(
     backend.assistant,
     backend.batchPrepare,
     backend.overlayPrepare,
+    backend.musicFit,
   );
   const operations = new OperationService(
     store,

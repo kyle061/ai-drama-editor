@@ -191,6 +191,11 @@ export async function startBackend(directory: string) {
           reply,
         }),
     } satisfies AssistantExecutor,
+    musicFit: (project: Project, clipId: string) =>
+      request<{ commands: Command[] }>("/editor/music-fit", {
+        project,
+        clipId,
+      }),
     overlayPrepare: (project: Project, assetId: string, atMs: number) =>
       request<{ commands: Command[] }>("/editor/overlay", {
         project,

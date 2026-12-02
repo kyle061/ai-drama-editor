@@ -6,6 +6,7 @@ export function needsOperationReview(route: string, body: unknown): boolean {
     route === "batch-edit" ||
     route === "rough-cut" ||
     route === "scene-split" ||
+    route === "fit-music" ||
     route === "opening-title" ||
     route === "restore-edl" ||
     route === "translate" ||

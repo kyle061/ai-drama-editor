@@ -1,17 +1,24 @@
 .project-hub {
-  --project-hub-edge: clamp(16px, 4vw, 54px);
-  --project-hub-radius: var(--studio-radius);
+  --project-hub-edge: clamp(16px, 4vw, 56px);
+  display: grid;
+  grid-template-columns: clamp(252px, 26vw, 308px) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 32px;
   width: 100%;
-  max-width: 1296px;
+  max-width: 1360px;
   margin-inline: auto;
-  padding: clamp(28px, 5vw, 62px) var(--project-hub-edge) 44px;
+  padding: clamp(24px, 4vw, 48px) var(--project-hub-edge) 48px;
 }
 
 .project-hub h1 {
-  margin: 0 0 26px;
+  grid-column: 1 / -1;
+  margin: 0 0 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--line);
   color: var(--text);
-  font-size: clamp(28px, 3vw, 38px);
-  font-weight: 650;
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 600;
+  letter-spacing: 0;
   line-height: 1.2;
 }
 
@@ -23,24 +30,23 @@
 }
 
 .project-hub-create {
-  padding: clamp(16px, 2.2vw, 26px);
-  border: 1px solid var(--line);
-  border-radius: var(--project-hub-radius);
-  background: var(--panel);
+  min-width: 0;
+  padding-inline-end: 24px;
+  border-inline-end: 1px solid var(--line);
 }
 
 .project-hub-form {
   display: grid;
-  grid-template-columns: minmax(128px, 1fr) max-content 82px max-content;
-  align-items: end;
-  gap: 14px;
-  margin-top: 15px;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  margin-top: 16px;
 }
 
 .project-hub-form label {
   display: grid;
   min-width: 0;
-  gap: 6px;
+  gap: 4px;
 }
 
 .project-hub-form label > span,
@@ -55,7 +61,10 @@
   width: 100%;
   min-width: 0;
   height: 36px;
-  background: var(--bg);
+  padding: 8px;
+  border-color: var(--line);
+  border-radius: var(--studio-radius);
+  background: var(--panel);
 }
 
 .project-hub-form input::placeholder {
@@ -70,31 +79,27 @@
 }
 
 .project-hub-modes legend {
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   padding: 0;
 }
 
 .project-hub-modes > div {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--line);
-  border-radius: var(--project-hub-radius);
-  background: var(--bg);
+  gap: 4px;
 }
 
 .project-hub-modes button {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 3px 10px;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--studio-radius);
   color: var(--muted);
-  background: transparent;
+  background: var(--panel);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -105,17 +110,19 @@
 }
 
 .project-hub-modes button[aria-pressed="true"] {
+  border-color: var(--accent);
   color: var(--mint);
-  background: color-mix(in srgb, var(--mint) 10%, var(--bg));
+  background: var(--surface);
 }
 
 .project-hub-form > .primary {
+  justify-self: start;
   min-height: 36px;
   white-space: nowrap;
 }
 
 .project-hub-index {
-  margin-top: 30px;
+  min-width: 0;
 }
 
 .project-hub-index-head {
@@ -135,39 +142,24 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--line);
-  border-radius: var(--project-hub-radius);
-  background: var(--panel);
-}
-
-.project-hub-list li + li {
-  border-top: 1px solid var(--line);
+  border-block-start: 1px solid var(--line);
 }
 
 .project-hub-row {
   display: grid;
-  grid-template-columns: 108px minmax(0, 1fr) 150px 85px;
+  grid-template-columns: 112px minmax(0, 1fr) max-content 80px;
   align-items: center;
   gap: 16px;
   width: 100%;
   min-width: 0;
-  padding: 12px 18px;
+  padding: 12px 8px;
   border: 0;
+  border-bottom: 1px solid var(--line);
   border-radius: 0;
   color: var(--text);
   background: transparent;
   text-align: start;
   transition: background-color 120ms ease-out;
-}
-
-.project-hub-list li:first-child .project-hub-row {
-  border-start-start-radius: 7px;
-  border-start-end-radius: 7px;
-}
-
-.project-hub-list li:last-child .project-hub-row {
-  border-end-start-radius: 7px;
-  border-end-end-radius: 7px;
 }
 
 .project-hub-row:hover:not(:disabled) {
@@ -186,9 +178,9 @@
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 5px;
+  border-radius: 4px;
   color: var(--muted);
-  background: var(--bg);
+  background: var(--surface);
 }
 
 .project-hub-thumbnail img {
@@ -214,15 +206,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
-  font-weight: 620;
+  font-weight: 600;
 }
 
 .project-hub-meta {
   display: flex;
   flex-wrap: wrap;
   column-gap: 12px;
-  row-gap: 3px;
-  margin-top: 5px;
+  row-gap: 4px;
+  margin-top: 4px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -238,7 +230,7 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: 4px;
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
@@ -251,11 +243,9 @@
 .project-hub-empty {
   display: flex;
   align-items: flex-start;
-  gap: 13px;
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--project-hub-radius);
-  background: var(--panel);
+  gap: 12px;
+  padding: 16px 8px;
+  border-block-start: 1px solid var(--line);
   color: var(--muted);
 }
 
@@ -264,7 +254,7 @@
 }
 
 .project-hub-empty p {
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
 .project-hub-empty .button {
@@ -272,14 +262,25 @@
   margin-top: 8px;
 }
 
-@media (max-width: 800px) {
-  .project-hub-form {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    gap: 12px;
+@media (width < 900px) {
+  .project-hub {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 20px;
   }
 
-  .project-hub-aspect {
-    width: 82px;
+  .project-hub h1 {
+    margin-bottom: 0;
+  }
+
+  .project-hub-create {
+    padding-inline-end: 0;
+    border-inline-end: 0;
+  }
+
+  .project-hub-form {
+    grid-template-columns: minmax(120px, 1fr) max-content 76px max-content;
+    align-items: end;
+    gap: 12px;
   }
 
   .project-hub-form > .primary {
@@ -287,7 +288,7 @@
   }
 
   .project-hub-row {
-    grid-template-columns: 78px minmax(0, 1fr) 125px 20px;
+    grid-template-columns: 80px minmax(0, 1fr) max-content 20px;
     gap: 12px;
   }
 
@@ -298,11 +299,11 @@
 
 @media (max-width: 590px) {
   .project-hub h1 {
-    margin-bottom: 18px;
+    padding-bottom: 16px;
   }
 
-  .project-hub-create {
-    padding: 15px;
+  .project-hub-form {
+    grid-template-columns: minmax(0, 1fr) max-content;
   }
 
   .project-hub-name,
@@ -310,18 +311,13 @@
     grid-column: 1 / -1;
   }
 
-  .project-hub-modes button {
-    padding-inline: 5px;
-  }
-
-  .project-hub-index {
-    margin-top: 24px;
+  .project-hub-aspect {
+    width: 76px;
   }
 
   .project-hub-row {
     grid-template-columns: 60px minmax(0, 1fr) 16px;
-    gap: 5px 10px;
-    padding: 12px 10px;
+    gap: 4px 8px;
   }
 
   .project-hub-thumbnail,

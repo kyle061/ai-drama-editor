@@ -1,7 +1,7 @@
 import type { OperationPreview } from "../core/edl";
 import type { AtomicOperationRecord, Clip } from "../core/types";
 import { Check, Crosshair, Play, X } from "lucide-react";
-import { formatTimecode } from "../core/time";
+import { clipDurationMs, formatTimecode } from "../core/time";
 import {
   operationNames,
   operationTarget,
@@ -153,7 +153,15 @@ export function OperationCanvasReview({
   const roughCut = preview.action === "rough-cut";
   const openingTitle = preview.action === "opening-title";
   const sceneSplit = preview.action === "scene-split";
-  const local = roughCut || openingTitle;
+  const fitMusic = preview.action === "fit-music";
+  const trimId = fitMusic
+    ? preview.operations.find((op) => op.operationType === "trim")?.targetId
+    : undefined;
+  const musicBefore =
+    trimId && preview.before.clips.find((clip) => clip.id === trimId);
+  const musicAfter =
+    trimId && preview.after.clips.find((clip) => clip.id === trimId);
+  const local = roughCut || openingTitle || fitMusic;
   const title = openingTitle ? openingTitlePreviewCue(preview) : undefined;
   const updatingTitle =
     !!title && preview.before.cues.some((cue) => cue.id === title.id);
@@ -180,11 +188,13 @@ export function OperationCanvasReview({
                 : "去停顿预览"
               : openingTitle
                 ? "片头标题预览"
-                : sceneSplit
-                  ? "镜头分割预览"
-                  : preview.readOnly
-                    ? "当前时间线无需修改"
-                    : "审阅本次剪辑"}
+                : fitMusic
+                  ? "音乐裁切预览"
+                  : sceneSplit
+                    ? "镜头分割预览"
+                    : preview.readOnly
+                      ? "当前时间线无需修改"
+                      : "审阅本次剪辑"}
           </strong>
           <p>
             {roughCut && candidateCount > 0 ? (
@@ -197,6 +207,11 @@ export function OperationCanvasReview({
                 画面顶部 ·{" "}
                 {title ? `${title.durationMs / 1000} 秒` : formatTimecode(0)} ·{" "}
                 {fadeIn ? "淡入" : "静态"}
+              </>
+            ) : musicBefore && musicAfter ? (
+              <>
+                音乐时长 {formatTimecode(clipDurationMs(musicBefore))} →{" "}
+                {formatTimecode(clipDurationMs(musicAfter))}
               </>
             ) : sceneSplit ? (
               preview.assistantReport?.summary
@@ -379,7 +394,7 @@ export function OperationCanvasReview({
             disabled={busy}
             onClick={() => onLocalResult?.(false)}
           >
-            预览原片
+            {fitMusic ? "试听原音轨" : "预览原片"}
           </button>
           <button
             aria-pressed={localResult}
@@ -387,7 +402,7 @@ export function OperationCanvasReview({
             disabled={busy}
             onClick={() => onLocalResult?.(true)}
           >
-            {roughCut ? "预览粗剪" : "预览标题"}
+            {roughCut ? "预览粗剪" : fitMusic ? "试听裁切结果" : "预览标题"}
           </button>
           {fadeIn && (
             <button disabled={busy} onClick={onReplayOpening}>
@@ -438,11 +453,13 @@ export function OperationCanvasReview({
                   ? updatingTitle
                     ? "更新标题"
                     : "添加标题"
-                  : preview.executionAvailable
-                    ? "批准方案并开始"
-                    : sceneSplit
-                      ? "应用分割"
-                      : "确认整批应用"}
+                  : fitMusic
+                    ? "应用音乐裁切"
+                    : preview.executionAvailable
+                      ? "批准方案并开始"
+                      : sceneSplit
+                        ? "应用分割"
+                        : "确认整批应用"}
           </button>
         )}
       </div>

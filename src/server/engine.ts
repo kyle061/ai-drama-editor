@@ -119,6 +119,10 @@ export class Engine {
       assetId: string,
       atMs: number,
     ) => Promise<{ commands: Command[] }>,
+    public musicFitPreparer?: (
+      project: Project,
+      clipId: string,
+    ) => Promise<{ commands: Command[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -296,6 +300,13 @@ export class Engine {
       throw new AppError("backend", "缺少Go画面布局服务");
     const result = await this.overlayPreparer(p, assetId, atMs);
     return this.mutate(p, result.commands, "添加画中画");
+  }
+  async fitMusic(p: Project, clipId: string) {
+    this.assertIdle(p);
+    if (!this.musicFitPreparer)
+      throw new AppError("backend", "缺少 Go 音乐裁切服务");
+    const { commands } = await this.musicFitPreparer(p, clipId);
+    return this.mutate(p, commands, "对齐视频结尾");
   }
   async batchEdit(p: Project, request: unknown) {
     this.assertIdle(p);

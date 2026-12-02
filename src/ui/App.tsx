@@ -121,6 +121,8 @@ import {
 } from "../core/permissions";
 import type { ProviderDataKind } from "../core/types";
 import "./project-hub.css";
+import "./editor-navigation.css";
+import { MusicDock } from "./MusicDock";
 
 const ProductionPage = lazy(() =>
   import("./ProductionPage").then((module) => ({
@@ -131,12 +133,14 @@ const ProductionPage = lazy(() =>
 type Page =
   | "projects"
   | "editor"
+  | "music"
   | "trends"
   | "captions"
   | "settings"
   | "tasks"
   | "production";
 const editorToolNames: Partial<Record<Page, string>> = {
+  music: "音乐",
   captions: "字幕与翻译",
   production: "创作与配音",
   tasks: "任务与导出",
@@ -401,6 +405,8 @@ export default function App() {
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
   const [newAspect, setNewAspect] = useState<Project["aspect"]>("9:16");
   const input = useRef<HTMLInputElement>(null);
+  const musicInput = useRef<HTMLInputElement>(null);
+  const navigationMenu = useRef<HTMLDetailsElement>(null);
   const edlInput = useRef<HTMLInputElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
@@ -427,7 +433,9 @@ export default function App() {
   const pRef = useRef(project);
   pRef.current = project;
   const localReview =
-    operation?.action === "rough-cut" || operation?.action === "opening-title"
+    operation?.action === "rough-cut" ||
+    operation?.action === "opening-title" ||
+    operation?.action === "fit-music"
       ? operation
       : null;
   const localResult =
@@ -763,6 +771,17 @@ export default function App() {
     setSelected(selectedId);
     seek(at, { ...project, clips: timeline.clips, cues: timeline.cues });
   }
+  function auditionMusicFit(preview: OperationPreview, result: boolean) {
+    const id = preview.operations.find(
+      (op) => op.operationType === "trim",
+    )?.targetId;
+    const clip = preview.after.clips.find((item) => item.id === id);
+    if (!clip) return;
+    const at = clip.timelineInMs + Math.max(0, clipDurationMs(clip) - 3000);
+    showLocalResult(result, at, clip.id);
+    resumePreviewAudio();
+    setPlaying(true);
+  }
   function focusOperation(
     op: AtomicOperationRecord,
     p: Project,
@@ -1003,11 +1022,12 @@ export default function App() {
       }
       if (
         value.preview.action === "rough-cut" ||
-        value.preview.action === "opening-title"
+        value.preview.action === "opening-title" ||
+        value.preview.action === "fit-music"
       ) {
         setPlaying(false);
         setAuditioningResult(false);
-        setSelected("");
+        if (value.preview.action !== "fit-music") setSelected("");
         seek(playhead, next || pRef.current);
         if (value.preview.action === "rough-cut") setRoughCutOpen(!confirm);
       }
@@ -1573,13 +1593,40 @@ export default function App() {
   const nav: { id: Page; title: string; icon: ReactNode }[] = [
     { id: "projects", title: "项目", icon: <FolderOpen /> },
     { id: "editor", title: "剪辑", icon: <PanelsTopLeft /> },
+    { id: "music", title: "音乐", icon: <Music2 /> },
     { id: "captions", title: "字幕", icon: <Captions /> },
-    { id: "production", title: "生产", icon: <WandSparkles /> },
-    { id: "trends", title: "热点", icon: <Flame /> },
+    { id: "production", title: "创作", icon: <WandSparkles /> },
+    { id: "trends", title: "参考", icon: <Flame /> },
     { id: "tasks", title: "任务", icon: <Clapperboard /> },
     { id: "settings", title: "AI 设置", icon: <SlidersHorizontal /> },
   ];
   const activeNavigation = page === "editor" ? editorTool || "editor" : page;
+  function navigate(id: Page) {
+    if (busy || operation) return;
+    if (navigationMenu.current) navigationMenu.current.open = false;
+    if (id !== "trends") setPendingTrendId("");
+    if (id === "projects") void run("刷新项目", refresh);
+    if (project && id !== "projects" && id !== "editor") openEditorTool(id);
+    else {
+      setPage(id);
+      setEditorTool("");
+    }
+    setPlaying(false);
+  }
+  function navigationButton({ id, title, icon }: (typeof nav)[number]) {
+    return (
+      <button
+        key={id}
+        type="button"
+        aria-current={activeNavigation === id ? "page" : undefined}
+        disabled={!!busy || !!operation}
+        onClick={() => navigate(id)}
+      >
+        {icon}
+        <span>{title}</span>
+      </button>
+    );
+  }
 
   const assistantControls = project ? (
     <div className="row">
@@ -1660,8 +1707,25 @@ export default function App() {
   const toolContent = (
     <>
       {!project &&
-        ["production", "captions", "tasks"].includes(page) &&
+        ["production", "captions", "tasks", "music"].includes(page) &&
         projectPicker(page)}
+      {page === "editor" && editorTool === "music" && project && (
+        <MusicDock
+          project={project}
+          selectedId={selected}
+          disabled={blocked}
+          playing={playing}
+          onImport={() => {
+            setPlaying(false);
+            musicInput.current?.click();
+          }}
+          onSelect={selectClip}
+          onAdd={(assetId) => action("append", { assetId }, "加入音轨")}
+          onFit={(clipId) =>
+            void action("fit-music", { clipId }, "预览对齐视频结尾")
+          }
+        />
+      )}
       {(page === "captions" ||
         (page === "editor" && editorTool === "captions")) && (
         <CaptionsPage
@@ -1787,13 +1851,20 @@ export default function App() {
         accept=".mp4,.mov,.mkv,.webm,.m4v,.avi,.mp3,.wav,.m4a,.aac,.ogg,.flac,.png,.jpg,.jpeg,.webp,.srt,.vtt"
         onChange={importFiles}
       />
+      <input
+        ref={musicInput}
+        type="file"
+        aria-label="选择本地音乐文件"
+        multiple
+        hidden
+        accept=".mp3,.wav,.m4a,.aac,.ogg,.flac"
+        onChange={importFiles}
+      />
       <header className="titlebar">
         <button
           className="brand"
-          onClick={() => {
-            void run("刷新项目", refresh);
-            setPage("projects");
-          }}
+          onClick={() => navigate("projects")}
+          disabled={!!busy || !!operation}
           aria-label="AI Auto Studio首页"
         >
           <span className="brand-mark">
@@ -1801,13 +1872,35 @@ export default function App() {
           </span>
           <strong>AI Auto Studio</strong>
         </button>
-        <div className="workspace-breadcrumb">
-          <strong>
-            {page === "editor"
-              ? "剪辑工作台"
-              : nav.find((n) => n.id === page)?.title}
-          </strong>
-        </div>
+        <nav className="editor-navigation" aria-label="工作区导航">
+          {nav.slice(0, 4).map(navigationButton)}
+          <details
+            className="editor-navigation-more"
+            ref={navigationMenu}
+            onBlur={(event) => {
+              if (
+                event.relatedTarget &&
+                !event.currentTarget.contains(event.relatedTarget)
+              )
+                event.currentTarget.open = false;
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}
+          >
+            <summary
+              data-current={nav.slice(4).some((n) => n.id === activeNavigation)}
+            >
+              {nav.slice(4).find((n) => n.id === activeNavigation)?.title ||
+                "更多"}
+              <ChevronDown size={14} aria-hidden="true" />
+            </summary>
+            <div>{nav.slice(4).map(navigationButton)}</div>
+          </details>
+        </nav>
         <div className="titlebar-right">
           {project && page === "editor" && (
             <>
@@ -1856,40 +1949,6 @@ export default function App() {
         </div>
       </header>
       <div className="shell">
-        <nav className="rail" aria-label="工作区导航">
-          {nav.map((n) => (
-            <button
-              key={n.id}
-              className={activeNavigation === n.id ? "active" : ""}
-              aria-current={activeNavigation === n.id ? "page" : undefined}
-              disabled={!!busy}
-              onClick={() => {
-                if (n.id !== "trends") setPendingTrendId("");
-                if (n.id === "projects") void run("刷新项目", refresh);
-                if (project && !["projects", "editor"].includes(n.id))
-                  openEditorTool(n.id);
-                else {
-                  setPage(n.id);
-                  setEditorTool("");
-                }
-                setPlaying(false);
-              }}
-            >
-              {n.icon}
-              <span>
-                {project && page === "editor"
-                  ? (
-                      {
-                        editor: "素材",
-                        trends: "参考",
-                        production: "创作",
-                      } as Partial<Record<Page, string>>
-                    )[n.id] || n.title
-                  : n.title}
-              </span>
-            </button>
-          ))}
-        </nav>
         <main
           ref={editorRoot}
           className={
@@ -2642,14 +2701,18 @@ export default function App() {
                         }
                         options={stepApproval}
                         localResult={auditioningResult}
-                        onLocalResult={(result) =>
+                        onLocalResult={(result) => {
+                          if (operation.action === "fit-music") {
+                            auditionMusicFit(operation, result);
+                            return;
+                          }
                           showLocalResult(
                             result,
                             operation.action === "opening-title"
                               ? CUE_FADE_IN_MS
                               : 0,
-                          )
-                        }
+                          );
+                        }}
                         onReplayOpening={() => {
                           showLocalResult(true);
                           resumePreviewAudio();

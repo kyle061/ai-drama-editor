@@ -188,6 +188,22 @@ func New(options ...Options) http.Handler {
 			}
 			write(w, 200, map[string]any{"commands": commands})
 		}))
+		mux.HandleFunc("POST /api/v1/editor/music-fit", protect(func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				Project editor.Project `json:"project"`
+				ClipID  string         `json:"clipId"`
+			}
+			if err := decode(w, r, &body); err != nil {
+				write(w, 422, map[string]string{"code": "music_fit_input", "error": "无效的音乐对齐请求"})
+				return
+			}
+			commands, err := editor.MusicFitCommands(body.Project, body.ClipID)
+			if err != nil {
+				write(w, 422, map[string]string{"code": "music_fit_input", "error": err.Error()})
+				return
+			}
+			write(w, 200, map[string]any{"commands": commands})
+		}))
 		for _, phase := range []string{"context", "prepare"} {
 			mux.HandleFunc("POST /api/v1/editor/batch/"+phase, protect(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
