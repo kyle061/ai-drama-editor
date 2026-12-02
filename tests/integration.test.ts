@@ -98,6 +98,123 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("真实本地媒体工作流", () => {
+  it("从真实画面切换生成可取消、可撤销的分割预览并导出", async () => {
+    const fixturePath = path.join(root, "hard-cuts-fixture.mp4");
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=160x90:r=30:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=white:s=160x90:r=30:d=1",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=black:s=160x90:r=30:d=1",
+      "-filter_complex",
+      "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+      "-map",
+      "[v]",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      fixturePath,
+    ]);
+    const bytes = await fs.readFile(fixturePath);
+    const project: Project = await call("/projects", {
+      name: "画面分割验收夹具",
+      mode: "edit",
+      aspect: "16:9",
+    });
+    const route = "/projects/" + project.id;
+    const upload = await fetch(
+      service.url + "/api" + route + "/upload?name=hard-cuts-fixture.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(bytes),
+      },
+    );
+    expect(upload.ok).toBe(true);
+    const imported: Project = await confirmPreview(await upload.json());
+    const clipId = imported.clips[0].id;
+    const baseline: Project = await call(route + "/edit", {
+      label: "裁切测试素材起点",
+      commands: [{ type: "trim", clipId, sourceInMs: 500 }],
+    });
+    const file = path.join(baseline.directory, "project.json");
+    const savedBefore = await fs.readFile(file);
+    const prepare = (): Promise<OperationPreview> =>
+      request(route + "/scene-split", { clipId });
+    await expect(
+      request(route + "/scene-split", { clipId, cuts: [750] }),
+    ).rejects.toThrow();
+
+    const first = await prepare();
+    expect(first.kind).toBe("operation-preview");
+    expect(first.action).toBe("scene-split");
+    expect(first.operations.map((item) => item.operationType)).toEqual([
+      "split",
+      "split",
+    ]);
+    expect(first.before.clips).toEqual(baseline.clips);
+    expect(first.after.durationMs).toBe(first.before.durationMs);
+    expect(
+      first.after.clips
+        .slice()
+        .sort((a, b) => a.timelineInMs - b.timelineInMs)
+        .map((clip) => [clip.sourceInMs, clip.sourceOutMs, clip.timelineInMs]),
+    ).toEqual([
+      [500, 1000, 0],
+      [1000, 2000, 500],
+      [2000, 3000, 1500],
+    ]);
+    expect(await fs.readFile(file)).toEqual(savedBefore);
+    await request(route + "/discard-operation", { previewId: first.id });
+    expect(await request(route + "/pending-operation")).toBeNull();
+    expect(await fs.readFile(file)).toEqual(savedBefore);
+
+    const second = await prepare();
+    const storedMedia = baseline.assets[0].path;
+    await fs.appendFile(storedMedia, Buffer.from([0]));
+    try {
+      await expect(confirmPreview(second)).rejects.toThrow(/素材|源文件/);
+      expect(await fs.readFile(file)).toEqual(savedBefore);
+    } finally {
+      await fs.writeFile(storedMedia, bytes);
+    }
+    const confirmed: Project = await confirmPreview(second);
+    expect(confirmed.clips).toEqual(second.after.clips);
+    expect(confirmed.history).toHaveLength(baseline.history.length + 1);
+    expect(confirmed.history.at(-1)?.operations).toEqual(second.operations);
+    expect((await call(route + "/undo", {})).clips).toEqual(baseline.clips);
+    expect((await call(route + "/redo", {})).clips).toEqual(confirmed.clips);
+
+    await call(route + "/export", {});
+    const rendered = await waitForDone(project.id);
+    expect(rendered.jobs.at(-1)?.state).toBe("completed");
+    const output = rendered.deliverables.find((item) => item.kind === "mp4")!;
+    await run(binaries.ffmpeg, [
+      "-v",
+      "error",
+      "-xerror",
+      "-i",
+      output.path,
+      "-f",
+      "null",
+      "-",
+    ]);
+    expect(
+      (await probe(output.path, "output.mp4")).durationMs / 1000,
+    ).toBeCloseTo(2.5, 1);
+    expect(await fs.readFile(baseline.assets[0].path)).toEqual(bytes);
+  });
   it("无 Key 本地去停顿可审阅、取消、核对素材、整批撤销并导出成片", async () => {
     const source = path.join(root, "pause-fixture.mp4");
     await run(binaries.ffmpeg, [

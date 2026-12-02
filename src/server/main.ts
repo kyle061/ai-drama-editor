@@ -597,7 +597,9 @@ export async function startServer(
           }
           return;
         }
-        if (action === "rough-cut" || action === "rough-cut-selection") {
+        if (
+          ["rough-cut", "rough-cut-selection", "scene-split"].includes(action)
+        ) {
           const selection =
             action === "rough-cut-selection"
               ? z

@@ -55,6 +55,7 @@ import {
   CheckCircle2,
   Settings2,
   History,
+  SquareSplitHorizontal,
 } from "lucide-react";
 import type {
   Project,
@@ -144,6 +145,7 @@ const editorToolNames: Partial<Record<Page, string>> = {
 };
 const shortTime = (ms: number) =>
   formatTimecode(ms).replace(/^00:/, "").slice(0, -1);
+const sceneDetectionLabel = "正在检测镜头切换…";
 const phaseLabels: Record<string, string> = {
   idle: "尚无方案",
   ready: "待确认方案",
@@ -502,7 +504,8 @@ export default function App() {
   const inlineReview =
     page === "editor" &&
     !!operation &&
-    (!!operation.executionAvailable ||
+    (operation.action === "scene-split" ||
+      !!operation.executionAvailable ||
       !!operation.assistantReport ||
       !!localReview);
   const completedHint =
@@ -966,8 +969,9 @@ export default function App() {
     if (!value || requesting.current) return;
     if (
       confirm &&
-      value.preview.action === "rough-cut" &&
-      (value.preview.readOnly || operationInvalid || roughCutUpdate)
+      (value.preview.readOnly ||
+        operationInvalid ||
+        (value.preview.action === "rough-cut" && roughCutUpdate))
     )
       return;
     if (confirm && value.preview.executionAvailable && !executionReady) {
@@ -1265,6 +1269,27 @@ export default function App() {
     } finally {
       setRoughCutDetecting(false);
     }
+  }
+  function prepareSceneSplit() {
+    if (blocked || requesting.current || !project) return;
+    const clip = project.clips.find((item) => item.id === selected);
+    const asset = project.assets.find((item) => item.id === clip?.assetId);
+    if (clip?.track !== "video" || asset?.kind !== "video") {
+      setNotice("请先在时间线上选中要分割的视频片段。");
+      return;
+    }
+    if (asset.status !== "ready" || clip.locked || clip.mustKeep) {
+      setNotice("请选择素材可用、未锁定且未标记为必保的视频片段。");
+      return;
+    }
+    if (clip.transitionIn || clip.audioStatus === "imported") {
+      setNotice("请选择未加淡入转场、未替换音频的视频片段。");
+      return;
+    }
+    setNotice("");
+    setRoughCutOpen(false);
+    setPlaying(false);
+    void action("scene-split", { clipId: clip.id }, sceneDetectionLabel);
   }
   async function generateAssistant() {
     if (!project || blocked || savedTaskBusy) return;
@@ -2244,18 +2269,41 @@ export default function App() {
                       导入素材
                     </Button>
                     {project.mode === "edit" && (
-                      <div className="rough-cut-tool">
-                        <button
-                          className="button"
-                          aria-expanded={roughCutOpen && !operation}
-                          aria-controls="rough-cut-settings"
-                          disabled={blocked}
-                          onClick={() => setRoughCutOpen((open) => !open)}
-                        >
-                          <Scissors size={15} />
-                          去掉长停顿
-                        </button>
-                      </div>
+                      <>
+                        <div className="rough-cut-tool">
+                          <button
+                            className="button"
+                            aria-expanded={roughCutOpen && !operation}
+                            aria-controls="rough-cut-settings"
+                            disabled={blocked}
+                            onClick={() => setRoughCutOpen((open) => !open)}
+                          >
+                            <Scissors size={15} />
+                            去掉长停顿
+                          </button>
+                        </div>
+                        <div>
+                          <button
+                            type="button"
+                            className="button"
+                            title="检测所选视频片段的镜头切换并预览分割"
+                            disabled={blocked}
+                            aria-busy={
+                              busy === sceneDetectionLabel && !operation
+                            }
+                            aria-label="按镜头分割"
+                            onClick={prepareSceneSplit}
+                          >
+                            <SquareSplitHorizontal
+                              size={15}
+                              aria-hidden="true"
+                            />
+                            {busy === sceneDetectionLabel && !operation
+                              ? "检测镜头中…"
+                              : "按镜头分割"}
+                          </button>
+                        </div>
+                      </>
                     )}
                     <Button
                       primary
@@ -2785,7 +2833,11 @@ export default function App() {
                             onProgress={acceptExecutionProgress}
                             onReplay={replayOperation}
                             onCommit={() => void finishOperation(true, true)}
-                            onRevise={reviseCanvasPlan}
+                            onRevise={
+                              operation.action === "scene-split"
+                                ? undefined
+                                : reviseCanvasPlan
+                            }
                             onDiscard={(takeover) =>
                               void discardExecution(takeover)
                             }
@@ -2864,9 +2916,13 @@ export default function App() {
                             ? "停顿审阅"
                             : operation.action === "opening-title"
                               ? "片头审阅"
-                              : "剪辑审阅"}
+                              : operation.action === "scene-split"
+                                ? "镜头分割审阅"
+                                : "剪辑审阅"}
                         </h2>
-                        {operation.executionAvailable && (
+                        {(operation.executionAvailable ||
+                          (operation.action === "scene-split" &&
+                            !operation.readOnly)) && (
                           <span>
                             {executionView
                               ? `${executionView.cursor} / ${executionView.total} 已暂存`
@@ -3560,7 +3616,11 @@ export default function App() {
       </div>
       <footer className="statusbar">
         <span className={"status-dot " + (busy ? "working" : "")} />
-        <span>{busy || (boot ? "本地服务已连接" : "正在连接本地服务")}</span>
+        <span role="status">
+          {busy === sceneDetectionLabel && operation?.action === "scene-split"
+            ? "镜头分割审阅中"
+            : busy || (boot ? "本地服务已连接" : "正在连接本地服务")}
+        </span>
         <span className="status-spacer" />
       </footer>
       {error && (

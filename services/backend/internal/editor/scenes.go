@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"math"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -36,6 +35,12 @@ type SceneReport struct {
 var sceneTime = regexp.MustCompile(`pts_time:([-+0-9.eE]+)`)
 var sceneScore = regexp.MustCompile(`lavfi\.scene_score=([-+0-9.eE]+)`)
 
+const sceneCandidateLimit = 300
+
+func sceneInputOptions() []string {
+	return []string{"-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,m4v"}
+}
+
 // DetectSourceScenes measures visual changes; no model or timeline mutation.
 func DetectSourceScenes(ctx context.Context, p Project) (SceneReport, error) {
 	report := SceneReport{Type: "source-scenes", Algorithm: "ffmpeg-scene-v1", Threshold: 0.30, Sources: []SourceScenes{}, Scope: "FFmpeg逐帧缩放至320像素宽，以scene>0.30检测画面切换候选；每项可回溯素材ID、内容SHA-256和源时间。不识别剧情、人物或精彩程度，不自动切割时间线。最多16份视频、全任务300个候选，达到上限明确标记。"}
@@ -52,54 +57,49 @@ func DetectSourceScenes(ctx context.Context, p Project) (SceneReport, error) {
 	if len(assets) == 0 || len(assets) > 16 {
 		return report, errors.New("请在工程中准备1～16份可用视频后再检测场景切换")
 	}
-	remaining := 300
+	remaining := sceneCandidateLimit
 	for _, asset := range assets {
 		if err = ctx.Err(); err != nil {
 			return report, err
 		}
-		file, err := filepath.Abs(asset.Path)
-		if err != nil {
-			return report, errors.New("源素材路径无效")
-		}
-		real, err := filepath.EvalSymlinks(file)
-		// Permit an alias of the workspace root (/var on macOS), while still
-		// rejecting links inside the owned project directory.
-		logicalDirectory, pathErr := filepath.Abs(p.Directory)
-		expected := file
-		if within(logicalDirectory, file) {
-			relative, _ := filepath.Rel(logicalDirectory, file)
-			expected = filepath.Join(directory, relative)
-		}
-		if err != nil || pathErr != nil || real != expected || !within(directory, real) {
-			return report, errors.New("源素材缺失、是符号链接或不属于当前工程")
-		}
-		info, err := os.Stat(real)
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > 1<<30 {
-			return report, errors.New("源视频必须是有效常规文件且不超过1GB")
-		}
-		digest, err := qualityHash(ctx, real)
+		scenes, err := detectAssetScenes(ctx, p, directory, asset, remaining)
 		if err != nil {
 			return report, err
 		}
-		if asset.ContentSHA256 != "" && asset.ContentSHA256 != digest {
-			return report, errors.New("素材内容与导入时不同，请重新导入后检测")
-		}
-		metadata, err := probe(ctx, real, filepath.Base(real))
-		if err != nil || metadata.Width <= 0 || metadata.DurationMS <= 0 {
-			return report, errors.New("源视频元数据无效或文件损坏")
-		}
-		cuts, truncated, err := detectSceneCuts(ctx, real, metadata.DurationMS, remaining)
-		if err != nil {
-			return report, err
-		}
-		after, err := qualityHash(ctx, real)
-		if err != nil || after != digest {
-			return report, errors.New("检测期间源素材发生变化，请重新检测")
-		}
-		report.Sources = append(report.Sources, SourceScenes{AssetID: asset.ID, SHA256: digest, DurationMS: metadata.DurationMS, Cuts: cuts, Truncated: truncated})
-		remaining -= len(cuts)
+		report.Sources = append(report.Sources, scenes)
+		remaining -= len(scenes.Cuts)
 	}
 	return report, nil
+}
+
+func detectAssetScenes(ctx context.Context, p Project, directory string, asset Asset, limit int) (SourceScenes, error) {
+	file, err := roughCutFile(p, directory, asset)
+	if err != nil {
+		return SourceScenes{}, err
+	}
+	digest, err := roughCutHash(ctx, file, asset)
+	if err != nil {
+		return SourceScenes{}, err
+	}
+	metadata, err := probeWithInputOptions(ctx, file, filepath.Base(file), sceneInputOptions()...)
+	if ctx.Err() != nil {
+		return SourceScenes{}, ctx.Err()
+	}
+	if err != nil || metadata.Width <= 0 || metadata.DurationMS <= 0 {
+		return SourceScenes{}, errors.New("源视频元数据无效或文件损坏")
+	}
+	cuts, truncated, err := detectSceneCuts(ctx, file, metadata.DurationMS, limit)
+	if err != nil {
+		return SourceScenes{}, err
+	}
+	after, err := qualityHash(ctx, file)
+	if ctx.Err() != nil {
+		return SourceScenes{}, ctx.Err()
+	}
+	if err != nil || after != digest {
+		return SourceScenes{}, errors.New("检测期间源素材发生变化，请重新检测")
+	}
+	return SourceScenes{AssetID: asset.ID, SHA256: digest, DurationMS: metadata.DurationMS, Cuts: cuts, Truncated: truncated}, nil
 }
 
 func parseSceneLines(source io.Reader, duration float64, limit int) ([]SceneCut, bool, error) {
@@ -140,7 +140,9 @@ func parseSceneLines(source io.Reader, duration float64, limit int) ([]SceneCut,
 }
 
 func detectSceneCuts(ctx context.Context, file string, duration float64, limit int) ([]SceneCut, bool, error) {
-	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "info", "-xerror", "-i", file, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=320:-2,select=gt(scene\\,0.30),metadata=print", "-fps_mode", "vfr", "-f", "null", "-")
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "info", "-xerror"}, sceneInputOptions()...)
+	args = append(args, "-i", file, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=320:-2,select=gt(scene\\,0.30),metadata=print", "-fps_mode", "vfr", "-f", "null", "-")
+	cmd := exec.CommandContext(ctx, binary("ffmpeg"), args...)
 	cmd.Stdout = io.Discard
 	stderr, err := cmd.StderrPipe()
 	if err != nil {

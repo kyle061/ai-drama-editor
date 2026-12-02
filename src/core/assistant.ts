@@ -81,7 +81,21 @@ export interface OpeningTitleOptions {
   animation?: "fade-in";
   cueId?: string;
 }
+export type SceneSplitResult = Pick<Project, "clips" | "cues"> & {
+  operations: AtomicOperationRecord[];
+  sourceHashes: Record<string, string>;
+};
+
 export interface AssistantExecutor {
+  sceneSplit?(
+    project: Project,
+    clipId: string,
+    signal?: AbortSignal,
+  ): Promise<SceneSplitResult>;
+  verifySceneSplit?(
+    project: Project,
+    sourceHashes: Record<string, string>,
+  ): Promise<{ verified: true }>;
   openingTitle?(
     project: Project,
     options: OpeningTitleOptions,

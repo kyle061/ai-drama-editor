@@ -124,6 +124,7 @@ export const PREVIEW_ACTIONS = new Set([
   "ai-edit",
   "saved-ai-edit",
   "rough-cut",
+  "scene-split",
   "opening-title",
   "caption-style",
   "batch-edit",
@@ -139,6 +140,14 @@ async function applyAction(
   switch (action) {
     case "batch-edit": {
       await engine.batchEdit(p, body);
+      break;
+    }
+    case "scene-split": {
+      const input = z
+        .object({ clipId: z.string().min(1).max(200) })
+        .strict()
+        .parse(body);
+      await engine.sceneSplit(p, input.clipId);
       break;
     }
     case "saved-ai-edit": {
@@ -499,6 +508,7 @@ class PreviewStore extends Store {
 }
 const labels: Record<string, string> = {
   "rough-cut": "去掉长停顿",
+  "scene-split": "按镜头分割",
   "opening-title": "添加片头标题",
   "saved-ai-edit": "预览已保存的AI剪辑方案",
   "ai-edit": "AI自动剪辑与字幕",
@@ -525,6 +535,7 @@ const revision = (p: Project) =>
   createHash("sha256").update(JSON.stringify(p)).digest("hex");
 type Staged = {
   roughCutSourceHashes?: Record<string, string>;
+  sceneSplitSourceHashes?: Record<string, string>;
   executionStarted?: boolean;
   assistantTaskId?: string;
   preview: OperationPreview;
@@ -739,11 +750,13 @@ export class OperationService {
           "saved-ai-edit",
           "ai-edit",
           "batch-edit",
+          "scene-split",
           "transcribe",
           "translate",
           "production-captions",
           "production-assembly",
-        ].includes(action)
+        ].includes(action) &&
+        !preview.readOnly
       ) {
         const capability = await this.execution.check(
           p,
@@ -773,6 +786,7 @@ export class OperationService {
       });
       const next: Staged = {
         roughCutSourceHashes: engine.roughCutSourceHashes,
+        sceneSplitSourceHashes: engine.sceneSplitSourceHashes,
         assistantTaskId,
         preview,
         project: draft,
@@ -852,6 +866,14 @@ export class OperationService {
           );
           if (!verification?.verified)
             throw new AppError("backend", "停顿粗剪需要确认源文件未修改");
+        }
+        if (staged.sceneSplitSourceHashes) {
+          const verification = await this.engine.assistant?.verifySceneSplit?.(
+            p,
+            staged.sceneSplitSourceHashes,
+          );
+          if (!verification?.verified)
+            throw new AppError("backend", "镜头分割需要确认源素材未修改");
         }
         await this.store.save(next);
         this.store.projects.set(p.id, next);

@@ -152,6 +152,7 @@ export function OperationCanvasReview({
 }) {
   const roughCut = preview.action === "rough-cut";
   const openingTitle = preview.action === "opening-title";
+  const sceneSplit = preview.action === "scene-split";
   const local = roughCut || openingTitle;
   const title = openingTitle ? openingTitlePreviewCue(preview) : undefined;
   const updatingTitle =
@@ -179,9 +180,11 @@ export function OperationCanvasReview({
                 : "去停顿预览"
               : openingTitle
                 ? "片头标题预览"
-                : preview.readOnly
-                  ? "当前时间线无需修改"
-                  : "审阅本次剪辑"}
+                : sceneSplit
+                  ? "镜头分割预览"
+                  : preview.readOnly
+                    ? "当前时间线无需修改"
+                    : "审阅本次剪辑"}
           </strong>
           <p>
             {roughCut && candidateCount > 0 ? (
@@ -195,6 +198,8 @@ export function OperationCanvasReview({
                 {title ? `${title.durationMs / 1000} 秒` : formatTimecode(0)} ·{" "}
                 {fadeIn ? "淡入" : "静态"}
               </>
+            ) : sceneSplit ? (
+              preview.assistantReport?.summary
             ) : !preview.readOnly ? (
               <>
                 {formatTimecode(preview.before.durationMs)} →{" "}
@@ -214,6 +219,7 @@ export function OperationCanvasReview({
         </button>
       </div>
       {detailsHost &&
+        (!sceneSplit || !preview.readOnly) &&
         createPortal(
           <section className="canvas-plan-details" aria-label="完整方案与变化">
             <h2>
@@ -333,7 +339,7 @@ export function OperationCanvasReview({
                 onLocate={onLocate}
               />
             )}
-            {!local && preview.assistantReport && (
+            {!local && !sceneSplit && preview.assistantReport && (
               <AssistantReportView report={preview.assistantReport} />
             )}
             {!roughCut &&
@@ -405,7 +411,7 @@ export function OperationCanvasReview({
                 ? "完成"
                 : "返回设置"
               : "完成"
-            : local
+            : local || sceneSplit
               ? "取消"
               : "否决方案"}
         </button>
@@ -434,7 +440,9 @@ export function OperationCanvasReview({
                     : "添加标题"
                   : preview.executionAvailable
                     ? "批准方案并开始"
-                    : "确认整批应用"}
+                    : sceneSplit
+                      ? "应用分割"
+                      : "确认整批应用"}
           </button>
         )}
       </div>

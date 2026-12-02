@@ -503,6 +503,7 @@ describe("EDL 与原子操作预览", () => {
     expect(await result).toBeUndefined();
     expect(store.get(p.id).history).toHaveLength(0);
     expect(needsOperationReview("restore-edl", {})).toBe(true);
+    expect(needsOperationReview("scene-split", { clipId: "clip" })).toBe(true);
     expect(needsOperationReview("translate", {})).toBe(true);
     expect(needsOperationReview("transcribe", {})).toBe(true);
     expect(needsOperationReview("production-captions", {})).toBe(true);

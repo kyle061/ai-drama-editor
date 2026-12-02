@@ -325,6 +325,38 @@ export class Engine {
   }
   roughCutSourceHashes?: Record<string, string>;
   roughCutReview?: RoughCutReview;
+  sceneSplitSourceHashes?: Record<string, string>;
+  async sceneSplit(p: Project, clipId: string) {
+    this.assertIdle(p);
+    if (!this.assistant?.sceneSplit)
+      throw new AppError("backend", "缺少本地镜头检测服务");
+    const signal = this.assistantRun?.signal;
+    const result = await this.assistant.sceneSplit(p, clipId, signal);
+    signal?.throwIfAborted();
+    const count = result.operations.length;
+    if (count && !Object.keys(result.sourceHashes || {}).length)
+      throw new AppError("backend", "镜头检测缺少源素材校验结果");
+    this.sceneSplitSourceHashes = count ? result.sourceHashes : undefined;
+    return this.applyAssistantResult(
+      p,
+      {
+        project: { ...p, clips: result.clips, cues: result.cues },
+        operations: result.operations,
+        report: {
+          summary: count
+            ? `检测到 ${count} 个可分割的画面切点。分割保留原有内容和时长。`
+            : "所选片段内没有可分割的画面切点。",
+          summarySource: "validated-result",
+          durationMs: timelineDurationMs(result.clips),
+          subtitleCount: result.cues.length,
+          clips: [],
+          removedClipIds: [],
+        },
+      },
+      undefined,
+      "按镜头分割",
+    );
+  }
   async openingTitle(
     p: Project,
     options: import("../core/assistant.js").OpeningTitleOptions,

@@ -45,7 +45,13 @@ func run(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return stdout.Bytes(), nil
 }
 func probe(ctx context.Context, file, name string) (Asset, error) {
-	data, err := run(ctx, "ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", file)
+	return probeWithInputOptions(ctx, file, name)
+}
+
+func probeWithInputOptions(ctx context.Context, file, name string, inputOptions ...string) (Asset, error) {
+	args := []string{"-v", "error", "-show_format", "-show_streams", "-of", "json"}
+	args = append(args, inputOptions...)
+	data, err := run(ctx, "ffprobe", append(args, file)...)
 	if err != nil {
 		return Asset{}, err
 	}

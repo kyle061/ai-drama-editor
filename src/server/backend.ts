@@ -157,6 +157,14 @@ export async function startBackend(directory: string) {
     assistant: {
       openingTitle: (project, options) =>
         request("/editor/opening-title", { project, options }),
+      sceneSplit: (project, clipId, signal) =>
+        request("/editor/scene-split", { project, clipId }, 125000, signal),
+      verifySceneSplit: (project, sourceHashes) =>
+        request(
+          "/editor/scene-split/verify",
+          { project, sourceHashes },
+          125000,
+        ),
       roughCut: (project, options, signal) =>
         request("/editor/rough-cut", { project, options }, 125000, signal),
       selectRoughCut: (project, review, sourceHashes, signal) =>

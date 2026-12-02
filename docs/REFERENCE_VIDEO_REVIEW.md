@@ -136,3 +136,13 @@ Lottie-web（MIT）提供按帧定位的 SVG 或 Canvas 动画预览，可作为
 12 月 1 日复看约 00:03–00:04，镜头从预览和多轨时间线移向预览左侧的操作列表，能看到多条彩色连接线从左侧列表延伸至时间线附近。操作的具体文字和产品内部执行方式仍无法从画面核实。
 
 工作台采用同屏预览、全宽多轨时间线和侧边记录。桌面执行期间把动作列表放在预览左侧，连线按动作的真实时间和轨道定位。收到引擎回执后展示分割、裁切、移位、删除和字幕的实际轨道变化。已保存的操作可从记录定位。具体审批流程见[画布审批](CANVAS_APPROVAL.md)。
+
+## 10. 公开实现与主时间线接入
+
+| 能力 | 公开做法 | 项目落点 |
+| --- | --- | --- |
+| 画面切点 | PySceneDetect 根据相邻帧变化检测硬切，自适应算法再比较附近帧的变化。Premiere 把切点用于标记或分割。 | 复用 Go 已有 FFmpeg 帧差检测。在主时间线选择一个视频片段后，生成可定位、可审阅的分割批次。[PySceneDetect 算法](https://www.scenedetect.com/api/) · [Premiere 场景剪辑检测](https://helpx.adobe.com/uk/premiere/desktop/edit-projects/change-clip-sequence/detect-edit-points-using-scene-edit-detection.html) |
+| 口播粗剪 | Auto-Editor 以音量和运动规则产生可交换的时间线。Premiere 从转录稿定位停顿、填充词或说话人后删除相关片段。 | 保留已有音量去停顿闭环。词级删减需有可核对的词时间戳，并复用现有转写、字幕校对和编辑预览。[Auto-Editor 实现](https://github.com/WyattBlue/auto-editor) · [Premiere 转录剪辑](https://helpx.adobe.com/premiere/desktop/edit-projects/edit-video-using-text-based-editing/detect-and-delete-pauses-in-transcripts.html) |
+| 长视频选段 | CapCut 公开描述高光、字幕与多语言的产品流程。 | 后续语义选段可把已转写句段及镜头边界交给现有 Model Gateway，输出带源时间的候选，继续走 EDL 与画布确认。供应商算法细节未由该资料公开。[CapCut 长视频选段](https://www.capcut.com/tools/ai-long-video-to-short-video) |
+
+本地镜头分割仅使用画面变化为切点依据，按所选片段的源入点和时间线位置换算。结果经原子分割生成 EDL 预览，与原画布共用整体批准、逐步执行和整批撤销。导入源文件和总时长保留。声音或画面内容的语义评分后续独立验收。

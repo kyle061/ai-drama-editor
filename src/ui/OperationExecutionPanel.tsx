@@ -94,7 +94,7 @@ export function OperationExecutionPanel({
   onLocate: (clipId: string, atMs: number) => void;
   options: StepApprovalOptions;
   onOptions: (options: StepApprovalOptions) => void;
-  onRevise: (goal: string) => Promise<void>;
+  onRevise?: (goal: string) => Promise<void>;
   detailsHost: HTMLElement | null;
   initialView?: OperationExecution | null;
 }) {
@@ -435,22 +435,24 @@ export function OperationExecutionPanel({
           >
             批准并执行本步
           </button>
-          <button
-            className="button canvas-veto"
-            disabled={
-              disabled ||
-              working ||
-              !!error ||
-              denied ||
-              view?.state !== "running"
-            }
-            onClick={() => {
-              setDenied(true);
-              void control("pause");
-            }}
-          >
-            否决本步并修改方案
-          </button>
+          {onRevise && (
+            <button
+              className="button canvas-veto"
+              disabled={
+                disabled ||
+                working ||
+                !!error ||
+                denied ||
+                view?.state !== "running"
+              }
+              onClick={() => {
+                setDenied(true);
+                void control("pause");
+              }}
+            >
+              否决本步并修改方案
+            </button>
+          )}
           <button
             className="button"
             disabled={
@@ -478,8 +480,11 @@ export function OperationExecutionPanel({
       </section>
       {detailsHost &&
         createPortal(
-          <div className="canvas-step-details" aria-label="步骤与修订详情">
-            {denied && (
+          <div
+            className="canvas-step-details"
+            aria-label={onRevise ? "步骤与修订详情" : "步骤详情"}
+          >
+            {denied && onRevise && (
               <form
                 className="canvas-revision"
                 onSubmit={(e) => {
@@ -536,7 +541,7 @@ export function OperationExecutionPanel({
                 </p>
               </form>
             )}
-            {!denied && view?.state === "paused" && (
+            {onRevise && !denied && view?.state === "paused" && (
               <button
                 className="button"
                 disabled={disabled}
@@ -636,7 +641,8 @@ export function OperationExecutionPanel({
               </button>
             </div>
             <p className="mt-auto leading-5 text-[var(--muted)]">
-              否决暂停本批，不跳过有依赖的命令；可修改要求后重新审阅。全部完成后一次保存，可整批撤销。切到后台或离开窗口会停止倒计时，返回后手动继续。
+              {onRevise && "否决会暂停本批，可修改要求后重新审阅。"}
+              全部完成后一次保存，可整批撤销。切到后台或离开窗口会停止倒计时，返回后手动继续。
             </p>
           </div>,
           detailsHost,

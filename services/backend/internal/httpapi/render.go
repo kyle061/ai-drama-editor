@@ -8,6 +8,41 @@ import (
 )
 
 func registerRenderer(mux *http.ServeMux, renderer *editor.Renderer, protect func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("POST /api/v1/editor/scene-split", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Project editor.Project `json:"project"`
+			ClipID  string         `json:"clipId"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "scene_split_input", "error": "无效的镜头分割检测请求"})
+			return
+		}
+		value, err := renderer.PrepareSceneSplit(r.Context(), body.Project, body.ClipID)
+		if errors.Is(err, context.DeadlineExceeded) {
+			write(w, http.StatusGatewayTimeout, map[string]string{"code": "scene_split_timeout", "error": "检测镜头切换超时，请使用较短的源视频后重试"})
+			return
+		}
+		if err != nil {
+			write(w, 422, map[string]string{"code": "scene_split_input", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
+	mux.HandleFunc("POST /api/v1/editor/scene-split/verify", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Project      editor.Project    `json:"project"`
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "scene_split_input", "error": "无效的镜头分割验证请求"})
+			return
+		}
+		if err := renderer.VerifySceneSplitSource(r.Context(), body.Project, body.SourceHashes); err != nil {
+			write(w, 422, map[string]string{"code": "scene_split_source", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]bool{"verified": true})
+	}))
 	mux.HandleFunc("POST /api/v1/editor/rough-cut", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Project editor.Project         `json:"project"`
