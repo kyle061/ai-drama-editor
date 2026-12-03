@@ -425,7 +425,20 @@ export const MotionStage = React.memo(function MotionStage({
                 pointerEvents: onUpdateOverlay ? "auto" : "none",
               }}
             >
-              {editingOverlayId === ov.id && onUpdateOverlay ? (
+              {ov.type === "image" && ov.imageSrc ? (
+                <img
+                  src={ov.imageSrc}
+                  alt={ov.label || ov.text || "Overlay"}
+                  draggable={false}
+                  style={{
+                    display: "block",
+                    width: (ov.widthPx ?? 240) * scaleFactor,
+                    maxWidth: displayWidth * 0.72,
+                    borderRadius: 12 * scaleFactor,
+                    objectFit: "contain",
+                  }}
+                />
+              ) : editingOverlayId === ov.id && onUpdateOverlay ? (
                 <input
                   type="text"
                   autoFocus

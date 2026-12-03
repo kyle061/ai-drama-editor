@@ -23,6 +23,7 @@ if (process.env.AUTO_STUDIO_USER_DATA_DIR) {
 let service;
 let window;
 let ipcRegistered = false;
+let activeRender = null;
 const primaryInstance = app.requestSingleInstanceLock();
 
 app.on("second-instance", () => {
@@ -387,6 +388,13 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   let ffErr = "";
   let ffClosed = false;
   let stdinError = null;
+  const renderToken = {
+    ffmpeg,
+    offscreen,
+    outputPath,
+    canceled: false,
+  };
+  activeRender = renderToken;
   ffmpeg.stderr.on("data", (d) => (ffErr += d.toString()));
   ffmpeg.stdin.on("error", (err) => {
     stdinError = err;
@@ -429,6 +437,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
     );
 
     for (let i = 0; i < totalFrames; i++) {
+      if (renderToken.canceled) {
+        throw new Error("RENDER_CANCELED");
+      }
       if (ffClosed || stdinError) {
         throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
       }
@@ -469,8 +480,16 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         // ignore cleanup error
       }
     }
+    if (renderToken.canceled || (err && err.message === "RENDER_CANCELED")) {
+      // Remove any partial output file so canceled exports never leave corrupt artifacts
+      await fsp.unlink(outputPath).catch(() => undefined);
+      notify(0, "已取消导出并清理临时文件");
+      return { ok: false, canceled: true, outputPath, frames: 0, durationSec };
+    }
+    await fsp.unlink(outputPath).catch(() => undefined);
     throw err;
   } finally {
+    if (activeRender === renderToken) activeRender = null;
     if (!offscreen.isDestroyed()) offscreen.destroy();
   }
 
@@ -543,6 +562,26 @@ function registerDesktopIpc() {
     const outputPath = options?.outputPath;
     if (!outputPath) throw new Error("未指定导出文件路径");
     return renderOffscreenMp4(outputPath, options);
+  });
+
+  ipcMain.handle("desktop:cancel-render", async () => {
+    if (!activeRender) return { canceled: false };
+    activeRender.canceled = true;
+    try {
+      activeRender.ffmpeg.stdin.destroy();
+      activeRender.ffmpeg.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    try {
+      if (!activeRender.offscreen.isDestroyed()) {
+        activeRender.offscreen.destroy();
+      }
+    } catch {
+      // ignore
+    }
+    await fsp.unlink(activeRender.outputPath).catch(() => undefined);
+    return { canceled: true };
   });
 
   ipcMain.handle("desktop:reveal-in-folder", async (_event, filePath) => {

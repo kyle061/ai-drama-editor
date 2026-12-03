@@ -400,36 +400,86 @@ function shiftBoundSubtitles(
   return timeline.subtitleTrack
     .map((s) => {
       const midpoint = (s.start + s.end) / 2;
-      const bound = midpoint >= oldStart - 0.05 && midpoint <= oldEnd + 0.05;
+      const overlaps = s.end > oldStart + 0.02 && s.start < oldEnd - 0.02;
+      const bound =
+        (midpoint >= oldStart - 0.05 && midpoint <= oldEnd + 0.05) ||
+        (clampStart !== undefined && overlaps);
       if (!bound) return s;
       let nextStart = Number(Math.max(0, s.start + delta).toFixed(3));
       let nextEnd = Number(Math.max(nextStart + 0.1, s.end + delta).toFixed(3));
       if (clampStart !== undefined) nextStart = Math.max(clampStart, nextStart);
       if (clampEnd !== undefined) nextEnd = Math.min(clampEnd, nextEnd);
       if (nextEnd <= nextStart + 0.08) return null;
+
+      // F05: When word-level timings are present and the cue was trimmed, drop trimmed words and rebuild cue text
+      let nextWords = s.words;
+      let nextText = s.text;
+      if (s.words && s.words.length > 0) {
+        const clipped = s.words
+          .map((w) => ({
+            ...w,
+            start: Number(Math.max(nextStart, w.start + delta).toFixed(3)),
+            end: Number(Math.min(nextEnd, w.end + delta).toFixed(3)),
+          }))
+          .filter((w) => w.end > w.start + 0.02);
+        if (clipped.length === 0) return null;
+        if (clipped.length < s.words.length) {
+          const joined = clipped.map((w) => w.text).join("");
+          nextText = joined.trim() || s.text;
+        }
+        nextWords = clipped;
+      }
+
       return {
         ...s,
         start: Number(nextStart.toFixed(3)),
         end: Number(nextEnd.toFixed(3)),
-        ...(s.words
-          ? {
-              words: s.words
-                .map((w) => ({
-                  ...w,
-                  start: Number(Math.max(nextStart, w.start + delta).toFixed(3)),
-                  end: Number(Math.min(nextEnd, w.end + delta).toFixed(3)),
-                }))
-                .filter((w) => w.end > w.start + 0.02),
-            }
-          : {}),
+        text: nextText,
+        ...(nextWords ? { words: nextWords } : {}),
       };
     })
     .filter((s): s is NonNullable<typeof s> => Boolean(s));
 }
 
+function shiftBoundNonBgmAudio(
+  timeline: MotionTimeline,
+  oldStart: number,
+  oldEnd: number,
+  delta: number,
+  clampStart?: number,
+  clampEnd?: number,
+): MotionTimeline["audioTracks"] {
+  if (Math.abs(delta) < 0.001 && clampStart === undefined && clampEnd === undefined) {
+    return timeline.audioTracks;
+  }
+  return timeline.audioTracks
+    .map((a) => {
+      if (a.role === "bgm") return a;
+      const midpoint = (a.start + a.end) / 2;
+      const bound = midpoint >= oldStart - 0.05 && midpoint <= oldEnd + 0.05;
+      if (!bound) return a;
+      let nextStart = Number(Math.max(0, a.start + delta).toFixed(3));
+      let nextEnd = Number(Math.max(nextStart + 0.1, a.end + delta).toFixed(3));
+      let nextSourceStart = a.sourceStart ?? 0;
+      if (clampStart !== undefined && clampStart > nextStart) {
+        nextSourceStart = Number((nextSourceStart + (clampStart - nextStart)).toFixed(3));
+        nextStart = clampStart;
+      }
+      if (clampEnd !== undefined) nextEnd = Math.min(clampEnd, nextEnd);
+      if (nextEnd <= nextStart + 0.08) return null;
+      return {
+        ...a,
+        start: Number(nextStart.toFixed(3)),
+        end: Number(nextEnd.toFixed(3)),
+        sourceStart: nextSourceStart,
+      };
+    })
+    .filter((a): a is NonNullable<typeof a> => Boolean(a));
+}
+
 /**
- * F03: Move a media or motion clip together with any subtitles bound to its time range.
- * Rejects cleanly when the target track or subtitle track (if linked subtitles exist) is locked.
+ * F03: Move a media or motion clip together with any subtitles and non-BGM audio bound to its time range.
+ * Rejects cleanly when the target track, subtitle track, or audio track (if linked items exist) is locked.
  */
 export function moveClipWithLinkedSubtitles(
   timeline: MotionTimeline,
@@ -437,7 +487,7 @@ export function moveClipWithLinkedSubtitles(
   clipId: string,
   newStart: number,
   magnetic = true,
-): { ok: true; timeline: MotionTimeline; movedSubtitles: number } | { ok: false; error: string } {
+): { ok: true; timeline: MotionTimeline; movedSubtitles: number; movedAudio: number } | { ok: false; error: string } {
   if (timeline.lockedTracks?.[track]) {
     return { ok: false, error: `${track === "media" ? "视频" : "动效"}轨道已锁定，无法移动` };
   }
@@ -458,6 +508,17 @@ export function moveClipWithLinkedSubtitles(
       error: "字幕轨道已锁定，开启「联动字幕」移动片段会导致音画与字幕失同步，已拒绝",
     };
   }
+  const boundAudio = timeline.audioTracks.filter((a) => {
+    if (a.role === "bgm") return false;
+    const mid = (a.start + a.end) / 2;
+    return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
+  });
+  if (boundAudio.length > 0 && timeline.lockedTracks?.audio) {
+    return {
+      ok: false,
+      error: "音频轨道已锁定，联动移动关联人声/音效轨道会违反锁定规则，已拒绝",
+    };
+  }
   const movedTimeline =
     track === "media"
       ? moveMediaClip(timeline, clipId, newStart, magnetic)
@@ -466,7 +527,9 @@ export function moveClipWithLinkedSubtitles(
     track === "media"
       ? movedTimeline.mediaTrack.find((c) => c.id === clipId)
       : movedTimeline.motionTrack.find((c) => c.id === clipId);
-  if (!movedClip) return { ok: true, timeline: movedTimeline, movedSubtitles: 0 };
+  if (!movedClip) {
+    return { ok: true, timeline: movedTimeline, movedSubtitles: 0, movedAudio: 0 };
+  }
 
   const delta = Number((movedClip.start - sourceClip.start).toFixed(3));
   const nextSubs = shiftBoundSubtitles(
@@ -475,19 +538,32 @@ export function moveClipWithLinkedSubtitles(
     sourceClip.end,
     delta,
   );
+  const nextAudio = shiftBoundNonBgmAudio(
+    movedTimeline,
+    sourceClip.start,
+    sourceClip.end,
+    delta,
+  );
   const nextDur = computeTimelineDurationSec(
-    { ...movedTimeline, subtitleTrack: nextSubs },
+    { ...movedTimeline, subtitleTrack: nextSubs, audioTracks: nextAudio },
     movedTimeline.durationSec,
   );
   return {
     ok: true,
     movedSubtitles: boundSubs.length,
-    timeline: { ...movedTimeline, subtitleTrack: nextSubs, durationSec: nextDur },
+    movedAudio: boundAudio.length,
+    timeline: {
+      ...movedTimeline,
+      subtitleTrack: nextSubs,
+      audioTracks: nextAudio,
+      durationSec: nextDur,
+    },
   };
 }
 
 /**
- * F03: Trim a media or motion clip while keeping bound subtitles clamped/aligned.
+ * F03/F05: Trim a media or motion clip while keeping bound subtitles (including word-level cues)
+ * and bound non-BGM audio clamped/aligned.
  */
 export function trimClipWithLinkedSubtitles(
   timeline: MotionTimeline,
@@ -496,7 +572,7 @@ export function trimClipWithLinkedSubtitles(
   newStart: number,
   newEnd: number,
   magnetic = true,
-): { ok: true; timeline: MotionTimeline; adjustedSubtitles: number } | { ok: false; error: string } {
+): { ok: true; timeline: MotionTimeline; adjustedSubtitles: number; adjustedAudio: number } | { ok: false; error: string } {
   if (timeline.lockedTracks?.[track]) {
     return { ok: false, error: `${track === "media" ? "视频" : "动效"}轨道已锁定，无法裁剪` };
   }
@@ -509,12 +585,26 @@ export function trimClipWithLinkedSubtitles(
   }
   const boundSubs = timeline.subtitleTrack.filter((s) => {
     const mid = (s.start + s.end) / 2;
-    return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
+    return (
+      (mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05) ||
+      (s.end > sourceClip.start + 0.02 && s.start < sourceClip.end - 0.02)
+    );
   });
   if (boundSubs.length > 0 && timeline.lockedTracks?.subtitle) {
     return {
       ok: false,
       error: "字幕轨道已锁定，开启「联动字幕」裁剪会触发字幕重排，已拒绝",
+    };
+  }
+  const boundAudio = timeline.audioTracks.filter((a) => {
+    if (a.role === "bgm") return false;
+    const mid = (a.start + a.end) / 2;
+    return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
+  });
+  if (boundAudio.length > 0 && timeline.lockedTracks?.audio) {
+    return {
+      ok: false,
+      error: "音频轨道已锁定，联动裁剪人声/音效轨道会违反锁定规则，已拒绝",
     };
   }
   const trimmed =
@@ -527,7 +617,9 @@ export function trimClipWithLinkedSubtitles(
     track === "media"
       ? trimmed.mediaTrack.find((c) => c.id === clipId)
       : trimmed.motionTrack.find((c) => c.id === clipId);
-  if (!afterClip) return { ok: true, timeline: trimmed, adjustedSubtitles: 0 };
+  if (!afterClip) {
+    return { ok: true, timeline: trimmed, adjustedSubtitles: 0, adjustedAudio: 0 };
+  }
 
   const shiftDelta = Number((afterClip.start - sourceClip.start).toFixed(3));
   const nextSubs = shiftBoundSubtitles(
@@ -538,13 +630,27 @@ export function trimClipWithLinkedSubtitles(
     afterClip.start,
     afterClip.end,
   );
+  const nextAudio = shiftBoundNonBgmAudio(
+    trimmed,
+    sourceClip.start,
+    sourceClip.end,
+    magnetic ? shiftDelta : 0,
+    afterClip.start,
+    afterClip.end,
+  );
   const nextDur = computeTimelineDurationSec(
-    { ...trimmed, subtitleTrack: nextSubs },
+    { ...trimmed, subtitleTrack: nextSubs, audioTracks: nextAudio },
     trimmed.durationSec,
   );
   return {
     ok: true,
     adjustedSubtitles: boundSubs.length,
-    timeline: { ...trimmed, subtitleTrack: nextSubs, durationSec: nextDur },
+    adjustedAudio: boundAudio.length,
+    timeline: {
+      ...trimmed,
+      subtitleTrack: nextSubs,
+      audioTracks: nextAudio,
+      durationSec: nextDur,
+    },
   };
 }

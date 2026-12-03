@@ -4,6 +4,7 @@ import (
 	"auto-studio/backend/internal/credentials"
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
+	"auto-studio/backend/internal/motion"
 	"auto-studio/backend/internal/settings"
 	"auto-studio/backend/internal/trends"
 	"auto-studio/backend/internal/workflow"
@@ -85,7 +86,11 @@ func main() {
 		slog.Error("listen failed", "error", err)
 		os.Exit(1)
 	}
-	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Trends: trendStore, Editor: projects, Renderer: renderer, Workflows: workflows, Credentials: vault, CredentialStorage: masterKey != "", Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
+	motionStore, motionErr := motion.Open(directory)
+	if motionErr != nil {
+		slog.Error("motion workspace storage unavailable", "error", motionErr)
+	}
+	server := &http.Server{Addr: addr, Handler: httpapi.New(httpapi.Options{Settings: store, Trends: trendStore, Editor: projects, Motion: motionStore, Renderer: renderer, Workflows: workflows, Credentials: vault, CredentialStorage: masterKey != "", Token: token}), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 180 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

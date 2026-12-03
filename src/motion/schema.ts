@@ -249,7 +249,7 @@ export type LockedTracks = z.infer<typeof LockedTracksSchema>;
 
 export const CanvasOverlaySchema = z.object({
   id: z.string().min(1),
-  type: z.enum(["text", "sticker", "customCode"]).default("text"),
+  type: z.enum(["text", "sticker", "image", "customCode"]).default("text"),
   label: z.string().max(60).optional(),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
@@ -260,6 +260,8 @@ export const CanvasOverlaySchema = z.object({
   text: z.string().max(160).default("自由标题图层"),
   color: z.string().default("#ffffff"),
   bgColor: z.string().default("rgba(10, 132, 255, 0.24)"),
+  imageSrc: z.string().optional(),
+  widthPx: z.number().finite().min(40).max(1200).optional(),
   /**
    * F09: Optional pure JS expression/function body for deterministic frame(t, params) motion layers.
    * Evaluated safely without DOM/network access to return { x, y, scale, opacity, rotateDeg, text? }.

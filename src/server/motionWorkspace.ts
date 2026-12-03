@@ -475,6 +475,54 @@ function distillHeadline(text: string, maxChars = 10): string {
   return Array.from(candidate).slice(0, maxChars).join("");
 }
 
+export interface MotionAiGatewayAdapter {
+  textTaskStatus(task: "plan" | "script" | "translate"): {
+    ready: boolean;
+    message?: string;
+  };
+  speechTaskStatus(): {
+    ready: boolean;
+    message?: string;
+  };
+  chat(
+    task: "plan" | "script" | "translate",
+    system: string,
+    input: string,
+    editorAssistant?: boolean,
+  ): Promise<string>;
+  transcribe(
+    projectId: string,
+    assetId: string,
+    mediaPath: string,
+    language: string,
+    editorAssistant?: boolean,
+  ): Promise<{
+    segments: Array<{
+      startMs: number;
+      endMs: number;
+      text: string;
+      language?: string;
+    }>;
+  }>;
+  safeError?(e: unknown): string;
+}
+
+export interface MotionGoBackendAdapter {
+  syncProjectTimeline(projectId: string, timeline: MotionTimeline): Promise<unknown>;
+  validateMep(payload: {
+    baseRevision: number;
+    currentRevision: number;
+    lockedTracks?: Record<string, boolean>;
+    ops: Array<{ op: string; track?: string }>;
+  }): Promise<{ ok: boolean; conflict?: boolean; error?: string }>;
+  recordProvenance?(entry: {
+    projectId: string;
+    stage: string;
+    summary: string;
+    durationMs?: number;
+  }): Promise<unknown>;
+}
+
 export class MotionWorkspaceService {
   readonly baseDir: string;
   readonly timelinePath: string;
@@ -490,9 +538,18 @@ export class MotionWorkspaceService {
   readonly mcpConfigBackupPath: string;
   readonly auditPath: string;
   private readonly seedTimelinePath: string;
+  private readonly aiGateway?: MotionAiGatewayAdapter;
+  private readonly goBackend?: MotionGoBackendAdapter;
   private writeChain: Promise<unknown> = Promise.resolve();
 
-  constructor(workspaceRoot: string, seedTimelinePath: string) {
+  constructor(
+    workspaceRoot: string,
+    seedTimelinePath: string,
+    deps?: {
+      aiGateway?: MotionAiGatewayAdapter;
+      goBackend?: MotionGoBackendAdapter;
+    },
+  ) {
     this.baseDir = path.join(workspaceRoot, "motion-workspace");
     this.timelinePath = path.join(this.baseDir, "timeline.json");
     this.historyDir = path.join(this.baseDir, "history");
@@ -507,6 +564,8 @@ export class MotionWorkspaceService {
     this.mcpConfigBackupPath = path.join(this.baseDir, "mcp-config.backup.json");
     this.auditPath = path.join(this.baseDir, "mep-audit.json");
     this.seedTimelinePath = seedTimelinePath;
+    this.aiGateway = deps?.aiGateway;
+    this.goBackend = deps?.goBackend;
   }
 
   private async readAuditState(): Promise<{
@@ -564,6 +623,60 @@ export class MotionWorkspaceService {
       const raw = await fsp.readFile(this.timelinePath, "utf8");
       const current = TimelineSchema.parse(JSON.parse(raw));
       const audit = await this.readAuditState();
+      // Section 4: Delegate authoritative MEP revision & track-lock validation to Go when active
+      if (this.goBackend && rawBatch && typeof rawBatch === "object") {
+        const b = rawBatch as { baseRevision?: number; ops?: Array<{ op: string; track?: string }> };
+        try {
+          const goCheck = await this.goBackend.validateMep({
+            baseRevision: Number(b.baseRevision ?? -1),
+            currentRevision: audit.revision,
+            lockedTracks: current.lockedTracks as Record<string, boolean> | undefined,
+            ops: Array.isArray(b.ops)
+              ? b.ops.map((o) => ({ op: String(o?.op || ""), track: o?.track }))
+              : [],
+          });
+          if (!goCheck.ok) {
+            return {
+              ok: false,
+              preview: {
+                ok: false,
+                conflict: goCheck.conflict,
+                error: goCheck.error || "Go 业务引擎拒绝了该 MEP 批次",
+                baseRevision: Number(b.baseRevision ?? -1),
+                currentRevision: audit.revision,
+                nextRevision: audit.revision,
+                durationBeforeSec: current.durationSec,
+                durationAfterSec: current.durationSec,
+                durationDeltaSec: 0,
+                changes: [],
+                issues: [],
+              },
+            };
+          }
+        } catch (err) {
+          // If Go explicitly returned a 4xx validation/conflict AppError, propagate rejection
+          if (err && typeof err === "object" && "code" in err && err.code !== "backend_unavailable") {
+            return {
+              ok: false,
+              preview: {
+                ok: false,
+                conflict:
+                  String(err.code).includes("conflict") ||
+                  (err instanceof Error && err.message.includes("版本冲突")),
+                error: err instanceof Error ? err.message : "Go MEP 校验失败",
+                baseRevision: Number(b.baseRevision ?? -1),
+                currentRevision: audit.revision,
+                nextRevision: audit.revision,
+                durationBeforeSec: current.durationSec,
+                durationAfterSec: current.durationSec,
+                durationDeltaSec: 0,
+                changes: [],
+                issues: [],
+              },
+            };
+          }
+        }
+      }
       const { preview, receipt } = applyMepBatch(current, audit.revision, rawBatch);
       if (!preview.ok || !preview.nextTimeline || !receipt) {
         return { ok: false, preview };
@@ -573,11 +686,13 @@ export class MotionWorkspaceService {
         this.timelinePath,
         JSON.stringify(preview.nextTimeline, null, 2) + "\n",
       );
+      await this.syncActiveProjectTimeline(preview.nextTimeline);
       const nextAudit = {
         revision: receipt.revision,
         receipts: [receipt, ...audit.receipts].slice(0, 40),
       };
       await this.writeAuditState(nextAudit);
+      await this.appendProvenance("edit", `MEP r${receipt.revision}: ${receipt.reason}`);
       const stat = await fsp.stat(this.timelinePath);
       return {
         ok: true,
@@ -992,6 +1107,9 @@ export class MotionWorkspaceService {
     try {
       const index = await this.readProjectsIndex();
       const activeId = index.activeProjectId || "proj_default";
+      if (this.goBackend) {
+        await this.goBackend.syncProjectTimeline(activeId, timeline).catch(() => undefined);
+      }
       const projFile = path.join(this.projectsDir, activeId, "timeline.json");
       await this.atomicWriteFile(projFile, JSON.stringify(timeline, null, 2) + "\n");
       const now = new Date().toISOString();
@@ -1373,6 +1491,78 @@ export class MotionWorkspaceService {
       : TimelineSchema.parse((await this.readTimeline()).timeline);
     const audit = await this.readAuditState();
 
+    // F04: Delegate to live Python/FastAPI ModelGateway when a configured text model is ready
+    if (this.aiGateway) {
+      const status = this.aiGateway.textTaskStatus("plan");
+      if (status.ready) {
+        try {
+          const { context } = buildMepContextForExternalAi(timeline, audit.revision);
+          const systemPrompt = [
+            "你是 AI Motion Studio 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
+            "仅返回合法 JSON 对象，不要包含解释文字或 Markdown 代码块，格式：",
+            `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${payload?.agentRole || "director"}","reason":"操作原因","ops":[...]}}`,
+            "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
+          ].join("\n");
+          const userInput = JSON.stringify({
+            instruction: textPrompt,
+            scope: payload?.scope || "whole",
+            targetClipId: payload?.targetClipId || null,
+            rangeStart: payload?.rangeStart ?? null,
+            rangeEnd: payload?.rangeEnd ?? null,
+            context,
+          });
+          const rawText = await this.aiGateway.chat("plan", systemPrompt, userInput, true);
+          const cleaned = rawText
+            .trim()
+            .replace(/^```(?:json)?\s*/i, "")
+            .replace(/\s*```$/, "");
+          const parsed = JSON.parse(cleaned) as {
+            summary?: string;
+            batch?: unknown;
+          };
+          const candidateBatch = parsed.batch ?? parsed;
+          const preview = previewMepBatch(timeline, audit.revision, candidateBatch);
+          if (!preview.ok) {
+            return {
+              ok: false,
+              retryable: true,
+              source: "model-gateway" as const,
+              summary: parsed.summary || "模型生成的 MEP 方案未通过安全校验",
+              error: preview.error || "MEP 校验未通过",
+              agentRole: payload?.agentRole || "director",
+              batch: candidateBatch,
+              preview,
+            };
+          }
+          return {
+            ok: true,
+            source: "model-gateway" as const,
+            summary: parsed.summary || `模型已规划 ${preview.changes.length} 项原子修改，请确认后应用。`,
+            agentRole: payload?.agentRole || "director",
+            batch: candidateBatch,
+            preview,
+          };
+        } catch (err) {
+          // Never silently auto-retry or fake output on model failure (F04 honesty rule)
+          const msg = this.aiGateway.safeError
+            ? this.aiGateway.safeError(err)
+            : err instanceof Error
+              ? err.message
+              : "在线模型请求失败";
+          return {
+            ok: false,
+            retryable: true,
+            source: "model-gateway" as const,
+            summary: `在线模型生成方案失败：${msg}`,
+            error: msg,
+            agentRole: payload?.agentRole || "director",
+            batch: null,
+            preview: null,
+          };
+        }
+      }
+    }
+
     const plan = planDirectorPrompt({
       timeline,
       revision: audit.revision,
@@ -1444,51 +1634,82 @@ export class MotionWorkspaceService {
       if (!probe.ok || !probe.hasAudio) {
         throw new Error(probe.error || "素材不含音轨，无法转写");
       }
-      const signal = await scanMediaBlackAndSilence(localFile, {
-        silenceNoiseDb: -36,
-        silenceMinDurSec: 0.45,
-      });
-      // Build deterministic speech intervals by inverting silence intervals
-      const speechIntervals: Array<{ start: number; end: number }> = [];
-      let cursor = 0;
-      for (const sil of signal.silenceIntervals) {
-        if (sil.start - cursor >= 0.35) {
-          speechIntervals.push({
-            start: Number(cursor.toFixed(3)),
-            end: Number(sil.start.toFixed(3)),
-          });
-        }
-        cursor = Math.max(cursor, sil.end);
-      }
-      if (probe.durationSec - cursor >= 0.35) {
-        speechIntervals.push({
-          start: Number(cursor.toFixed(3)),
-          end: Number(probe.durationSec.toFixed(3)),
-        });
-      }
-      if (!speechIntervals.length && probe.durationSec > 0) {
-        speechIntervals.push({ start: 0, end: Number(probe.durationSec.toFixed(3)) });
-      }
 
-      const seedLines = Array.isArray(payload?.seedText) ? payload.seedText : [];
-      const segments = speechIntervals.map((iv, idx) => {
-        const rawLine =
-          seedLines[idx] ||
-          `[语音分段 #${idx + 1} ${iv.start.toFixed(1)}s–${iv.end.toFixed(1)}s] 待校对台词`;
+      const normalizeTerms = (rawLine: string) => {
         let normalized = rawLine;
         for (const term of terminology) {
           const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           normalized = normalized.replace(new RegExp(escaped, "gi"), term);
         }
-        return { start: iv.start, end: iv.end, text: normalized };
-      });
+        return normalized;
+      };
+
+      // F05: Delegate to live Python/FastAPI Whisper ASR when speech provider is configured & ready
+      let segments: Array<{ start: number; end: number; text: string }> | null = null;
+      let sourceKind = "local-vad-segmenter";
+      if (this.aiGateway && this.aiGateway.speechTaskStatus().ready) {
+        const index = await this.readProjectsIndex();
+        const asr = await this.aiGateway.transcribe(
+          index.activeProjectId,
+          sha256.slice(0, 16),
+          localFile,
+          language,
+          true,
+        );
+        if (Array.isArray(asr?.segments) && asr.segments.length > 0) {
+          segments = asr.segments
+            .map((seg) => ({
+              start: Number(Math.max(0, seg.startMs / 1000).toFixed(3)),
+              end: Number(Math.max(seg.startMs / 1000 + 0.1, seg.endMs / 1000).toFixed(3)),
+              text: normalizeTerms(String(seg.text || "").trim()),
+            }))
+            .filter((s) => s.text.length > 0);
+          sourceKind = "model-gateway-asr";
+        }
+      }
+
+      if (!segments || segments.length === 0) {
+        const signal = await scanMediaBlackAndSilence(localFile, {
+          silenceNoiseDb: -36,
+          silenceMinDurSec: 0.45,
+        });
+        // Build deterministic speech intervals by inverting silence intervals
+        const speechIntervals: Array<{ start: number; end: number }> = [];
+        let cursor = 0;
+        for (const sil of signal.silenceIntervals) {
+          if (sil.start - cursor >= 0.35) {
+            speechIntervals.push({
+              start: Number(cursor.toFixed(3)),
+              end: Number(sil.start.toFixed(3)),
+            });
+          }
+          cursor = Math.max(cursor, sil.end);
+        }
+        if (probe.durationSec - cursor >= 0.35) {
+          speechIntervals.push({
+            start: Number(cursor.toFixed(3)),
+            end: Number(probe.durationSec.toFixed(3)),
+          });
+        }
+        if (!speechIntervals.length && probe.durationSec > 0) {
+          speechIntervals.push({ start: 0, end: Number(probe.durationSec.toFixed(3)) });
+        }
+
+        const seedLines = Array.isArray(payload?.seedText) ? payload.seedText : [];
+        segments = speechIntervals.map((iv, idx) => {
+          const rawLine =
+            seedLines[idx] ||
+            `[语音分段 #${idx + 1} ${iv.start.toFixed(1)}s–${iv.end.toFixed(1)}s] 待校对台词`;
+          return { start: iv.start, end: iv.end, text: normalizeTerms(rawLine) };
+        });
+      }
 
       entry = {
         sha256,
         language,
         durationSec: probe.durationSec,
         createdAt: new Date().toISOString(),
-        source: "local-vad-segmenter",
+        source: sourceKind,
         segments,
       };
       cache[cacheKey] = entry;
@@ -1536,7 +1757,9 @@ export class MotionWorkspaceService {
       segments: mappedCues,
       statusMessage: cached
         ? "已命中素材指纹缓存，无需重复转写并已映射到目标时间区间"
-        : "已完成本地音频停顿检测与字幕分段（配置 Whisper/云端 ASR 后将输出完整识别文本）",
+        : entry.source === "model-gateway-asr"
+          ? "已通过配置好的语音识别服务完成转写并缓存指纹"
+          : "已完成本地音频停顿检测与字幕分段（配置 Whisper/云端 ASR 后将输出完整识别文本）",
     };
   }
 
@@ -2427,7 +2650,9 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/director-chat" && req.method === "POST") {
       const body = await readBody(req);
-      json(await this.handleDirectorChat(body));
+      const result = await this.handleDirectorChat(body);
+      const retryable = "retryable" in result && result.retryable;
+      json(result, result.ok ? 200 : retryable ? 502 : 400);
       return true;
     }
 

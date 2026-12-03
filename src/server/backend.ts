@@ -381,6 +381,30 @@ export async function startBackend(directory: string) {
         { projectId, path: file, name },
         120000,
       ),
+    motion: {
+      listProjects: () => request<{ activeProjectId: string; projects: unknown[] }>("/motion/projects"),
+      syncProjectTimeline: (projectId: string, timeline: unknown) =>
+        request<{ ok: boolean; project: unknown }>(
+          `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
+          { timeline },
+        ),
+      validateMep: (payload: {
+        baseRevision: number;
+        currentRevision: number;
+        lockedTracks?: Record<string, boolean>;
+        ops: Array<{ op: string; track?: string }>;
+      }) =>
+        request<{ ok: boolean; conflict?: boolean; error?: string }>(
+          "/motion/mep/validate",
+          payload,
+        ),
+      recordProvenance: (entry: {
+        projectId: string;
+        stage: string;
+        summary: string;
+        durationMs?: number;
+      }) => request<{ ok: boolean }>("/motion/provenance", entry),
+    },
     renderEdl: createEdlRenderer(request),
     stop: () => {
       process.removeListener("exit", stop);

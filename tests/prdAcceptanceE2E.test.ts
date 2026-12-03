@@ -13,7 +13,9 @@ import {
 import {
   closeGapInTimeline,
   moveClipWithLinkedSubtitles,
+  trimClipWithLinkedSubtitles,
 } from "../src/motion/timelineActions";
+import { startBackend } from "../src/server/backend";
 import {
   exportEdlFromTimeline,
   exportSrtFromTimeline,
@@ -518,4 +520,199 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(logs.some((l) => l.stage === "transcript")).toBe(true);
     expect(logs.some((l) => l.stage === "qc")).toBe(true);
   }, 60000);
+
+  test("F03/F04/F05/F07 & Section 4 Go Backend: linked non-BGM audio, word-level trim SRT, image overlay, live ModelGateway delegation & real Go /api/v1/motion/* API", async () => {
+    // 1. F03 linked non-BGM audio shifting + lock rejection & F05 word-level half-sentence trim removing deleted words from exported SRT
+    const linkedTl: MotionTimeline = TimelineSchema.parse({
+      version: "1.0",
+      title: "联动音画与逐字裁剪测试",
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      durationSec: 10,
+      theme: "apple-pro-dark",
+      canvasOverlays: [
+        {
+          id: "ov_img_1",
+          type: "image",
+          label: "自由图片图层",
+          start: 0,
+          end: 4,
+          x: 65,
+          y: 30,
+          scale: 1,
+          animation: "entrance",
+          text: "产品角标",
+          imageSrc: "/__motion/media/demo.png",
+          widthPx: 280,
+        },
+      ],
+      mediaTrack: [
+        {
+          id: "med_1",
+          type: "video",
+          src: "/__motion/media/sample.mp4",
+          start: 0,
+          end: 4,
+          sourceStart: 0,
+          opacity: 1,
+        },
+      ],
+      audioTracks: [
+        {
+          id: "vo_1",
+          src: "/__motion/media/sample.mp4",
+          role: "voice",
+          start: 0,
+          end: 4,
+          sourceStart: 0,
+          volume: 1,
+          lufsTarget: -16,
+        },
+      ],
+      subtitleTrack: [
+        {
+          id: "sub_w1",
+          start: 0,
+          end: 4,
+          text: "前半句保留后半句裁掉",
+          words: [
+            { text: "前半句", start: 0, end: 1.0 },
+            { text: "保留", start: 1.0, end: 2.0 },
+            { text: "后半句", start: 2.1, end: 3.0 },
+            { text: "裁掉", start: 3.0, end: 4.0 },
+          ],
+        },
+      ],
+      motionTrack: [],
+    });
+
+    // F07: Freeform image overlay validated cleanly
+    expect(linkedTl.canvasOverlays?.[0].type).toBe("image");
+    expect(linkedTl.canvasOverlays?.[0].imageSrc).toBe("/__motion/media/demo.png");
+
+    // F03: Linked move shifts bound non-BGM voice audio & subtitles together
+    const moved = moveClipWithLinkedSubtitles(linkedTl, "media", "med_1", 2.0, false);
+    expect(moved.ok).toBe(true);
+    if (moved.ok) {
+      expect(moved.movedAudio).toBe(1);
+      expect(moved.timeline.audioTracks[0].start).toBeCloseTo(2.0, 2);
+      expect(moved.timeline.subtitleTrack[0].start).toBeCloseTo(2.0, 2);
+    }
+
+    // F03: Locked audio track rejects linked move cleanly
+    const lockedAudioTl = {
+      ...linkedTl,
+      lockedTracks: { motion: false, media: false, subtitle: false, audio: true },
+    };
+    const rejectedAudioLock = moveClipWithLinkedSubtitles(lockedAudioTl, "media", "med_1", 2.0, false);
+    expect(rejectedAudioLock.ok).toBe(false);
+
+    // F05: Trimming away the second half (2..4s) removes those words from cue & exported SRT
+    const trimmed = trimClipWithLinkedSubtitles(linkedTl, "media", "med_1", 0, 2.0, false);
+    expect(trimmed.ok).toBe(true);
+    if (trimmed.ok) {
+      const srt = exportSrtFromTimeline(trimmed.timeline);
+      expect(srt).toContain("前半句保留");
+      expect(srt).not.toContain("后半句");
+      expect(srt).not.toContain("裁掉");
+    }
+
+    // 2. F04 & F05: Live ModelGateway delegation (LLM JSON -> MEP preview, retryable failure, Whisper ASR -> SHA-256 cache reuse)
+    let asrCalls = 0;
+    let chatShouldFail = false;
+    const mockGateway = {
+      textTaskStatus: () => ({ ready: true }),
+      speechTaskStatus: () => ({ ready: true }),
+      chat: async () => {
+        if (chatShouldFail) throw new Error("upstream 503 timeout");
+        return JSON.stringify({
+          summary: "云端模型已规划切换主题为午夜青",
+          batch: {
+            protocolVersion: "mep/1.0",
+            baseRevision: 1,
+            agentRole: "director",
+            reason: "云端模型主题调整",
+            ops: [{ op: "setTheme", theme: "midnight-cyan" }],
+          },
+        });
+      },
+      transcribe: async () => {
+        asrCalls++;
+        return {
+          segments: [
+            { startMs: 0, endMs: 2500, text: "大家好欢迎来到 ffmpeg 与 破万 实测" },
+          ],
+        };
+      },
+      safeError: (e: unknown) => (e instanceof Error ? e.message : "err"),
+    };
+
+    // 3. Section 4: Real Go backend sidecar (/api/v1/motion/*) wired into MotionWorkspaceService
+    const goDir = await fsp.mkdtemp(path.join(os.tmpdir(), "prd-go-motion-"));
+    const backend = await startBackend(goDir);
+    try {
+      const seed = path.resolve("public/workspace/timeline.json");
+      const integratedSvc = new MotionWorkspaceService(goDir, seed, {
+        aiGateway: mockGateway,
+        goBackend: backend.motion,
+      });
+      await integratedSvc.ensureInitialized();
+
+      // Live ModelGateway chat success -> returns model-gateway source & valid preview
+      const liveChatOk = await integratedSvc.handleDirectorChat({
+        prompt: "切换成午夜青主题",
+        scope: "whole",
+      });
+      expect(liveChatOk.ok).toBe(true);
+      expect(liveChatOk.source).toBe("model-gateway");
+      expect(liveChatOk.preview?.nextTimeline?.theme).toBe("midnight-cyan");
+
+      // Apply MEP batch -> Go validates revision/locks and syncs atomic project timeline
+      const appliedViaGo = await integratedSvc.applyMep(liveChatOk.batch);
+      expect(appliedViaGo.ok).toBe(true);
+      const goProjects = await backend.motion.listProjects();
+      expect(goProjects.projects.length).toBeGreaterThanOrEqual(1);
+
+      // Stale revision rejected authoritatively by Go /api/v1/motion/mep/validate
+      const staleViaGo = await integratedSvc.applyMep(liveChatOk.batch);
+      expect(staleViaGo.ok).toBe(false);
+      expect(staleViaGo.preview?.conflict).toBe(true);
+
+      // Model failure returns retryable error without faking output
+      chatShouldFail = true;
+      const liveChatFail = await integratedSvc.handleDirectorChat({
+        prompt: "再次调整",
+        scope: "whole",
+      });
+      expect(liveChatFail.ok).toBe(false);
+      expect("retryable" in liveChatFail && liveChatFail.retryable).toBe(true);
+
+      // Live ModelGateway ASR transcription -> calls transcribe ONCE, normalizes terminology, caches by SHA-256
+      const imported = await integratedSvc.importLocalMedia(fixturePath);
+      const asrLive1 = await integratedSvc.transcribeMedia({
+        mediaSrc: imported.url,
+        language: "zh-CN",
+        terminology: ["FFmpeg", "破万"],
+      });
+      expect(asrLive1.ok).toBe(true);
+      expect(asrLive1.cached).toBe(false);
+      expect(asrLive1.source).toBe("model-gateway-asr");
+      expect(asrLive1.segments[0].text).toContain("FFmpeg");
+      expect(asrCalls).toBe(1);
+
+      // Second call hits SHA-256 cache -> ModelGateway.transcribe is NOT called again!
+      const asrLive2 = await integratedSvc.transcribeMedia({
+        mediaSrc: imported.url,
+        language: "zh-CN",
+        clipStartOnTimeline: 8,
+      });
+      expect(asrLive2.cached).toBe(true);
+      expect(asrCalls).toBe(1);
+      expect(asrLive2.segments[0].start).toBeGreaterThanOrEqual(8);
+    } finally {
+      backend.stop();
+      await fsp.rm(goDir, { recursive: true, force: true });
+    }
+  }, 45000);
 });

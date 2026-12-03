@@ -115,6 +115,7 @@ export async function startServer(
   const motionWorkspace = new MotionWorkspaceService(
     store.directory,
     seedTimelinePath,
+    { aiGateway: ai, goBackend: backend.motion },
   );
   const mutations = new Set<string>();
   const apiJson = (res: ServerResponse, data: unknown, status = 200) => {

@@ -31,10 +31,12 @@ export interface DesktopBridge {
     lufsTarget?: number;
   }) => Promise<{
     ok: boolean;
+    canceled?: boolean;
     outputPath: string;
     frames: number;
     durationSec: number;
   }>;
+  cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;
   onRenderProgress: (cb: (p: RenderProgressPayload) => void) => () => void;
   onMenuAction: (cb: (action: string) => void) => () => void;

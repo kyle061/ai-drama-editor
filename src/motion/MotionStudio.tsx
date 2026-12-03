@@ -1356,7 +1356,10 @@ export function MotionStudio() {
         format: exportFormat,
         lufsTarget: exportLufsTarget,
       });
-      if (result.ok) {
+      if (result.canceled) {
+        setRenderError("已取消导出并清理未完成文件");
+        setRenderProgress(null);
+      } else if (result.ok) {
         setRenderOutputPath(result.outputPath);
         void fetch("/__motion/provenance", {
           method: "POST",
@@ -1837,9 +1840,11 @@ export function MotionStudio() {
         label:
           type === "customCode"
             ? "自定义函数动效层"
-            : type === "sticker"
-              ? "贴纸角标"
-              : "自由文字图层",
+            : type === "image"
+              ? "自由图片图层"
+              : type === "sticker"
+                ? "贴纸角标"
+                : "自由文字图层",
         start,
         end: Math.max(start + 0.5, end),
         x: 50,
@@ -1849,14 +1854,26 @@ export function MotionStudio() {
         text:
           type === "customCode"
             ? "frame(t) 代码动效"
-            : type === "sticker"
-              ? "✨ 重点标注"
-              : "双击文字修改 · 拖动定位",
+            : type === "image"
+              ? "图片叠加"
+              : type === "sticker"
+                ? "✨ 重点标注"
+                : "双击文字修改 · 拖动定位",
         color: "#ffffff",
         bgColor:
-          type === "sticker"
-            ? "rgba(255, 159, 10, 0.34)"
-            : "rgba(10, 132, 255, 0.28)",
+          type === "image"
+            ? "rgba(0, 0, 0, 0.16)"
+            : type === "sticker"
+              ? "rgba(255, 159, 10, 0.34)"
+              : "rgba(10, 132, 255, 0.28)",
+        ...(type === "image"
+          ? {
+              imageSrc:
+                mediaAssets.find((a) => a.kind === "image")?.src ||
+                "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='140'%3E%3Crect width='240' height='140' rx='18' fill='%230a84ff'/%3E%3Ctext x='120' y='78' text-anchor='middle' fill='white' font-size='22' font-family='sans-serif'%3EIMAGE LAYER%3C/text%3E%3C/svg%3E",
+              widthPx: 260,
+            }
+          : {}),
         ...(type === "customCode" ? { code: DEFAULT_CUSTOM_MOTION_CODE } : {}),
       };
       commitTimelineUpdater(
@@ -3009,6 +3026,13 @@ export function MotionStudio() {
                         onClick={() => handleAddCanvasOverlay("sticker")}
                       >
                         <Sparkles size={11} /> + 贴纸角标
+                      </button>
+                      <button
+                        type="button"
+                        className="button subtle small"
+                        onClick={() => handleAddCanvasOverlay("image")}
+                      >
+                        <Layers size={11} /> + 自由图片
                       </button>
                       <button
                         type="button"
@@ -4381,19 +4405,31 @@ export function MotionStudio() {
                   </button>
                 </div>
               )}
-              <button
-                type="button"
-                className="button primary"
-                disabled={rendering || !qcReport.canExportSafely}
-                onClick={() => void handleNativeExportMp4()}
-              >
-                <Download size={14} />
-                {!qcReport.canExportSafely
-                  ? "请先修复阻断质检项后再导出"
-                  : rendering
-                    ? "正在离屏渲染与编码…"
-                    : "选择保存位置并直接导出 MP4"}
-              </button>
+              <div className="row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="button primary"
+                  style={{ flex: 1 }}
+                  disabled={rendering || !qcReport.canExportSafely}
+                  onClick={() => void handleNativeExportMp4()}
+                >
+                  <Download size={14} />
+                  {!qcReport.canExportSafely
+                    ? "请先修复阻断质检项后再导出"
+                    : rendering
+                      ? "正在离屏渲染与编码…"
+                      : `选择保存位置并直接导出 ${exportFormat.toUpperCase()}`}
+                </button>
+                {rendering && desktop.cancelRender && (
+                  <button
+                    type="button"
+                    className="button subtle"
+                    onClick={() => void desktop.cancelRender?.()}
+                  >
+                    取消导出
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
             <div className="motion-render-box">

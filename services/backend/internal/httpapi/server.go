@@ -4,6 +4,7 @@ import (
 	"auto-studio/backend/internal/credentials"
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/edl"
+	"auto-studio/backend/internal/motion"
 	"auto-studio/backend/internal/settings"
 	"auto-studio/backend/internal/trends"
 	"auto-studio/backend/internal/workflow"
@@ -20,6 +21,7 @@ type Options struct {
 	Settings          *settings.Store
 	Trends            *trends.Store
 	Editor            *editor.Store
+	Motion            *motion.Store
 	Renderer          *editor.Renderer
 	Workflows         *workflow.Engine
 	Credentials       *credentials.Vault
@@ -51,6 +53,7 @@ func New(options ...Options) http.Handler {
 		registerWorkflows(mux, config.Workflows, protect)
 		registerExecution(mux, protect)
 		registerTrends(mux, config.Trends, protect)
+		registerMotion(mux, config.Motion, protect)
 		mux.HandleFunc("GET /api/v1/credentials", protect(func(w http.ResponseWriter, r *http.Request) {
 			keys := map[string]string{}
 			if config.Credentials != nil {
