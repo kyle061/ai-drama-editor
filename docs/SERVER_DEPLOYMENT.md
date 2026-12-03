@@ -4,7 +4,7 @@
 
 ## 运行与访问边界
 
-- 公网仅开放 Go access gateway 的 HTTPS 443。独立登录、Secure / HttpOnly / SameSite 会话、12 小时有效期、登录限流和 Host / Origin 校验保护所有页面、API、媒体和下载。
+- 网页入口由 Go access gateway 提供 HTTPS 443。默认密码模式使用独立登录、Secure / HttpOnly / SameSite 会话、12 小时有效期和登录限流。显式免密码模式直接打开共享工作区。两种模式均检查 Host / Origin。
 - 现有协调器继续监听 `127.0.0.1:3789`；Go / Python 子服务只监听动态本机端口。不删除原本机请求检查。网关校验公网来源后才转换内部 Host / Origin，保留 Bearer、媒体 Cookie、Range 与流式上传。
 - 网关没有工程 Store、不处理编辑或供应商协议、不保存 AI Token。桌面始终关闭实验性 Go Store。
 - 服务以专用非登录账号 `auto-studio` 运行，由 systemd 自动启动；程序只读，数据独立保存到 `/var/lib/ai-auto-studio`，权限 0700。
@@ -40,12 +40,16 @@ python3 infra/server/smoke.py
 IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览器首次访问会提示证书不受信任；不能宣称为公网受信任证书。通过 SSH 取回证书并核对 SHA-256 指纹后，可在客户端信任它；正式域名接入时应替换为受信任证书。
 
 - `/etc/ai-auto-studio/access.txt`：初始账号与密码，仅 root 可读，不提交仓库，不写入日志。
-- `/etc/ai-auto-studio/access.env`：公网来源、用户名、密码摘要及证书路径。
+- `/etc/ai-auto-studio/access.env`：公网来源、访问模式、用户名、密码摘要及证书路径。
 - `/etc/ai-auto-studio/editor.env`：数据目录与媒体 / 后端二进制路径。
 - `/etc/ai-auto-studio/credentials.key`：32 字节随机凭据主密钥，root:auto-studio / 0640；安装时只创建一次，后续升级保留。必须与数据目录中的密文一起备份；丢失或更换后不能解密旧凭据。主密钥损坏/权限不安全时拒绝凭据保存，不阻止专业编辑器启动；不能以清空密文处理故障。
 - `/etc/ai-auto-studio/tls.crt` / `tls.key`：证书与私钥，服务组只读。
 
 修改密码时，用高熵新密码计算 SHA-256，修改 `access.env` 中的摘要，更新 root 私有访问记录并重启 `ai-auto-studio-access`；已有登录随进程重启失效。退出可向 `/_access/logout` POST，同源且需要登录。API 会话失效时刷新进入登录页面。
+
+免密码访问由服务器所有者在 `access.env` 显式配置 `AUTO_STUDIO_ACCESS_MODE=anonymous`，并重启 `ai-auto-studio-access`。启用时，能连接该 HTTPS 地址的访客可以访问同一工程、素材、后台设置和已授权模型功能。原账号记录可用于恢复密码模式。旧 `/_access/login` 链接跳回首页。将配置改为 `password` 或移除该项后重启网关，即恢复网页登录。
+
+已有安装启用前先发布支持两种模式的网关，并经运维 SSH 安装同版 `healthcheck.py` 到 `/usr/local/lib/ai-auto-studio/healthcheck.py`。发布检查按模式验证登录保护或免密码直达。回滚到仅支持密码的旧版本前，先恢复 `password`。
 
 ## 验收与运维
 
@@ -63,7 +67,7 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 本地策略测试：`python3 -m unittest discover -s infra/server/tests -v`。归档 `REVISION` 与 UI `release.json` 同源；未提交工作区附加 `+worktree`，不能被 SHA-only 自动接收器当作正式发布。重跑相同 SHA 创建独立 release，不复用失败目录；尚不自动清理历史版本。
 
-`smoke.py` 使用本机信任的证书，通过实际 HTTPS 登录，验证未登录不能取得 App Token、专业编辑不依赖 AI Key、真实 FFmpeg 测试视频上传、预览确认分割、撤销重做、EDL 2.0、Go 导出、Cookie 媒体 Range 与成片下载。不会调用或更改已绑定模型。样片及工程明确标记“部署验收（自动生成测试样片）”，不是业务素材。真实供应商质量和 Windows / Electron 原生交互另验收。
+`smoke.py` 使用本机信任的证书和当前 HTTPS 访问模式，验证应用会话、FFmpeg 测试视频上传、预览确认分割、撤销重做、EDL 2.0、Go 导出、Cookie 媒体 Range 与成片下载。样片及工程标记为“部署验收（自动生成测试样片）”。测试不调用或更改已绑定模型。
 
 ```sh
 systemctl status ai-auto-studio ai-auto-studio-access

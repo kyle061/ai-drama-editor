@@ -1,5 +1,5 @@
-// Package accessgateway protects the single-operator desktop HTTP coordinator
-// when hosted on a server. It owns no projects, editing rules or AI credentials.
+// Package accessgateway exposes the desktop HTTP coordinator over HTTPS.
+// It owns no projects, editing rules or AI credentials.
 package accessgateway
 
 import (
@@ -24,6 +24,7 @@ const sessionLifetime = 12 * time.Hour
 
 type Gateway struct {
 	external     *url.URL
+	anonymous    bool
 	username     string
 	passwordHash []byte
 	signingKey   []byte
@@ -35,13 +36,9 @@ type Gateway struct {
 
 // New requires an HTTPS public origin and an HTTP loopback-only upstream.
 func New(origin, upstream, username, passwordSHA256 string) (*Gateway, error) {
-	external, err := url.Parse(origin)
-	if err != nil || external.Scheme != "https" || external.Host == "" || external.User != nil || external.Path != "" || external.RawQuery != "" || external.Fragment != "" {
-		return nil, fmt.Errorf("a bare HTTPS public origin is required")
-	}
-	target, err := url.Parse(upstream)
-	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
-		return nil, fmt.Errorf("an HTTP 127.0.0.1 upstream with explicit port is required")
+	g, err := newGateway(origin, upstream)
+	if err != nil {
+		return nil, err
 	}
 	digest, err := hex.DecodeString(passwordSHA256)
 	if err != nil || len(digest) != sha256.Size || strings.TrimSpace(username) == "" {
@@ -51,7 +48,33 @@ func New(origin, upstream, username, passwordSHA256 string) (*Gateway, error) {
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	g := &Gateway{external: external, username: username, passwordHash: digest, signingKey: key}
+	g.username = username
+	g.passwordHash = digest
+	g.signingKey = key
+	return g, nil
+}
+
+// NewAnonymous exposes the upstream without a gateway login. Anyone who can
+// reach the configured HTTPS origin can use the application.
+func NewAnonymous(origin, upstream string) (*Gateway, error) {
+	g, err := newGateway(origin, upstream)
+	if err != nil {
+		return nil, err
+	}
+	g.anonymous = true
+	return g, nil
+}
+
+func newGateway(origin, upstream string) (*Gateway, error) {
+	external, err := url.Parse(origin)
+	if err != nil || external.Scheme != "https" || external.Host == "" || external.User != nil || external.Path != "" || external.RawQuery != "" || external.Fragment != "" {
+		return nil, fmt.Errorf("a bare HTTPS public origin is required")
+	}
+	target, err := url.Parse(upstream)
+	if err != nil || target.Scheme != "http" || target.Hostname() != "127.0.0.1" || target.Port() == "" || target.User != nil || target.Path != "" || target.RawQuery != "" || target.Fragment != "" {
+		return nil, fmt.Errorf("an HTTP 127.0.0.1 upstream with explicit port is required")
+	}
+	g := &Gateway{external: external}
 	g.proxy = &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
 			p.SetURL(target)
@@ -111,6 +134,22 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "same-origin")
 	if r.Host != g.external.Host || r.URL.IsAbs() || r.Header.Get("Sec-Fetch-Site") == "cross-site" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != g.external.String()) {
 		http.Error(w, "请求来源无效", http.StatusForbidden)
+		return
+	}
+	if g.anonymous {
+		switch r.URL.Path {
+		case "/_access/login":
+			if r.Method == http.MethodGet {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+			} else {
+				w.Header().Set("Allow", http.MethodGet)
+				http.Error(w, "请求方式不支持", http.StatusMethodNotAllowed)
+			}
+		case "/_access/logout":
+			http.NotFound(w, r)
+		default:
+			g.proxy.ServeHTTP(w, r)
+		}
 		return
 	}
 	if r.URL.Path == "/_access/login" {

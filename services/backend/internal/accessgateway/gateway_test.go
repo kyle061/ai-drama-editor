@@ -154,6 +154,109 @@ func TestLimitsLoginAndLogoutClearsCookie(t *testing.T) {
 	}
 }
 
+func TestAnonymousGatewayProxiesApplicationWithoutLogin(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Host, "127.0.0.1:") {
+			t.Error("host was not rewritten to the loopback upstream")
+		}
+		if r.Method == http.MethodPost && r.Header.Get("Origin") != "http://"+r.Host {
+			t.Error("origin was not rewritten to the loopback upstream")
+		}
+		if _, err := r.Cookie(cookieName); err == nil {
+			t.Error("legacy access cookie leaked upstream")
+		}
+		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, "editor")
+		case "/api/session":
+			if r.Header.Get("X-Jingxu-Client") != "desktop-v1" {
+				t.Error("client header was lost")
+			}
+			http.SetCookie(w, &http.Cookie{Name: "jingxu", Value: "test-media-session", Path: "/api"})
+			fmt.Fprint(w, "application session")
+		case "/api/upload":
+			if r.Header.Get("Authorization") != "Bearer test-app-session" || r.Header.Get("Range") != "bytes=0-3" {
+				t.Error("application authorization or range header was lost")
+			}
+			if c, err := r.Cookie("jingxu"); err != nil || c.Value != "test-media-session" {
+				t.Error("application media cookie was lost")
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != "test upload" {
+				t.Error("upload body was lost")
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected upstream request to %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	g, err := NewAnonymous("https://studio.example", upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if w := request(g, http.MethodGet, "/", "", nil); w.Code != http.StatusOK || w.Body.String() != "editor" || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("editor response: %d %s", w.Code, w.Body.String())
+	}
+	if w := request(g, http.MethodGet, "/_access/login", "", nil); w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" || len(w.Result().Cookies()) != 0 {
+		t.Fatalf("legacy login redirect: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if w := request(g, http.MethodPost, "/_access/login", "", nil); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("legacy login form submission: %d", w.Code)
+	}
+	if w := request(g, http.MethodPost, "/_access/logout", "", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("legacy logout: %d", w.Code)
+	}
+
+	session := browserRequest(http.MethodGet, "/api/session", "")
+	session.Header.Set("X-Jingxu-Client", "desktop-v1")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, session)
+	cookies := w.Result().Cookies()
+	if w.Code != http.StatusOK || w.Body.String() != "application session" || len(cookies) != 1 || cookies[0].Name != "jingxu" {
+		t.Fatalf("application session response: %d %s", w.Code, w.Body.String())
+	}
+
+	upload := browserRequest(http.MethodPost, "/api/upload", "test upload")
+	upload.Header.Set("Origin", "https://studio.example")
+	upload.Header.Set("Authorization", "Bearer test-app-session")
+	upload.Header.Set("Range", "bytes=0-3")
+	upload.AddCookie(cookies[0])
+	upload.AddCookie(&http.Cookie{Name: cookieName, Value: "legacy"})
+	w = httptest.NewRecorder()
+	g.ServeHTTP(w, upload)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("upload response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAnonymousGatewayRejectsInvalidRequestSources(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("invalid request reached the application")
+	}))
+	defer upstream.Close()
+	g, err := NewAnonymous("https://studio.example", upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*http.Request){
+		func(r *http.Request) { r.Host = "wrong.example" },
+		func(r *http.Request) { r.Header.Set("Origin", "https://wrong.example") },
+		func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+		func(r *http.Request) { r.URL.Scheme = "https" },
+	} {
+		r := browserRequest(http.MethodGet, "/api/session", "")
+		change(r)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("invalid request returned %d", w.Code)
+		}
+	}
+}
+
 func TestRejectsUnsafeConfiguration(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-only-password"))
 	hash := hex.EncodeToString(digest[:])
@@ -161,5 +264,11 @@ func TestRejectsUnsafeConfiguration(t *testing.T) {
 		if _, err := New(cfg[0], cfg[1], "operator", hash); err == nil {
 			t.Fatal("accepted unsafe configuration")
 		}
+		if _, err := NewAnonymous(cfg[0], cfg[1]); err == nil {
+			t.Fatal("accepted unsafe configuration in anonymous mode")
+		}
+	}
+	if _, err := New("https://studio.example", "http://127.0.0.1:3789", "", ""); err == nil {
+		t.Fatal("missing credentials selected anonymous mode")
 	}
 }

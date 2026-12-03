@@ -3,32 +3,20 @@
 Run as root after install. Never calls a paid provider; credentials and session
 tokens stay in memory. Leaves one labelled project for browser verification.
 """
-import http.cookiejar
 import json
 from pathlib import Path
-import ssl
 import subprocess
 import tempfile
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
+
+from healthcheck import open_session
 
 
 def main():
-    access = dict(line.split(': ', 1) for line in Path('/etc/ai-auto-studio/access.txt').read_text().splitlines() if ': ' in line)
-    base = access['URL']
-    context = ssl.create_default_context(cafile='/etc/ai-auto-studio/tls.crt')
-    cookies = http.cookiejar.CookieJar()
-    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), urllib.request.HTTPCookieProcessor(cookies))
-    # The shared app token must not be obtainable without gateway login.
-    try:
-        opener.open(urllib.request.Request(base+'/api/session', headers={'X-Jingxu-Client':'desktop-v1'}))
-        raise AssertionError('Unprotected app session')
-    except urllib.error.HTTPError as err:
-        assert err.code == 401
-    opener.open(urllib.request.Request(base+'/_access/login', data=urllib.parse.urlencode({'username':access['Username'], 'password':access['Password']}).encode(), headers={'Origin':base})).read()
-    token = json.load(opener.open(urllib.request.Request(base+'/api/session', headers={'X-Jingxu-Client':'desktop-v1'})))['token']
+    base, opener, session, _ = open_session()
+    token = session['token']
 
     def call(route, body=None, raw=None, extra=None):
         headers = {'Authorization':'Bearer '+token}
