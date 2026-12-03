@@ -3,6 +3,85 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
+export interface RoyaltyFreeTrack {
+  id: string;
+  title: string;
+  creator: string;
+  license: string;
+  licenseUrl: string;
+  source: string;
+  durationSec: number;
+  audioUrl: string;
+  landingUrl: string;
+  tags: string[];
+}
+
+export function normalizeOpenverseAudioResults(
+  payload: unknown,
+): RoyaltyFreeTrack[] {
+  const results = Array.isArray((payload as { results?: unknown[] })?.results)
+    ? ((payload as { results: Record<string, unknown>[] }).results)
+    : [];
+  const out: RoyaltyFreeTrack[] = [];
+  for (const item of results) {
+    const audioUrl = String(item.url || "").trim();
+    if (!audioUrl.startsWith("https://")) continue;
+    const rawDur = Number(item.duration);
+    const durationSec =
+      Number.isFinite(rawDur) && rawDur > 0
+        ? Number((rawDur > 1000 ? rawDur / 1000 : rawDur).toFixed(1))
+        : 0;
+    const tags = Array.isArray(item.tags)
+      ? item.tags
+          .map((t) =>
+            typeof t === "string"
+              ? t
+              : String((t as { name?: string })?.name || ""),
+          )
+          .filter(Boolean)
+          .slice(0, 4)
+      : [];
+    out.push({
+      id: String(item.id || `ov_${out.length}`),
+      title: String(item.title || "Untitled CC0 Track").slice(0, 80),
+      creator: String(item.creator || "Public Domain"),
+      license: String(item.license || "cc0").toUpperCase(),
+      licenseUrl: String(
+        item.license_url || "https://creativecommons.org/publicdomain/zero/1.0/",
+      ),
+      source: String(item.provider || item.source || "openverse"),
+      durationSec,
+      audioUrl,
+      landingUrl: String(item.foreign_landing_url || ""),
+      tags,
+    });
+  }
+  return out;
+}
+
+export function isSafePublicAudioUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "localhost" ||
+      host.endsWith(".local") ||
+      host.startsWith("127.") ||
+      host.startsWith("10.") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("169.254.") ||
+      host === "::1" ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface MotionSnapshotMeta {
   id: string;
   createdAt: string;
@@ -322,6 +401,90 @@ export class MotionWorkspaceService {
       await fsp.writeFile(file, wav);
     }
     return file;
+  }
+
+  async searchRoyaltyFreeMusic(
+    query: string,
+    license = "cc0,pdm",
+  ): Promise<{ tracks: RoyaltyFreeTrack[]; provider: string; error?: string }> {
+    const q = String(query || "electronic ambient").trim().slice(0, 80);
+    const lic = String(license || "cc0,pdm").replace(/[^a-z0-9,-]/gi, "");
+    const endpoint = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&license=${encodeURIComponent(lic)}&category=music&page_size=12`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(endpoint, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent": "AI-Motion-Studio/0.3 (Desktop Video Editor)",
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        return {
+          tracks: [],
+          provider: "openverse",
+          error: `Openverse 接口返回 ${res.status}`,
+        };
+      }
+      const data = await res.json();
+      return {
+        tracks: normalizeOpenverseAudioResults(data),
+        provider: "openverse",
+      };
+    } catch (err) {
+      return {
+        tracks: [],
+        provider: "openverse",
+        error: err instanceof Error ? err.message : "网络请求失败",
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async downloadRoyaltyFreeTrack(audioUrl: string, title = "bgm_cc0") {
+    await this.ensureInitialized();
+    if (!isSafePublicAudioUrl(audioUrl)) {
+      throw new Error("仅允许下载公开 HTTPS 音频链接");
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+    try {
+      const res = await fetch(audioUrl, {
+        headers: { "User-Agent": "AI-Motion-Studio/0.3" },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`音频下载失败 (${res.status})`);
+      const arr = await res.arrayBuffer();
+      if (arr.byteLength === 0 || arr.byteLength > 25 * 1024 * 1024) {
+        throw new Error("音频文件大小超出限制（最大 25MB）");
+      }
+      const ctype = (res.headers.get("content-type") || "").toLowerCase();
+      const urlExt = path.extname(new URL(audioUrl).pathname).toLowerCase();
+      const ext =
+        [".mp3", ".wav", ".ogg", ".m4a", ".flac"].includes(urlExt)
+          ? urlExt
+          : ctype.includes("ogg")
+            ? ".ogg"
+            : ctype.includes("wav")
+              ? ".wav"
+              : ".mp3";
+      const safeTitle = String(title || "bgm_cc0")
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
+        .slice(0, 40);
+      const storedName = `${safeTitle}_${Date.now()}${ext}`;
+      const dest = path.join(this.mediaDir, storedName);
+      await fsp.writeFile(dest, Buffer.from(arr));
+      return {
+        storedName,
+        name: `${safeTitle}${ext}`,
+        url: `/__motion/media/${encodeURIComponent(storedName)}`,
+        localPath: dest,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async readTimeline(): Promise<{ timeline: any; mtimeMs: number }> {
@@ -683,6 +846,24 @@ export class MotionWorkspaceService {
       const durationSec = Number(url.searchParams.get("duration")) || 15;
       const file = await this.ensureBgm(presetId, durationSec);
       await sendFileFn(req, res, file, false);
+      return true;
+    }
+
+    if (url.pathname === "/__motion/music-search" && req.method === "GET") {
+      const q = url.searchParams.get("q") || "technology ambient";
+      const license = url.searchParams.get("license") || "cc0,pdm";
+      json(await this.searchRoyaltyFreeMusic(q, license));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/music-download" && req.method === "POST") {
+      const body = await readBody(req);
+      json(
+        await this.downloadRoyaltyFreeTrack(
+          String(body.audioUrl || ""),
+          String(body.title || "bgm_cc0"),
+        ),
+      );
       return true;
     }
 

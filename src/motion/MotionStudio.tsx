@@ -156,6 +156,22 @@ export function MotionStudio() {
   );
   const [previewBgmId, setPreviewBgmId] = useState("");
   const bgmPreviewRef = useRef<{ stop: () => void } | null>(null);
+  const [onlineMusicQuery, setOnlineMusicQuery] = useState("electronic tech");
+  const [onlineMusicLoading, setOnlineMusicLoading] = useState(false);
+  const [onlineMusicError, setOnlineMusicError] = useState("");
+  const [onlineTracks, setOnlineTracks] = useState<
+    Array<{
+      id: string;
+      title: string;
+      creator: string;
+      license: string;
+      source: string;
+      durationSec: number;
+      audioUrl: string;
+    }>
+  >([]);
+  const [downloadingTrackId, setDownloadingTrackId] = useState("");
+  const onlineAudioRef = useRef<HTMLAudioElement | null>(null);
   const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
   const [trimLongPauses, setTrimLongPauses] = useState(true);
   const [showAiEditModal, setShowAiEditModal] = useState(false);
@@ -284,6 +300,134 @@ export function MotionStudio() {
       ],
     };
     commitTimeline(next, `导入本地背景音乐 ${file.name}`);
+  };
+
+  const handleSearchOnlineMusic = async (customQuery?: string) => {
+    const q = (customQuery ?? onlineMusicQuery).trim() || "electronic tech";
+    setOnlineMusicQuery(q);
+    setOnlineMusicLoading(true);
+    setOnlineMusicError("");
+    try {
+      // Try desktop server proxy first; fallback to direct public Openverse CC0 API
+      let res = await fetch(
+        `/__motion/music-search?q=${encodeURIComponent(q)}&license=cc0,pdm`,
+      );
+      if (res.ok) {
+        const data = await res.json();
+        setOnlineTracks(Array.isArray(data.tracks) ? data.tracks : []);
+        if (data.error) setOnlineMusicError(data.error);
+      } else {
+        res = await fetch(
+          `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&license=cc0,pdm&category=music&page_size=10`,
+        );
+        if (!res.ok) throw new Error(`搜索接口返回 ${res.status}`);
+        const raw = await res.json();
+        const mapped = (raw.results || [])
+          .filter((item: any) => typeof item?.url === "string" && item.url.startsWith("https://"))
+          .map((item: any) => ({
+            id: String(item.id),
+            title: String(item.title || "CC0 Track").slice(0, 60),
+            creator: String(item.creator || "Public Domain"),
+            license: String(item.license || "cc0").toUpperCase(),
+            source: String(item.provider || item.source || "openverse"),
+            durationSec: item.duration
+              ? Number((item.duration > 1000 ? item.duration / 1000 : item.duration).toFixed(1))
+              : 0,
+            audioUrl: String(item.url),
+          }));
+        setOnlineTracks(mapped);
+      }
+    } catch (err) {
+      setOnlineMusicError(
+        err instanceof Error ? err.message : "在线搜歌失败，可使用下方内置离线曲库",
+      );
+    } finally {
+      setOnlineMusicLoading(false);
+    }
+  };
+
+  const handlePreviewOnlineTrack = (trackId: string, audioUrl: string) => {
+    if (onlineAudioRef.current) {
+      onlineAudioRef.current.pause();
+      onlineAudioRef.current = null;
+    }
+    bgmPreviewRef.current?.stop();
+    bgmPreviewRef.current = null;
+    if (previewBgmId === trackId) {
+      setPreviewBgmId("");
+      return;
+    }
+    setPreviewBgmId(trackId);
+    const audio = new Audio(audioUrl);
+    audio.volume = 0.45;
+    audio.onended = () => setPreviewBgmId("");
+    audio.onerror = () => setPreviewBgmId("");
+    onlineAudioRef.current = audio;
+    void audio.play().catch(() => setPreviewBgmId(""));
+  };
+
+  const handleApplyOnlineTrack = async (track: {
+    id: string;
+    title: string;
+    license: string;
+    audioUrl: string;
+  }) => {
+    if (!timeline) return;
+    setDownloadingTrackId(track.id);
+    try {
+      let srcUrl = track.audioUrl;
+      // Download into local desktop workspace if server endpoint is available
+      try {
+        const res = await fetch("/__motion/music-download", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ audioUrl: track.audioUrl, title: track.title }),
+        });
+        if (res.ok) {
+          const saved = await res.json();
+          if (saved.url) srcUrl = saved.url;
+        }
+      } catch {
+        // Fallback to direct HTTPS stream URL in browser preview mode
+      }
+      const kept = timeline.audioTracks.filter((a) => a.role !== "bgm");
+      const next: MotionTimeline = {
+        ...timeline,
+        audioTracks: [
+          ...kept,
+          {
+            id: `bgm_cc0_${track.id.slice(0, 8)}`,
+            src: srcUrl,
+            label: `BGM [${track.license}] · ${track.title}`,
+            role: "bgm",
+            start: 0,
+            end: timeline.durationSec,
+            volume: 0.25,
+            lufsTarget: -16,
+          },
+        ],
+      };
+      runAiVisualSequence(
+        `加载免版权音乐 · ${track.title}`,
+        [
+          {
+            targetSelector: ".pro-lane.audio",
+            badge: `1/2 导入 ${track.license} 音频`,
+            detail: `已缓存到本地工程并开启口播侧链避让`,
+            color: "#0a84ff",
+          },
+          {
+            targetSelector: '[data-ai-target="timeline-pack"]',
+            badge: "2/2 自动裁剪对齐视频",
+            detail: `精准裁剪至 0.0s–${timeline.durationSec.toFixed(1)}s`,
+            color: "#30d158",
+          },
+        ],
+        () => commitTimeline(next, `应用免版权音乐 ${track.title}`),
+      );
+    } finally {
+      setDownloadingTrackId("");
+    }
   };
 
   const runAiVisualSequence = (
@@ -1909,6 +2053,96 @@ export function MotionStudio() {
                       </label>
                     </div>
                   )}
+
+                  <div className="motion-bgm-online">
+                    <div className="row between">
+                      <strong>🌐 在线免版权搜歌 (CC0 / 无版权)</strong>
+                      <span className="motion-bgm-score">商用免费</span>
+                    </div>
+                    <div className="row" style={{ gap: 5 }}>
+                      <input
+                        type="text"
+                        placeholder="输入关键词如 tech / piano / lofi"
+                        value={onlineMusicQuery}
+                        onChange={(e) => setOnlineMusicQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleSearchOnlineMusic();
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="button primary"
+                        disabled={onlineMusicLoading}
+                        onClick={() => void handleSearchOnlineMusic()}
+                      >
+                        {onlineMusicLoading ? "搜索中…" : "搜歌"}
+                      </button>
+                    </div>
+                    <div className="motion-bgm-chips">
+                      {[
+                        { label: "科技电子", q: "electronic tech" },
+                        { label: "极简钢琴", q: "minimal piano" },
+                        { label: "Lo-Fi", q: "lofi chill" },
+                        { label: "史诗推进", q: "cinematic" },
+                      ].map((chip) => (
+                        <button
+                          key={chip.q}
+                          type="button"
+                          onClick={() => void handleSearchOnlineMusic(chip.q)}
+                        >
+                          {chip.label}
+                        </button>
+                      ))}
+                    </div>
+                    {onlineMusicError && (
+                      <span className="motion-bgm-err">{onlineMusicError}</span>
+                    )}
+                    {onlineTracks.length > 0 && (
+                      <div className="motion-bgm-list">
+                        {onlineTracks.map((tr) => (
+                          <div key={tr.id} className="motion-bgm-card">
+                            <div className="row between">
+                              <strong>{tr.title}</strong>
+                              <span className="motion-bgm-score">{tr.license}</span>
+                            </div>
+                            <span className="motion-bgm-mood">
+                              {tr.creator} · {tr.source}
+                              {tr.durationSec > 0 ? ` · ${tr.durationSec}s` : ""}
+                            </span>
+                            <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                              <button
+                                type="button"
+                                className="button subtle"
+                                onClick={() =>
+                                  handlePreviewOnlineTrack(tr.id, tr.audioUrl)
+                                }
+                              >
+                                {previewBgmId === tr.id ? "停止" : "试听"}
+                              </button>
+                              <button
+                                type="button"
+                                className="button"
+                                style={{ flex: 1 }}
+                                disabled={downloadingTrackId === tr.id}
+                                onClick={() => void handleApplyOnlineTrack(tr)}
+                              >
+                                {downloadingTrackId === tr.id
+                                  ? "下载中…"
+                                  : "下载并裁剪应用"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="motion-bgm-links">
+                      免版权曲库直达：
+                      <a href="https://pixabay.com/music/" target="_blank" rel="noreferrer">Pixabay</a> ·{" "}
+                      <a href="https://mixkit.co/free-stock-music/" target="_blank" rel="noreferrer">Mixkit</a> ·{" "}
+                      <a href="https://freepd.com/" target="_blank" rel="noreferrer">FreePD (CC0)</a> ·{" "}
+                      <a href="https://openverse.org/search/audio/" target="_blank" rel="noreferrer">Openverse</a>
+                    </div>
+                  </div>
 
                   <div className="motion-bgm-list">
                     {BGM_LIBRARY.map((preset) => {

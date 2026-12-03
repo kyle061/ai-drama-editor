@@ -21,7 +21,11 @@ import {
   applyBgmToTimeline,
   recommendBgmForTimeline,
 } from "../src/shared/bgmLibrary";
-import { MotionWorkspaceService } from "../src/server/motionWorkspace";
+import {
+  MotionWorkspaceService,
+  isSafePublicAudioUrl,
+  normalizeOpenverseAudioResults,
+} from "../src/server/motionWorkspace";
 import type { MotionTimeline } from "../src/motion/schema";
 
 // @ts-expect-error untyped ESM script
@@ -341,5 +345,33 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(buf.toString("ascii", 0, 4)).toBe("RIFF");
     expect(buf.toString("ascii", 8, 12)).toBe("WAVE");
     expect(buf.length).toBeGreaterThan(44 + 22050 * 2 * 3);
+
+    // Verify Openverse CC0 result normalization & SSRF-safe URL guard
+    const tracks = normalizeOpenverseAudioResults({
+      results: [
+        {
+          id: "ov1",
+          title: "Tech Horizon",
+          creator: "CC0 Artist",
+          url: "https://cdn.freesound.org/previews/tech.mp3",
+          license: "cc0",
+          duration: 32500,
+          provider: "freesound",
+          tags: [{ name: "electronic" }],
+        },
+        {
+          id: "bad",
+          title: "Insecure HTTP",
+          url: "http://example.com/a.mp3",
+          license: "cc0",
+        },
+      ],
+    });
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].license).toBe("CC0");
+    expect(tracks[0].durationSec).toBe(32.5);
+    expect(isSafePublicAudioUrl("https://cdn.freesound.org/a.mp3")).toBe(true);
+    expect(isSafePublicAudioUrl("https://127.0.0.1/secret.mp3")).toBe(false);
+    expect(isSafePublicAudioUrl("http://cdn.freesound.org/a.mp3")).toBe(false);
   });
 });
