@@ -27,7 +27,14 @@
     "test:go": "node scripts/go.mjs test ./...",
     "test:python": "npm run backend:build && node scripts/python.mjs -m pytest -c services/ai-service/pytest.ini services/ai-service/tests",
     "dev:backend": "node scripts/go.mjs run ./cmd/server",
-    "dev:ai": ".venv/bin/python -m uvicorn app.main:app --app-dir services/ai-service --host 127.0.0.1 --port 3793"
+    "dev:ai": ".venv/bin/python -m uvicorn app.main:app --app-dir services/ai-service --host 127.0.0.1 --port 3793",
+    "motion:validate": "node scripts/motion_cli.mjs validate",
+    "motion:snapshot": "node scripts/motion_cli.mjs snapshot",
+    "motion:asr": "node scripts/asr.mjs",
+    "motion:storyboard": "node scripts/auto_storyboard.js",
+    "motion:sfx": "node scripts/generate_sfx.mjs",
+    "motion:frames": "node scripts/render_frames.mjs",
+    "motion:render": "node scripts/render_video.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",

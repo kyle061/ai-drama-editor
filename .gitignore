@@ -25,3 +25,5 @@ test-results/
 credentials.json
 .tools/
 .pytest_cache/
+.motion/
+output/
