@@ -894,3 +894,101 @@
     transition: none !important;
   }
 }
+
+/* Music Library & AI BGM Auto-Fit Panel */
+.motion-bgm-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.motion-bgm-rec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(10, 132, 255, 0.14), rgba(94, 92, 230, 0.14));
+  border: 1px solid rgba(100, 210, 255, 0.32);
+}
+
+.motion-bgm-rec strong {
+  font-size: 12px;
+  color: #fff;
+}
+
+.motion-bgm-rec p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(235, 235, 245, 0.78);
+}
+
+.motion-bgm-score {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(48, 209, 88, 0.2);
+  color: #7ee787;
+}
+
+.motion-bgm-active {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(48, 209, 88, 0.1);
+  border: 1px solid rgba(48, 209, 88, 0.3);
+  font-size: 11px;
+  color: #d8ffe2;
+}
+
+.motion-bgm-vol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10.5px;
+  color: rgba(235, 235, 245, 0.75);
+}
+
+.motion-bgm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.motion-bgm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.motion-bgm-card.active {
+  border-color: rgba(48, 209, 88, 0.5);
+  background: rgba(48, 209, 88, 0.08);
+}
+
+.motion-bgm-card strong {
+  font-size: 12px;
+  color: #fff;
+}
+
+.motion-bgm-card .mono {
+  font-size: 10.5px;
+  color: #64d2ff;
+}
+
+.motion-bgm-mood {
+  font-size: 10.5px;
+  color: rgba(235, 235, 245, 0.56);
+}

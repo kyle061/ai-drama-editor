@@ -157,7 +157,14 @@ async function renderOffscreenMp4(outputPath) {
   const audioInputs = [];
   for (const track of timeline.audioTracks || []) {
     let abs = track.src;
-    if (String(track.src).startsWith("/__motion/media/")) {
+    if (String(track.src).startsWith("/__motion/bgm/")) {
+      const u = new URL("http://127.0.0.1" + track.src);
+      const presetId = decodeURIComponent(
+        u.pathname.slice("/__motion/bgm/".length),
+      ).replace(/\.wav$/i, "");
+      const dur = Number(u.searchParams.get("duration")) || durationSec;
+      abs = await service.motionWorkspace.ensureBgm(presetId, dur);
+    } else if (String(track.src).startsWith("/__motion/media/")) {
       const name = path.basename(
         decodeURIComponent(track.src.slice("/__motion/media/".length)),
       );

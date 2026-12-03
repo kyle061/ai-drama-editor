@@ -78,6 +78,132 @@ function synthSfx(name: string, sampleRate = 44100): Float32Array {
   return out;
 }
 
+function synthBgm(
+  presetId: string,
+  durationSec = 15,
+  sampleRate = 22050,
+): Float32Array {
+  const safeDur = Math.max(2, Math.min(180, Number(durationSec) || 15));
+  const len = Math.floor(safeDur * sampleRate);
+  const out = new Float32Array(len);
+
+  const presets: Record<
+    string,
+    { bpm: number; chords: number[][]; pulse: number; brightness: number }
+  > = {
+    "tech-pulse": {
+      bpm: 122,
+      chords: [
+        [220, 261.63, 329.63],
+        [174.61, 220, 261.63],
+        [196, 246.94, 293.66],
+        [164.81, 196, 246.94],
+      ],
+      pulse: 0.34,
+      brightness: 0.25,
+    },
+    "apple-minimal": {
+      bpm: 96,
+      chords: [
+        [261.63, 329.63, 392.0],
+        [220, 261.63, 329.63],
+        [174.61, 220, 261.63],
+        [196, 246.94, 293.66],
+      ],
+      pulse: 0.16,
+      brightness: 0.14,
+    },
+    "cyber-drift": {
+      bpm: 128,
+      chords: [
+        [196, 233.08, 293.66],
+        [155.56, 196, 233.08],
+        [174.61, 220, 261.63],
+        [146.83, 174.61, 220],
+      ],
+      pulse: 0.42,
+      brightness: 0.32,
+    },
+    "warm-story": {
+      bpm: 88,
+      chords: [
+        [261.63, 329.63, 392.0],
+        [196, 246.94, 293.66],
+        [220, 261.63, 329.63],
+        [174.61, 220, 261.63],
+      ],
+      pulse: 0.12,
+      brightness: 0.1,
+    },
+    "cinematic-rise": {
+      bpm: 110,
+      chords: [
+        [146.83, 220, 293.66],
+        [164.81, 246.94, 329.63],
+        [174.61, 261.63, 349.23],
+        [196, 293.66, 392.0],
+      ],
+      pulse: 0.3,
+      brightness: 0.22,
+    },
+    "lofi-focus": {
+      bpm: 82,
+      chords: [
+        [220, 261.63, 329.63, 392],
+        [174.61, 220, 261.63, 329.63],
+        [196, 246.94, 293.66, 349.23],
+        [164.81, 196, 246.94, 329.63],
+      ],
+      pulse: 0.18,
+      brightness: 0.12,
+    },
+  };
+
+  const cfg = presets[presetId] || presets["tech-pulse"];
+  const beatSec = 60 / cfg.bpm;
+  const barSec = beatSec * 4;
+  const fadeInSec = Math.min(0.8, safeDur * 0.12);
+  const fadeOutSec = Math.min(1.4, safeDur * 0.2);
+
+  for (let i = 0; i < len; i++) {
+    const t = i / sampleRate;
+    const barIdx = Math.floor(t / barSec) % cfg.chords.length;
+    const chord = cfg.chords[barIdx];
+    const beatPhase = (t % beatSec) / beatSec;
+
+    // Warm pad chord
+    let pad = 0;
+    for (let n = 0; n < chord.length; n++) {
+      const f = chord[n];
+      pad += Math.sin(2 * Math.PI * f * t) * 0.22;
+      pad += Math.sin(2 * Math.PI * f * 2 * t) * cfg.brightness * 0.12;
+    }
+    pad /= chord.length;
+
+    // Rhythmic bass kick/pulse synced to BPM
+    const kickEnv = Math.exp(-beatPhase * 9.5);
+    const kickFreq = 58 + 52 * Math.exp(-beatPhase * 22);
+    const kick = Math.sin(2 * Math.PI * kickFreq * t) * kickEnv * cfg.pulse;
+
+    // Subtle arpeggio sparkle
+    const stepIdx = Math.floor(t / (beatSec / 2)) % chord.length;
+    const arpPhase = (t % (beatSec / 2)) / (beatSec / 2);
+    const arpEnv = Math.exp(-arpPhase * 7);
+    const arp =
+      Math.sin(2 * Math.PI * chord[stepIdx] * 2 * t) *
+      arpEnv *
+      cfg.brightness *
+      0.24;
+
+    // Smooth auto-trim fade-in / fade-out envelope
+    const fadeIn = t < fadeInSec ? t / fadeInSec : 1;
+    const fadeOut =
+      t > safeDur - fadeOutSec ? Math.max(0, (safeDur - t) / fadeOutSec) : 1;
+    out[i] = Math.max(-0.95, Math.min(0.95, (pad + kick + arp) * fadeIn * fadeOut * 0.78));
+  }
+  return out;
+}
+
 function parseSrtTime(stamp: string): number {
   const m = stamp.trim().match(/(\d+):(\d+):(\d+)[,.](\d+)/);
   if (!m) return 0;
@@ -179,6 +305,20 @@ export class MotionWorkspaceService {
     const file = path.join(this.sfxDir, `${safe}.wav`);
     if (!fs.existsSync(file)) {
       const wav = encodeWavMono16(synthSfx(safe));
+      await fsp.writeFile(file, wav);
+    }
+    return file;
+  }
+
+  async ensureBgm(presetId: string, durationSec = 15): Promise<string> {
+    await this.ensureInitialized();
+    const safe = presetId.replace(/[^a-z0-9_-]/gi, "") || "tech-pulse";
+    const durKey = Math.max(2, Math.min(180, Math.round(durationSec * 10) / 10));
+    const bgmDir = path.join(this.baseDir, "bgm");
+    await fsp.mkdir(bgmDir, { recursive: true });
+    const file = path.join(bgmDir, `${safe}_${durKey}s.wav`);
+    if (!fs.existsSync(file)) {
+      const wav = encodeWavMono16(synthBgm(safe, durKey, 22050), 22050);
       await fsp.writeFile(file, wav);
     }
     return file;
@@ -532,6 +672,16 @@ export class MotionWorkspaceService {
         url.pathname.slice("/__motion/sfx/".length),
       ).replace(/\.wav$/i, "");
       const file = await this.ensureSfx(name);
+      await sendFileFn(req, res, file, false);
+      return true;
+    }
+
+    if (url.pathname.startsWith("/__motion/bgm/") && req.method === "GET") {
+      const presetId = decodeURIComponent(
+        url.pathname.slice("/__motion/bgm/".length),
+      ).replace(/\.wav$/i, "");
+      const durationSec = Number(url.searchParams.get("duration")) || 15;
+      const file = await this.ensureBgm(presetId, durationSec);
       await sendFileFn(req, res, file, false);
       return true;
     }

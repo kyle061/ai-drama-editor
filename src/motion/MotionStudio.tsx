@@ -51,6 +51,12 @@ import {
   type AiEditPlan,
   type VideoAnalysisSummary,
 } from "../shared/aiVideoPlanner";
+import {
+  BGM_LIBRARY,
+  applyBgmToTimeline,
+  recommendBgmForTimeline,
+  type BgmPreset,
+} from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
@@ -145,9 +151,11 @@ export function MotionStudio() {
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [leftTab, setLeftTab] = useState<"components" | "transcript">(
+  const [leftTab, setLeftTab] = useState<"components" | "transcript" | "music">(
     "components",
   );
+  const [previewBgmId, setPreviewBgmId] = useState("");
+  const bgmPreviewRef = useRef<{ stop: () => void } | null>(null);
   const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
   const [trimLongPauses, setTrimLongPauses] = useState(true);
   const [showAiEditModal, setShowAiEditModal] = useState(false);
@@ -165,9 +173,118 @@ export function MotionStudio() {
   useEffect(
     () => () => {
       aiTimersRef.current.forEach((t) => window.clearTimeout(t));
+      bgmPreviewRef.current?.stop();
     },
     [],
   );
+
+  const handleTogglePreviewBgm = (preset: BgmPreset) => {
+    bgmPreviewRef.current?.stop();
+    bgmPreviewRef.current = null;
+    if (previewBgmId === preset.id) {
+      setPreviewBgmId("");
+      return;
+    }
+    setPreviewBgmId(preset.id);
+    // Live Web Audio preview works offline & in desktop/browser
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.14;
+    gain.connect(ctx.destination);
+    const notes =
+      preset.id === "tech-pulse"
+        ? [220, 261.63, 329.63, 392]
+        : preset.id === "cyber-drift"
+          ? [196, 233.08, 293.66, 349.23]
+          : [261.63, 329.63, 392, 493.88];
+    let step = 0;
+    const playStep = () => {
+      const osc = ctx.createOscillator();
+      const env = ctx.createGain();
+      osc.type = preset.id === "tech-pulse" || preset.id === "cyber-drift" ? "triangle" : "sine";
+      osc.frequency.value = notes[step % notes.length];
+      env.gain.setValueAtTime(0.001, ctx.currentTime);
+      env.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + 0.04);
+      env.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
+      osc.connect(env);
+      env.connect(gain);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+      step++;
+    };
+    playStep();
+    const interval = window.setInterval(playStep, Math.round((60 / preset.bpm) * 1000));
+    const autoStop = window.setTimeout(() => {
+      window.clearInterval(interval);
+      void ctx.close();
+      setPreviewBgmId("");
+    }, 6000);
+    bgmPreviewRef.current = {
+      stop: () => {
+        window.clearInterval(interval);
+        window.clearTimeout(autoStop);
+        void ctx.close();
+      },
+    };
+  };
+
+  const handleApplyBgmPreset = (preset: BgmPreset, withVisual = true) => {
+    if (!timeline) return;
+    const next = applyBgmToTimeline(timeline, preset, {
+      startSec: 0,
+      endSec: timeline.durationSec,
+    });
+    if (!withVisual) {
+      commitTimeline(next, `配乐并自动裁剪：${preset.name}`);
+      return;
+    }
+    runAiVisualSequence(
+      `AI 智能配乐 · ${preset.name}`,
+      [
+        {
+          targetSelector: ".pro-lane.audio",
+          badge: "1/2 匹配情绪与节拍",
+          detail: `加载 ${preset.name} (${preset.bpm} BPM) 并启用侧链避让`,
+          color: preset.accentColor,
+        },
+        {
+          targetSelector: '[data-ai-target="timeline-pack"]',
+          badge: "2/2 自动裁剪对齐时长",
+          detail: `精准裁剪至 0.0s–${timeline.durationSec.toFixed(1)}s（含淡入淡出）`,
+          color: "#30d158",
+        },
+      ],
+      () => commitTimeline(next, `AI 配乐并自动裁剪：${preset.name}`),
+    );
+  };
+
+  const handleImportLocalBgm = (file: File) => {
+    if (!timeline) return;
+    const url = URL.createObjectURL(file);
+    const kept = timeline.audioTracks.filter((a) => a.role !== "bgm");
+    const next: MotionTimeline = {
+      ...timeline,
+      audioTracks: [
+        ...kept,
+        {
+          id: `bgm_local_${Date.now()}`,
+          src: url,
+          label: `BGM · ${file.name}`,
+          role: "bgm",
+          start: 0,
+          end: timeline.durationSec,
+          volume: 0.25,
+          lufsTarget: -16,
+        },
+      ],
+    };
+    commitTimeline(next, `导入本地背景音乐 ${file.name}`);
+  };
 
   const runAiVisualSequence = (
     title: string,
@@ -1028,6 +1145,8 @@ export function MotionStudio() {
     currentTime < selectedClip.end - 0.15;
 
   const transcriptSegments = analyzeTranscriptSegments(timeline, 0.8);
+  const bgmRec = recommendBgmForTimeline(timeline);
+  const activeBgm = timeline.audioTracks.find((a) => a.role === "bgm");
   const excludedSet = new Set(excludedCueIds);
   const roughCutPreview = computeRoughCut(timeline, excludedSet, {
     trimLongPauses,
@@ -1566,7 +1685,16 @@ export function MotionStudio() {
                   className={leftTab === "transcript" ? "active" : ""}
                   onClick={() => setLeftTab("transcript")}
                 >
-                  文稿粗剪 ({transcriptSegments.length})
+                  粗剪 ({transcriptSegments.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={leftTab === "music"}
+                  className={leftTab === "music" ? "active" : ""}
+                  onClick={() => setLeftTab("music")}
+                >
+                  音乐库 ({BGM_LIBRARY.length})
                 </button>
               </div>
               {desktop && (
@@ -1619,7 +1747,7 @@ export function MotionStudio() {
                     })}
                   </div>
                 </>
-              ) : (
+              ) : leftTab === "transcript" ? (
                 <div className="motion-roughcut-panel">
                   <div className="motion-roughcut-toolbar">
                     <button
@@ -1696,6 +1824,126 @@ export function MotionStudio() {
                     >
                       应用波纹粗剪
                     </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="motion-bgm-panel">
+                  <div className="motion-bgm-rec">
+                    <div className="row between">
+                      <strong>✨ AI 推荐配乐</strong>
+                      <span className="motion-bgm-score">{bgmRec.score}% 匹配</span>
+                    </div>
+                    <p>{bgmRec.reason}</p>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className="button primary"
+                        style={{ flex: 1 }}
+                        onClick={() => handleApplyBgmPreset(bgmRec.preset, true)}
+                      >
+                        <Sparkles size={13} />
+                        一键配乐并裁剪 ({timeline.durationSec.toFixed(1)}s)
+                      </button>
+                      <label className="button subtle" style={{ cursor: "pointer" }} title="导入本地 MP3/WAV 并自动裁剪至当前视频时长">
+                        <Upload size={13} />
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          style={{ display: "none" }}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) handleImportLocalBgm(f);
+                            e.currentTarget.value = "";
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {activeBgm && (
+                    <div className="motion-bgm-active">
+                      <div className="row between">
+                        <span>当前：{activeBgm.label}</span>
+                        <button
+                          type="button"
+                          className="motion-media-del"
+                          title="移除背景音乐"
+                          onClick={() =>
+                            commitTimeline(
+                              {
+                                ...timeline,
+                                audioTracks: timeline.audioTracks.filter(
+                                  (a) => a.id !== activeBgm.id,
+                                ),
+                              },
+                              "移除背景音乐",
+                            )
+                          }
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <label className="motion-bgm-vol">
+                        音量 {Math.round(activeBgm.volume * 100)}%（口播自动避让）
+                        <input
+                          type="range"
+                          min={0.05}
+                          max={0.8}
+                          step={0.02}
+                          value={activeBgm.volume}
+                          onChange={(e) => {
+                            const vol = Number(e.target.value);
+                            commitTimeline(
+                              {
+                                ...timeline,
+                                audioTracks: timeline.audioTracks.map((a) =>
+                                  a.id === activeBgm.id
+                                    ? { ...a, volume: vol }
+                                    : a,
+                                ),
+                              },
+                              "调整背景音乐音量",
+                            );
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="motion-bgm-list">
+                    {BGM_LIBRARY.map((preset) => {
+                      const isCurrent = activeBgm?.id === `bgm_${preset.id}`;
+                      const isPlaying = previewBgmId === preset.id;
+                      return (
+                        <div
+                          key={preset.id}
+                          className={"motion-bgm-card" + (isCurrent ? " active" : "")}
+                        >
+                          <div className="row between">
+                            <strong>{preset.name}</strong>
+                            <span className="mono">{preset.bpm} BPM</span>
+                          </div>
+                          <span className="motion-bgm-mood">{preset.mood}</span>
+                          <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="button subtle"
+                              onClick={() => handleTogglePreviewBgm(preset)}
+                            >
+                              {isPlaying ? "停止试听" : "试听"}
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              style={{ flex: 1 }}
+                              onClick={() => handleApplyBgmPreset(preset, true)}
+                            >
+                              {isCurrent ? "已应用 ✓" : "自动裁剪并应用"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

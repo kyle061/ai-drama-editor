@@ -16,6 +16,12 @@ import {
   buildAiVideoPlan,
   buildVideoAnalysisFromMeta,
 } from "../src/shared/aiVideoPlanner";
+import {
+  BGM_LIBRARY,
+  applyBgmToTimeline,
+  recommendBgmForTimeline,
+} from "../src/shared/bgmLibrary";
+import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 import type { MotionTimeline } from "../src/motion/schema";
 
 // @ts-expect-error untyped ESM script
@@ -310,5 +316,30 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       );
     }
     expect(executed.motionTrack.some((c) => c.component === "TechFlowDiagram")).toBe(true);
+  });
+
+  it("BGM library recommends matching music, auto-trims to timeline duration, and synthesizes valid WAV", async () => {
+    const tl = sampleTimeline();
+    tl.theme = "midnight-cyan";
+    const rec = recommendBgmForTimeline(tl);
+    expect(BGM_LIBRARY.length).toBe(6);
+    expect(rec.preset.id).toBe("tech-pulse");
+    expect(rec.trimEndSec).toBe(tl.durationSec);
+
+    const withBgm = applyBgmToTimeline(tl, rec.preset);
+    const bgm = withBgm.audioTracks.find((a) => a.role === "bgm");
+    expect(bgm).toBeDefined();
+    expect(bgm?.start).toBe(0);
+    expect(bgm?.end).toBe(tl.durationSec);
+    expect(bgm?.src).toContain("/__motion/bgm/tech-pulse?duration=12");
+
+    // Verify real WAV generation on desktop workspace server
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-bgm-"));
+    const svc = new MotionWorkspaceService(tmp, path.join(tmp, "seed.json"));
+    const wavPath = await svc.ensureBgm("tech-pulse", 4);
+    const buf = fs.readFileSync(wavPath);
+    expect(buf.toString("ascii", 0, 4)).toBe("RIFF");
+    expect(buf.toString("ascii", 8, 12)).toBe("WAVE");
+    expect(buf.length).toBeGreaterThan(44 + 22050 * 2 * 3);
   });
 });
