@@ -1,0 +1,302 @@
+import {
+  MIN_CLIP_DURATION_SEC,
+  type MediaClip,
+  type MotionClip,
+  type MotionTimeline,
+} from "./schema.js";
+import {
+  magneticMoveAndJoin,
+  packClipsSeamlessly,
+} from "../shared/motionMagnetic.js";
+
+export function computeTimelineDurationSec(
+  timeline: Pick<
+    MotionTimeline,
+    "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks"
+  >,
+  floorSec = 2,
+): number {
+  const maxEnd = Math.max(
+    floorSec,
+    ...(timeline.motionTrack || []).map((c) => c.end),
+    ...(timeline.mediaTrack || []).map((m) => m.end),
+    ...(timeline.subtitleTrack || []).map((s) => s.end),
+    ...(timeline.audioTracks || []).map((a) => a.end),
+  );
+  return Number(maxEnd.toFixed(3));
+}
+
+export function splitMotionClip(
+  timeline: MotionTimeline,
+  clip: MotionClip,
+  atSec: number,
+): { timeline: MotionTimeline; rightId: string } | null {
+  const splitTime = Number(atSec.toFixed(3));
+  if (
+    splitTime <= clip.start + MIN_CLIP_DURATION_SEC ||
+    splitTime >= clip.end - MIN_CLIP_DURATION_SEC
+  ) {
+    return null;
+  }
+  const left: MotionClip = { ...clip, end: splitTime };
+  const right: MotionClip = {
+    ...clip,
+    id: `${clip.id}_r${Math.random().toString(36).slice(2, 6)}`,
+    label: clip.label ? `${clip.label} (续)`.slice(0, 60) : undefined,
+    start: splitTime,
+  };
+  const nextTrack = timeline.motionTrack.flatMap((c) =>
+    c.id === clip.id ? [left, right] : [c],
+  );
+  return {
+    timeline: { ...timeline, motionTrack: nextTrack },
+    rightId: right.id,
+  };
+}
+
+export function duplicateMotionClip(
+  timeline: MotionTimeline,
+  clip: MotionClip,
+): { timeline: MotionTimeline; copy: MotionClip } {
+  const dur = Math.max(MIN_CLIP_DURATION_SEC, clip.end - clip.start);
+  const lastEnd = Math.max(
+    clip.end,
+    ...timeline.motionTrack.map((c) => c.end),
+  );
+  const copy: MotionClip = {
+    ...clip,
+    id: `shot_${Math.random().toString(36).slice(2, 7)}`,
+    label: clip.label ? `${clip.label} 副本`.slice(0, 60) : undefined,
+    start: Number(lastEnd.toFixed(3)),
+    end: Number((lastEnd + dur).toFixed(3)),
+  };
+  const nextTrack = [...timeline.motionTrack, copy];
+  const next: MotionTimeline = {
+    ...timeline,
+    motionTrack: nextTrack,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, motionTrack: nextTrack },
+      timeline.durationSec,
+    ),
+  };
+  return { timeline: next, copy };
+}
+
+export function deleteMotionClip(
+  timeline: MotionTimeline,
+  clipId: string,
+  magnetic = true,
+): MotionTimeline {
+  const filtered = timeline.motionTrack.filter((c) => c.id !== clipId);
+  const nextTrack = magnetic ? packClipsSeamlessly(filtered) : filtered;
+  return {
+    ...timeline,
+    motionTrack: nextTrack,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, motionTrack: nextTrack },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function moveMotionClip(
+  timeline: MotionTimeline,
+  clipId: string,
+  newStart: number,
+  magnetic = true,
+): MotionTimeline {
+  const nextTrack = magnetic
+    ? magneticMoveAndJoin(timeline.motionTrack, clipId, newStart)
+    : timeline.motionTrack.map((c) => {
+        if (c.id !== clipId) return c;
+        const dur = Math.max(MIN_CLIP_DURATION_SEC, c.end - c.start);
+        const start = Number(Math.max(0, newStart).toFixed(3));
+        const end = Number((start + dur).toFixed(3));
+        return { ...c, start, end };
+      });
+  return {
+    ...timeline,
+    motionTrack: nextTrack,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, motionTrack: nextTrack },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function trimMotionClip(
+  timeline: MotionTimeline,
+  clipId: string,
+  start: number,
+  end: number,
+  magnetic = true,
+): MotionTimeline | null {
+  if (end - start < MIN_CLIP_DURATION_SEC - 0.001) return null;
+  const updated = timeline.motionTrack.map((c) =>
+    c.id === clipId
+      ? {
+          ...c,
+          start: Number(Math.max(0, start).toFixed(3)),
+          end: Number(end.toFixed(3)),
+        }
+      : c,
+  );
+  const nextTrack = magnetic
+    ? packClipsSeamlessly([...updated].sort((a, b) => a.start - b.start))
+    : updated;
+  return {
+    ...timeline,
+    motionTrack: nextTrack,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, motionTrack: nextTrack },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function packAllTracks(timeline: MotionTimeline): MotionTimeline {
+  const packedMotion = packClipsSeamlessly(
+    [...timeline.motionTrack].sort((a, b) => a.start - b.start),
+  );
+  const packedMedia = packClipsSeamlessly(
+    [...timeline.mediaTrack].sort((a, b) => a.start - b.start),
+  );
+  return {
+    ...timeline,
+    motionTrack: packedMotion,
+    mediaTrack: packedMedia,
+    durationSec: computeTimelineDurationSec({
+      ...timeline,
+      motionTrack: packedMotion,
+      mediaTrack: packedMedia,
+    }),
+  };
+}
+
+export function moveMediaClip(
+  timeline: MotionTimeline,
+  mediaId: string,
+  newStart: number,
+  magnetic = true,
+): MotionTimeline {
+  const moving = timeline.mediaTrack.find((m) => m.id === mediaId);
+  if (!moving) return timeline;
+  const nextMedia = magnetic
+    ? magneticMoveAndJoin(timeline.mediaTrack, mediaId, newStart)
+    : timeline.mediaTrack.map((m) => {
+        if (m.id !== mediaId) return m;
+        const dur = Math.max(MIN_CLIP_DURATION_SEC, m.end - m.start);
+        const start = Number(Math.max(0, newStart).toFixed(3));
+        return { ...m, start, end: Number((start + dur).toFixed(3)) };
+      });
+  return {
+    ...timeline,
+    mediaTrack: nextMedia,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, mediaTrack: nextMedia },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function trimMediaClip(
+  timeline: MotionTimeline,
+  mediaId: string,
+  start: number,
+  end: number,
+  magnetic = true,
+): MotionTimeline | null {
+  if (end - start < MIN_CLIP_DURATION_SEC - 0.001) return null;
+  const clampedStart = Number(Math.max(0, start).toFixed(3));
+  const clampedEnd = Number(end.toFixed(3));
+  const updated = timeline.mediaTrack.map((m) => {
+    if (m.id !== mediaId) return m;
+    // Shift sourceStart by the left-edge trim delta so real video frames stay aligned
+    const leftDelta = clampedStart - m.start;
+    const nextSourceStart = Number(
+      Math.max(0, (m.sourceStart ?? 0) + leftDelta).toFixed(3),
+    );
+    return {
+      ...m,
+      start: clampedStart,
+      end: clampedEnd,
+      sourceStart: nextSourceStart,
+    };
+  });
+  const nextMedia = magnetic
+    ? packClipsSeamlessly([...updated].sort((a, b) => a.start - b.start))
+    : updated;
+  return {
+    ...timeline,
+    mediaTrack: nextMedia,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, mediaTrack: nextMedia },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function splitMediaClip(
+  timeline: MotionTimeline,
+  media: MediaClip,
+  atSec: number,
+): MotionTimeline | null {
+  const cut = Number(atSec.toFixed(3));
+  if (
+    cut <= media.start + MIN_CLIP_DURATION_SEC ||
+    cut >= media.end - MIN_CLIP_DURATION_SEC
+  ) {
+    return null;
+  }
+  const left: MediaClip = { ...media, end: cut };
+  const rightSourceStart = Number(
+    ((media.sourceStart ?? 0) + (cut - media.start)).toFixed(3),
+  );
+  const right: MediaClip = {
+    ...media,
+    id: `${media.id}_r_${Math.random().toString(36).slice(2, 5)}`,
+    label: media.label ? `${media.label} (后段)`.slice(0, 60) : "视频后段",
+    start: cut,
+    sourceStart: rightSourceStart,
+  };
+  const nextMedia = timeline.mediaTrack.flatMap((m) =>
+    m.id === media.id ? [left, right] : [m],
+  );
+  return { ...timeline, mediaTrack: nextMedia };
+}
+
+export function deleteMediaClip(
+  timeline: MotionTimeline,
+  mediaId: string,
+  magnetic = true,
+): MotionTimeline {
+  const filtered = timeline.mediaTrack.filter((m) => m.id !== mediaId);
+  const nextMedia = magnetic ? packClipsSeamlessly(filtered) : filtered;
+  return {
+    ...timeline,
+    mediaTrack: nextMedia,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, mediaTrack: nextMedia },
+      magnetic ? 2 : timeline.durationSec,
+    ),
+  };
+}
+
+export function updateMotionClipInTimeline(
+  timeline: MotionTimeline,
+  updated: MotionClip,
+  originalId?: string,
+): MotionTimeline {
+  const matchId = originalId || updated.id;
+  const nextTrack = timeline.motionTrack.map((c) =>
+    c.id === matchId ? updated : c,
+  );
+  return {
+    ...timeline,
+    motionTrack: nextTrack,
+    durationSec: computeTimelineDurationSec(
+      { ...timeline, motionTrack: nextTrack },
+      timeline.durationSec,
+    ),
+  };
+}

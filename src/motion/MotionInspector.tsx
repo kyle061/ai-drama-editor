@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -12,6 +12,7 @@ import {
   Volume2,
 } from "lucide-react";
 import {
+  MIN_CLIP_DURATION_SEC,
   MotionClipSchema,
   SfxNameSchema,
   type MotionClip,
@@ -20,6 +21,9 @@ import {
   type TimelineIssue,
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
+import { QcAuditPanel } from "./panels/QcAuditPanel";
+import type { MepAuditReceipt } from "../shared/mepProtocol";
+import type { TimelineQcReport } from "../shared/motionQc";
 
 export interface SnapshotEntry {
   id: string;
@@ -30,11 +34,16 @@ export interface SnapshotEntry {
 
 type InspectorTab = "props" | "json" | "validate" | "snapshots";
 
-export function MotionInspector({
+export const MotionInspector = React.memo(function MotionInspector({
   timeline,
   selectedClip,
   issues,
   snapshots,
+  qcReport,
+  mepReceipts = [],
+  onSeek,
+  onAutoFixQc,
+  onRollbackReceipt,
   onUpdateClip,
   onAutoAlign,
   onCreateSnapshot,
@@ -44,7 +53,12 @@ export function MotionInspector({
   selectedClip?: MotionClip;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
-  onUpdateClip: (updated: MotionClip) => void;
+  qcReport?: TimelineQcReport;
+  mepReceipts?: MepAuditReceipt[];
+  onSeek?: (sec: number) => void;
+  onAutoFixQc?: () => void;
+  onRollbackReceipt?: (receiptId: string) => void;
+  onUpdateClip: (updated: MotionClip, originalId?: string) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
   onRestoreSnapshot: (id: string) => void;
@@ -53,14 +67,28 @@ export function MotionInspector({
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonError, setJsonError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string>("");
+  const [keywordsDraft, setKeywordsDraft] = useState("");
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (selectedClip) {
       setJsonDraft(JSON.stringify(selectedClip, null, 2));
       setJsonError("");
+      if (selectedClip.component === "HighlightQuote") {
+        setKeywordsDraft(selectedClip.props.keywords.join(", "));
+      }
     } else {
       setJsonDraft("");
       setJsonError("");
+      setKeywordsDraft("");
     }
   }, [selectedClip]);
 
@@ -68,10 +96,13 @@ export function MotionInspector({
     const ok = await copyText(value);
     if (ok) {
       setCopiedKey(key);
-      window.setTimeout(
-        () => setCopiedKey((curr) => (curr === key ? "" : curr)),
-        1800,
-      );
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedKey((curr) => (curr === key ? "" : curr));
+      }, 1800);
     }
   };
 
@@ -88,7 +119,7 @@ export function MotionInspector({
         return;
       }
       setJsonError("");
-      onUpdateClip(result.data);
+      onUpdateClip(result.data, selectedClip?.id);
     } catch (err) {
       setJsonError(err instanceof Error ? err.message : "JSON 解析失败");
     }
@@ -113,7 +144,6 @@ export function MotionInspector({
           type="button"
           role="tab"
           aria-selected={tab === "props"}
-          aria-pressed={tab === "props"}
           onClick={() => setTab("props")}
         >
           参数调节
@@ -122,7 +152,6 @@ export function MotionInspector({
           type="button"
           role="tab"
           aria-selected={tab === "json"}
-          aria-pressed={tab === "json"}
           onClick={() => setTab("json")}
         >
           JSON / 复制
@@ -131,16 +160,14 @@ export function MotionInspector({
           type="button"
           role="tab"
           aria-selected={tab === "validate"}
-          aria-pressed={tab === "validate"}
           onClick={() => setTab("validate")}
         >
-          校验{issues.length ? ` (${issues.length})` : ""}
+          质检{qcReport && qcReport.findings.length ? ` (${qcReport.findings.length})` : issues.length ? ` (${issues.length})` : ""}
         </button>
         <button
           type="button"
           role="tab"
           aria-selected={tab === "snapshots"}
-          aria-pressed={tab === "snapshots"}
           onClick={() => setTab("snapshots")}
         >
           快照
@@ -193,8 +220,10 @@ export function MotionInspector({
                       min={0}
                       value={selectedClip.start}
                       onChange={(e) => {
-                        const start = Math.max(0, Number(e.target.value));
-                        if (start < selectedClip.end) {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const start = Number(Math.max(0, parsed).toFixed(3));
+                        if (start <= selectedClip.end - MIN_CLIP_DURATION_SEC) {
                           onUpdateClip({ ...selectedClip, start });
                         }
                       }}
@@ -205,11 +234,13 @@ export function MotionInspector({
                     <input
                       type="number"
                       step={0.1}
-                      min={0.2}
+                      min={MIN_CLIP_DURATION_SEC}
                       value={selectedClip.end}
                       onChange={(e) => {
-                        const end = Number(e.target.value);
-                        if (end > selectedClip.start) {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const end = Number(parsed.toFixed(3));
+                        if (end >= selectedClip.start + MIN_CLIP_DURATION_SEC) {
                           onUpdateClip({ ...selectedClip, end });
                         }
                       }}
@@ -469,15 +500,17 @@ export function MotionInspector({
                     <label className="motion-field">
                       <span>高亮关键词（逗号分隔）</span>
                       <input
-                        value={selectedClip.props.keywords.join(", ")}
-                        onChange={(e) =>
+                        value={keywordsDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setKeywordsDraft(raw);
                           updateProps({
-                            keywords: e.target.value
+                            keywords: raw
                               .split(/[,，]/)
                               .map((s) => s.trim())
                               .filter(Boolean),
-                          })
-                        }
+                          });
+                        }}
                       />
                     </label>
                     <label className="motion-field">
@@ -535,6 +568,109 @@ export function MotionInspector({
                     </div>
                   </>
                 )}
+
+                {selectedClip.component === "TechFlowDiagram" && (
+                  <>
+                    <label className="motion-field">
+                      <span>流程标题</span>
+                      <input
+                        value={selectedClip.props.headline}
+                        onChange={(e) =>
+                          updateProps({
+                            headline: e.target.value.slice(0, 50) || "流程",
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>顶部角标</span>
+                      <input
+                        value={selectedClip.props.badge}
+                        onChange={(e) =>
+                          updateProps({ badge: e.target.value.slice(0, 24) })
+                        }
+                      />
+                    </label>
+                    <div className="property-grid">
+                      <label>
+                        线条样式
+                        <select
+                          value={selectedClip.props.lineStyle}
+                          onChange={(e) =>
+                            updateProps({
+                              lineStyle:
+                                e.target.value === "bezier"
+                                  ? "bezier"
+                                  : "circuit",
+                            })
+                          }
+                        >
+                          <option value="circuit">电路折线 (circuit)</option>
+                          <option value="bezier">柔光曲线 (bezier)</option>
+                        </select>
+                      </label>
+                      <label>
+                        主强调色
+                        <input
+                          type="color"
+                          value={selectedClip.props.accentColor}
+                          onChange={(e) =>
+                            updateProps({ accentColor: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <label className="motion-field">
+                      <span>
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showGrid}
+                          onChange={(e) =>
+                            updateProps({ showGrid: e.target.checked })
+                          }
+                          style={{ width: "auto", marginRight: 6 }}
+                        />
+                        显示科技网格底纹
+                      </span>
+                    </label>
+                    {selectedClip.props.nodes.map((node, idx) => (
+                      <div key={node.id} className="motion-field">
+                        <span>节点 {node.step} 标题与说明</span>
+                        <input
+                          value={node.title}
+                          onChange={(e) => {
+                            const nextNodes = selectedClip.props.nodes.map(
+                              (n, nIdx) =>
+                                nIdx === idx
+                                  ? {
+                                      ...n,
+                                      title: e.target.value.slice(0, 32) || "节点",
+                                    }
+                                  : n,
+                            );
+                            updateProps({ nodes: nextNodes });
+                          }}
+                        />
+                        <input
+                          value={node.subtitle}
+                          placeholder="节点说明"
+                          onChange={(e) => {
+                            const nextNodes = selectedClip.props.nodes.map(
+                              (n, nIdx) =>
+                                nIdx === idx
+                                  ? {
+                                      ...n,
+                                      subtitle: e.target.value.slice(0, 64),
+                                    }
+                                  : n,
+                            );
+                            updateProps({ nodes: nextNodes });
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </>
+                )}
               </section>
 
               <section className="property-group">
@@ -580,11 +716,14 @@ export function MotionInspector({
                       disabled={!selectedClip.sfx}
                       onChange={(e) => {
                         if (!selectedClip.sfx) return;
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const offsetMs = Math.max(-2000, Math.min(5000, parsed));
                         onUpdateClip({
                           ...selectedClip,
                           sfx: {
                             ...selectedClip.sfx,
-                            offsetMs: Number(e.target.value),
+                            offsetMs,
                           },
                         });
                       }}
@@ -692,35 +831,45 @@ export function MotionInspector({
 
         {tab === "validate" && (
           <div className="motion-validate-tab">
-            <div className="motion-validate-summary">
-              {errorCount === 0 && issues.length === 0 ? (
-                <div className="motion-validate-ok">
-                  <CheckCircle2 size={18} />
-                  <div>
-                    <strong>时间轴校验通过</strong>
-                    <p>无轨道重叠、越界或缺失字段。</p>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="motion-validate-warn">
-                    <AlertTriangle size={18} />
+            {qcReport && onSeek && onAutoFixQc && onRollbackReceipt ? (
+              <QcAuditPanel
+                qcReport={qcReport}
+                receipts={mepReceipts}
+                onSeek={onSeek}
+                onAutoFixQc={onAutoFixQc}
+                onRollbackReceipt={onRollbackReceipt}
+              />
+            ) : (
+              <div className="motion-validate-summary">
+                {errorCount === 0 && issues.length === 0 ? (
+                  <div className="motion-validate-ok">
+                    <CheckCircle2 size={18} />
                     <div>
-                      <strong>发现 {issues.length} 项时间轴问题</strong>
-                      <p>可点击下方自动顺延对齐，避免渲染重叠。</p>
+                      <strong>时间轴校验通过</strong>
+                      <p>无轨道重叠、越界或缺失字段。</p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="button primary full"
-                    onClick={onAutoAlign}
-                  >
-                    <Wrench size={14} />
-                    一键自动对齐修复轨道冲突
-                  </button>
-                </>
-              )}
-            </div>
+                ) : (
+                  <>
+                    <div className="motion-validate-warn">
+                      <AlertTriangle size={18} />
+                      <div>
+                        <strong>发现 {issues.length} 项时间轴问题</strong>
+                        <p>可点击下方自动顺延对齐，避免渲染重叠。</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button primary full"
+                      onClick={onAutoAlign}
+                    >
+                      <Wrench size={14} />
+                      一键自动对齐修复轨道冲突
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
 
             {issues.length > 0 && (
               <ul className="motion-issue-list">
@@ -779,4 +928,4 @@ export function MotionInspector({
       </div>
     </aside>
   );
-}
+});

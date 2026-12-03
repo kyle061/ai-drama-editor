@@ -173,10 +173,18 @@ async function renderOffscreenMp4(outputPath) {
       abs = path.resolve(service.motionWorkspace.baseDir, abs);
     }
     if (fs.existsSync(abs)) {
+      const clipDurationSec =
+        typeof track.end === "number" &&
+        typeof track.start === "number" &&
+        track.end > track.start
+          ? Number((track.end - track.start).toFixed(3))
+          : 0;
       audioInputs.push({
         file: abs,
         role: track.role || "voiceover",
         delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
+        sourceStart: Math.max(0, Number(track.sourceStart || 0)),
+        durationSec: clipDurationSec,
         volume: track.volume ?? 1,
       });
     }
@@ -219,7 +227,23 @@ async function renderOffscreenMp4(outputPath) {
     const bgmIndices = [];
     const sfxIndices = [];
     audioInputs.forEach((a, idx) => {
-      const chain = [`adelay=${a.delayMs}|${a.delayMs}`];
+      const chain = [];
+      const srcStart = Number(a.sourceStart || 0);
+      const clipDur = Number(a.durationSec || 0);
+      if (srcStart > 0 || clipDur > 0) {
+        const trimParts = [];
+        if (srcStart > 0) trimParts.push(`start=${srcStart.toFixed(3)}`);
+        if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
+        chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
+      }
+      if (a.role === "bgm" && clipDur >= 1.5) {
+        const fadeDur = Math.min(1.2, clipDur * 0.15);
+        const fadeStart = Math.max(0, clipDur - fadeDur);
+        chain.push(
+          `afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`,
+        );
+      }
+      chain.push(`adelay=${a.delayMs}|${a.delayMs}`);
       if (a.role === "voiceover" || a.role === "voice") {
         chain.push("highpass=f=80", "afftdn=nf=-25");
         voiceIndices.push(idx);
@@ -306,11 +330,20 @@ async function renderOffscreenMp4(outputPath) {
     stdio: ["pipe", "pipe", "pipe"],
   });
   let ffErr = "";
+  let ffClosed = false;
+  let stdinError = null;
   ffmpeg.stderr.on("data", (d) => (ffErr += d.toString()));
+  ffmpeg.stdin.on("error", (err) => {
+    stdinError = err;
+  });
 
   const ffDone = new Promise((resolve, reject) => {
-    ffmpeg.on("error", reject);
+    ffmpeg.on("error", (err) => {
+      ffClosed = true;
+      reject(err);
+    });
     ffmpeg.on("close", (code) => {
+      ffClosed = true;
       if (code === 0) resolve();
       else
         reject(
@@ -321,14 +354,44 @@ async function renderOffscreenMp4(outputPath) {
 
   try {
     await offscreen.loadURL(`${service.url}/?t=0&render=1`);
+    // Wait until MotionStudio has finished async timeline hydration and mounted the stage
     await offscreen.webContents.executeJavaScript(
-      `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 15000;
+        const check = () => {
+          if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+            return;
+          }
+          if (Date.now() > deadline) {
+            reject(new Error("离屏舞台初始化超时"));
+            return;
+          }
+          setTimeout(check, 50);
+        };
+        check();
+      })`,
     );
 
     for (let i = 0; i < totalFrames; i++) {
+      if (ffClosed || stdinError) {
+        throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
+      }
       const t = i / fps;
       await offscreen.webContents.executeJavaScript(
-        `window.__setMotionTime && window.__setMotionTime(${t}); new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+        `window.__setMotionTime && window.__setMotionTime(${t});
+         new Promise((resolve) => {
+           requestAnimationFrame(() => {
+             const vid = document.querySelector('[data-motion-stage="true"] video');
+             if (vid && vid.seeking) {
+               const done = () => requestAnimationFrame(resolve);
+               const fallback = setTimeout(done, 400);
+               vid.addEventListener('seeked', () => { clearTimeout(fallback); done(); }, { once: true });
+             } else {
+               requestAnimationFrame(resolve);
+             }
+           });
+         })`,
       );
       const image = await offscreen.webContents.capturePage();
       const png = image.toPNG();
@@ -342,6 +405,16 @@ async function renderOffscreenMp4(outputPath) {
     ffmpeg.stdin.end();
     notify(totalFrames, "正在执行 -16 LUFS 混音封装…");
     await ffDone;
+  } catch (err) {
+    if (!ffClosed) {
+      try {
+        ffmpeg.stdin.destroy();
+        ffmpeg.kill("SIGTERM");
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    throw err;
   } finally {
     if (!offscreen.isDestroyed()) offscreen.destroy();
   }

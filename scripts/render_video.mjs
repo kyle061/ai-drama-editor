@@ -35,7 +35,21 @@ export function buildAudioFilterGraph(
     const inputIdx = idx + 1;
     const role = a.role || "sfx";
     const isVoice = role === "voiceover" || role === "voice";
-    const chain = [`adelay=${a.delayMs}|${a.delayMs}`];
+    const chain = [];
+    const srcStart = Number(a.sourceStart || 0);
+    const clipDur = Number(a.durationSec || 0);
+    if (srcStart > 0 || clipDur > 0) {
+      const trimParts = [];
+      if (srcStart > 0) trimParts.push(`start=${srcStart.toFixed(3)}`);
+      if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
+      chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
+    }
+    if (role === "bgm" && clipDur >= 1.5) {
+      const fadeDur = Math.min(1.2, clipDur * 0.15);
+      const fadeStart = Math.max(0, clipDur - fadeDur);
+      chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`);
+    }
+    chain.push(`adelay=${a.delayMs}|${a.delayMs}`);
     if (isVoice && voiceEnhance) {
       chain.push("highpass=f=80", "afftdn=nf=-25");
     }
@@ -110,19 +124,40 @@ export function buildFfmpegArgs({
 
   const audioInputs = [];
   for (const track of timeline.audioTracks || []) {
-    const abs = path.isAbsolute(track.src)
-      ? track.src
-      : path.resolve(
-          rootDir,
-          "public",
-          "workspace",
-          track.src.replace(/^\//, ""),
-        );
+    const rawSrc = String(track.src || "");
+    if (!rawSrc || rawSrc.startsWith("blob:") || rawSrc.startsWith("http")) {
+      continue;
+    }
+    let abs;
+    if (rawSrc.startsWith("/__motion/media/")) {
+      const name = path.basename(decodeURIComponent(rawSrc.slice("/__motion/media/".length)));
+      abs = path.resolve(rootDir, "public", "workspace", "media", name);
+    } else if (rawSrc.startsWith("/__motion/bgm/")) {
+      const u = new URL("http://127.0.0.1" + rawSrc);
+      const preset = decodeURIComponent(u.pathname.slice("/__motion/bgm/".length)).replace(/\.wav$/i, "");
+      const durKey = Math.max(2, Math.min(180, Math.round((Number(u.searchParams.get("duration")) || 15) * 10) / 10));
+      abs = path.resolve(rootDir, "public", "workspace", "bgm", `${preset}_${durKey}s.wav`);
+    } else {
+      abs = path.isAbsolute(rawSrc)
+        ? rawSrc
+        : path.resolve(
+            rootDir,
+            "public",
+            "workspace",
+            rawSrc.replace(/^\//, ""),
+          );
+    }
     if (fs.existsSync(abs)) {
+      const durationSec =
+        typeof track.end === "number" && typeof track.start === "number" && track.end > track.start
+          ? Number((track.end - track.start).toFixed(3))
+          : 0;
       audioInputs.push({
         file: abs,
         role: track.role || "voiceover",
         delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
+        sourceStart: Math.max(0, Number(track.sourceStart || 0)),
+        durationSec,
         volume: track.volume ?? 1,
       });
     }

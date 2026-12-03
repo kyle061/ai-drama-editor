@@ -24,9 +24,29 @@ export function computeSegmentHash(clip, timeline) {
       text: s.text,
       highlightWords: s.highlightWords || [],
     }));
+  const overlappingMedia = (timeline.mediaTrack || [])
+    .filter((m) => m.end > clip.start && m.start < clip.end)
+    .map((m) => ({
+      type: m.type,
+      src: m.src,
+      opacity: m.opacity ?? 1,
+      sourceStart: Number((m.sourceStart || 0).toFixed(3)),
+      relStart: Number((m.start - clip.start).toFixed(3)),
+      relEnd: Number((m.end - clip.start).toFixed(3)),
+    }));
+  const overlappingAudio = (timeline.audioTracks || [])
+    .filter((a) => a.end > clip.start && a.start < clip.end)
+    .map((a) => ({
+      role: a.role,
+      src: a.src,
+      volume: a.volume ?? 1,
+      sourceStart: Number((a.sourceStart || 0).toFixed(3)),
+      relStart: Number((a.start - clip.start).toFixed(3)),
+      relEnd: Number((a.end - clip.start).toFixed(3)),
+    }));
 
   const payload = {
-    version: "seg-v1",
+    version: "seg-v2",
     width: timeline.width || 1080,
     height: timeline.height || 1920,
     fps: timeline.fps || 30,
@@ -35,6 +55,8 @@ export function computeSegmentHash(clip, timeline) {
     durationSec,
     props: clip.props || {},
     subtitles: overlappingSubtitles,
+    media: overlappingMedia,
+    audio: overlappingAudio,
   };
   return crypto.createHash("sha256").update(stableStringify(payload)).digest("hex").slice(0, 20);
 }

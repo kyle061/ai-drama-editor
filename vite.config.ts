@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -9,6 +10,19 @@ function motionWorkspacePlugin(): Plugin {
   const root = process.cwd();
   const timelinePath = path.join(root, "public", "workspace", "timeline.json");
   const historyDir = path.join(root, ".motion", "history");
+  let writeChain: Promise<unknown> = Promise.resolve();
+
+  const enqueueWrite = <T,>(task: () => Promise<T>): Promise<T> => {
+    const run = writeChain.then(task, task);
+    writeChain = run.catch(() => undefined);
+    return run;
+  };
+
+  async function atomicWrite(dest: string, content: string) {
+    const tmp = `${dest}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    await fsp.writeFile(tmp, content);
+    await fsp.rename(tmp, dest);
+  }
 
   async function readJsonBody(req: NodeJS.ReadableStream) {
     const chunks: Buffer[] = [];
@@ -19,7 +33,7 @@ function motionWorkspacePlugin(): Plugin {
   async function saveSnapshot(timeline: unknown, reason: string) {
     await fsp.mkdir(historyDir, { recursive: true });
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const id = `v_${ts}`;
+    const id = `v_${ts}_${crypto.randomBytes(2).toString("hex")}`;
     const clipCount = Array.isArray((timeline as any)?.motionTrack)
       ? (timeline as any).motionTrack.length
       : 0;
@@ -30,7 +44,7 @@ function motionWorkspacePlugin(): Plugin {
       clipCount,
       timeline,
     };
-    await fsp.writeFile(
+    await atomicWrite(
       path.join(historyDir, `${id}.json`),
       JSON.stringify(record, null, 2),
     );
@@ -66,16 +80,20 @@ function motionWorkspacePlugin(): Plugin {
               res.end(JSON.stringify({ error: "Missing timeline payload" }));
               return;
             }
-            if (fs.existsSync(timelinePath)) {
-              const prev = JSON.parse(await fsp.readFile(timelinePath, "utf8"));
-              await saveSnapshot(prev, body.reason || "修改前自动快照");
-            }
-            await fsp.mkdir(path.dirname(timelinePath), { recursive: true });
-            await fsp.writeFile(
-              timelinePath,
-              JSON.stringify(body.timeline, null, 2) + "\n",
-            );
-            const stat = await fsp.stat(timelinePath);
+            const stat = await enqueueWrite(async () => {
+              if (fs.existsSync(timelinePath)) {
+                const prev = JSON.parse(
+                  await fsp.readFile(timelinePath, "utf8"),
+                );
+                await saveSnapshot(prev, body.reason || "修改前自动快照");
+              }
+              await fsp.mkdir(path.dirname(timelinePath), { recursive: true });
+              await atomicWrite(
+                timelinePath,
+                JSON.stringify(body.timeline, null, 2) + "\n",
+              );
+              return fsp.stat(timelinePath);
+            });
             res.end(JSON.stringify({ ok: true, mtimeMs: stat.mtimeMs }));
             return;
           }
@@ -156,6 +174,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/api": "http://127.0.0.1:3789",
+      "/__motion": "http://127.0.0.1:3789",
     },
   },
 });

@@ -38,6 +38,7 @@ declare global {
   interface Window {
     autoStudioDesktop?: DesktopBridge;
     __setMotionTime?: (sec: number) => void;
+    __motionReady?: boolean;
   }
 }
 

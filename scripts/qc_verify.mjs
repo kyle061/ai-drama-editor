@@ -17,6 +17,17 @@ function resolveFfmpeg() {
   return "ffmpeg";
 }
 
+function resolveFfprobe() {
+  try {
+    const pkg = require("ffprobe-static");
+    const bin = typeof pkg === "string" ? pkg : pkg?.path;
+    if (bin && fs.existsSync(bin)) return bin;
+  } catch {
+    // ignore
+  }
+  return "ffprobe";
+}
+
 export function parseVolumeDetect(stderr) {
   const meanMatch = String(stderr || "").match(/mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
   const maxMatch = String(stderr || "").match(/max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB/i);
@@ -134,7 +145,7 @@ export function evaluateQcMetrics({
 
 function runProbe(videoPath) {
   const res = spawnSync(
-    "ffprobe",
+    resolveFfprobe(),
     [
       "-v",
       "error",

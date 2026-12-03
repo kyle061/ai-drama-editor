@@ -1,3 +1,4 @@
+import React, { useEffect, useMemo, useRef } from "react";
 import type { MotionTimeline } from "../schema";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
@@ -8,19 +9,25 @@ import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
 
-export function MotionStage({
+export const MotionStage = React.memo(function MotionStage({
   timeline,
   currentTimeSec,
   displayWidth,
   displayHeight,
+  playing = false,
+  playbackRate = 1,
 }: {
   timeline: MotionTimeline;
   currentTimeSec: number;
   displayWidth: number;
   displayHeight: number;
+  playing?: boolean;
+  playbackRate?: number;
 }) {
   const palette = getThemePalette(timeline.theme);
   const scaleFactor = displayWidth / timeline.width;
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playPendingRef = useRef(false);
 
   const activeMedia = timeline.mediaTrack.find(
     (m) => currentTimeSec >= m.start && currentTimeSec < m.end,
@@ -31,6 +38,80 @@ export function MotionStage({
   const activeSub = timeline.subtitleTrack.find(
     (s) => currentTimeSec >= s.start && currentTimeSec < s.end,
   );
+
+  const targetVideoTime =
+    activeMedia && activeMedia.type === "video"
+      ? Math.max(
+          0,
+          (activeMedia.sourceStart ?? 0) +
+            Math.max(0, currentTimeSec - activeMedia.start),
+        )
+      : 0;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || !activeMedia || activeMedia.type !== "video") return;
+
+    const applySeek = () => {
+      if (el.readyState < 1) return;
+      const clamped = Number.isFinite(el.duration) && el.duration > 0
+        ? Math.min(targetVideoTime, Math.max(0, el.duration - 0.02))
+        : targetVideoTime;
+      const drift = Math.abs(el.currentTime - clamped);
+      if (!playing) {
+        if (!el.paused) el.pause();
+        if (drift > 0.02) {
+          try {
+            el.currentTime = clamped;
+          } catch {
+            // ignore seek before decode ready
+          }
+        }
+      } else {
+        el.playbackRate = playbackRate;
+        if (drift > 0.22) {
+          try {
+            el.currentTime = clamped;
+          } catch {
+            // ignore
+          }
+        }
+        if (el.paused && !playPendingRef.current) {
+          playPendingRef.current = true;
+          void el
+            .play()
+            .catch(() => undefined)
+            .finally(() => {
+              playPendingRef.current = false;
+            });
+        }
+      }
+    };
+
+    if (el.readyState >= 1) {
+      applySeek();
+    } else {
+      el.addEventListener("loadedmetadata", applySeek, { once: true });
+      return () => el.removeEventListener("loadedmetadata", applySeek);
+    }
+  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate]);
+
+  const subtitleTokens = useMemo(() => {
+    if (!activeSub) return null;
+    const highlights = (activeSub.highlightWords || []).filter(Boolean);
+    const highlightSet = new Set(highlights);
+    if (!highlights.length) {
+      return [{ text: activeSub.text, highlighted: false }];
+    }
+    const regex = new RegExp(
+      `(${highlights.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
+      "g",
+    );
+    return activeSub.text.split(regex).map((part) => ({
+      text: part,
+      highlighted: highlightSet.has(part),
+    }));
+  }, [activeSub?.id, activeSub?.text, activeSub?.highlightWords]);
 
   const renderMotionComponent = () => {
     if (!activeMotion) return null;
@@ -112,16 +193,7 @@ export function MotionStage({
   };
 
   const renderSubtitle = () => {
-    if (!activeSub) return null;
-    const highlights = activeSub.highlightWords || [];
-    const tokens = activeSub.text.split(
-      highlights.length
-        ? new RegExp(
-            `(${highlights.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
-            "g",
-          )
-        : /$^/,
-    );
+    if (!activeSub || !subtitleTokens) return null;
 
     return (
       <div
@@ -142,8 +214,8 @@ export function MotionStage({
             borderRadius: 16 * scaleFactor,
             background: palette.subtitleBg,
             border: "1px solid rgba(255, 255, 255, 0.14)",
-            backdropFilter: "blur(18px)",
-            WebkitBackdropFilter: "blur(18px)",
+            backdropFilter: "blur(14px)",
+            WebkitBackdropFilter: "blur(14px)",
             color: palette.subtitleText,
             fontSize: 32 * scaleFactor,
             fontWeight: 620,
@@ -152,8 +224,8 @@ export function MotionStage({
             boxShadow: `0 ${10 * scaleFactor}px ${28 * scaleFactor}px rgba(0,0,0,0.45)`,
           }}
         >
-          {tokens.map((part, idx) =>
-            highlights.includes(part) ? (
+          {subtitleTokens.map((token, idx) =>
+            token.highlighted ? (
               <span
                 key={idx}
                 style={{
@@ -161,10 +233,10 @@ export function MotionStage({
                   fontWeight: 760,
                 }}
               >
-                {part}
+                {token.text}
               </span>
             ) : (
-              <span key={idx}>{part}</span>
+              <span key={idx}>{token.text}</span>
             ),
           )}
         </div>
@@ -212,9 +284,12 @@ export function MotionStage({
             />
           ) : (
             <video
+              ref={videoRef}
+              key={activeMedia.src}
               src={activeMedia.src}
               muted
               playsInline
+              preload="auto"
               style={{ width: "100%", height: "100%", objectFit: "cover" }}
             />
           )}
@@ -225,4 +300,4 @@ export function MotionStage({
       {renderSubtitle()}
     </div>
   );
-}
+});

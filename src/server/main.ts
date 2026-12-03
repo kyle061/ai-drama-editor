@@ -718,6 +718,13 @@ export async function startServer(
         }
         return apiJson(res, p);
       }
+      if (url.pathname.startsWith("/__motion/")) {
+        const origin = req.headers.origin;
+        if (origin && !allowedHosts.has(new URL(origin).host))
+          throw new AppError("origin", "拒绝跨站请求");
+        if (req.headers["sec-fetch-site"] === "cross-site")
+          throw new AppError("origin", "拒绝跨站请求");
+      }
       if (await motionWorkspace.handleHttp(req, res, url, jsonBody, sendFile)) {
         return;
       }

@@ -1,4 +1,4 @@
-import type { AudioClip, MotionTimeline } from "../motion/schema";
+import type { AudioClip, MotionTimeline } from "../motion/schema.js";
 
 export interface BgmPreset {
   id: string;

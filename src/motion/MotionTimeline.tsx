@@ -1,5 +1,6 @@
-import {
+import React, {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type DragEvent,
@@ -24,7 +25,12 @@ import {
   ZoomOut,
   Captions,
 } from "lucide-react";
-import type { MediaClip, MotionClip, MotionTimeline } from "./schema";
+import {
+  MIN_CLIP_DURATION_SEC,
+  type MediaClip,
+  type MotionClip,
+  type MotionTimeline,
+} from "./schema";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
@@ -36,7 +42,7 @@ const formatSec = (s: number) => {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 };
 
-export function MotionTimelineBar({
+export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   timeline,
   currentTimeSec,
   selectedId,
@@ -104,7 +110,10 @@ export function MotionTimelineBar({
     lane: string;
   } | null>(null);
   const [hoveredClipId, setHoveredClipId] = useState("");
-  const [dropSec, setDropSec] = useState<number | null>(null);
+  const [dropState, setDropState] = useState<{
+    track: "motion" | "media";
+    sec: number;
+  } | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
@@ -126,6 +135,8 @@ export function MotionTimelineBar({
     x: number;
     origStart: number;
     origEnd: number;
+    curStart: number;
+    curEnd: number;
   } | null>(null);
   const toastTimer = useRef<number>();
 
@@ -171,18 +182,37 @@ export function MotionTimelineBar({
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
   const canSplit =
     !!selectedClip &&
-    currentTimeSec > selectedClip.start + 0.15 &&
-    currentTimeSec < selectedClip.end - 0.15;
+    currentTimeSec > selectedClip.start + MIN_CLIP_DURATION_SEC &&
+    currentTimeSec < selectedClip.end - MIN_CLIP_DURATION_SEC;
 
   const hoverClip =
     hover &&
     hover.lane === "motion" &&
     timeline.motionTrack.find(
-      (c) => hover.sec > c.start + 0.15 && hover.sec < c.end - 0.15,
+      (c) =>
+        hover.sec > c.start + MIN_CLIP_DURATION_SEC &&
+        hover.sec < c.end - MIN_CLIP_DURATION_SEC,
     );
-  const razorActive = tool === "blade" && !!hoverClip;
+  const hoverMedia =
+    hover &&
+    hover.lane === "media" &&
+    timeline.mediaTrack.find(
+      (m) =>
+        hover.sec > m.start + MIN_CLIP_DURATION_SEC &&
+        hover.sec < m.end - MIN_CLIP_DURATION_SEC,
+    );
+  const razorActive = tool === "blade" && (!!hoverClip || !!hoverMedia);
 
   const rulerStep = pps > 90 ? 1 : pps > 42 ? 2 : 5;
+  const rulerTicks = useMemo(
+    () =>
+      Array.from({ length: Math.ceil(totalSec / rulerStep) + 1 }, (_, i) => ({
+        index: i,
+        left: i * rulerStep * pps,
+        label: formatSec(i * rulerStep).split(".")[0],
+      })),
+    [totalSec, rulerStep, pps],
+  );
 
   const snapTime = (rawSec: number, excludeId?: string) => {
     const clamped = Math.max(0, rawSec);
@@ -193,6 +223,9 @@ export function MotionTimelineBar({
       ...timeline.motionTrack
         .filter((c) => c.id !== excludeId)
         .flatMap((c) => [c.start, c.end]),
+      ...timeline.mediaTrack
+        .filter((m) => m.id !== excludeId)
+        .flatMap((m) => [m.start, m.end]),
     ];
     let best = clamped;
     let bestDist = 0.25;
@@ -207,7 +240,7 @@ export function MotionTimelineBar({
   };
 
   const handleDragOverMotion = (e: DragEvent) => {
-    if (tool !== "select") return;
+    if (tool !== "select" || dragTrackRef.current !== "motion") return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
@@ -216,8 +249,13 @@ export function MotionTimelineBar({
       (e.clientX - rect.left) / pps - dragOffsetSecRef.current,
     );
     if (!snap) {
-      setDropSec(Number(raw.toFixed(3)));
-      setSnapGuideSec(null);
+      const nextSec = Number(raw.toFixed(3));
+      setDropState((prev) =>
+        prev?.track === "motion" && prev.sec === nextSec
+          ? prev
+          : { track: "motion", sec: nextSec },
+      );
+      setSnapGuideSec((prev) => (prev === null ? prev : null));
       return;
     }
     const others = timeline.motionTrack.filter(
@@ -231,20 +269,27 @@ export function MotionTimelineBar({
       currentTimeSec,
       thresholdSec,
     );
-    setDropSec(snapped.snappedStart);
-    setSnapGuideSec(snapped.guideSec);
+    setDropState((prev) =>
+      prev?.track === "motion" && prev.sec === snapped.snappedStart
+        ? prev
+        : { track: "motion", sec: snapped.snappedStart },
+    );
+    setSnapGuideSec((prev) =>
+      prev === snapped.guideSec ? prev : snapped.guideSec,
+    );
   };
 
   const handleDropMotion = (e: DragEvent) => {
+    if (dragTrackRef.current !== "motion") return;
     e.preventDefault();
     const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
-    if (id && dropSec !== null) {
-      notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropSec)}`);
-      onMoveClip(id, dropSec, snap);
+    if (id && dropState?.track === "motion") {
+      notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropState.sec)}`);
+      onMoveClip(id, dropState.sec, snap);
     }
     dragIdRef.current = "";
     dragOffsetSecRef.current = 0;
-    setDropSec(null);
+    setDropState(null);
     setSnapGuideSec(null);
   };
 
@@ -264,6 +309,8 @@ export function MotionTimelineBar({
       x: e.clientX,
       origStart: clip.start,
       origEnd: clip.end,
+      curStart: clip.start,
+      curEnd: clip.end,
     };
     setTrim({ id: clip.id, track, start: clip.start, end: clip.end });
   };
@@ -275,29 +322,38 @@ export function MotionTimelineBar({
     if (d.side === "start") {
       const nextStart = Math.max(
         0,
-        Math.min(d.origEnd - 0.3, snapTime(d.origStart + delta, d.id)),
+        Math.min(
+          d.origEnd - MIN_CLIP_DURATION_SEC,
+          snapTime(d.origStart + delta, d.id),
+        ),
       );
+      d.curStart = nextStart;
+      d.curEnd = d.origEnd;
       setTrim({ id: d.id, track: d.track, start: nextStart, end: d.origEnd });
     } else {
       const nextEnd = Math.max(
-        d.origStart + 0.3,
+        d.origStart + MIN_CLIP_DURATION_SEC,
         snapTime(d.origEnd + delta, d.id),
       );
+      d.curStart = d.origStart;
+      d.curEnd = nextEnd;
       setTrim({ id: d.id, track: d.track, start: d.origStart, end: nextEnd });
     }
   };
 
   const endTrim = (e: PointerEvent) => {
     const d = trimRef.current;
-    if (!d || !trim) return;
+    if (!d) return;
     trimRef.current = null;
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    if (trim.start !== d.origStart || trim.end !== d.origEnd) {
-      notify(`已裁切 · ${formatSec(trim.end - trim.start)}`);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (d.curStart !== d.origStart || d.curEnd !== d.origEnd) {
+      notify(`已裁切 · ${formatSec(d.curEnd - d.curStart)}`);
       if (d.track === "media") {
-        onTrimMedia?.(d.id, trim.start, trim.end, snap);
+        onTrimMedia?.(d.id, d.curStart, d.curEnd, snap);
       } else {
-        onTrimClip(d.id, trim.start, trim.end, snap);
+        onTrimClip(d.id, d.curStart, d.curEnd, snap);
       }
     }
     setTrim(null);
@@ -558,15 +614,12 @@ export function MotionTimelineBar({
                 onSeek(Math.max(0, (e.clientX - rect.left) / pps));
               }}
             >
-              {Array.from(
-                { length: Math.ceil(totalSec / rulerStep) + 1 },
-                (_, i) => (
-                  <span key={i} style={{ left: i * rulerStep * pps }}>
-                    {formatSec(i * rulerStep).split(".")[0]}
-                    <i />
-                  </span>
-                ),
-              )}
+              {rulerTicks.map((tick) => (
+                <span key={tick.index} style={{ left: tick.left }}>
+                  {tick.label}
+                  <i />
+                </span>
+              ))}
             </div>
 
             {/* Motion Track */}
@@ -576,7 +629,7 @@ export function MotionTimelineBar({
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={handleDragOverMotion}
               onDragLeave={() => {
-                setDropSec(null);
+                setDropState((prev) => (prev?.track === "motion" ? null : prev));
                 setSnapGuideSec(null);
               }}
               onDrop={handleDropMotion}
@@ -626,11 +679,15 @@ export function MotionTimelineBar({
                       }
                       const rect = e.currentTarget.getBoundingClientRect();
                       dragIdRef.current = clip.id;
+                      dragTrackRef.current = "motion";
                       dragOffsetSecRef.current = Math.max(
                         0,
                         (e.clientX - rect.left) / pps,
                       );
-                      dragDurRef.current = Math.max(0.25, clip.end - clip.start);
+                      dragDurRef.current = Math.max(
+                        MIN_CLIP_DURATION_SEC,
+                        clip.end - clip.start,
+                      );
                       e.dataTransfer.setData("text/motion-clip", clip.id);
                       e.dataTransfer.effectAllowed = "move";
                       onSelect(clip.id);
@@ -638,7 +695,7 @@ export function MotionTimelineBar({
                     onDragEnd={() => {
                       dragIdRef.current = "";
                       dragOffsetSecRef.current = 0;
-                      setDropSec(null);
+                      setDropState(null);
                       setSnapGuideSec(null);
                     }}
                     className={
@@ -745,12 +802,12 @@ export function MotionTimelineBar({
                 );
               })}
 
-              {dropSec !== null && (
+              {dropState?.track === "motion" && (
                 <>
                   <div
                     className="motion-drop-ghost"
                     style={{
-                      left: dropSec * pps,
+                      left: dropState.sec * pps,
                       width: Math.max(24, dragDurRef.current * pps),
                     }}
                     aria-hidden="true"
@@ -761,7 +818,9 @@ export function MotionTimelineBar({
                       (snapGuideSec !== null ? "magnetic-locked" : "")
                     }
                     style={{
-                      left: (snapGuideSec !== null ? snapGuideSec : dropSec) * pps,
+                      left:
+                        (snapGuideSec !== null ? snapGuideSec : dropState.sec) *
+                        pps,
                     }}
                   >
                     {snapGuideSec !== null && (
@@ -839,7 +898,7 @@ export function MotionTimelineBar({
                   );
                 })}
 
-              {razorActive && hover && (
+              {tool === "blade" && !!hoverClip && hover && (
                 <div
                   className="timeline-razor-guide"
                   style={{ left: hover.x }}
@@ -867,23 +926,72 @@ export function MotionTimelineBar({
                   0,
                   (e.clientX - rect.left) / pps - dragOffsetSecRef.current,
                 );
-                setDropSec(snapTime(raw, dragIdRef.current));
+                if (!snap) {
+                  const nextSec = Number(raw.toFixed(3));
+                  setDropState((prev) =>
+                    prev?.track === "media" && prev.sec === nextSec
+                      ? prev
+                      : { track: "media", sec: nextSec },
+                  );
+                  setSnapGuideSec((prev) => (prev === null ? prev : null));
+                  return;
+                }
+                const others = timeline.mediaTrack.filter(
+                  (m) => m.id !== dragIdRef.current,
+                );
+                const thresholdSec = Math.max(0.35, 16 / Math.max(pps, 20));
+                const snapped = computeMagneticSnap(
+                  raw,
+                  dragDurRef.current,
+                  others,
+                  currentTimeSec,
+                  thresholdSec,
+                );
+                setDropState((prev) =>
+                  prev?.track === "media" && prev.sec === snapped.snappedStart
+                    ? prev
+                    : { track: "media", sec: snapped.snappedStart },
+                );
+                setSnapGuideSec((prev) =>
+                  prev === snapped.guideSec ? prev : snapped.guideSec,
+                );
+              }}
+              onDragLeave={() => {
+                setDropState((prev) => (prev?.track === "media" ? null : prev));
+                setSnapGuideSec(null);
               }}
               onDrop={(e) => {
                 if (dragTrackRef.current !== "media") return;
                 e.preventDefault();
                 const id = dragIdRef.current || e.dataTransfer.getData("text/media-clip");
-                if (id && dropSec !== null) {
-                  notify(snap ? "视频片段已磁吸衔接" : `视频移动至 ${formatSec(dropSec)}`);
-                  onMoveMedia?.(id, dropSec, snap);
+                if (id && dropState?.track === "media") {
+                  notify(
+                    snap
+                      ? "视频片段已磁吸衔接"
+                      : `视频移动至 ${formatSec(dropState.sec)}`,
+                  );
+                  onMoveMedia?.(id, dropState.sec, snap);
                 }
                 dragIdRef.current = "";
                 dragTrackRef.current = "motion";
-                setDropSec(null);
+                setDropState(null);
+                setSnapGuideSec(null);
+              }}
+              onPointerMove={(e) => {
+                if (trimRef.current) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = Math.max(0, e.clientX - rect.left);
+                setHover({ x, sec: x / pps, lane: "media" });
               }}
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
-                onSeek(Math.max(0, (e.clientX - rect.left) / pps));
+                const sec = Math.max(0, (e.clientX - rect.left) / pps);
+                if (tool === "blade" && hoverMedia && onSplitMediaAt) {
+                  notify(`已剪开视频 · ${formatSec(sec)}`);
+                  onSplitMediaAt(hoverMedia, sec);
+                  return;
+                }
+                onSeek(sec);
               }}
             >
               {timeline.mediaTrack.length === 0 ? (
@@ -916,14 +1024,18 @@ export function MotionTimelineBar({
                           0,
                           (e.clientX - rect.left) / pps,
                         );
-                        dragDurRef.current = Math.max(0.3, media.end - media.start);
+                        dragDurRef.current = Math.max(
+                          MIN_CLIP_DURATION_SEC,
+                          media.end - media.start,
+                        );
                         e.dataTransfer.setData("text/media-clip", media.id);
                         e.dataTransfer.effectAllowed = "move";
                       }}
                       onDragEnd={() => {
                         dragIdRef.current = "";
                         dragTrackRef.current = "motion";
-                        setDropSec(null);
+                        setDropState(null);
+                        setSnapGuideSec(null);
                       }}
                       className="timeline-clip motion-media-clip"
                       style={{ left, width: clipWidth }}
@@ -932,7 +1044,10 @@ export function MotionTimelineBar({
                         if (tool === "blade" && onSplitMediaAt) {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const sec = media.start + (e.clientX - rect.left) / pps;
-                          if (sec > media.start + 0.2 && sec < media.end - 0.2) {
+                          if (
+                            sec > media.start + MIN_CLIP_DURATION_SEC &&
+                            sec < media.end - MIN_CLIP_DURATION_SEC
+                          ) {
                             notify(`已剪开视频 · ${formatSec(sec)}`);
                             onSplitMediaAt(media, sec);
                             return;
@@ -989,6 +1104,47 @@ export function MotionTimelineBar({
                     </div>
                   );
                 })
+              )}
+
+              {dropState?.track === "media" && (
+                <>
+                  <div
+                    className="motion-drop-ghost"
+                    style={{
+                      left: dropState.sec * pps,
+                      width: Math.max(28, dragDurRef.current * pps),
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className={
+                      "drop-line " +
+                      (snapGuideSec !== null ? "magnetic-locked" : "")
+                    }
+                    style={{
+                      left:
+                        (snapGuideSec !== null ? snapGuideSec : dropState.sec) *
+                        pps,
+                    }}
+                  >
+                    {snapGuideSec !== null && (
+                      <span className="motion-snap-pill">磁吸衔接</span>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {tool === "blade" && !!hoverMedia && hover && (
+                <div
+                  className="timeline-razor-guide"
+                  style={{ left: hover.x }}
+                  aria-hidden="true"
+                >
+                  <span className="timeline-razor-pill">
+                    <Scissors size={12} />
+                    点击剪开视频 · {formatSec(hover.sec)}
+                  </span>
+                </div>
               )}
             </div>
 
@@ -1124,4 +1280,4 @@ export function MotionTimelineBar({
       </div>
     </section>
   );
-}
+});

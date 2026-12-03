@@ -29,15 +29,48 @@ async function captureWithPlaywright(baseUrl, timeline, framesDir, fps) {
       deviceScaleFactor: 1,
     });
     const totalFrames = Math.max(1, Math.ceil(timeline.durationSec * fps));
+    await page.goto(`${baseUrl}/?t=0&render=1`, {
+      waitUntil: "networkidle",
+    });
+    await page.waitForFunction(
+      () =>
+        Boolean(window.__motionReady) &&
+        Boolean(document.querySelector('[data-motion-stage="true"]')),
+      { timeout: 15000 },
+    );
+
     for (let i = 0; i < totalFrames; i++) {
-      const t = (i / fps).toFixed(4);
+      const t = Number((i / fps).toFixed(4));
       const out = path.join(
         framesDir,
         `frame_${String(i + 1).padStart(6, "0")}.png`,
       );
-      await page.goto(`${baseUrl}/?t=${t}&render=1`, {
-        waitUntil: "networkidle",
-      });
+      await page.evaluate(
+        (sec) =>
+          new Promise((resolve) => {
+            if (typeof window.__setMotionTime === "function") {
+              window.__setMotionTime(sec);
+            }
+            requestAnimationFrame(() => {
+              const vid = document.querySelector('[data-motion-stage="true"] video');
+              if (vid && vid.seeking) {
+                const done = () => requestAnimationFrame(resolve);
+                const timer = setTimeout(done, 400);
+                vid.addEventListener(
+                  "seeked",
+                  () => {
+                    clearTimeout(timer);
+                    done();
+                  },
+                  { once: true },
+                );
+              } else {
+                requestAnimationFrame(resolve);
+              }
+            });
+          }),
+        t,
+      );
       await page.screenshot({ path: out });
       if ((i + 1) % fps === 0 || i + 1 === totalFrames) {
         console.log(`已截取 ${i + 1}/${totalFrames} 帧`);

@@ -23,10 +23,19 @@ import {
 } from "../src/shared/bgmLibrary";
 import {
   MotionWorkspaceService,
+  isPrivateIpAddress,
   isSafePublicAudioUrl,
   normalizeOpenverseAudioResults,
+  parseSrtTime,
 } from "../src/server/motionWorkspace";
-import type { MotionTimeline } from "../src/motion/schema";
+import { TimelineSchema, type MotionTimeline } from "../src/motion/schema";
+import {
+  deleteMediaClip,
+  deleteMotionClip,
+  splitMediaClip,
+  trimMediaClip,
+  updateMotionClipInTimeline,
+} from "../src/motion/timelineActions";
 
 // @ts-expect-error untyped ESM script
 import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
@@ -373,5 +382,201 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(isSafePublicAudioUrl("https://cdn.freesound.org/a.mp3")).toBe(true);
     expect(isSafePublicAudioUrl("https://127.0.0.1/secret.mp3")).toBe(false);
     expect(isSafePublicAudioUrl("http://cdn.freesound.org/a.mp3")).toBe(false);
+  });
+
+  it("Regression: preserves sourceStart on AI video plan, handles empty demo src, and ripples media/audio/words on rough cut", () => {
+    // 1. AI video plan preserves sourceStart and stays schema-valid on both real and demo videos
+    const realAnalysis = buildVideoAnalysisFromMeta({
+      name: "demo_tech.mp4",
+      src: "/__motion/media/demo_tech.mp4",
+      durationSec: 15.0,
+    });
+    const realPlan = buildAiVideoPlan(realAnalysis, "科技口播");
+    const realExecuted = applyAiVideoPlan(sampleTimeline(), realAnalysis, realPlan);
+    expect(TimelineSchema.safeParse(realExecuted).success).toBe(true);
+    expect(realExecuted.mediaTrack[0].sourceStart).toBeGreaterThan(0);
+    expect(realExecuted.mediaTrack[1].sourceStart).toBeGreaterThan(
+      realExecuted.mediaTrack[0].sourceStart ?? 0,
+    );
+
+    const demoAnalysis = buildVideoAnalysisFromMeta({
+      name: "demo.mp4",
+      src: "",
+      durationSec: 12.0,
+    });
+    const demoExecuted = applyAiVideoPlan(
+      sampleTimeline(),
+      demoAnalysis,
+      buildAiVideoPlan(demoAnalysis),
+    );
+    expect(TimelineSchema.safeParse(demoExecuted).success).toBe(true);
+    expect(demoExecuted.mediaTrack).toHaveLength(0);
+
+    // 2. Rough cut ripples mediaTrack (with sourceStart), voice/bgm audioTracks, and word timings
+    const tl = sampleTimeline();
+    tl.mediaTrack = [
+      {
+        id: "vid_main",
+        type: "video",
+        src: "/__motion/media/main.mp4",
+        start: 0,
+        end: 12,
+        sourceStart: 0,
+        opacity: 1,
+      },
+    ];
+    tl.audioTracks = [
+      {
+        id: "vo_1",
+        src: "/__motion/media/vo.wav",
+        role: "voice",
+        start: 0,
+        end: 12,
+        sourceStart: 0,
+        volume: 1,
+        lufsTarget: -16,
+      },
+      {
+        id: "bgm_1",
+        src: "/__motion/bgm/tech-pulse?duration=12",
+        role: "bgm",
+        start: 0,
+        end: 12,
+        volume: 0.25,
+        lufsTarget: -16,
+      },
+    ];
+    tl.subtitleTrack[2].words = [
+      { text: "今天", start: 5.2, end: 5.8 },
+      { text: "剪辑", start: 7.0, end: 8.0 },
+    ];
+
+    const cut = computeRoughCut(tl, new Set(["sub_2", "nonexistent_id"]), {
+      trimLongPauses: true,
+      pauseThresholdSec: 0.8,
+      maxPauseSec: 0.35,
+    });
+    expect(cut.removedCount).toBe(1);
+    expect(TimelineSchema.safeParse(cut.nextTimeline).success).toBe(true);
+    expect(cut.nextTimeline.mediaTrack.length).toBeGreaterThanOrEqual(2);
+    expect(cut.nextTimeline.mediaTrack[1].sourceStart).toBeGreaterThan(3);
+    const bgm = cut.nextTimeline.audioTracks.find((a) => a.role === "bgm");
+    expect(bgm?.end).toBeCloseTo(cut.newDurationSec, 2);
+    const sub3 = cut.nextTimeline.subtitleTrack.find((s) => s.id === "sub_3");
+    expect(sub3?.words?.[0].start).toBeCloseTo(sub3!.start, 2);
+  });
+
+  it("Regression: timelineActions maintain sourceStart, cross-track durationSec, and clip ID rename", () => {
+    const tl = sampleTimeline();
+    tl.mediaTrack = [
+      {
+        id: "med_1",
+        type: "video",
+        src: "/__motion/media/a.mp4",
+        start: 0,
+        end: 10,
+        sourceStart: 1.5,
+        opacity: 1,
+      },
+    ];
+    const split = splitMediaClip(tl, tl.mediaTrack[0], 4);
+    expect(split).not.toBeNull();
+    expect(split!.mediaTrack).toHaveLength(2);
+    expect(split!.mediaTrack[0].sourceStart).toBe(1.5);
+    expect(split!.mediaTrack[1].sourceStart).toBe(5.5);
+
+    const trimmed = trimMediaClip(split!, split!.mediaTrack[0].id, 1, 4, false);
+    expect(trimmed).not.toBeNull();
+    expect(trimmed!.mediaTrack[0].sourceStart).toBe(2.5);
+
+    const afterDeleteMotion = deleteMotionClip(tl, "shot_03", true);
+    expect(afterDeleteMotion.durationSec).toBeGreaterThanOrEqual(10);
+
+    const afterDeleteMedia = deleteMediaClip(tl, "med_1", true);
+    expect(afterDeleteMedia.mediaTrack).toHaveLength(0);
+    expect(afterDeleteMedia.durationSec).toBe(12);
+
+    const renamed = updateMotionClipInTimeline(
+      tl,
+      { ...tl.motionTrack[0], id: "shot_renamed", end: 14 },
+      "shot_01",
+    );
+    expect(renamed.motionTrack[0].id).toBe("shot_renamed");
+    expect(renamed.durationSec).toBe(14);
+  });
+
+  it("Regression: SSRF guards, media extension allowlist, SRT/VTT time parser, concurrent writes, partial render hash, and FFmpeg atrim", async () => {
+    // Hardened SSRF & IP checks
+    expect(isPrivateIpAddress("0.0.0.0")).toBe(true);
+    expect(isPrivateIpAddress("100.64.0.1")).toBe(true);
+    expect(isPrivateIpAddress("::ffff:127.0.0.1")).toBe(true);
+    expect(isPrivateIpAddress("fe80::1")).toBe(true);
+    expect(isPrivateIpAddress("fc00::1")).toBe(true);
+    expect(isPrivateIpAddress("8.8.8.8")).toBe(false);
+    expect(isSafePublicAudioUrl("https://[::ffff:127.0.0.1]/a.mp3")).toBe(false);
+    expect(isSafePublicAudioUrl("https://0.0.0.0/a.mp3")).toBe(false);
+    expect(isSafePublicAudioUrl("https://user:pass@cdn.freesound.org/a.mp3")).toBe(false);
+    expect(isSafePublicAudioUrl("https://metadata.google.internal/a.mp3")).toBe(false);
+
+    // WebVTT MM:SS.mmm and short fractional seconds
+    expect(parseSrtTime("01:02.5")).toBeCloseTo(62.5, 3);
+    expect(parseSrtTime("00:00:01,25")).toBeCloseTo(1.25, 3);
+    expect(parseSrtTime("00:01:02,050")).toBeCloseTo(62.05, 3);
+
+    // Extension allowlist on importLocalMedia + serialized concurrent writes
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-sec-"));
+    const secretFile = path.join(tmp, "secret.env");
+    fs.writeFileSync(secretFile, "API_KEY=topsecret");
+    const svc = new MotionWorkspaceService(tmp, path.join(tmp, "seed.json"));
+    await expect(svc.importLocalMedia(secretFile)).rejects.toThrow(/不支持/);
+
+    const tlA = { ...sampleTimeline(), title: "并发写入 A" };
+    const tlB = { ...sampleTimeline(), title: "并发写入 B" };
+    await Promise.all([
+      svc.writeTimeline(tlA, "save A"),
+      svc.writeTimeline(tlB, "save B"),
+    ]);
+    const latest = await svc.readTimeline();
+    expect(["并发写入 A", "并发写入 B"]).toContain(latest.timeline.title);
+
+    // Partial render cache invalidates when background mediaTrack changes
+    const cacheTmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-p1-"));
+    const tlBase = sampleTimeline();
+    const p1 = buildPartialRenderPlan(tlBase, cacheTmp);
+    for (const seg of p1.segments) fs.writeFileSync(seg.cacheFile, "cached");
+    const tlWithMedia: MotionTimeline = {
+      ...tlBase,
+      mediaTrack: [
+        {
+          id: "m1",
+          type: "video",
+          src: "/__motion/media/bg.mp4",
+          start: 0,
+          end: 4,
+          sourceStart: 0,
+          opacity: 1,
+        },
+      ],
+    };
+    const p2 = buildPartialRenderPlan(tlWithMedia, cacheTmp);
+    expect(p2.segments[0].status).toBe("dirty");
+    expect(p2.segments[1].status).toBe("cached");
+
+    // FFmpeg filtergraph includes atrim, asetpts, and BGM afade
+    const trimmedGraph = buildAudioFilterGraph(
+      [
+        {
+          file: "bgm.mp3",
+          role: "bgm",
+          delayMs: 0,
+          sourceStart: 2.5,
+          durationSec: 10,
+          volume: 0.3,
+        },
+      ],
+      { ducking: true, voiceEnhance: true },
+    );
+    expect(trimmedGraph).toContain("atrim=start=2.500:duration=10.000,asetpts=PTS-STARTPTS");
+    expect(trimmedGraph).toContain("afade=t=out:");
   });
 });

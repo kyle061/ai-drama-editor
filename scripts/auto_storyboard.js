@@ -161,8 +161,8 @@ export function buildStoryboardTimeline(transcript, existing = {}) {
         break;
       case "HighlightQuote":
         props = {
-          quote: beat.text,
-          speaker: existing.title || "AI Motion Studio",
+          quote: String(beat.text || "").slice(0, 200),
+          speaker: String(existing.title || "AI Motion Studio").slice(0, 40),
           keywords: [headline].filter(Boolean),
           accentColor: "#ffd60a",
           fontSize: 44,
@@ -191,7 +191,7 @@ export function buildStoryboardTimeline(transcript, existing = {}) {
         props = {
           index: String(idx + 1).padStart(2, "0"),
           title: headline,
-          description: beat.text,
+          description: String(beat.text || "").slice(0, 180),
           icon: "sparkles",
           accentColor: "#64d2ff",
           glassOpacity: 0.75,
@@ -201,7 +201,7 @@ export function buildStoryboardTimeline(transcript, existing = {}) {
 
     return {
       id,
-      label: `${headline} (${choice.component})`,
+      label: `${headline} (${choice.component})`.slice(0, 60),
       start,
       end,
       component: choice.component,

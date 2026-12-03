@@ -138,6 +138,11 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "run_qc",
+    description: "Run automated pre-export safety & QC checks (gaps/black frames, overlaps, duration overflow, audio clipping risk) on timeline.json.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ];
 
 export function createMcpHandler({
@@ -294,6 +299,29 @@ export function createMcpHandler({
     if (name === "plan_partial_render") {
       const timeline = await readTimeline();
       return buildPartialRenderPlan(timeline, args.cacheDir || cacheDir);
+    }
+
+    if (name === "run_qc") {
+      const timeline = await readTimeline();
+      const issues = validateTimelineShape(timeline);
+      const blockers = issues.filter((i) => i.severity === "error");
+      const sorted = [...(timeline.motionTrack || [])].sort((a, b) => a.start - b.start);
+      const gaps = [];
+      let cursor = 0;
+      for (const c of sorted) {
+        if (c.start - cursor >= 0.25) {
+          gaps.push({ start: Number(cursor.toFixed(2)), end: Number(c.start.toFixed(2)) });
+        }
+        cursor = Math.max(cursor, c.end);
+      }
+      const loudAudio = (timeline.audioTracks || []).filter((a) => (a.volume ?? 1) > 1.4);
+      return {
+        canExportSafely: blockers.length === 0,
+        blockers,
+        gaps,
+        loudAudioIds: loudAudio.map((a) => a.id),
+        issues,
+      };
     }
 
     throw new Error(`Unknown tool: ${name}`);

@@ -1,0 +1,515 @@
+import {
+  TimelineSchema,
+  defaultPropsFor,
+  type MotionClip,
+  type MotionTheme,
+  type MotionTimeline,
+  type SubtitleCue,
+} from "../motion/schema";
+import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary";
+
+export interface MotionTemplatePreset {
+  id: string;
+  name: string;
+  category: "口播爆款" | "科技科普" | "产品发布" | "痛点转化" | "录屏教程";
+  aspect: "9:16" | "16:9";
+  theme: MotionTheme;
+  bgmPresetId: string;
+  durationSec: number;
+  description: string;
+  tags: string[];
+  accentColor: string;
+  build: (topic?: string) => {
+    width: number;
+    height: number;
+    theme: MotionTheme;
+    motionTrack: MotionClip[];
+    subtitleTrack: SubtitleCue[];
+  };
+}
+
+export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
+  {
+    id: "viral-talking-head",
+    name: "口播爆款 · 3秒黄金钩子",
+    category: "口播爆款",
+    aspect: "9:16",
+    theme: "apple-pro-dark",
+    bgmPresetId: "cyber-drift",
+    durationSec: 13.5,
+    description: "前 3 秒高冲击大字开场 + 双要点卡片 + 数据佐证 + 金句收尾，专为竖屏完播率设计。",
+    tags: ["9:16", "高完播", "口播通用"],
+    accentColor: "#ff375f",
+    build: (topic = "AI 自动剪辑效率翻倍") => ({
+      width: 1080,
+      height: 1920,
+      theme: "apple-pro-dark",
+      motionTrack: [
+        {
+          id: "tpl_vh_01",
+          label: "3秒爆款钩子",
+          start: 0,
+          end: 3.0,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.92 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "3秒黄金开场",
+            title: topic.slice(0, 28),
+            highlight: topic.slice(0, 6),
+            subtitle: "别再用老办法一帧帧手拖时间线了",
+            accentColor: "#ff375f",
+            highlightColor: "#ffd60a",
+            shake: true,
+          },
+        } as MotionClip,
+        {
+          id: "tpl_vh_02",
+          label: "核心破局点",
+          start: 3.0,
+          end: 6.5,
+          component: "KeyPointCard",
+          sfx: { name: "pop", offsetMs: 30, volume: 0.85 },
+          props: {
+            ...defaultPropsFor("KeyPointCard"),
+            index: "01",
+            title: "指令直控时间线",
+            description: "自然语言直接转化为可审核、可撤销的原子剪辑操作。",
+            icon: "zap",
+            accentColor: "#64d2ff",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_vh_03",
+          label: "效率实测数据",
+          start: 6.5,
+          end: 10.0,
+          component: "DataCounter",
+          sfx: { name: "ding", offsetMs: 60, volume: 0.85 },
+          props: {
+            headline: "制作效率真实对比",
+            caption: "同样成片质量，耗时大幅压缩",
+            accentColor: "#30d158",
+            layout: "bars",
+            metrics: [
+              { label: "粗剪提速", from: 1, to: 8, unit: "倍", prefix: "", decimals: 0, progress: 90 },
+              { label: "返工成本降低", from: 0, to: 85, unit: "%", prefix: "-", decimals: 0, progress: 85 },
+            ],
+          },
+        } as MotionClip,
+        {
+          id: "tpl_vh_04",
+          label: "金句升华收尾",
+          start: 10.0,
+          end: 13.5,
+          component: "HighlightQuote",
+          sfx: { name: "tap", offsetMs: 40, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("HighlightQuote"),
+            quote: "把重复劳动交给代码与 AI，把时间留给真正的故事与表达。",
+            speaker: "AI Director Studio",
+            keywords: ["代码与 AI", "故事与表达"],
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_vh_1", start: 0.1, end: 2.9, text: `${topic}，今天 15 秒讲透底层方法。`, highlightWords: [topic.slice(0, 6)] },
+        { id: "sub_vh_2", start: 3.1, end: 6.4, text: "用自然语言直接生成确定性时间线操作，改错一键回滚。", highlightWords: ["确定性时间线", "一键回滚"] },
+        { id: "sub_vh_3", start: 6.6, end: 9.9, text: "实测粗剪提速 8 倍，返工成本直接下降 85%。", highlightWords: ["8 倍", "85%"] },
+        { id: "sub_vh_4", start: 10.1, end: 13.4, text: "让 AI 负责执行精度，你只管创意与表达。", highlightWords: ["执行精度", "创意与表达"] },
+      ],
+    }),
+  },
+  {
+    id: "tech-circuit-explainer",
+    name: "科技拆解 · 4步电路流程图",
+    category: "科技科普",
+    aspect: "9:16",
+    theme: "midnight-cyan",
+    bgmPresetId: "tech-pulse",
+    durationSec: 16.5,
+    description: "午夜青极客质感，包含 SVG 电路连线流程图、数据增长柱与精准转场音效。",
+    tags: ["科技线条", "AI工作流", "科普讲解"],
+    accentColor: "#0a84ff",
+    build: (topic = "AI 工业化视频流水线") => ({
+      width: 1080,
+      height: 1920,
+      theme: "midnight-cyan",
+      motionTrack: [
+        {
+          id: "tpl_tc_01",
+          label: "科技破题",
+          start: 0,
+          end: 3.5,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.9 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "TECH ARCHITECTURE",
+            title: topic.slice(0, 28),
+            highlight: "AI",
+            subtitle: "从脚本拆解到自动质检的 4 步闭环",
+            accentColor: "#0a84ff",
+            highlightColor: "#64d2ff",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_tc_02",
+          label: "电路连线工作流",
+          start: 3.5,
+          end: 9.0,
+          component: "TechFlowDiagram",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.85 },
+          props: defaultPropsFor("TechFlowDiagram"),
+        } as MotionClip,
+        {
+          id: "tpl_tc_03",
+          label: "核心指标对比",
+          start: 9.0,
+          end: 13.0,
+          component: "DataCounter",
+          sfx: { name: "ding", offsetMs: 60, volume: 0.85 },
+          props: {
+            headline: "代码式剪辑实测表现",
+            caption: "局部增量缓存 + 自动侧链混音",
+            accentColor: "#30d158",
+            layout: "bars",
+            metrics: [
+              { label: "单人月产高质量视频", from: 2, to: 14, unit: "条", prefix: "", decimals: 0, progress: 92 },
+              { label: "增量重渲染提速", from: 1, to: 5.5, unit: "x", prefix: "", decimals: 1, progress: 88 },
+            ],
+          },
+        } as MotionClip,
+        {
+          id: "tpl_tc_04",
+          label: "技术总结",
+          start: 13.0,
+          end: 16.5,
+          component: "HighlightQuote",
+          sfx: { name: "tap", offsetMs: 40, volume: 0.75 },
+          props: {
+            ...defaultPropsFor("HighlightQuote"),
+            quote: "好工具不是替代创作者，而是让每个想法都能以代码级精度落地。",
+            speaker: "ADu / Motion Studio",
+            keywords: ["代码级精度"],
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_tc_1", start: 0.1, end: 3.4, text: `拆解 ${topic}，看看 AI 如何直接操控时间线。`, highlightWords: ["操控时间线"] },
+        { id: "sub_tc_2", start: 3.6, end: 8.9, text: "选题脚本、电路动效、自动混音与局部缓存四步无缝串联。", highlightWords: ["电路动效", "局部缓存"] },
+        { id: "sub_tc_3", start: 9.1, end: 12.9, text: "单人月产 14 条视频，局部修改重渲染直接提速 5.5 倍。", highlightWords: ["14 条", "5.5 倍"] },
+        { id: "sub_tc_4", start: 13.1, end: 16.4, text: "让每个创意都能以代码级精度快速成片。", highlightWords: ["代码级精度"] },
+      ],
+    }),
+  },
+  {
+    id: "keynote-product-launch",
+    name: "极简发布会 · Apple Keynote",
+    category: "产品发布",
+    aspect: "16:9",
+    theme: "editorial-light",
+    bgmPresetId: "apple-minimal",
+    durationSec: 14.0,
+    description: "16:9 横屏高级感发布会版式，适合产品发布、Demo 演示与 B 站/YouTube 宣发。",
+    tags: ["16:9", "产品发布", "极简浅色"],
+    accentColor: "#64d2ff",
+    build: (topic = "新一代 AI 视频导演工作台") => ({
+      width: 1920,
+      height: 1080,
+      theme: "editorial-light",
+      motionTrack: [
+        {
+          id: "tpl_kn_01",
+          label: "发布会主题揭晓",
+          start: 0,
+          end: 3.5,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "KEYNOTE 2026",
+            title: topic.slice(0, 28),
+            highlight: "AI",
+            subtitle: "所想即所剪，确定性代码协议驱动",
+            accentColor: "#0a84ff",
+            highlightColor: "#0a84ff",
+            shake: false,
+          },
+        } as MotionClip,
+        {
+          id: "tpl_kn_02",
+          label: "新旧代际对比",
+          start: 3.5,
+          end: 7.5,
+          component: "SplitCompare",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.8 },
+          props: {
+            headline: "从手动关键帧到协议化剪辑",
+            direction: "horizontal",
+            before: {
+              badge: "过去",
+              title: "繁琐手拖与黑盒返工",
+              points: ["改一句台词重对齐半小时", "缺少自动安全质检"],
+              accentColor: "#ff453a",
+            },
+            after: {
+              badge: "现在",
+              title: "MEP 确定性 AI 导演",
+              points: ["自然语言精准定位每一帧", "导出前自动黑屏与响度校验"],
+              accentColor: "#30d158",
+            },
+          },
+        } as MotionClip,
+        {
+          id: "tpl_kn_03",
+          label: "界面聚焦展示",
+          start: 7.5,
+          end: 11.0,
+          component: "PipOverlay",
+          sfx: { name: "pop", offsetMs: 30, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("PipOverlay"),
+            title: "实时时间线与审计回执",
+            caption: "每一步 AI 改动均可预览对比并单步回滚",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_kn_04",
+          label: "发布会结语",
+          start: 11.0,
+          end: 14.0,
+          component: "HighlightQuote",
+          sfx: { name: "ding", offsetMs: 40, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("HighlightQuote"),
+            quote: "自由创作，零失控返工。",
+            speaker: topic.slice(0, 30),
+            keywords: ["自由创作", "零失控返工"],
+            accentColor: "#0a84ff",
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_kn_1", start: 0.1, end: 3.4, text: `欢迎认识 ${topic}。`, highlightWords: [topic.slice(0, 8)] },
+        { id: "sub_kn_2", start: 3.6, end: 7.4, text: "告别繁琐手工关键帧，用 MEP 协议实现精准可逆的 AI 剪辑。", highlightWords: ["MEP 协议", "精准可逆"] },
+        { id: "sub_kn_3", start: 7.6, end: 10.9, text: "每一处改动实时预览、自动质检，随时一步撤回。", highlightWords: ["自动质检", "一步撤回"] },
+        { id: "sub_kn_4", start: 11.1, end: 13.9, text: "自由创作，零失控返工。", highlightWords: ["零失控返工"] },
+      ],
+    }),
+  },
+  {
+    id: "pain-point-conversion",
+    name: "痛点反转 · 前后对比转化",
+    category: "痛点转化",
+    aspect: "9:16",
+    theme: "liquid-glass",
+    bgmPresetId: "cinematic-rise",
+    durationSec: 12.0,
+    description: "直击用户痛点 -> 前后分屏强对比 -> 核心卖点卡片，适合知识付费与产品种草。",
+    tags: ["强对比", "液态玻璃", "高转化"],
+    accentColor: "#30d158",
+    build: (topic = "为什么你的视频总是剪得慢") => ({
+      width: 1080,
+      height: 1920,
+      theme: "liquid-glass",
+      motionTrack: [
+        {
+          id: "tpl_pc_01",
+          label: "痛点提问",
+          start: 0,
+          end: 3.0,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.9 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "痛点直击",
+            title: topic.slice(0, 28),
+            highlight: "慢",
+            subtitle: "90% 的时间都浪费在重复对齐与返工上",
+            accentColor: "#ff9f0a",
+            highlightColor: "#ff453a",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_pc_02",
+          label: "前后效果对比",
+          start: 3.0,
+          end: 7.5,
+          component: "SplitCompare",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.85 },
+          props: defaultPropsFor("SplitCompare"),
+        } as MotionClip,
+        {
+          id: "tpl_pc_03",
+          label: "立即行动总结",
+          start: 7.5,
+          end: 12.0,
+          component: "KeyPointCard",
+          sfx: { name: "ding", offsetMs: 40, volume: 0.85 },
+          props: {
+            ...defaultPropsFor("KeyPointCard"),
+            index: "NOW",
+            title: "一套模板无限复用",
+            description: "导出 .motion 工程包，换文案即可批量生成下一条爆款。",
+            icon: "target",
+            accentColor: "#30d158",
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_pc_1", start: 0.1, end: 2.9, text: `${topic}？核心原因其实只有一个。`, highlightWords: ["核心原因"] },
+        { id: "sub_pc_2", start: 3.1, end: 7.4, text: "传统手拖改一处动全身，而代码时间轴支持精准局部替换。", highlightWords: ["精准局部替换"] },
+        { id: "sub_pc_3", start: 7.6, end: 11.9, text: "保存为 .motion 模板，换上文案 30 秒出下一条。", highlightWords: [".motion 模板", "30 秒"] },
+      ],
+    }),
+  },
+  {
+    id: "tutorial-pip-walkthrough",
+    name: "录屏实操 · 画中画教程",
+    category: "录屏教程",
+    aspect: "16:9",
+    theme: "apple-pro-dark",
+    bgmPresetId: "lofi-focus",
+    durationSec: 12.0,
+    description: "软件教学与录屏讲解模板，自带画中画局部放大框选与柔和 Lo-Fi 配乐。",
+    tags: ["16:9", "画中画聚焦", "软件教学"],
+    accentColor: "#bf5af2",
+    build: (topic = "3步上手代码式视频剪辑") => ({
+      width: 1920,
+      height: 1080,
+      theme: "apple-pro-dark",
+      motionTrack: [
+        {
+          id: "tpl_tp_01",
+          label: "教程开场",
+          start: 0,
+          end: 3.0,
+          component: "TitleHook",
+          sfx: { name: "pop", offsetMs: 0, volume: 0.85 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "STEP-BY-STEP",
+            title: topic.slice(0, 28),
+            highlight: "3步",
+            subtitle: "新手也能 5 分钟出片的保姆级实操",
+            accentColor: "#bf5af2",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_tp_02",
+          label: "操作区局部放大",
+          start: 3.0,
+          end: 7.5,
+          component: "PipOverlay",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.8 },
+          props: defaultPropsFor("PipOverlay"),
+        } as MotionClip,
+        {
+          id: "tpl_tp_03",
+          label: "实操要点沉淀",
+          start: 7.5,
+          end: 12.0,
+          component: "KeyPointCard",
+          sfx: { name: "ding", offsetMs: 50, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("KeyPointCard"),
+            index: "TIP",
+            title: "导出前一键安全质检",
+            description: "自动检查黑屏空隙、音画同步与响度峰值，零失误交付。",
+            icon: "check",
+            accentColor: "#30d158",
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_tp_1", start: 0.1, end: 2.9, text: `今天带大家 ${topic}。`, highlightWords: [topic.slice(0, 8)] },
+        { id: "sub_tp_2", start: 3.1, end: 7.4, text: "看这里高亮聚焦的参数检查器，修改任何字段实时生效。", highlightWords: ["参数检查器", "实时生效"] },
+        { id: "sub_tp_3", start: 7.6, end: 11.9, text: "最后点击一键质检并导出 -16 LUFS 专业成片。", highlightWords: ["一键质检", "-16 LUFS"] },
+      ],
+    }),
+  },
+];
+
+export function instantiateTemplate(
+  baseTimeline: MotionTimeline,
+  templateId: string,
+  topic?: string,
+  includeBgm = true,
+): MotionTimeline {
+  const tpl =
+    MOTION_TEMPLATES.find((t) => t.id === templateId) || MOTION_TEMPLATES[0];
+  const built = tpl.build(topic?.trim() || undefined);
+  const maxEnd = Number(
+    Math.max(
+      2,
+      ...built.motionTrack.map((c) => c.end),
+      ...built.subtitleTrack.map((s) => s.end),
+    ).toFixed(3),
+  );
+  let next: MotionTimeline = {
+    ...baseTimeline,
+    title: topic?.trim() ? `${topic.trim().slice(0, 40)} · ${tpl.name}` : tpl.name,
+    width: built.width,
+    height: built.height,
+    theme: built.theme,
+    durationSec: maxEnd,
+    motionTrack: built.motionTrack,
+    subtitleTrack: built.subtitleTrack,
+  };
+  if (includeBgm) {
+    const preset =
+      BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId) || BGM_LIBRARY[0];
+    next = applyBgmToTimeline(next, preset, { startSec: 0, endSec: maxEnd });
+  }
+  return next;
+}
+
+export interface MotionProjectBundle {
+  format: "motion-bundle/1.0";
+  exportedAt: string;
+  revision: number;
+  timeline: MotionTimeline;
+}
+
+export function serializeMotionBundle(
+  timeline: MotionTimeline,
+  revision: number,
+): string {
+  const bundle: MotionProjectBundle = {
+    format: "motion-bundle/1.0",
+    exportedAt: new Date().toISOString(),
+    revision,
+    timeline,
+  };
+  return JSON.stringify(bundle, null, 2) + "\n";
+}
+
+export function parseMotionBundle(rawJson: string): {
+  ok: boolean;
+  timeline?: MotionTimeline;
+  error?: string;
+} {
+  try {
+    const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+    const candidate =
+      parsed && typeof parsed === "object" && "timeline" in parsed
+        ? parsed.timeline
+        : parsed;
+    const checked = TimelineSchema.safeParse(candidate);
+    if (!checked.success) {
+      return {
+        ok: false,
+        error: checked.error.issues
+          .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+          .join("; "),
+      };
+    }
+    return { ok: true, timeline: checked.data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "无法解析 .motion JSON 文件",
+    };
+  }
+}

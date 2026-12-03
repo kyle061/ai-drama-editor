@@ -1,4 +1,10 @@
-import type { MotionClip } from "../motion/schema";
+import { MIN_CLIP_DURATION_SEC } from "../motion/schema.js";
+
+export interface TimedClip {
+  id: string;
+  start: number;
+  end: number;
+}
 
 export interface SnapResult {
   snappedStart: number;
@@ -13,7 +19,7 @@ export interface SnapResult {
 export function computeMagneticSnap(
   rawStart: number,
   clipDuration: number,
-  otherClips: MotionClip[],
+  otherClips: ReadonlyArray<Pick<TimedClip, "start" | "end">>,
   playheadSec: number,
   thresholdSec: number,
 ): SnapResult {
@@ -63,10 +69,16 @@ export function computeMagneticSnap(
 /**
  * Pack clips seamlessly end-to-end starting at 0s with zero gaps and zero overlaps.
  */
-export function packClipsSeamlessly(clips: MotionClip[]): MotionClip[] {
+export function packClipsSeamlessly<T extends Pick<TimedClip, "start" | "end">>(
+  clips: ReadonlyArray<T>,
+  minDurationSec = MIN_CLIP_DURATION_SEC,
+): T[] {
   let cursor = 0;
   return clips.map((clip) => {
-    const dur = Math.max(0.25, Number((clip.end - clip.start).toFixed(3)));
+    const dur = Math.max(
+      minDurationSec,
+      Number((clip.end - clip.start).toFixed(3)),
+    );
     const start = Number(cursor.toFixed(3));
     const end = Number((start + dur).toFixed(3));
     cursor = end;
@@ -78,13 +90,14 @@ export function packClipsSeamlessly(clips: MotionClip[]): MotionClip[] {
  * Reorder a moved clip into its dropped timeline slot and magnetically join all
  * clips seamlessly end-to-end (Final Cut Pro Magnetic Timeline style).
  */
-export function magneticMoveAndJoin(
-  clips: MotionClip[],
+export function magneticMoveAndJoin<T extends TimedClip>(
+  clips: ReadonlyArray<T>,
   movedId: string,
   targetStart: number,
-): MotionClip[] {
+  minDurationSec = MIN_CLIP_DURATION_SEC,
+): T[] {
   const moving = clips.find((c) => c.id === movedId);
-  if (!moving) return clips;
+  if (!moving) return [...clips];
 
   const clampedStart = Math.max(0, targetStart);
 
@@ -106,5 +119,5 @@ export function magneticMoveAndJoin(
     moving,
     ...others.slice(insertIndex),
   ];
-  return packClipsSeamlessly(reordered);
+  return packClipsSeamlessly(reordered, minDurationSec);
 }

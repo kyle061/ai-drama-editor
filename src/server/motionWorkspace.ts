@@ -1,7 +1,41 @@
+import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import net from "node:net";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { TimelineSchema, type MotionTimeline } from "../motion/schema.js";
+import {
+  applyMepBatch,
+  buildMepContextForExternalAi,
+  previewMepBatch,
+  type MepAuditReceipt,
+} from "../shared/mepProtocol.js";
+import { runTimelineQc } from "../shared/motionQc.js";
+
+const MAX_AUDIO_DOWNLOAD_BYTES = 25 * 1024 * 1024;
+const MAX_LOCAL_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_SNAPSHOT_FILES = 50;
+const MAX_REDIRECT_HOPS = 3;
+
+export const ALLOWED_MEDIA_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".webm",
+  ".mkv",
+  ".avi",
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".aac",
+  ".ogg",
+  ".flac",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+]);
 
 export interface RoyaltyFreeTrack {
   id: string;
@@ -59,27 +93,71 @@ export function normalizeOpenverseAudioResults(
   return out;
 }
 
+export function isPrivateIpAddress(ip: string): boolean {
+  const clean = ip.replace(/^\[|\]$/g, "").toLowerCase();
+  if (net.isIPv4(clean)) {
+    const parts = clean.split(".").map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(clean)) {
+    if (clean === "::" || clean === "::1") return true;
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true;
+    if (/^fe[89ab]/.test(clean)) return true;
+    if (clean.startsWith("::ffff:")) {
+      const mapped = clean.slice("::ffff:".length);
+      if (net.isIPv4(mapped)) return isPrivateIpAddress(mapped);
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
 export function isSafePublicAudioUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:") return false;
-    const host = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host) return false;
     if (
       host === "localhost" ||
+      host.endsWith(".localhost") ||
       host.endsWith(".local") ||
-      host.startsWith("127.") ||
-      host.startsWith("10.") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("169.254.") ||
-      host === "::1" ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+      host.endsWith(".internal")
     ) {
       return false;
     }
+    if (net.isIP(host) !== 0) {
+      return !isPrivateIpAddress(host);
+    }
+    if (!host.includes(".")) return false;
     return true;
   } catch {
     return false;
   }
+}
+
+async function assertResolvedPublicUrl(rawUrl: string): Promise<URL> {
+  if (!isSafePublicAudioUrl(rawUrl)) {
+    throw new Error("仅允许下载公开 HTTPS 音频链接");
+  }
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(host) === 0) {
+    const records = await dns.lookup(host, { all: true });
+    if (!records.length || records.some((r) => isPrivateIpAddress(r.address))) {
+      throw new Error("音频链接解析到非公网地址，已拒绝下载");
+    }
+  }
+  return parsed;
 }
 
 export interface MotionSnapshotMeta {
@@ -283,12 +361,20 @@ function synthBgm(
   return out;
 }
 
-function parseSrtTime(stamp: string): number {
-  const m = stamp.trim().match(/(\d+):(\d+):(\d+)[,.](\d+)/);
-  if (!m) return 0;
-  return (
-    Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000
-  );
+export function parseSrtTime(stamp: string): number {
+  const trimmed = stamp.trim();
+  // Support HH:MM:SS[,.]frac and WebVTT MM:SS[,.]frac with 1-3 fractional digits
+  const full = trimmed.match(/^(\d+):(\d{1,2}):(\d{1,2})(?:[,.](\d+))?$/);
+  if (full) {
+    const frac = full[4] ? Number(full[4].slice(0, 3).padEnd(3, "0")) / 1000 : 0;
+    return Number(full[1]) * 3600 + Number(full[2]) * 60 + Number(full[3]) + frac;
+  }
+  const short = trimmed.match(/^(\d{1,2}):(\d{1,2})(?:[,.](\d+))?$/);
+  if (short) {
+    const frac = short[3] ? Number(short[3].slice(0, 3).padEnd(3, "0")) / 1000 : 0;
+    return Number(short[1]) * 60 + Number(short[2]) + frac;
+  }
+  return 0;
 }
 
 function parseSrtOrVtt(content: string) {
@@ -337,7 +423,9 @@ export class MotionWorkspaceService {
   readonly historyDir: string;
   readonly sfxDir: string;
   readonly mediaDir: string;
+  readonly auditPath: string;
   private readonly seedTimelinePath: string;
+  private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(workspaceRoot: string, seedTimelinePath: string) {
     this.baseDir = path.join(workspaceRoot, "motion-workspace");
@@ -345,7 +433,180 @@ export class MotionWorkspaceService {
     this.historyDir = path.join(this.baseDir, "history");
     this.sfxDir = path.join(this.baseDir, "sfx");
     this.mediaDir = path.join(this.baseDir, "media");
+    this.auditPath = path.join(this.baseDir, "mep-audit.json");
     this.seedTimelinePath = seedTimelinePath;
+  }
+
+  private async readAuditState(): Promise<{
+    revision: number;
+    receipts: MepAuditReceipt[];
+  }> {
+    await this.ensureInitialized();
+    if (!fs.existsSync(this.auditPath)) {
+      return { revision: 1, receipts: [] };
+    }
+    try {
+      const parsed = JSON.parse(await fsp.readFile(this.auditPath, "utf8"));
+      return {
+        revision: Number.isInteger(parsed?.revision) && parsed.revision >= 1 ? parsed.revision : 1,
+        receipts: Array.isArray(parsed?.receipts) ? parsed.receipts : [],
+      };
+    } catch {
+      return { revision: 1, receipts: [] };
+    }
+  }
+
+  private async writeAuditState(state: {
+    revision: number;
+    receipts: MepAuditReceipt[];
+  }) {
+    const bounded = {
+      revision: state.revision,
+      receipts: state.receipts.slice(0, 40),
+    };
+    await this.atomicWriteFile(
+      this.auditPath,
+      JSON.stringify(bounded, null, 2) + "\n",
+    );
+  }
+
+  async getMepContext() {
+    const { timeline } = await this.readTimeline();
+    const audit = await this.readAuditState();
+    const { context, prompt } = buildMepContextForExternalAi(
+      timeline as MotionTimeline,
+      audit.revision,
+    );
+    return { revision: audit.revision, context, prompt };
+  }
+
+  async previewMep(rawBatch: unknown) {
+    const { timeline } = await this.readTimeline();
+    const audit = await this.readAuditState();
+    return previewMepBatch(timeline as MotionTimeline, audit.revision, rawBatch);
+  }
+
+  async applyMep(rawBatch: unknown) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const raw = await fsp.readFile(this.timelinePath, "utf8");
+      const current = TimelineSchema.parse(JSON.parse(raw));
+      const audit = await this.readAuditState();
+      const { preview, receipt } = applyMepBatch(current, audit.revision, rawBatch);
+      if (!preview.ok || !preview.nextTimeline || !receipt) {
+        return { ok: false, preview };
+      }
+      await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`);
+      await this.atomicWriteFile(
+        this.timelinePath,
+        JSON.stringify(preview.nextTimeline, null, 2) + "\n",
+      );
+      const nextAudit = {
+        revision: receipt.revision,
+        receipts: [receipt, ...audit.receipts].slice(0, 40),
+      };
+      await this.writeAuditState(nextAudit);
+      const stat = await fsp.stat(this.timelinePath);
+      return {
+        ok: true,
+        revision: receipt.revision,
+        mtimeMs: stat.mtimeMs,
+        timeline: preview.nextTimeline,
+        receipt,
+      };
+    });
+  }
+
+  async listAuditReceipts() {
+    return this.readAuditState();
+  }
+
+  async rollbackAuditReceipt(receiptId: string) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const audit = await this.readAuditState();
+      const target = audit.receipts.find((r) => r.id === receiptId);
+      if (!target) {
+        throw new Error(`未找到审计回执: ${receiptId}`);
+      }
+      const raw = await fsp.readFile(this.timelinePath, "utf8");
+      const current = TimelineSchema.parse(JSON.parse(raw));
+      const restored = TimelineSchema.parse(target.beforeTimeline);
+      await this.saveSnapshot(current, `回滚 MEP ${target.id} 前备份`);
+      await this.atomicWriteFile(
+        this.timelinePath,
+        JSON.stringify(restored, null, 2) + "\n",
+      );
+      const nextRevision = audit.revision + 1;
+      const rollbackReceipt: MepAuditReceipt = {
+        id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
+        revision: nextRevision,
+        baseRevision: audit.revision,
+        createdAt: new Date().toISOString(),
+        agentRole: "director",
+        reason: `撤回回执 r${target.revision}（${target.reason}）`,
+        opCount: 1,
+        durationBeforeSec: current.durationSec,
+        durationAfterSec: restored.durationSec,
+        changes: [
+          {
+            opIndex: 0,
+            op: "autoAlign",
+            description: `回滚至 r${target.baseRevision} 修改前状态`,
+          },
+        ],
+        beforeTimeline: current,
+      };
+      await this.writeAuditState({
+        revision: nextRevision,
+        receipts: [rollbackReceipt, ...audit.receipts].slice(0, 40),
+      });
+      const stat = await fsp.stat(this.timelinePath);
+      return {
+        ok: true,
+        revision: nextRevision,
+        mtimeMs: stat.mtimeMs,
+        timeline: restored,
+        receipt: rollbackReceipt,
+      };
+    });
+  }
+
+  async runQc(optionalTimeline?: unknown) {
+    await this.ensureInitialized();
+    const timeline = optionalTimeline
+      ? TimelineSchema.parse(optionalTimeline)
+      : TimelineSchema.parse((await this.readTimeline()).timeline);
+    const existingAssets = new Set<string>();
+    const mediaFiles = await fsp.readdir(this.mediaDir).catch(() => []);
+    for (const f of mediaFiles) {
+      existingAssets.add(`/__motion/media/${encodeURIComponent(f)}`);
+      existingAssets.add(`/__motion/media/${f}`);
+    }
+    const bgmDir = path.join(this.baseDir, "bgm");
+    const bgmFiles = await fsp.readdir(bgmDir).catch(() => []);
+    for (const f of bgmFiles) {
+      existingAssets.add(`/__motion/bgm/${f}`);
+    }
+    // Synthesized /__motion/bgm/* endpoints are generated on demand, so treat them as available
+    for (const a of timeline.audioTracks || []) {
+      if (a.src.startsWith("/__motion/bgm/") || a.src.startsWith("/__motion/sfx/")) {
+        existingAssets.add(a.src);
+      }
+    }
+    return runTimelineQc(timeline, { existingAssets });
+  }
+
+  private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.writeChain.then(task, task);
+    this.writeChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async atomicWriteFile(dest: string, data: string | Buffer) {
+    const tmp = `${dest}.${process.pid}.${crypto.randomUUID()}.tmp`;
+    await fsp.writeFile(tmp, data);
+    await fsp.rename(tmp, dest);
   }
 
   async ensureInitialized() {
@@ -380,11 +641,11 @@ export class MotionWorkspaceService {
 
   async ensureSfx(name: string): Promise<string> {
     await this.ensureInitialized();
-    const safe = name.replace(/[^a-z0-9_-]/gi, "");
+    const safe = name.replace(/[^a-z0-9_-]/gi, "") || "pop";
     const file = path.join(this.sfxDir, `${safe}.wav`);
     if (!fs.existsSync(file)) {
       const wav = encodeWavMono16(synthSfx(safe));
-      await fsp.writeFile(file, wav);
+      await this.atomicWriteFile(file, wav);
     }
     return file;
   }
@@ -398,7 +659,7 @@ export class MotionWorkspaceService {
     const file = path.join(bgmDir, `${safe}_${durKey}s.wav`);
     if (!fs.existsSync(file)) {
       const wav = encodeWavMono16(synthBgm(safe, durKey, 22050), 22050);
-      await fsp.writeFile(file, wav);
+      await this.atomicWriteFile(file, wav);
     }
     return file;
   }
@@ -445,23 +706,72 @@ export class MotionWorkspaceService {
 
   async downloadRoyaltyFreeTrack(audioUrl: string, title = "bgm_cc0") {
     await this.ensureInitialized();
-    if (!isSafePublicAudioUrl(audioUrl)) {
-      throw new Error("仅允许下载公开 HTTPS 音频链接");
-    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const res = await fetch(audioUrl, {
-        headers: { "User-Agent": "AI-Motion-Studio/0.3" },
-        signal: controller.signal,
-      });
-      if (!res.ok) throw new Error(`音频下载失败 (${res.status})`);
-      const arr = await res.arrayBuffer();
-      if (arr.byteLength === 0 || arr.byteLength > 25 * 1024 * 1024) {
+      let currentUrl = audioUrl;
+      let res: Response | null = null;
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+        await assertResolvedPublicUrl(currentUrl);
+        res = await fetch(currentUrl, {
+          headers: { "User-Agent": "AI-Motion-Studio/0.3" },
+          redirect: "manual",
+          signal: controller.signal,
+        });
+        if (res.status >= 300 && res.status < 400) {
+          const location = res.headers.get("location");
+          if (!location || hop === MAX_REDIRECT_HOPS) {
+            throw new Error("音频链接重定向次数过多或无效");
+          }
+          currentUrl = new URL(location, currentUrl).toString();
+          continue;
+        }
+        break;
+      }
+      if (!res || !res.ok) {
+        throw new Error(`音频下载失败 (${res?.status ?? "network"})`);
+      }
+
+      const contentLength = Number(res.headers.get("content-length") || 0);
+      if (contentLength > MAX_AUDIO_DOWNLOAD_BYTES) {
         throw new Error("音频文件大小超出限制（最大 25MB）");
       }
+
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      if (res.body) {
+        const reader = res.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              totalBytes += value.byteLength;
+              if (totalBytes > MAX_AUDIO_DOWNLOAD_BYTES) {
+                controller.abort();
+                throw new Error("音频文件大小超出限制（最大 25MB）");
+              }
+              chunks.push(value);
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      } else {
+        const arr = new Uint8Array(await res.arrayBuffer());
+        totalBytes = arr.byteLength;
+        if (totalBytes > MAX_AUDIO_DOWNLOAD_BYTES) {
+          throw new Error("音频文件大小超出限制（最大 25MB）");
+        }
+        chunks.push(arr);
+      }
+
+      if (totalBytes === 0) {
+        throw new Error("音频文件内容为空");
+      }
+
       const ctype = (res.headers.get("content-type") || "").toLowerCase();
-      const urlExt = path.extname(new URL(audioUrl).pathname).toLowerCase();
+      const urlExt = path.extname(new URL(currentUrl).pathname).toLowerCase();
       const ext =
         [".mp3", ".wav", ".ogg", ".m4a", ".flac"].includes(urlExt)
           ? urlExt
@@ -475,7 +785,7 @@ export class MotionWorkspaceService {
         .slice(0, 40);
       const storedName = `${safeTitle}_${Date.now()}${ext}`;
       const dest = path.join(this.mediaDir, storedName);
-      await fsp.writeFile(dest, Buffer.from(arr));
+      await this.atomicWriteFile(dest, Buffer.concat(chunks, totalBytes));
       return {
         storedName,
         name: `${safeTitle}${ext}`,
@@ -500,7 +810,8 @@ export class MotionWorkspaceService {
   ): Promise<MotionSnapshotMeta> {
     await this.ensureInitialized();
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
-    const id = `v_${ts}`;
+    const suffix = crypto.randomBytes(2).toString("hex");
+    const id = `v_${ts}_${suffix}`;
     const record = {
       id,
       createdAt: new Date().toISOString(),
@@ -510,10 +821,22 @@ export class MotionWorkspaceService {
         : 0,
       timeline,
     };
-    await fsp.writeFile(
+    await this.atomicWriteFile(
       path.join(this.historyDir, `${id}.json`),
       JSON.stringify(record, null, 2) + "\n",
     );
+    // Prune older snapshots beyond MAX_SNAPSHOT_FILES to bound disk usage
+    const allFiles = (await fsp.readdir(this.historyDir))
+      .filter((f) => f.endsWith(".json"))
+      .sort()
+      .reverse();
+    if (allFiles.length > MAX_SNAPSHOT_FILES) {
+      await Promise.all(
+        allFiles
+          .slice(MAX_SNAPSHOT_FILES)
+          .map((f) => fsp.unlink(path.join(this.historyDir, f)).catch(() => undefined)),
+      );
+    }
     return {
       id: record.id,
       createdAt: record.createdAt,
@@ -523,16 +846,26 @@ export class MotionWorkspaceService {
   }
 
   async writeTimeline(timeline: any, reason = "桌面工作台保存") {
-    await this.ensureInitialized();
-    if (fs.existsSync(this.timelinePath)) {
-      const prev = JSON.parse(await fsp.readFile(this.timelinePath, "utf8"));
-      await this.saveSnapshot(prev, reason);
+    const validated = TimelineSchema.safeParse(timeline);
+    if (!validated.success) {
+      const msg = validated.error.issues
+        .map((i) => `${i.path.join(".") || "root"}: ${i.message}`)
+        .join("; ");
+      throw new Error(`时间线校验失败: ${msg}`);
     }
-    const tmp = this.timelinePath + ".tmp";
-    await fsp.writeFile(tmp, JSON.stringify(timeline, null, 2) + "\n");
-    await fsp.rename(tmp, this.timelinePath);
-    const stat = await fsp.stat(this.timelinePath);
-    return { ok: true, mtimeMs: stat.mtimeMs };
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      if (fs.existsSync(this.timelinePath)) {
+        const prev = JSON.parse(await fsp.readFile(this.timelinePath, "utf8"));
+        await this.saveSnapshot(prev, reason);
+      }
+      await this.atomicWriteFile(
+        this.timelinePath,
+        JSON.stringify(validated.data, null, 2) + "\n",
+      );
+      const stat = await fsp.stat(this.timelinePath);
+      return { ok: true, mtimeMs: stat.mtimeMs };
+    });
   }
 
   async listSnapshots(): Promise<MotionSnapshotMeta[]> {
@@ -571,13 +904,23 @@ export class MotionWorkspaceService {
 
   async importLocalMedia(filePath: string) {
     await this.ensureInitialized();
+    if (!filePath || typeof filePath !== "string") {
+      throw new Error("未指定媒体文件路径");
+    }
     const abs = path.resolve(filePath);
+    const ext = path.extname(abs).toLowerCase();
+    if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+      throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+    }
     const stat = await fsp.stat(abs);
     if (!stat.isFile()) throw new Error("所选媒体文件不存在");
-    const ext = path.extname(abs).toLowerCase();
+    if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
+      throw new Error("媒体文件为空或超出大小限制");
+    }
     const base = path
       .basename(abs, ext)
-      .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_");
+      .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
+      .slice(0, 60);
     const storedName = `${base}_${Date.now()}${ext}`;
     const dest = path.join(this.mediaDir, storedName);
     await fsp.copyFile(abs, dest);
@@ -716,8 +1059,8 @@ export class MotionWorkspaceService {
           component: "HighlightQuote",
           sfx: { name: "tap", offsetMs: 40, volume: 0.75 },
           props: {
-            quote: beat.text,
-            speaker: title || current.title || "AI Motion Studio",
+            quote: beat.text.slice(0, 200),
+            speaker: String(title || current.title || "AI Motion Studio").slice(0, 40),
             keywords: [headline].filter(Boolean),
             accentColor: "#ffd60a",
             fontSize: 44,
@@ -726,7 +1069,7 @@ export class MotionWorkspaceService {
       }
       return {
         id,
-        label: `${headline} (KeyPointCard)`,
+        label: `${headline} (KeyPointCard)`.slice(0, 60),
         start,
         end,
         component: "KeyPointCard",
@@ -734,7 +1077,7 @@ export class MotionWorkspaceService {
         props: {
           index: String(idx + 1).padStart(2, "0"),
           title: headline,
-          description: beat.text,
+          description: beat.text.slice(0, 180),
           icon: "sparkles",
           accentColor: "#64d2ff",
           glassOpacity: 0.76,
@@ -831,18 +1174,32 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname.startsWith("/__motion/sfx/") && req.method === "GET") {
-      const name = decodeURIComponent(
-        url.pathname.slice("/__motion/sfx/".length),
-      ).replace(/\.wav$/i, "");
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(
+          url.pathname.slice("/__motion/sfx/".length),
+        );
+      } catch {
+        json({ error: "Invalid SFX path" }, 400);
+        return true;
+      }
+      const name = decoded.replace(/\.wav$/i, "");
       const file = await this.ensureSfx(name);
       await sendFileFn(req, res, file, false);
       return true;
     }
 
     if (url.pathname.startsWith("/__motion/bgm/") && req.method === "GET") {
-      const presetId = decodeURIComponent(
-        url.pathname.slice("/__motion/bgm/".length),
-      ).replace(/\.wav$/i, "");
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(
+          url.pathname.slice("/__motion/bgm/".length),
+        );
+      } catch {
+        json({ error: "Invalid BGM path" }, 400);
+        return true;
+      }
+      const presetId = decoded.replace(/\.wav$/i, "");
       const durationSec = Number(url.searchParams.get("duration")) || 15;
       const file = await this.ensureBgm(presetId, durationSec);
       await sendFileFn(req, res, file, false);
@@ -867,10 +1224,52 @@ export class MotionWorkspaceService {
       return true;
     }
 
+    if (url.pathname === "/__motion/mep/context" && req.method === "GET") {
+      json(await this.getMepContext());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mep/preview" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.previewMep(body));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mep/apply" && req.method === "POST") {
+      const body = await readBody(req);
+      const result = await this.applyMep(body);
+      json(result, result.ok ? 200 : result.preview?.conflict ? 409 : 400);
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mep/audit" && req.method === "GET") {
+      json(await this.listAuditReceipts());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mep/rollback" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.rollbackAuditReceipt(String(body.id || "")));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/qc" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.runQc(body?.timeline));
+      return true;
+    }
+
     if (url.pathname.startsWith("/__motion/media/") && req.method === "GET") {
-      const name = path.basename(
-        decodeURIComponent(url.pathname.slice("/__motion/media/".length)),
-      );
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(
+          url.pathname.slice("/__motion/media/".length),
+        );
+      } catch {
+        json({ error: "Invalid media path" }, 400);
+        return true;
+      }
+      const name = path.basename(decoded);
       const file = path.join(this.mediaDir, name);
       if (!file.startsWith(this.mediaDir + path.sep)) {
         json({ error: "Invalid media path" }, 400);

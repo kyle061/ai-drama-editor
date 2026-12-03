@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Sparkles, CheckCircle2 } from "lucide-react";
 
 export interface AiVisualStep {
@@ -103,7 +103,7 @@ const SWARM_CURSORS: SwarmCursorSpec[] = [
     id: "c9",
     name: "🔍 质检 AI",
     color: "#5e5ce6",
-    targets: [".inspector", ".motion-status-pill"],
+    targets: [".motion-inspector", ".motion-status-pill"],
     offsetX: -24,
     offsetY: -16,
   },
@@ -111,7 +111,7 @@ const SWARM_CURSORS: SwarmCursorSpec[] = [
     id: "c10",
     name: "🚀 渲染 AI",
     color: "#32d74b",
-    targets: [".inspector", '[data-ai-target="timeline-pack"]'],
+    targets: [".motion-inspector", '[data-ai-target="timeline-pack"]'],
     offsetX: 30,
     offsetY: 64,
   },
@@ -132,7 +132,11 @@ function measureSelector(selector: string): BoxRect | null {
   };
 }
 
-export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
+export const AiActionOverlay = React.memo(function AiActionOverlay({
+  run,
+}: {
+  run: AiVisualRun | null;
+}) {
   const [origin, setOrigin] = useState<BoxRect | null>(null);
   const [target, setTarget] = useState<BoxRect | null>(null);
   const [cursorCoords, setCursorCoords] = useState<
@@ -149,47 +153,54 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
       return;
     }
 
-    const update = () => {
-      const orig =
-        measureSelector('[data-ai-target="ai-trigger"]') || {
-          x: window.innerWidth / 2 - 60,
-          y: 12,
-          w: 120,
-          h: 30,
-          cx: window.innerWidth / 2,
-          cy: 27,
-        };
-      const tgt =
-        measureSelector(currentStep.targetSelector) ||
-        measureSelector('[data-ai-target="timeline-lane"]');
-      setOrigin(orig);
-      setTarget(tgt);
+    let rafId = 0;
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const orig =
+          measureSelector('[data-ai-target="ai-trigger"]') || {
+            x: window.innerWidth / 2 - 60,
+            y: 12,
+            w: 120,
+            h: 30,
+            cx: window.innerWidth / 2,
+            cy: 27,
+          };
+        const tgt =
+          measureSelector(currentStep.targetSelector) ||
+          measureSelector('[data-ai-target="timeline-lane"]');
+        setOrigin(orig);
+        setTarget(tgt);
 
-      // Compute live positions for all 10 colorful AI agent cursors
-      const coords = SWARM_CURSORS.map((spec, i) => {
-        const sel = spec.targets[(run.stepIndex + i) % spec.targets.length];
-        const box = measureSelector(sel) || tgt || orig;
-        const jitterX = ((run.stepIndex + 1) * (i % 2 === 0 ? 18 : -16));
-        const jitterY = ((run.stepIndex % 2 === 0 ? 1 : -1) * (6 + (i % 3) * 5));
-        const x = Math.min(
-          window.innerWidth - 110,
-          Math.max(24, box.cx + spec.offsetX + jitterX),
-        );
-        const y = Math.min(
-          window.innerHeight - 44,
-          Math.max(48, box.cy + spec.offsetY + jitterY),
-        );
-        return { id: spec.id, name: spec.name, color: spec.color, x, y };
+        // Compute live positions for all 10 colorful AI agent cursors
+        const coords = SWARM_CURSORS.map((spec, i) => {
+          const sel = spec.targets[(run.stepIndex + i) % spec.targets.length];
+          const box = measureSelector(sel) || tgt || orig;
+          const jitterX = (run.stepIndex + 1) * (i % 2 === 0 ? 18 : -16);
+          const jitterY = (run.stepIndex % 2 === 0 ? 1 : -1) * (6 + (i % 3) * 5);
+          const x = Math.min(
+            window.innerWidth - 110,
+            Math.max(24, box.cx + spec.offsetX + jitterX),
+          );
+          const y = Math.min(
+            window.innerHeight - 44,
+            Math.max(48, box.cy + spec.offsetY + jitterY),
+          );
+          return { id: spec.id, name: spec.name, color: spec.color, x, y };
+        });
+        setCursorCoords(coords);
       });
-      setCursorCoords(coords);
     };
 
-    update();
-    window.addEventListener("resize", update);
-    const raf = window.requestAnimationFrame(update);
+    scheduleUpdate();
+    const scrollEl = document.querySelector(".timeline-scroll");
+    window.addEventListener("resize", scheduleUpdate);
+    scrollEl?.addEventListener("scroll", scheduleUpdate, { passive: true });
     return () => {
-      window.removeEventListener("resize", update);
-      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", scheduleUpdate);
+      scrollEl?.removeEventListener("scroll", scheduleUpdate);
+      if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [run, currentStep]);
 
@@ -360,4 +371,4 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
       )}
     </div>
   );
-}
+});

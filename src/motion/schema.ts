@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const MIN_CLIP_DURATION_SEC = 0.25;
+
 export const MotionThemeSchema = z.enum([
   "apple-pro-dark",
   "liquid-glass",
@@ -182,6 +184,7 @@ export const AudioClipSchema = z.object({
   role: z.enum(["voice", "bgm", "sfx"]).default("voice"),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
+  sourceStart: z.number().finite().nonnegative().default(0).optional(),
   volume: z.number().finite().min(0).max(2).default(1),
   lufsTarget: z.number().finite().min(-30).max(-6).default(-16),
 });
@@ -210,6 +213,7 @@ export const MediaClipSchema = z.object({
   label: z.string().max(60).optional(),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
+  sourceStart: z.number().finite().nonnegative().default(0).optional(),
   opacity: z.number().finite().min(0).max(1).default(1),
 });
 export type MediaClip = z.infer<typeof MediaClipSchema>;
@@ -503,7 +507,7 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     const sorted = [...clips].sort((a, b) => a.start - b.start);
     let cursor = 0;
     return sorted.map((clip) => {
-      const dur = Math.max(0.2, clip.end - clip.start);
+      const dur = Math.max(MIN_CLIP_DURATION_SEC, clip.end - clip.start);
       const start = Number(
         Math.max(0, Math.max(cursor, clip.start)).toFixed(3),
       );
@@ -520,6 +524,7 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     ...motionTrack.map((c) => c.end),
     ...mediaTrack.map((c) => c.end),
     ...timeline.subtitleTrack.map((c) => c.end),
+    ...(timeline.audioTracks || []).map((a) => a.end),
   );
 
   return {

@@ -1,4 +1,5 @@
 import {
+  MIN_CLIP_DURATION_SEC,
   defaultPropsFor,
   type MediaClip,
   type MotionClip,
@@ -252,28 +253,43 @@ export function applyAiVideoPlan(
     intervals = [{ start: 0, end: analysis.durationSec }];
   }
 
-  // 3. Build mediaTrack video clips (magnetically packed end-to-end if enabled)
+  // 3. Build mediaTrack video clips (preserving sourceStart for real trimmed playback)
+  const hasRealMediaSrc = analysis.src.trim().length > 0;
   let cursor = 0;
-  const nextMediaTrack: MediaClip[] = intervals.map((seg, idx) => {
-    const dur = Math.max(0.4, Number((seg.end - seg.start).toFixed(3)));
-    const start = magneticPack
-      ? Number(cursor.toFixed(3))
-      : Number(seg.start.toFixed(3));
-    const end = Number((start + dur).toFixed(3));
-    cursor = end;
-    return {
-      id: `vid_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
-      type: "video",
-      src: analysis.src,
-      label: `${analysis.name} · 片段 ${idx + 1}`,
-      start,
-      end,
-      opacity: 1,
-    };
-  });
+  const nextMediaTrack: MediaClip[] = hasRealMediaSrc
+    ? intervals.map((seg, idx) => {
+        const dur = Math.max(
+          MIN_CLIP_DURATION_SEC,
+          Number((seg.end - seg.start).toFixed(3)),
+        );
+        const start = magneticPack
+          ? Number(cursor.toFixed(3))
+          : Number(seg.start.toFixed(3));
+        const end = Number((start + dur).toFixed(3));
+        cursor = end;
+        return {
+          id: `vid_${idx + 1}_${Math.random().toString(36).slice(2, 5)}`,
+          type: "video",
+          src: analysis.src,
+          label: `${analysis.name} · 片段 ${idx + 1}`.slice(0, 60),
+          start,
+          end,
+          sourceStart: Number(Math.max(0, seg.start).toFixed(3)),
+          opacity: 1,
+        };
+      })
+    : timeline.mediaTrack;
 
+  const keptIntervalsDur = Number(
+    intervals.reduce((acc, seg) => acc + Math.max(0, seg.end - seg.start), 0).toFixed(3),
+  );
   const totalVideoDur = Number(
-    Math.max(2, ...nextMediaTrack.map((m) => m.end)).toFixed(3),
+    Math.max(
+      2,
+      ...(hasRealMediaSrc
+        ? nextMediaTrack.map((m) => m.end)
+        : [keptIntervalsDur]),
+    ).toFixed(3),
   );
 
   // 4. Build or align motionTrack overlays
@@ -283,6 +299,7 @@ export function applyAiVideoPlan(
     const midEnd = Number(
       Math.min(totalVideoDur, Math.max(firstDur + 2.5, totalVideoDur * 0.78)).toFixed(2),
     );
+    const safeGoal = String(plan.goal || "快节奏科技口播成片").slice(0, 80);
     const generated: MotionClip[] = [
       {
         id: "shot_plan_01",
@@ -295,7 +312,7 @@ export function applyAiVideoPlan(
           ...defaultPropsFor("TitleHook"),
           badge: "AI 剪辑方案",
           title: analysis.name.replace(/\.[^.]+$/, "").slice(0, 14) || "爆款开场",
-          subtitle: plan.goal,
+          subtitle: safeGoal.slice(0, 100),
           highlight: "AI",
         },
       } as MotionClip,
@@ -321,7 +338,7 @@ export function applyAiVideoPlan(
         sfx: { name: "tap", offsetMs: 30, volume: 0.75 },
         props: {
           ...defaultPropsFor("HighlightQuote"),
-          quote: `已按「${plan.goal}」完成自动剪辑与磁力衔接`,
+          quote: `已按「${safeGoal}」完成自动剪辑与磁力衔接`.slice(0, 200),
           keywords: ["自动剪辑", "磁力衔接"],
         },
       } as MotionClip);
@@ -336,7 +353,10 @@ export function applyAiVideoPlan(
   const finalDuration = Number(
     Math.max(
       totalVideoDur,
+      ...nextMediaTrack.map((m) => m.end),
       ...nextMotionTrack.map((c) => c.end),
+      ...(timeline.subtitleTrack || []).map((s) => s.end),
+      ...(timeline.audioTracks || []).map((a) => a.end),
       2,
     ).toFixed(3),
   );

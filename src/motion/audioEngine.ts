@@ -5,6 +5,7 @@ export class MotionAudioEngine {
   private sfxBuffers = new Map<string, AudioBuffer>();
   private loadingSfx = new Set<string>();
   private trackElements = new Map<string, HTMLAudioElement>();
+  private pendingPlays = new Set<string>();
 
   private ensureContext(): AudioContext | null {
     if (typeof window === "undefined") return null;
@@ -57,6 +58,10 @@ export class MotionAudioEngine {
       gain.gain.value = Math.min(1.5, Math.max(0, volume));
       src.connect(gain);
       gain.connect(ctx.destination);
+      src.onended = () => {
+        src.disconnect();
+        gain.disconnect();
+      };
       src.start();
       return;
     }
@@ -93,6 +98,10 @@ export class MotionAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + dur + 0.02);
   }
@@ -109,35 +118,86 @@ export class MotionAudioEngine {
     for (const [id, el] of this.trackElements) {
       if (!activeIds.has(id)) {
         el.pause();
+        el.removeAttribute("src");
+        el.load();
         this.trackElements.delete(id);
+        this.pendingPlays.delete(id);
       }
     }
+
+    // Detect active voiceover at currentTimeSec to apply live preview ducking on BGM tracks
+    const voiceActive = tracks.some(
+      (t) =>
+        t.role === "voice" &&
+        currentTimeSec >= t.start &&
+        currentTimeSec < t.end,
+    );
 
     for (const track of tracks) {
       let el = this.trackElements.get(track.id);
       if (!el || el.dataset.src !== track.src) {
-        if (el) el.pause();
+        if (el) {
+          el.pause();
+          el.removeAttribute("src");
+          el.load();
+        }
         el = new Audio(track.src);
         el.dataset.src = track.src;
         el.preload = "auto";
         this.trackElements.set(track.id, el);
+        this.pendingPlays.delete(track.id);
       }
+
+      const baseVol = Math.min(1, Math.max(0, track.volume ?? 1));
+      const duckFactor = track.role === "bgm" && voiceActive ? 0.35 : 1;
       el.muted = muted;
-      el.volume = Math.min(1, Math.max(0, track.volume ?? 1));
+      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor));
       el.playbackRate = rate;
 
       const inRange =
         currentTimeSec >= track.start && currentTimeSec < track.end;
-      if (playing && inRange) {
-        const expected = currentTimeSec - track.start;
-        if (Math.abs(el.currentTime - expected) > 0.25) {
-          el.currentTime = Math.max(0, expected);
+      const expected = Math.max(
+        0,
+        (track.sourceStart ?? 0) + (currentTimeSec - track.start),
+      );
+      const pastMediaEnd =
+        Number.isFinite(el.duration) &&
+        el.duration > 0 &&
+        expected >= el.duration - 0.05;
+
+      if (playing && inRange && !pastMediaEnd) {
+        if (el.readyState >= 1 && Math.abs(el.currentTime - expected) > 0.25) {
+          try {
+            el.currentTime = expected;
+          } catch {
+            // ignore seek error before decode
+          }
         }
-        if (el.paused) {
-          void el.play().catch(() => undefined);
+        if (el.paused && !this.pendingPlays.has(track.id)) {
+          this.pendingPlays.add(track.id);
+          void el
+            .play()
+            .catch(() => undefined)
+            .finally(() => {
+              this.pendingPlays.delete(track.id);
+            });
         }
-      } else if (!el.paused) {
-        el.pause();
+      } else {
+        if (!el.paused) el.pause();
+        // Keep paused tracks seeked to scrubbed position so resume has no stale-audio blip
+        if (
+          !playing &&
+          inRange &&
+          !pastMediaEnd &&
+          el.readyState >= 1 &&
+          Math.abs(el.currentTime - expected) > 0.1
+        ) {
+          try {
+            el.currentTime = expected;
+          } catch {
+            // ignore
+          }
+        }
       }
     }
   }
@@ -145,8 +205,12 @@ export class MotionAudioEngine {
   dispose() {
     for (const el of this.trackElements.values()) {
       el.pause();
+      el.removeAttribute("src");
+      el.load();
     }
     this.trackElements.clear();
+    this.pendingPlays.clear();
+    this.sfxBuffers.clear();
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
