@@ -1,6 +1,9 @@
 import {
   TimelineSchema,
   defaultPropsFor,
+  validateTimeline,
+  type AudioClip,
+  type CanvasOverlay,
   type MotionClip,
   type MotionTheme,
   type MotionTimeline,
@@ -190,7 +193,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
           props: {
             ...defaultPropsFor("HighlightQuote"),
             quote: "好工具不是替代创作者，而是让每个想法都能以代码级精度落地。",
-            speaker: "ADu / Motion Studio",
+            speaker: "AI Motion Studio",
             keywords: ["代码级精度"],
           },
         } as MotionClip,
@@ -585,42 +588,126 @@ export function inspectTemplateEmptySlots(
   return slots;
 }
 
+function findTemplate(templateId: string): MotionTemplatePreset {
+  const template = MOTION_TEMPLATES.find((entry) => entry.id === templateId);
+  if (!template) throw new Error("找不到这个模板。");
+  return template;
+}
+
+/** Render the catalog example without referencing the open project or its files. */
+export function previewTemplate(
+  templateId: string,
+  topic?: string,
+): MotionTimeline {
+  return buildTemplatePreview(findTemplate(templateId), topic);
+}
+
+function buildTemplatePreview(
+  template: MotionTemplatePreset,
+  topic?: string,
+): MotionTimeline {
+  const built = template.build(topic?.trim() || undefined);
+  return {
+    ...built,
+    version: "1.0",
+    title: template.name,
+    fps: 30,
+    durationSec: template.durationSec,
+    mediaTrack: [],
+    audioTracks: [],
+    canvasOverlays: [],
+  };
+}
+
+function reserveId(used: Set<string>, id: string): string {
+  let next = id;
+  let suffix = 2;
+  while (used.has(next)) next = `${id}_${suffix++}`;
+  used.add(next);
+  return next;
+}
+
 export function instantiateTemplate(
   baseTimeline: MotionTimeline,
   templateId: string,
   topic?: string,
   includeBgm = true,
 ): MotionTimeline {
-  const tpl =
-    MOTION_TEMPLATES.find((t) => t.id === templateId) || MOTION_TEMPLATES[0];
-  const built = tpl.build(topic?.trim() || undefined);
-  const maxEnd = Number(
-    Math.max(
-      2,
-      ...built.motionTrack.map((c) => c.end),
-      ...built.subtitleTrack.map((s) => s.end),
-    ).toFixed(3),
+  const tpl = findTemplate(templateId);
+  const example = buildTemplatePreview(tpl, topic);
+  const preset = BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId);
+  const appearance =
+    includeBgm && preset ? applyBgmToTimeline(example, preset) : example;
+  return applyTemplateAppearance(baseTimeline, appearance);
+}
+
+/** Use an imported style through the same apply path as a built-in template. */
+export function instantiateStyleTemplate(
+  baseTimeline: MotionTimeline,
+  style: MotionTimeline,
+  includeBgm = true,
+): MotionTimeline {
+  const appearance = blankStyleTimeline(style, style.title);
+  return applyTemplateAppearance(
+    baseTimeline,
+    includeBgm ? appearance : { ...appearance, audioTracks: [] },
   );
-  let next: MotionTimeline = {
+}
+
+function applyTemplateAppearance(
+  baseTimeline: MotionTimeline,
+  appearance: MotionTimeline,
+): MotionTimeline {
+  if (baseTimeline.lockedTracks?.motion)
+    throw new Error("动效轨已锁定，请解锁后再应用模板。");
+  const audioToAdd =
+    baseTimeline.lockedTracks?.audio ||
+    baseTimeline.audioTracks.some((clip) => clip.role === "bgm")
+      ? []
+      : appearance.audioTracks;
+  const retained = [
+    ...baseTimeline.mediaTrack,
+    ...baseTimeline.audioTracks,
+    ...baseTimeline.subtitleTrack,
+    ...(baseTimeline.canvasOverlays ?? []),
+  ];
+  const usedIds = new Set(retained.map(({ id }) => id));
+  const overlays = appearance.canvasOverlays ?? [];
+  return {
     ...baseTimeline,
-    title: topic?.trim() ? `${topic.trim().slice(0, 40)} · ${tpl.name}` : tpl.name,
-    width: built.width,
-    height: built.height,
-    theme: built.theme,
-    durationSec: maxEnd,
-    motionTrack: built.motionTrack,
-    subtitleTrack: built.subtitleTrack,
+    width: appearance.width,
+    height: appearance.height,
+    theme: appearance.theme,
+    hideMotionLayer: false,
+    durationSec: Math.max(
+      baseTimeline.durationSec,
+      appearance.durationSec,
+      ...retained.map((clip) => clip.end),
+      ...appearance.motionTrack.map((clip) => clip.end),
+      ...overlays.map((clip) => clip.end),
+      ...audioToAdd.map((clip) => clip.end),
+    ),
+    motionTrack: appearance.motionTrack.map((clip) => ({
+      ...clip,
+      id: reserveId(usedIds, clip.id),
+    })),
+    canvasOverlays: [
+      ...(baseTimeline.canvasOverlays ?? []),
+      ...overlays.map((clip) => ({ ...clip, id: reserveId(usedIds, clip.id) })),
+    ],
+    audioTracks: [
+      ...baseTimeline.audioTracks,
+      ...audioToAdd.map((clip) => ({
+        ...clip,
+        id: reserveId(usedIds, clip.id),
+      })),
+    ],
   };
-  if (includeBgm) {
-    const preset =
-      BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId) || BGM_LIBRARY[0];
-    next = applyBgmToTimeline(next, preset, { startSec: 0, endSec: maxEnd });
-  }
-  return next;
 }
 
 export interface MotionProjectBundle {
   format: "motion-bundle/1.0";
+  kind?: "style";
   exportedAt: string;
   revision: number;
   timeline: MotionTimeline;
@@ -634,6 +721,219 @@ export interface SavedStyleTemplateSummary {
   excludedItems: string[];
 }
 
+function templateColor(value: string | undefined, fallback: string): string {
+  return value &&
+    /^(?:#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})|rgba?\([\d.% ,]+\)|transparent)$/i.test(
+      value,
+    )
+    ? value
+    : fallback;
+}
+
+function blankMotionClip(clip: MotionClip, index: number): MotionClip {
+  const base = {
+    id: `tpl_slot_${index + 1}`,
+    label: `动效槽位 ${index + 1}`,
+    start: clip.start,
+    end: clip.end,
+    sfx: clip.sfx && {
+      name: clip.sfx.name,
+      offsetMs: clip.sfx.offsetMs,
+      volume: clip.sfx.volume,
+    },
+  };
+  switch (clip.component) {
+    case "TitleHook":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          title: "替换主标题",
+          subtitle: "",
+          highlight: "",
+          badge: "",
+          accentColor: templateColor(clip.props.accentColor, "#0a84ff"),
+          highlightColor: templateColor(clip.props.highlightColor, "#ffd60a"),
+        },
+      };
+    case "KeyPointCard":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          index: String(index + 1),
+          title: "替换要点",
+          description: "",
+          accentColor: templateColor(clip.props.accentColor, "#64d2ff"),
+        },
+      };
+    case "DataCounter":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          headline: "替换数据标题",
+          caption: "",
+          accentColor: templateColor(clip.props.accentColor, "#30d158"),
+          metrics: clip.props.metrics.map((metric, i) => ({
+            ...metric,
+            label: `数据 ${i + 1}`,
+            from: 0,
+            to: (i + 1) * 20,
+            unit: "",
+            prefix: "",
+            progress: (i + 1) * 20,
+          })),
+        },
+      };
+    case "SplitCompare":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          headline: "",
+          before: {
+            badge: "修改前",
+            title: "替换原内容",
+            points: [""],
+            accentColor: templateColor(
+              clip.props.before.accentColor,
+              "#ff453a",
+            ),
+          },
+          after: {
+            badge: "修改后",
+            title: "替换新内容",
+            points: [""],
+            accentColor: templateColor(clip.props.after.accentColor, "#30d158"),
+          },
+        },
+      };
+    case "HighlightQuote":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          quote: "替换金句",
+          speaker: "",
+          keywords: [],
+          accentColor: templateColor(clip.props.accentColor, "#ffd60a"),
+        },
+      };
+    case "PipOverlay":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          title: "替换画中画标题",
+          caption: "",
+          mediaType: "demo",
+          mediaSrc: "",
+          calloutBox: clip.props.calloutBox && {
+            ...clip.props.calloutBox,
+            label: "",
+          },
+          accentColor: templateColor(clip.props.accentColor, "#0a84ff"),
+        },
+      };
+    case "TechFlowDiagram":
+      return {
+        ...base,
+        component: clip.component,
+        props: {
+          ...clip.props,
+          headline: "替换流程标题",
+          badge: "",
+          highlightKeyword: "",
+          accentColor: templateColor(clip.props.accentColor, "#0a84ff"),
+          glowColor: templateColor(clip.props.glowColor, "#64d2ff"),
+          nodes: clip.props.nodes.map((node, i) => ({
+            id: `n${i + 1}`,
+            step: String(i + 1).padStart(2, "0"),
+            title: `步骤 ${i + 1}`,
+            subtitle: "",
+            accentColor: templateColor(node.accentColor, "#64d2ff"),
+          })),
+        },
+      };
+  }
+}
+
+function blankOverlay(overlay: CanvasOverlay, index: number): CanvasOverlay {
+  return {
+    id: `tpl_overlay_${index + 1}`,
+    type: overlay.type,
+    start: overlay.start,
+    end: overlay.end,
+    x: overlay.x,
+    y: overlay.y,
+    scale: overlay.scale,
+    animation: overlay.animation,
+    text: overlay.type === "image" ? "替换图片" : "替换图层文字",
+    color: templateColor(overlay.color, "#ffffff"),
+    bgColor: templateColor(overlay.bgColor, "rgba(10, 132, 255, 0.24)"),
+    widthPx: overlay.widthPx,
+  };
+}
+
+function reusableBgm(clip: AudioClip, index: number): AudioClip[] {
+  if (clip.role !== "bgm") return [];
+  const match =
+    /^\/__motion\/bgm\/([a-z-]+)(?:\.wav)?(?:\?duration=\d+(?:\.\d+)?)?$/.exec(
+      clip.src,
+    );
+  const preset = BGM_LIBRARY.find((entry) => entry.id === match?.[1]);
+  if (!preset) return [];
+  return [
+    {
+      id: `tpl_bgm_${index + 1}`,
+      role: "bgm",
+      label: preset.name,
+      src: clip.src,
+      start: clip.start,
+      end: clip.end,
+      sourceStart: clip.sourceStart,
+      volume: clip.volume,
+      muted: clip.muted,
+      fadeInSec: clip.fadeInSec,
+      fadeOutSec: clip.fadeOutSec,
+      lufsTarget: clip.lufsTarget,
+    },
+  ];
+}
+
+function blankStyleTimeline(
+  timeline: MotionTimeline,
+  templateName: string,
+): MotionTimeline {
+  const parsed = TimelineSchema.parse(timeline);
+  return {
+    version: "1.0",
+    title: templateName,
+    width: parsed.width,
+    height: parsed.height,
+    fps: parsed.fps,
+    durationSec: parsed.durationSec,
+    theme: parsed.theme,
+    aspectFitMode: parsed.aspectFitMode,
+    showBilingualCaptions: parsed.showBilingualCaptions,
+    burnInSubtitles: parsed.burnInSubtitles,
+    mediaTrack: [],
+    subtitleTrack: [],
+    motionTrack: parsed.motionTrack.map(blankMotionClip),
+    canvasOverlays: parsed.canvasOverlays
+      ?.filter((overlay) => overlay.type !== "customCode")
+      .map(blankOverlay),
+    audioTracks: parsed.audioTracks.flatMap(reusableBgm),
+  };
+}
+
 /**
  * F08: Save the current project's colors, layouts, motion components, and SFX rules
  * as a reusable blank template while excluding source footage, private scripts, and credentials.
@@ -643,30 +943,12 @@ export function saveTimelineAsTemplate(
   templateName: string,
   revision: number,
 ): SavedStyleTemplateSummary {
-  const safeName = (templateName || timeline.title || "自定义动效模板").slice(0, 60);
-  const sanitizedMotion: MotionClip[] = timeline.motionTrack.map((clip, idx) => {
-    const props = { ...(clip.props as Record<string, unknown>) };
-    if ("mediaSrc" in props) props.mediaSrc = "";
-    if ("mediaType" in props && props.mediaType === "video") props.mediaType = "demo";
-    return {
-      ...clip,
-      id: `tpl_slot_${String(idx + 1).padStart(2, "0")}`,
-      props,
-    } as MotionClip;
-  });
-
-  const bgmRules = timeline.audioTracks
-    .filter((a) => a.role === "bgm" && a.src.startsWith("/__motion/bgm/"))
-    .map((a) => ({ ...a }));
-
-  const templateTimeline: MotionTimeline = {
-    ...timeline,
-    title: safeName,
-    mediaTrack: [],
-    subtitleTrack: [],
-    audioTracks: bgmRules,
-    motionTrack: sanitizedMotion,
-  };
+  const safeName = (templateName.trim() || "自定义动效模板").slice(0, 60);
+  const templateTimeline = blankStyleTimeline(timeline, safeName);
+  const issue = validateTimeline(templateTimeline).issues.find(
+    (entry) => entry.severity === "error",
+  );
+  if (issue) throw new Error(issue.message);
 
   const clearedSlots = [
     ...(timeline.mediaTrack.length
@@ -680,16 +962,18 @@ export function saveTimelineAsTemplate(
   const includedRules = [
     `画幅与帧率：${timeline.width}×${timeline.height} @ ${timeline.fps}fps`,
     `主题配色：${timeline.theme}`,
-    `动效编排与音效规则：${sanitizedMotion.length} 个参数化镜头`,
-    ...(bgmRules.length ? [`内置配乐规则：${bgmRules.length} 条 BGM`] : []),
+    `动效编排与内置音效：${templateTimeline.motionTrack.length} 段`,
+    ...(templateTimeline.audioTracks.length
+      ? [`内置配乐：${templateTimeline.audioTracks.length} 条`]
+      : []),
   ];
 
   const excludedItems = [
-    "已自动排除全部原始实拍视频、本地录音与私人字幕文稿",
-    "已自动排除任何 API Key、凭据与本机绝对路径",
+    "已清除原素材、录音、字幕、词表、动效文案和素材引用",
+    "自定义代码图层、外部音效和配乐不随模板分发",
   ];
 
-  const bundleJson = serializeMotionBundle(templateTimeline, revision);
+  const bundleJson = serializeMotionBundle(templateTimeline, revision, "style");
   return {
     bundleJson,
     templateName: safeName,
@@ -784,9 +1068,11 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
 export function serializeMotionBundle(
   timeline: MotionTimeline,
   revision: number,
+  kind?: "style",
 ): string {
   const bundle: MotionProjectBundle = {
     format: "motion-bundle/1.0",
+    kind,
     exportedAt: new Date().toISOString(),
     revision,
     timeline,
@@ -797,6 +1083,7 @@ export function serializeMotionBundle(
 export function parseMotionBundle(rawJson: string): {
   ok: boolean;
   timeline?: MotionTimeline;
+  kind?: "style";
   error?: string;
 } {
   try {
@@ -814,7 +1101,11 @@ export function parseMotionBundle(rawJson: string): {
           .join("; "),
       };
     }
-    return { ok: true, timeline: checked.data };
+    const kind =
+      parsed?.format === "motion-bundle/1.0" && parsed.kind === "style"
+        ? "style"
+        : undefined;
+    return { ok: true, timeline: checked.data, kind };
   } catch (err) {
     return {
       ok: false,

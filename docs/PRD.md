@@ -7,7 +7,7 @@
 | 产品形态 | macOS / Windows 集成式 AI 视频剪辑 App |
 | 文档状态 | 产品目标，尚待逐项实现；文档发布不代表功能交付 |
 | 检查基线 | 原文档起始18823a0/d5f032d；当前业务代码25e7587；具体发布与成片证据见VIDEO_LAYERS.md，历史真实模型证据见EDITOR_CONVERSATION_ACCEPTANCE.md |
-| 参考依据 | [参考视频与公开资料核对](REFERENCE_VIDEO_REVIEW.md) |
+| 参考依据 | [参考视频与公开资料核对](REFERENCE_VIDEO_REVIEW.md) · [官方 24 课的操作与验收对照](ADUDIR_TUTORIAL_REQUIREMENTS.md) |
 | 唯一执行清单 | [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) 顶部M0～M6业务里程碑；R00～R15保留能力追溯 |
 | 验收用例 | [ACCEPTANCE_CASES.md](ACCEPTANCE_CASES.md) |
 

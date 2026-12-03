@@ -1,3 +1,8 @@
+import type { MotionTimeline } from "./schema";
+
+export type ExportAspect = "original" | "9:16" | "16:9" | "1:1";
+export type ExportFit = "cover" | "contain";
+
 export interface RenderProgressPayload {
   frame: number;
   totalFrames: number;
@@ -26,7 +31,9 @@ export interface DesktopBridge {
   renderMp4: (options: {
     outputPath: string;
     resolution?: "720p" | "1080p" | "4k";
-    fps?: 24 | 30 | 60;
+    fps?: number;
+    aspect?: ExportAspect;
+    fit?: ExportFit;
     format?: "mp4" | "wav" | "gif";
     lufsTarget?: number;
   }) => Promise<{
@@ -46,6 +53,7 @@ declare global {
   interface Window {
     autoStudioDesktop?: DesktopBridge;
     __setMotionTime?: (sec: number) => void;
+    __setMotionSnapshot?: (timeline: MotionTimeline) => void;
     __motionReady?: boolean;
   }
 }

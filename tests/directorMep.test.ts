@@ -10,6 +10,7 @@ import {
 } from "../src/shared/mepProtocol";
 import {
   DIRECTOR_AGENTS,
+  directorBatchScopeError,
   locateTimelineTargets,
   planDirectorPrompt,
 } from "../src/shared/directorAgents";
@@ -182,6 +183,90 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     ).toBe(true);
   });
 
+  it("targets the selected media clip without changing overlapping motion or adjacent footage", () => {
+    const timeline = baseTimeline();
+    timeline.mediaTrack = [
+      { id: "media_demo", type: "video", label: "演示实拍", src: "/demo.mp4", start: 4, end: 8, sourceStart: 3, opacity: 1 },
+      { id: "media_end", type: "video", src: "/end.mp4", start: 8, end: 12, sourceStart: 0, opacity: 1 },
+    ];
+    const runSelected = (prompt: string, selectedClipId = "media_demo") =>
+      planDirectorPrompt({ timeline, revision: 1, agentRole: "editor", prompt, scope: "clip", selectedClipId });
+
+    expect(locateTimelineTargets(timeline, "00:05").map((hit) => hit.id)).toContain("media_demo");
+    const split = runSelected("在 5.5 秒处分割选中片段");
+    expect(split.batch?.ops).toEqual([{ op: "splitClip", track: "media", id: "media_demo", atSec: 5.5 }]);
+    expect(split.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+    expect(split.preview?.nextTimeline?.mediaTrack[1]).toMatchObject({ start: 5.5, end: 8, sourceStart: 4.5 });
+    expect(split.preview?.nextTimeline?.mediaTrack[2]).toMatchObject({ id: "media_end", start: 8 });
+    expect(runSelected("在 2 秒处分割选中片段").batch).toBeNull();
+    expect(runSelected("删除选中片段", "missing").batch).toBeNull();
+
+    const trim = runSelected("把选中片段裁剪为 5–7 秒");
+    expect(trim.preview?.nextTimeline?.mediaTrack[0]).toMatchObject({ start: 5, end: 7, sourceStart: 4 });
+    expect(trim.preview?.nextTimeline?.mediaTrack[1]).toMatchObject({ id: "media_end", start: 8 });
+
+    const caption = runSelected("把选中片段内字幕改为「修正字幕」");
+    expect(caption.batch?.ops).toEqual([{ op: "patchSubtitle", id: "sub_3", text: "修正字幕" }]);
+    expect(caption.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+    expect(caption.preview?.nextTimeline?.mediaTrack).toEqual(timeline.mediaTrack);
+  });
+
+  it("rejects provider operations that escape the selected clip or explicit time range", async () => {
+    const timeline = baseTimeline();
+    const selection = { scope: "clip" as const, selectedClipId: "shot_02" };
+    const batch = {
+      protocolVersion: "mep/1.0",
+      baseRevision: 1,
+      agentRole: "editor",
+      reason: "验证选段边界",
+    };
+    const check = (op: object) => directorBatchScopeError(timeline, selection, { ...batch, ops: [op] });
+    expect(check({ op: "setTheme", theme: "midnight-cyan" })).toContain("作用范围");
+    expect(check({ op: "patchClip", id: "shot_01", end: 2 })).toContain("作用范围");
+    expect(check({ op: "trimClip", id: "shot_02", start: 4, end: 7 })).toContain("作用范围");
+    expect(check({ op: "trimClip", id: "shot_02", start: 4, end: 7, magnetic: false })).toBeUndefined();
+    expect(check({ op: "patchSubtitle", id: "sub_3", end: 8.5 })).toContain("作用范围");
+
+    const scoped = planDirectorPrompt({
+      timeline,
+      revision: 1,
+      agentRole: "script",
+      prompt: "把第 2–5 秒的字幕改为「范围内修改」",
+      scope: "range",
+      rangeStartSec: 2,
+      rangeEndSec: 5,
+    });
+    expect(scoped.batch?.ops).toEqual([{ op: "patchSubtitle", id: "sub_2", text: "范围内修改" }]);
+    expect(scoped.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "director-scoped-"));
+    try {
+      const seed = path.join(tmp, "seed.json");
+      fs.writeFileSync(seed, JSON.stringify(timeline));
+      const service = new MotionWorkspaceService(tmp, seed, {
+        aiGateway: {
+          textTaskStatus: () => ({ ready: true }),
+          speechTaskStatus: () => ({ ready: false }),
+          transcribe: async () => ({ segments: [] }),
+          chat: async () => JSON.stringify({
+            summary: "切换全局主题",
+            batch: { ...batch, ops: [{ op: "setTheme", theme: "midnight-cyan" }] },
+          }),
+        },
+      });
+      const proposal = await service.handleDirectorChat({
+        prompt: "只调整当前镜头",
+        scope: "clip",
+        targetClipId: "shot_02",
+      });
+      expect(proposal).toMatchObject({ ok: false, batch: null, preview: null });
+      expect(proposal.summary).toContain("作用范围");
+      expect((await service.readTimeline()).timeline.theme).toBe(timeline.theme);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("Reusable .motion templates instantiate schema-valid timelines and round-trip .motion bundles", () => {
     const tl = baseTimeline();
     expect(MOTION_TEMPLATES.length).toBeGreaterThanOrEqual(5);
@@ -256,13 +341,25 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     const ctx = await svc.getMepContext();
     expect(ctx.revision).toBe(1);
 
+    const reviewed = await svc.readTimeline();
+    await svc.writeTimeline({ ...reviewed.timeline, title: "审阅后手工改标题" });
+    const changed = await svc.readTimeline();
+    const rejected = await svc.applyMep({
+      baseRevision: 1,
+      reason: "在旧时间线上审阅的风格改动",
+      ops: [{ op: "setTheme", theme: "editorial-light" }],
+    }, reviewed.tag);
+    expect(rejected.preview?.conflict).toBe(true);
+    expect(await svc.readTimeline()).toEqual(changed);
+    expect((await svc.listAuditReceipts()).revision).toBe(1);
+
     const applied = await svc.applyMep({
       protocolVersion: "mep/1.0",
       baseRevision: 1,
       agentRole: "art",
       reason: "切换极简浅色风格",
       ops: [{ op: "setTheme", theme: "editorial-light" }],
-    });
+    }, changed.tag);
     expect(applied.ok).toBe(true);
     expect(applied.revision).toBe(2);
 

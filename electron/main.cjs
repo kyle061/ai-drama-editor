@@ -36,7 +36,8 @@ app.on("second-instance", () => {
 function resolveFfmpegBin() {
   try {
     const bin = require("ffmpeg-static");
-    if (bin && fs.existsSync(bin)) return bin;
+    const executable = bin?.replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
+    if (executable && fs.existsSync(executable)) return executable;
   } catch {
     // ignore
   }
@@ -159,11 +160,30 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
     throw new Error("桌面引擎尚未就绪");
   }
   const outputPath = resolveNonOverwritingPath(rawOutputPath);
-  const { timeline } = await service.motionWorkspace.readTimeline();
+  const { timeline: saved } = await service.motionWorkspace.readTimeline();
+  const dimensions = {
+    "9:16": [1080, 1920],
+    "16:9": [1920, 1080],
+    "1:1": [1080, 1080],
+  };
+  const [baseWidth, baseHeight] = Object.hasOwn(dimensions, options.aspect)
+    ? dimensions[options.aspect]
+    : [saved.width || 1080, saved.height || 1920];
+  const fps =
+    Number.isInteger(options.fps) && options.fps >= 15 && options.fps <= 120
+      ? options.fps
+      : saved.fps || 30;
+  const timeline = {
+    ...saved,
+    width: baseWidth,
+    height: baseHeight,
+    fps,
+    aspectFitMode:
+      options.fit === "contain" || options.fit === "cover"
+        ? options.fit
+        : saved.aspectFitMode,
+  };
   const format = options.format || "mp4";
-  const fps = Number(options.fps) || timeline.fps || 30;
-  const baseWidth = timeline.width || 1080;
-  const baseHeight = timeline.height || 1920;
   const scaled = options.resolution
     ? scaleDimensionsForPreset(baseWidth, baseHeight, options.resolution)
     : { width: baseWidth, height: baseHeight };
@@ -174,6 +194,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
     : -16;
   const durationSec = Math.max(0.5, timeline.durationSec || 10);
   const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
+  const encodedDuration = (totalFrames / fps).toFixed(6);
 
   const notify = (frame, stage) => {
     if (window && !window.isDestroyed()) {
@@ -188,45 +209,31 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
 
   // Prepare audio + SFX inputs (respecting muted + fadeInSec + fadeOutSec)
   const audioInputs = [];
-  for (const track of timeline.audioTracks || []) {
+  for (const track of format === "gif" ? [] : timeline.audioTracks || []) {
     if (track.muted) continue;
-    let abs = track.src;
-    if (String(track.src).startsWith("/__motion/bgm/")) {
-      const u = new URL("http://127.0.0.1" + track.src);
-      const presetId = decodeURIComponent(
-        u.pathname.slice("/__motion/bgm/".length),
-      ).replace(/\.wav$/i, "");
-      const dur = Number(u.searchParams.get("duration")) || durationSec;
-      abs = await service.motionWorkspace.ensureBgm(presetId, dur);
-    } else if (String(track.src).startsWith("/__motion/media/")) {
-      const name = path.basename(
-        decodeURIComponent(track.src.slice("/__motion/media/".length)),
+    const workspace = service.motionWorkspace;
+    let abs = await workspace.resolveLocalAssetFile(track.src);
+    if (!abs && !track.src.startsWith("/__motion/")) {
+      abs = path.resolve(workspace.baseDir, track.src);
+    }
+    if (!abs || !(await fsp.stat(abs).catch(() => null))?.isFile()) {
+      throw new Error(
+        `找不到音轨素材「${track.label || track.id}」，请重新关联素材后导出`,
       );
-      abs = path.join(service.motionWorkspace.mediaDir, name);
-    } else if (!path.isAbsolute(abs)) {
-      abs = path.resolve(service.motionWorkspace.baseDir, abs);
     }
-    if (fs.existsSync(abs)) {
-      const clipDurationSec =
-        typeof track.end === "number" &&
-        typeof track.start === "number" &&
-        track.end > track.start
-          ? Number((track.end - track.start).toFixed(3))
-          : 0;
-      audioInputs.push({
-        file: abs,
-        role: track.role || "voiceover",
-        delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
-        sourceStart: Math.max(0, Number(track.sourceStart || 0)),
-        durationSec: clipDurationSec,
-        volume: track.volume ?? 1,
-        fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
-        fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
-      });
-    }
+    audioInputs.push({
+      file: abs,
+      role: track.role || "voice",
+      delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
+      sourceStart: Math.max(0, Number(track.sourceStart || 0)),
+      durationSec: Math.max(0, track.end - track.start),
+      volume: track.volume ?? 1,
+      fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
+      fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
+    });
   }
 
-  for (const clip of timeline.motionTrack || []) {
+  for (const clip of format === "gif" ? [] : timeline.motionTrack || []) {
     if (!clip.sfx?.name) continue;
     const sfxFile = await service.motionWorkspace.ensureSfx(clip.sfx.name);
     if (fs.existsSync(sfxFile)) {
@@ -275,7 +282,12 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       if (a.fadeInSec > 0) {
         chain.push(`afade=t=in:st=0:d=${a.fadeInSec.toFixed(3)}`);
       }
-      const explicitFadeOut = a.fadeOutSec > 0 ? a.fadeOutSec : a.role === "bgm" && clipDur >= 1.5 ? Math.min(1.2, clipDur * 0.15) : 0;
+      const explicitFadeOut =
+        a.fadeOutSec > 0
+          ? a.fadeOutSec
+          : a.role === "bgm" && clipDur >= 1.5
+            ? Math.min(1.2, clipDur * 0.15)
+            : 0;
       if (explicitFadeOut > 0 && clipDur > explicitFadeOut) {
         const fadeStart = Math.max(0, clipDur - explicitFadeOut);
         chain.push(
@@ -294,6 +306,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       chain.push(`volume=${a.volume}`);
       filters.push(`[${idx + 1}:a]${chain.join(",")}[a${idx}]`);
     });
+    const matchVideoDuration = `apad=whole_dur=${encodedDuration},atrim=duration=${encodedDuration}`;
     const mixLabels = [];
     if (voiceIndices.length > 0 && bgmIndices.length > 0) {
       let voBus = `a${voiceIndices[0]}`;
@@ -304,12 +317,15 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         );
         voBus = "vobus";
       }
-      const scLabels = bgmIndices.map((_, n) => `[vo_sc${n}]`);
+      const scLabels = bgmIndices.map((_, n) => `[vo_raw${n}]`);
       filters.push(
         `[${voBus}]asplit=${1 + bgmIndices.length}[vo_main]${scLabels.join("")}`,
       );
       mixLabels.push("[vo_main]");
       bgmIndices.forEach((bgmIdx, n) => {
+        // Keep the sidechain clock alive after the last word so the music can
+        // recover its level and play through to its own out point.
+        filters.push(`[vo_raw${n}]${matchVideoDuration}[vo_sc${n}]`);
         filters.push(
           `[a${bgmIdx}][vo_sc${n}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250:makeup=1[bgm_duck${n}]`,
         );
@@ -321,18 +337,16 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         mixLabels.push(`[a${idx}]`);
       }
     }
-    if (mixLabels.length === 1) {
-      filters.push(`${mixLabels[0]}loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`);
-    } else {
-      filters.push(
-        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`,
-      );
-    }
+    const mix =
+      mixLabels.length === 1
+        ? mixLabels[0]
+        : `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,`;
+    const normalize = `loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11`;
+    const muxDuration = format === "mp4" ? `,${matchVideoDuration}` : "";
+    filters.push(`${mix}${normalize}${muxDuration}[aout]`);
     ffArgs.push("-filter_complex", filters.join(";"));
     if (format === "wav") {
       ffArgs.push("-map", "[aout]", "-vn", "-c:a", "pcm_s16le", outputPath);
-    } else if (format === "gif") {
-      ffArgs.push("-map", "0:v", "-vf", `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`, outputPath);
     } else {
       ffArgs.push("-map", "0:v", "-map", "[aout]");
       ffArgs.push("-c:a", "aac", "-b:a", "192k");
@@ -352,10 +366,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       "yuv420p",
       "-movflags",
       "+faststart",
-      "-shortest",
       outputPath,
     );
-  } else if (format === "gif" && audioInputs.length === 0) {
+  } else if (format === "gif") {
     ffArgs.push(
       "-vf",
       `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`,
@@ -416,12 +429,18 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   });
 
   try {
-    await offscreen.loadURL(`${service.url}/?t=0&render=1`);
-    // Wait until MotionStudio has finished async timeline hydration and mounted the stage
+    await offscreen.loadURL(`${service.url}/?t=0&render=1&snapshot=1`);
+    const snapshot = JSON.stringify(JSON.stringify(timeline));
+    // Draw the same immutable snapshot used to determine dimensions and mix audio.
     await offscreen.webContents.executeJavaScript(
       `new Promise((resolve, reject) => {
         const deadline = Date.now() + 15000;
+        let loaded = false;
         const check = () => {
+          if (!loaded && window.__setMotionSnapshot) {
+            loaded = true;
+            window.__setMotionSnapshot(JSON.parse(${snapshot}));
+          }
           if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
             requestAnimationFrame(() => requestAnimationFrame(resolve));
             return;
@@ -469,7 +488,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       }
     }
     ffmpeg.stdin.end();
-    notify(totalFrames, "正在执行 -16 LUFS 混音封装…");
+    notify(totalFrames, `正在执行 ${lufsTarget} LUFS 混音封装…`);
     await ffDone;
   } catch (err) {
     if (!ffClosed) {
@@ -549,10 +568,19 @@ function registerDesktopIpc() {
   });
 
   ipcMain.handle("desktop:save-export-path", async (_event, defaultName) => {
+    const extension = path
+      .extname(typeof defaultName === "string" ? defaultName : "")
+      .toLowerCase();
+    const filter =
+      extension === ".wav"
+        ? { name: "WAV 音频", extensions: ["wav"] }
+        : extension === ".gif"
+          ? { name: "GIF 动图", extensions: ["gif"] }
+          : { name: "MP4 视频", extensions: ["mp4"] };
     const res = await dialog.showSaveDialog(window, {
-      title: "选择 MP4 成片保存位置",
+      title: `选择 ${filter.name}保存位置`,
       defaultPath: defaultName || "AI-Motion-Studio-Export.mp4",
-      filters: [{ name: "MP4 视频", extensions: ["mp4"] }],
+      filters: [filter],
     });
     if (res.canceled || !res.filePath) return { canceled: true };
     return { canceled: false, filePath: res.filePath };

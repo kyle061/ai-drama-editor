@@ -43,6 +43,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   timeline,
   revision = 1,
   selectedClip,
+  selectedClipId,
   issues,
   snapshots,
   qcReport,
@@ -64,13 +65,14 @@ export const MotionInspector = React.memo(function MotionInspector({
   timeline: MotionTimeline;
   revision?: number;
   selectedClip?: MotionClip;
+  selectedClipId?: string;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
   qcReport?: TimelineQcReport;
   mepReceipts?: MepAuditReceipt[];
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
-  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
+  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, reviewedTimeline: MotionTimeline) => Promise<void>;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
@@ -210,7 +212,7 @@ export const MotionInspector = React.memo(function MotionInspector({
           <DirectorAgentPanel
             timeline={timeline}
             revision={revision}
-            selectedClipId={selectedClip?.id || ""}
+            selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApproveMepBatch={onApproveMepBatch}

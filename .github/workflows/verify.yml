@@ -39,7 +39,7 @@ jobs:
       - run: sh infra/server/package.sh
       - name: Identify verified server archive
         id: server_archive
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/protocol-foundation')
         run: |
           digest=$(sha256sum .tools/server-release/release.tar.gz)
           printf 'key=server-%s-%s-%s\nsha256=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "${digest%% *}" >> "$GITHUB_OUTPUT"
@@ -62,7 +62,7 @@ jobs:
           path: .tools/server-release/release.tar.gz
   deploy:
     needs: protocol-and-editor
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/protocol-foundation')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     concurrency:

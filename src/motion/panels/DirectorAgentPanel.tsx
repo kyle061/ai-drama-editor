@@ -17,8 +17,11 @@ import type { MotionTimeline } from "../schema";
 import { copyText } from "../clipboard";
 import {
   DIRECTOR_AGENTS,
+  directorBatchScopeError,
+  directorSelectionError,
   locateTimelineTargets,
   planDirectorPrompt,
+  resolveDirectorClipTarget,
   type AgentPersona,
   type ChatEditScope,
 } from "../../shared/directorAgents";
@@ -38,6 +41,7 @@ interface ChatMessage {
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
   applied?: boolean;
+  sourceTimeline?: MotionTimeline;
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -53,7 +57,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   selectedClipId: string;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
-  onApproveMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
+  onApproveMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, reviewedTimeline: MotionTimeline) => Promise<void>;
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
@@ -72,14 +76,18 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   ]);
   const [showExternalMep, setShowExternalMep] = useState(false);
   const [externalMepDraft, setExternalMepDraft] = useState("");
-  const [externalPreview, setExternalPreview] =
-    useState<MepPreviewResult | null>(null);
-  const [externalBatch, setExternalBatch] = useState<MepBatchRequest | null>(
-    null,
-  );
+  const [externalReview, setExternalReview] = useState<{
+    preview: MepPreviewResult;
+    batch: MepBatchRequest | null;
+    sourceTimeline: MotionTimeline;
+  } | null>(null);
+  const externalPreview = externalReview?.preview;
+  const externalBatch = externalReview?.batch;
   const [copiedContext, setCopiedContext] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<{ prompt: string; message: string } | null>(null);
+  const [applying, setApplying] = useState(false);
+  const [approvalError, setApprovalError] = useState("");
+  const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
     hasBackup: boolean;
@@ -171,46 +179,59 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     [timeline, locatorQuery],
   );
 
-  const selectedClip = useMemo(
-    () => timeline.motionTrack.find((c) => c.id === selectedClipId),
-    [timeline.motionTrack, selectedClipId],
+  const selectedTarget = useMemo(
+    () => resolveDirectorClipTarget(timeline, selectedClipId),
+    [timeline, selectedClipId],
   );
+  const selectedClip = selectedTarget?.clip;
+  const selection = { scope, selectedClipId, rangeStartSec: rangeStart, rangeEndSec: rangeEnd };
+  const selectionError = directorSelectionError(timeline, selection);
 
   const prefillActions = useMemo(() => {
-    const scopePrefix =
-      scope === "range"
-        ? `在 ${rangeStart}–${rangeEnd} 秒区间内，`
-        : scope === "clip" && selectedClip
-          ? `针对「${selectedClip.label || selectedClip.id}」，`
-          : "";
+    if (scope === "clip") {
+      if (!selectedTarget) return [];
+      const { clip, track } = selectedTarget;
+      const midpoint = Number(((clip.start + clip.end) / 2).toFixed(3));
+      return [
+        { label: "分割片段", prompt: `在 ${midpoint} 秒处分割选中片段` },
+        { label: "修改字幕", prompt: "把选中片段内的字幕改为「修正后的口播文案」" },
+        ...(track === "motion" ? [{
+          label: "科技线条",
+          prompt: "把选中的动效换成科技线条流程图",
+        }] : []),
+      ];
+    }
+    if (scope === "range") {
+      return [{
+        label: "修改字幕",
+        prompt: `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`,
+      }];
+    }
     return [
       {
         label: "去除停顿",
-        prompt: `${scopePrefix}去除全部语气词和长停顿，并磁力无缝衔接`,
+        prompt: "去除全部语气词和长停顿，并磁力无缝衔接",
       },
       {
         label: "修改字幕",
-        prompt:
-          scope === "range"
-            ? `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`
-            : "把第 2–5 秒的字幕改为「修正后的精准口播文案」",
+        prompt: "把字幕改为「修正后的精准口播文案」",
       },
       {
         label: "添加标题",
-        prompt: `${scopePrefix}将开场改为 3 秒爆款标题「AI 代码式视频工作台」`,
+        prompt: "将开场改为 3 秒爆款标题「AI 代码式视频工作台」",
       },
       {
         label: "科技线条",
-        prompt: `${scopePrefix}应用科技线条流程图并切换午夜青主题与科技 BGM`,
+        prompt: "应用科技线条流程图并切换午夜青主题与科技 BGM",
       },
     ];
-  }, [scope, rangeStart, rangeEnd, selectedClip]);
+  }, [scope, rangeStart, rangeEnd, selectedTarget]);
 
-  const handleSend = async (raw?: string) => {
-    const text = (raw ?? promptInput).trim();
-    if (!text || sending) return;
+  const handleSend = async () => {
+    const text = promptInput.trim();
+    if (!text || sending || selectionError) return;
     setSending(true);
-    setSendError(null);
+    setSendError("");
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}`,
       sender: "user",
@@ -224,7 +245,6 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       let plannedPreview: MepPreviewResult | null = null;
       let focusSec: number | undefined;
 
-      // Try server-side director chat endpoint first; fall back cleanly to local deterministic planner
       let handledByServer = false;
       try {
         const res = await fetch("/__motion/director-chat", {
@@ -240,23 +260,36 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             timeline,
           }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          plannedReply = String(data.summary || "");
+        const data = res.headers.get("content-type")?.includes("application/json")
+          ? await res.json().catch(() => null)
+          : null;
+        if (res.status >= 500 || [401, 403, 429].includes(res.status)) {
+          const message = data?.error || data?.summary || `服务返回 ${res.status}`;
+          setPromptInput(text);
+          setSendError(`生成编辑方案失败（${message}），可修改指令后重试。`);
+          return;
+        }
+        if (typeof data?.summary === "string") {
+          plannedReply = data.summary;
           plannedRole = data.agentRole || activeAgent;
           plannedBatch = data.batch || null;
           plannedPreview = data.preview || null;
+          if (plannedBatch) {
+            const scopeError = directorBatchScopeError(timeline, selection, plannedBatch);
+            if (scopeError) {
+              plannedReply = scopeError;
+              plannedBatch = null;
+              plannedPreview = null;
+            }
+          }
+          const targetId = plannedPreview?.changes[0]?.targetId;
+          const target = resolveDirectorClipTarget(timeline, targetId)?.clip
+            ?? timeline.subtitleTrack.find((cue) => cue.id === targetId);
+          focusSec = target?.start;
           handledByServer = true;
-        } else if (res.status >= 500) {
-          throw new Error(`服务返回 ${res.status}`);
         }
-      } catch (err) {
-        if (err instanceof Error && err.message.startsWith("服务返回")) {
-          // Preserve user's input and show clear retryable error without auto-retrying (F04)
-          setPromptInput(text);
-          setSendError({ prompt: text, message: `生成编辑方案失败（${err.message}），已保留你的输入，请点击重试。` });
-          return;
-        }
+      } catch {
+        // A static or offline editor can use the local planner.
       }
 
       if (!handledByServer) {
@@ -289,6 +322,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         batch: plannedBatch,
         preview: plannedPreview,
         applied: false,
+        sourceTimeline: timeline,
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
     } finally {
@@ -306,30 +340,24 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     );
   };
 
-  const handleApproveMessage = (msg: ChatMessage) => {
-    if (!msg.batch) return;
-    // Re-validate against latest timeline & revision before executing
-    const freshBatch: MepBatchRequest = {
-      ...msg.batch,
-      baseRevision: revision,
-    };
-    const freshPreview = previewMepBatch(timeline, revision, freshBatch);
-    if (!freshPreview.ok) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err_${Date.now()}`,
-          sender: "agent",
-          agentRole: activeAgent,
-          text: `方案已过期或校验未通过：${freshPreview.error}`,
-        },
-      ]);
+  const handleApproveMessage = async (msg: ChatMessage) => {
+    if (!msg.batch || !msg.preview || applying) return;
+    if (msg.sourceTimeline !== timeline || msg.batch.baseRevision !== revision) {
+      setApprovalError("工程已变化，请重新生成方案。");
       return;
     }
-    onApproveMepBatch(freshBatch, freshPreview);
-    setMessages((prev) =>
-      prev.map((m) => (m.id === msg.id ? { ...m, applied: true } : m)),
-    );
+    setApprovalError("");
+    setApplying(true);
+    try {
+      await onApproveMepBatch(msg.batch, msg.preview, msg.sourceTimeline);
+      setMessages((previous) =>
+        previous.map((item) => item.id === msg.id ? { ...item, applied: true } : item),
+      );
+    } catch (error) {
+      setApprovalError(error instanceof Error ? error.message : "修改未确认，请检查工程。");
+    } finally {
+      setApplying(false);
+    }
   };
 
   const handleCopyExternalContext = async () => {
@@ -349,21 +377,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         .replace(/\s*```$/, "");
       const parsed = JSON.parse(cleaned);
       const preview = previewMepBatch(timeline, revision, parsed);
-      setExternalPreview(preview);
-      setExternalBatch(preview.ok ? (parsed as MepBatchRequest) : null);
+      setExternalReview({
+        preview,
+        batch: preview.ok ? (parsed as MepBatchRequest) : null,
+        sourceTimeline: timeline,
+      });
     } catch (err) {
-      setExternalBatch(null);
-      setExternalPreview({
-        ok: false,
-        error: err instanceof Error ? err.message : "JSON 解析失败",
-        baseRevision: -1,
-        currentRevision: revision,
-        nextRevision: revision,
-        durationBeforeSec: timeline.durationSec,
-        durationAfterSec: timeline.durationSec,
-        durationDeltaSec: 0,
-        changes: [],
-        issues: [],
+      setExternalReview({
+        batch: null,
+        sourceTimeline: timeline,
+        preview: {
+          ok: false,
+          error: err instanceof Error ? err.message : "JSON 解析失败",
+          baseRevision: -1,
+          currentRevision: revision,
+          nextRevision: revision,
+          durationBeforeSec: timeline.durationSec,
+          durationAfterSec: timeline.durationSec,
+          durationDeltaSec: 0,
+          changes: [],
+          issues: [],
+        },
       });
     }
   };
@@ -400,7 +434,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 type="button"
                 className="director-locator-hit"
                 onClick={() => {
-                  if (hit.kind === "motion") onSelectClip(hit.id);
+                  if (hit.kind !== "subtitle") onSelectClip(hit.id);
                   onSeek(hit.start);
                 }}
               >
@@ -465,7 +499,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         </div>
         {scope === "clip" && (
           <div className="director-scope-hint">
-            目标：{selectedClip ? `${selectedClip.label || selectedClip.id} (${selectedClip.start.toFixed(1)}s–${selectedClip.end.toFixed(1)}s)` : "未选中片段"}
+            {selectedClip ? `${selectedClip.label || selectedClip.id} (${selectedClip.start.toFixed(1)}s–${selectedClip.end.toFixed(1)}s)` : selectionError}
           </div>
         )}
         {scope === "range" && (
@@ -499,6 +533,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             </label>
           </div>
         )}
+        {scope === "range" && selectionError && <div className="director-scope-hint">{selectionError}</div>}
       </div>
 
       {/* Editable Prefill Action Chips (F04: prefills input so user can edit before sending) */}
@@ -535,12 +570,36 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 </div>
                 {msg.preview.changes.length > 0 && (
                   <ul className="director-mep-changes">
-                    {msg.preview.changes.map((ch) => (
-                      <li key={`${ch.opIndex}-${ch.op}`}>
-                        <code>{ch.op}</code>
-                        <span>{ch.description}</span>
-                      </li>
-                    ))}
+                    {msg.preview.changes.map((ch) => {
+                      const op = msg.batch?.ops[ch.opIndex];
+                      const draft = msg.preview?.nextTimeline;
+                      const clip = resolveDirectorClipTarget(timeline, ch.targetId)?.clip;
+                      const item = clip
+                        ?? timeline.subtitleTrack.find((cue) => cue.id === ch.targetId)
+                        ?? (draft && resolveDirectorClipTarget(draft, ch.targetId)?.clip)
+                        ?? draft?.subtitleTrack.find((cue) => cue.id === ch.targetId);
+                      const seekSec = op?.op === "splitClip" ? op.atSec : item?.start;
+                      return (
+                        <li key={`${ch.opIndex}-${ch.op}`}>
+                          <code>{ch.op}</code>
+                          <span>{ch.description}</span>
+                          {seekSec !== undefined && (
+                            <button
+                              type="button"
+                              className="icon-tiny"
+                              aria-label={`定位改动 ${ch.opIndex + 1}`}
+                              title={`跳转到 ${seekSec.toFixed(2)}s`}
+                              onClick={() => {
+                                if (clip) onSelectClip(clip.id);
+                                onSeek(seekSec);
+                              }}
+                            >
+                              <Crosshair size={12} />
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
                 {msg.preview.ok && (
@@ -554,6 +613,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         <button
                           type="button"
                           className="button subtle small"
+                          disabled={applying}
                           onClick={() => handleCancelProposal(msg.id)}
                         >
                           取消
@@ -561,9 +621,10 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         <button
                           type="button"
                           className="button primary small"
-                          onClick={() => handleApproveMessage(msg)}
+                          disabled={applying}
+                          onClick={() => void handleApproveMessage(msg)}
                         >
-                          <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
+                          <Play size={12} /> {applying ? "正在保存…" : `确认应用（${msg.batch.ops.length} 项）`}
                         </button>
                       </>
                     )}
@@ -579,17 +640,20 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       {sendError && (
         <div className="media-error-box" role="alert">
           <div className="row between" style={{ gap: 6 }}>
-            <span style={{ fontSize: 11 }}>{sendError.message}</span>
+            <span style={{ fontSize: 11 }}>{sendError}</span>
             <button
               type="button"
               className="button small"
-              onClick={() => void handleSend(sendError.prompt)}
+              onClick={() => void handleSend()}
+              disabled={Boolean(selectionError) || !promptInput.trim() || sending}
             >
               <RotateCcw size={11} /> 重试
             </button>
           </div>
         </div>
       )}
+
+      {approvalError && <p className="warning" role="alert">{approvalError}</p>}
 
       {/* Prompt Composer */}
       <form
@@ -608,7 +672,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <button
           type="submit"
           className="button primary small"
-          disabled={!promptInput.trim() || sending}
+          disabled={!promptInput.trim() || sending || Boolean(selectionError)}
           aria-label="发送导演指令"
         >
           <Send size={13} />
@@ -681,8 +745,12 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             </button>
             <textarea
               rows={4}
+              disabled={applying}
               value={externalMepDraft}
-              onChange={(e) => setExternalMepDraft(e.target.value)}
+              onChange={(e) => {
+                setExternalMepDraft(e.target.value);
+                setExternalReview(null);
+              }}
               placeholder='粘贴外部 AI 返回的 {"protocolVersion":"mep/1.0","baseRevision":...,"ops":[...]}'
             />
             <div className="row" style={{ gap: 6 }}>
@@ -694,15 +762,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
               >
                 干跑校验
               </button>
-              {externalPreview?.ok && externalBatch && (
+              {externalReview && externalPreview?.ok && externalBatch && (
                 <button
                   type="button"
                   className="button primary small"
-                  onClick={() => {
-                    onApproveMepBatch(externalBatch, externalPreview);
-                    setExternalMepDraft("");
-                    setExternalPreview(null);
-                    setExternalBatch(null);
+                  disabled={applying}
+                  onClick={async () => {
+                    if (externalReview.sourceTimeline !== timeline || externalBatch.baseRevision !== revision) {
+                      setApprovalError("工程已变化，请重新干跑校验。");
+                      return;
+                    }
+                    setApprovalError("");
+                    setApplying(true);
+                    try {
+                      await onApproveMepBatch(externalBatch, externalPreview, externalReview.sourceTimeline);
+                      setExternalMepDraft("");
+                      setExternalReview(null);
+                    } catch (error) {
+                      setApprovalError(error instanceof Error ? error.message : "修改未确认，请检查工程。");
+                    } finally {
+                      setApplying(false);
+                    }
                   }}
                 >
                   确认应用 ({externalBatch.ops.length} 步)

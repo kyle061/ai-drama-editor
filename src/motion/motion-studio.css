@@ -1410,16 +1410,31 @@
 
 .template-bundle-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+}
+
+.template-bundle-actions .button,
+.template-card .button {
+  min-width: 0;
+  padding-inline: 6px;
+  white-space: normal;
+}
+
+.template-bundle-actions .button svg,
+.template-card .button svg {
+  flex-shrink: 0;
+}
+
+.template-gallery-panel {
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 .template-card-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-y: auto;
-  flex: 1;
 }
 
 .template-card {
@@ -1432,10 +1447,16 @@
   gap: 6px;
 }
 
+.template-card .row {
+  flex-wrap: wrap;
+}
+
 .template-card-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .template-cat-badge {
@@ -2205,4 +2226,135 @@
   flex-direction: column;
   gap: 8px;
   font-size: 12px;
+}
+
+/* Motion workbench: use the same thin divider on the monitor and timeline. */
+.studio-workspace.motion-studio-app {
+  --bg: #101118;
+  --panel: #171822;
+  --surface: #212331;
+  --studio-stage: #0c0d14;
+  --line: #2a2d3f;
+  --line-strong: #424662;
+  --muted: #a1a5b9;
+  --accent: #a689ff;
+  --mint: #c7b5ff;
+  --apple-blue-fill: #6447cc;
+  --apple-blue-fill-hover: #7658df;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+.motion-studio-app .titlebar {
+  background: #171822;
+  border-color: var(--line);
+  box-shadow: none;
+  min-height: 52px;
+  gap: 10px;
+}
+.motion-studio-app .brand {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.motion-project-title {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-inline-start: 1px solid var(--line-strong);
+  padding-inline-start: 9px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 12px;
+}
+.motion-studio-app .titlebar-right {
+  flex-shrink: 0;
+  gap: 5px;
+}
+.motion-project-menu {
+  position: relative;
+  z-index: 12;
+}
+.motion-project-menu summary {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+.motion-project-menu summary::-webkit-details-marker { display: none; }
+.motion-project-actions {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  display: grid;
+  min-width: 175px;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--panel);
+  box-shadow: 0 12px 25px #0008;
+}
+.motion-project-actions .button { justify-content: flex-start; text-decoration: none; }
+.motion-studio-app :is(.motion-library, .motion-inspector) {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: none;
+}
+.motion-studio-app .preview-column { background: var(--studio-stage); }
+.motion-studio-app .player-stage {
+  background-color: var(--studio-stage);
+  background-image: linear-gradient(#939ace12 1px, transparent 1px), linear-gradient(90deg, #939ace12 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+.motion-studio-app .motion-stage-frame {
+  position: relative;
+  border: 1px solid #57557a;
+  border-radius: 3px;
+  overflow: visible;
+  box-shadow: 0 9px 30px #0009;
+}
+.motion-studio-app .motion-stage-frame::after {
+  position: absolute;
+  inset: -5px;
+  border: 1px solid var(--accent);
+  clip-path: polygon(0 0, 14px 0, 14px 14px, calc(100% - 14px) 14px, calc(100% - 14px) 0, 100% 0, 100% 100%, calc(100% - 14px) 100%, calc(100% - 14px) calc(100% - 14px), 14px calc(100% - 14px), 14px 100%, 0 100%);
+  content: "";
+  opacity: .64;
+  pointer-events: none;
+}
+.motion-studio-app :is(.preview-meta, .player-controls, .timeline-toolbar, .track-label-ruler, .pro-ruler) {
+  background-color: #191b27;
+  border-color: var(--line);
+}
+.motion-studio-app .global-playhead,
+.motion-studio-app .global-playhead > span { background: #bdabff; }
+.motion-studio-app .timeline-clip.selected { outline: 1px solid #c7b5ff; outline-offset: -1px; }
+.motion-studio-app .timeline-timecode,
+.motion-studio-app .monitor-current { color: var(--mint); }
+.motion-studio-app .director-mep-card {
+  border-color: var(--line-strong);
+  border-left: 2px solid var(--accent);
+  border-radius: 5px;
+}
+.motion-studio-app .motion-left-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.motion-studio-app .motion-left-tabs button { min-width: 0; padding-inline: 2px; }
+.motion-export-preview {
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--studio-stage);
+}
+.motion-export-preview > [data-motion-stage] { box-shadow: 0 0 0 1px var(--line-strong); }
+@media (max-width: 1190px) {
+  .motion-project-title,
+  .motion-studio-app .motion-sync-state { display: none; }
+  .motion-studio-app .motion-topbar-controls { gap: 4px; }
+  .motion-studio-app .motion-topbar-controls .segments button { padding-inline: 5px; }
+}
+@media (max-width: 910px) {
+  .motion-studio-app .titlebar { height: auto; flex-wrap: wrap; padding-block: 6px; }
+  .motion-studio-app .motion-topbar-controls { order: 3; width: 100%; justify-content: flex-start; }
 }

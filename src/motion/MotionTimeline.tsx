@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -43,6 +44,14 @@ const formatSec = (s: number) => {
   const cs = Math.floor((s % 1) * 100);
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 };
+
+function canSplitAt(clip: { start: number; end: number }, atSec: number) {
+  const cut = Number(atSec.toFixed(3));
+  return (
+    cut > clip.start + MIN_CLIP_DURATION_SEC &&
+    cut < clip.end - MIN_CLIP_DURATION_SEC
+  );
+}
 
 export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   timeline,
@@ -179,51 +188,95 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        /INPUT|TEXTAREA|SELECT|BUTTON/.test(
-          (e.target as HTMLElement)?.tagName || "",
-        ) ||
-        (e.target as HTMLElement)?.isContentEditable
-      )
-        return;
-      if (e.key.toLowerCase() === "v") setTool("select");
-      if (e.key.toLowerCase() === "b") setTool("blade");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
   const totalSec = Math.max(8, timeline.durationSec + 1);
   const pps = (width / totalSec) * zoom;
   const canvasWidth = Math.max(width, totalSec * pps);
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
+  const selectedMedia = selectedClip
+    ? undefined
+    : timeline.mediaTrack.find((c) => c.id === selectedId);
+  const editableClip = timeline.lockedTracks?.motion ? undefined : selectedClip;
+  const editableMedia = timeline.lockedTracks?.media ? undefined : selectedMedia;
   const canSplit =
-    !!selectedClip &&
-    currentTimeSec > selectedClip.start + MIN_CLIP_DURATION_SEC &&
-    currentTimeSec < selectedClip.end - MIN_CLIP_DURATION_SEC;
+    Boolean(editableClip && canSplitAt(editableClip, currentTimeSec)) ||
+    Boolean(
+      editableMedia && onSplitMediaAt && canSplitAt(editableMedia, currentTimeSec),
+    );
+  const canDelete = Boolean(editableClip || (editableMedia && onDeleteMedia));
+
+  const splitSelection = useCallback(() => {
+    if (editableClip && canSplitAt(editableClip, currentTimeSec)) {
+      onSplitAt(editableClip, currentTimeSec);
+    } else if (editableMedia && canSplitAt(editableMedia, currentTimeSec)) {
+      onSplitMediaAt?.(editableMedia, currentTimeSec);
+    }
+  }, [currentTimeSec, editableClip, editableMedia, onSplitAt, onSplitMediaAt]);
+
+  const deleteSelection = useCallback(() => {
+    if (editableClip) onDelete(editableClip.id, false);
+    else if (editableMedia) onDeleteMedia?.(editableMedia.id, false);
+  }, [editableClip, editableMedia, onDelete, onDeleteMedia]);
+
+  const selectionActions = useRef({
+    canDelete,
+    canSplit,
+    deleteSelection,
+    splitSelection,
+  });
+  selectionActions.current = { canDelete, canSplit, deleteSelection, splitSelection };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.shiftKey ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("input, textarea, select, [role='textbox']"))) ||
+        document.querySelector("dialog[open]")
+      ) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      const modifier = event.metaKey || event.ctrlKey;
+      const actions = selectionActions.current;
+      if (actions.canSplit && (modifier ? key === "b" : key === "s")) {
+        event.preventDefault();
+        actions.splitSelection();
+      } else if (
+        actions.canDelete &&
+        !modifier &&
+        (key === "delete" || key === "backspace")
+      ) {
+        event.preventDefault();
+        actions.deleteSelection();
+      } else if (
+        !modifier &&
+        !(target instanceof HTMLElement && target.closest("button"))
+      ) {
+        if (key === "v") setTool("select");
+        if (key === "b") setTool("blade");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const hoverClip =
     hover &&
     hover.lane === "motion" &&
-    timeline.motionTrack.find(
-      (c) =>
-        hover.sec > c.start + MIN_CLIP_DURATION_SEC &&
-        hover.sec < c.end - MIN_CLIP_DURATION_SEC,
-    );
+    !timeline.lockedTracks?.motion &&
+    timeline.motionTrack.find((c) => canSplitAt(c, hover.sec));
   const hoverMedia =
     hover &&
     hover.lane === "media" &&
-    timeline.mediaTrack.find(
-      (m) =>
-        hover.sec > m.start + MIN_CLIP_DURATION_SEC &&
-        hover.sec < m.end - MIN_CLIP_DURATION_SEC,
-    );
+    !timeline.lockedTracks?.media &&
+    timeline.mediaTrack.find((m) => canSplitAt(m, hover.sec));
   const razorActive = tool === "blade" && (!!hoverClip || !!hoverMedia);
 
   const rulerStep = pps > 90 ? 1 : pps > 42 ? 2 : 5;
@@ -482,13 +535,9 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               disabled={!canSplit}
               onMouseEnter={() => canSplit && setIntent("split")}
               onMouseLeave={() => setIntent(null)}
-              onClick={() => {
-                if (selectedClip && canSplit) {
-                  notify(`已分割 · ${formatSec(currentTimeSec)}`);
-                  onSplitAt(selectedClip, currentTimeSec);
-                }
-              }}
-              title="在播放指针处分割（S）"
+              onClick={splitSelection}
+              title="在播放头处分割所选片段（⌘/Ctrl+B 或 S）"
+              aria-keyshortcuts="Meta+B Control+B S"
             >
               <Scissors />
               <span>分割</span>
@@ -496,13 +545,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             <button
               type="button"
               className="icon-button"
-              disabled={!selectedClip}
-              onMouseEnter={() => selectedClip && setIntent("duplicate")}
+              disabled={!editableClip}
+              onMouseEnter={() => editableClip && setIntent("duplicate")}
               onMouseLeave={() => setIntent(null)}
               onClick={() => {
-                if (selectedClip) {
+                if (editableClip) {
                   notify("已复制动效镜头");
-                  onDuplicate(selectedClip);
+                  onDuplicate(editableClip);
                 }
               }}
               title="复制选中镜头"
@@ -513,17 +562,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             <button
               type="button"
               className="icon-button"
-              disabled={!selectedClip}
-              onMouseEnter={() => selectedClip && setIntent("delete")}
+              disabled={!canDelete}
+              onMouseEnter={() => canDelete && setIntent("delete")}
               onMouseLeave={() => setIntent(null)}
-              onClick={() => {
-                if (selectedClip) {
-                  notify(snap ? "已删除并自动衔接" : "已删除镜头");
-                  onDelete(selectedClip.id, snap);
-                }
-              }}
-              title="删除选中镜头"
-              aria-label="删除选中镜头"
+              onClick={deleteSelection}
+              title="删除选中片段并保留空隙（Delete）"
+              aria-label="删除选中片段"
+              aria-keyshortcuts="Delete Backspace"
             >
               <Trash2 />
             </button>
@@ -535,7 +580,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               className={"timeline-tool " + (snap ? "active" : "")}
               aria-label="切换磁吸衔接"
               aria-pressed={snap}
-              title="开启后：拖动/裁切/删除会自动磁力吸附并首尾无缝衔接"
+              title="开启后：拖动和裁切会自动磁力吸附并首尾无缝衔接"
               onClick={() => {
                 setSnap((s) => {
                   const next = !s;
@@ -823,8 +868,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 const showSplitGuide =
                   isSelected &&
                   !activeTrim &&
-                  currentTimeSec > clip.start + 0.15 &&
-                  currentTimeSec < clip.end - 0.15;
+                  !timeline.lockedTracks?.motion &&
+                  canSplitAt(clip, currentTimeSec);
                 const splitLeft = (currentTimeSec - clip.start) * pps;
 
                 return (
@@ -877,10 +922,10 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                     }
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (tool === "blade") {
+                      if (tool === "blade" && !timeline.lockedTracks?.motion) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const sec = clip.start + (e.clientX - rect.left) / pps;
-                        if (sec > clip.start + 0.15 && sec < clip.end - 0.15) {
+                        if (canSplitAt(clip, sec)) {
                           notify(`已剪开 · ${formatSec(sec)}`);
                           onSplitAt(clip, sec);
                           return;
@@ -1002,9 +1047,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 .map((c) => {
                   const left = c.start * pps;
                   const clipWidth = (c.end - c.start) * pps;
-                  const clipCanSplit =
-                    currentTimeSec > c.start + 0.15 &&
-                    currentTimeSec < c.end - 0.15;
+                  const clipCanSplit = canSplitAt(c, currentTimeSec);
                   return (
                     <div
                       key={"hud-" + c.id}
@@ -1017,7 +1060,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {clipCanSplit && (
+                      {clipCanSplit && !timeline.lockedTracks?.motion && (
                         <button
                           type="button"
                           title="在此分割"
@@ -1034,6 +1077,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       <button
                         type="button"
                         title="复制镜头"
+                        disabled={timeline.lockedTracks?.motion}
                         onMouseEnter={() => setIntent("duplicate")}
                         onMouseLeave={() => setIntent(null)}
                         onClick={() => {
@@ -1046,12 +1090,12 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       <button
                         type="button"
                         className="danger"
-                        title="删除镜头"
+                        title="删除镜头并保留空隙"
+                        disabled={timeline.lockedTracks?.motion}
                         onMouseEnter={() => setIntent("delete")}
                         onMouseLeave={() => setIntent(null)}
                         onClick={() => {
-                          notify(snap ? "已删除并自动衔接" : "已删除镜头");
-                          onDelete(c.id, snap);
+                          onDelete(c.id, false);
                         }}
                       >
                         <Trash2 size={12} />
@@ -1168,14 +1212,17 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   const renderEnd = activeTrim ? activeTrim.end : media.end;
                   const left = renderStart * pps;
                   const clipWidth = Math.max(28, (renderEnd - renderStart) * pps);
+                  const isSelected = media.id === selectedId;
                   return (
                     <div
                       key={media.id}
+                      data-ai-target={`clip-${media.id}`}
                       role="button"
                       tabIndex={0}
-                      draggable={tool === "select"}
+                      aria-pressed={isSelected}
+                      draggable={tool === "select" && !timeline.lockedTracks?.media}
                       onDragStart={(e) => {
-                        if (tool !== "select") {
+                        if (tool !== "select" || timeline.lockedTracks?.media) {
                           e.preventDefault();
                           return;
                         }
@@ -1192,6 +1239,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                         );
                         e.dataTransfer.setData("text/media-clip", media.id);
                         e.dataTransfer.effectAllowed = "move";
+                        onSelect(media.id);
                       }}
                       onDragEnd={() => {
                         dragIdRef.current = "";
@@ -1199,22 +1247,39 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                         setDropState(null);
                         setSnapGuideSec(null);
                       }}
-                      className="timeline-clip motion-media-clip"
+                      className={
+                        "timeline-clip motion-media-clip" +
+                        (isSelected ? " selected" : "") +
+                        (isSelected && intent === "delete" ? " clip-intent-delete" : "")
+                      }
                       style={{ left, width: clipWidth }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (tool === "blade" && onSplitMediaAt) {
+                        if (
+                          tool === "blade" &&
+                          onSplitMediaAt &&
+                          !timeline.lockedTracks?.media
+                        ) {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const sec = media.start + (e.clientX - rect.left) / pps;
-                          if (
-                            sec > media.start + MIN_CLIP_DURATION_SEC &&
-                            sec < media.end - MIN_CLIP_DURATION_SEC
-                          ) {
-                            notify(`已剪开视频 · ${formatSec(sec)}`);
+                          if (canSplitAt(media, sec)) {
                             onSplitMediaAt(media, sec);
                             return;
                           }
                         }
+                        onSelect(media.id);
+                        onSeek(media.start);
+                      }}
+                      onKeyDown={(e) => {
+                        if (
+                          e.target !== e.currentTarget ||
+                          (e.key !== "Enter" && e.key !== " ")
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelect(media.id);
                         onSeek(media.start);
                       }}
                     >
@@ -1228,11 +1293,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                           <button
                             type="button"
                             className="motion-media-del"
-                            title="删除视频片段"
+                            title="删除素材片段并保留空隙"
+                            disabled={timeline.lockedTracks?.media}
                             onClick={(e) => {
                               e.stopPropagation();
-                              notify(snap ? "已删除视频并自动衔接" : "已删除视频片段");
-                              onDeleteMedia(media.id, snap);
+                              onDeleteMedia(media.id, false);
                             }}
                           >
                             ×
@@ -1436,8 +1501,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
           <span>{timeline.fps} fps</span>
         </span>
         <span className="timeline-footer-help">
-          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割 <kbd>空格</kbd>{" "}
-          播放
+          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割{" "}
+          <kbd>Delete</kbd> 删除 <kbd>空格</kbd> 播放
         </span>
       </div>
     </section>

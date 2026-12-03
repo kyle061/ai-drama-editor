@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { TimelineSchema, validateTimeline } from "../src/motion/schema";
+import {
+  instantiateStyleTemplate,
+  instantiateTemplate,
+  parseMotionBundle,
+  previewTemplate,
+  saveTimelineAsTemplate,
+} from "../src/shared/motionTemplates";
+
+function privateProject() {
+  return TimelineSchema.parse({
+    title: "Private production",
+    width: 1920,
+    height: 1080,
+    durationSec: 45,
+    theme: "editorial-light",
+    terminology: ["private-glossary"],
+    audioTracks: [
+      {
+        id: "private-voice",
+        role: "voice",
+        src: "/__motion/media/private-voice.wav",
+        start: 0,
+        end: 42,
+      },
+      {
+        id: "private-music",
+        role: "bgm",
+        src: "/__motion/media/private-music.mp3",
+        start: 0,
+        end: 42,
+      },
+    ],
+    mediaTrack: [
+      {
+        id: "tpl_tc_01",
+        type: "video",
+        src: "/__motion/media/private-video.mp4",
+        start: 0,
+        end: 42,
+      },
+    ],
+    subtitleTrack: [
+      { id: "private-subtitle", text: "private-caption", start: 40, end: 42 },
+    ],
+    motionTrack: [
+      {
+        id: "private-motion",
+        component: "PipOverlay",
+        label: "private-label",
+        start: 0,
+        end: 9,
+        sfx: { name: "ding", src: "/__motion/media/private-ding.wav" },
+        props: {
+          title: "private-title",
+          caption: "private-motion-caption",
+          mediaSrc: "/__motion/media/private-picture.png",
+          mediaType: "image",
+          accentColor: "#abc123",
+        },
+      },
+    ],
+    canvasOverlays: [
+      {
+        id: "private-overlay",
+        type: "image",
+        imageSrc: "/__motion/media/private-overlay.png",
+        label: "private-overlay-label",
+        text: "private-overlay-content",
+        start: 0,
+        end: 41,
+      },
+      {
+        id: "private-code",
+        type: "customCode",
+        code: 'return { text: "private-code-content" }',
+        start: 0,
+        end: 2,
+      },
+    ],
+  });
+}
+
+describe("template gallery", () => {
+  it("plays a standalone template then preserves the project when applied", () => {
+    const base = privateProject();
+    const before = structuredClone(base);
+    const demo = previewTemplate("tech-circuit-explainer", "预览主题");
+    expect(demo.durationSec).toBe(16.5);
+    expect(demo.motionTrack[0].props).toMatchObject({ title: "预览主题" });
+    expect(demo.subtitleTrack.length).toBeGreaterThan(0);
+    expect(demo.mediaTrack).toEqual([]);
+    expect(demo.audioTracks).toEqual([]);
+    expect(demo.canvasOverlays).toEqual([]);
+
+    const applied = instantiateTemplate(
+      base,
+      "tech-circuit-explainer",
+      "预览主题",
+      true,
+    );
+    expect(applied.durationSec).toBe(45);
+    expect(applied.title).toBe(base.title);
+    expect(applied.width).toBe(1080);
+    expect(applied.theme).toBe("midnight-cyan");
+    expect(applied.mediaTrack).toEqual(before.mediaTrack);
+    expect(applied.subtitleTrack).toEqual(before.subtitleTrack);
+    expect(applied.audioTracks).toEqual(before.audioTracks);
+    expect(applied.canvasOverlays).toEqual(before.canvasOverlays);
+    expect(applied.motionTrack[0].id).not.toBe(applied.mediaTrack[0].id);
+    expect(validateTimeline(applied)).toEqual({ valid: true, issues: [] });
+    expect(base).toEqual(before);
+  });
+
+  it("leaves the subtitle lane empty and only adds optional music when allowed", () => {
+    const base = privateProject();
+    const voice = base.audioTracks[0];
+    const baseNoBgm = { ...base, audioTracks: [voice], subtitleTrack: [] };
+    const noMusic = instantiateTemplate(
+      baseNoBgm,
+      "tech-circuit-explainer",
+      undefined,
+      false,
+    );
+    expect(noMusic.subtitleTrack).toEqual([]);
+    expect(noMusic.audioTracks).toEqual([voice]);
+    const withMusic = instantiateTemplate(baseNoBgm, "tech-circuit-explainer");
+    expect(withMusic.audioTracks).toEqual([
+      voice,
+      expect.objectContaining({ role: "bgm", end: 16.5 }),
+    ]);
+
+    const locked = {
+      motion: false,
+      media: false,
+      audio: true,
+      subtitle: false,
+    };
+    expect(
+      instantiateTemplate(
+        { ...baseNoBgm, lockedTracks: locked },
+        "tech-circuit-explainer",
+      ).audioTracks,
+    ).toEqual([voice]);
+    expect(() =>
+      instantiateTemplate(
+        { ...base, lockedTracks: { ...locked, motion: true } },
+        "tech-circuit-explainer",
+      ),
+    ).toThrow("动效轨已锁定");
+  });
+
+  it("saves only reusable style data and applies it without overwriting another project's tracks", () => {
+    const base = privateProject();
+    const style = saveTimelineAsTemplate(base, "科技色板", 3);
+    const parsed = parseMotionBundle(style.bundleJson);
+    expect(parsed.ok && parsed.kind).toBe("style");
+    expect(style.bundleJson).not.toMatch(
+      /private-|Private production|\/__motion\/media\//,
+    );
+    expect(parsed.timeline?.motionTrack[0].props).toMatchObject({
+      accentColor: "#abc123",
+      mediaType: "demo",
+      mediaSrc: "",
+    });
+    expect(parsed.timeline?.canvasOverlays).toHaveLength(1);
+    expect(parsed.timeline?.audioTracks).toEqual([]);
+
+    if (!parsed.timeline) throw new Error(parsed.error);
+    const anotherProject = { ...base, title: "第二期", durationSec: 60 };
+    const applied = instantiateStyleTemplate(anotherProject, parsed.timeline);
+    expect(applied.title).toBe("第二期");
+    expect(applied.durationSec).toBe(60);
+    expect(applied.subtitleTrack).toEqual(base.subtitleTrack);
+    expect(applied.mediaTrack).toEqual(base.mediaTrack);
+    expect(applied.audioTracks).toEqual(base.audioTracks);
+    expect(applied.canvasOverlays).toHaveLength(3);
+    expect(validateTimeline(applied)).toEqual({ valid: true, issues: [] });
+  });
+});

@@ -14,7 +14,12 @@ import {
   type DirectorAgentRole,
   type MepAuditReceipt,
 } from "../shared/mepProtocol.js";
-import { planDirectorPrompt } from "../shared/directorAgents.js";
+import {
+  directorBatchScopeError,
+  directorSelectionError,
+  planDirectorPrompt,
+  type ChatEditScope,
+} from "../shared/directorAgents.js";
 import { runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/motionQc.js";
 import {
   computeFileSha256,
@@ -76,6 +81,10 @@ const MAX_AUDIO_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_LOCAL_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_SNAPSHOT_FILES = 50;
 const MAX_REDIRECT_HOPS = 3;
+
+function motionTimelineTag(raw: string): string {
+  return `"${crypto.createHash("sha256").update(raw).digest("hex")}"`;
+}
 
 export const ALLOWED_MEDIA_EXTENSIONS = new Set([
   ".mp4",
@@ -617,12 +626,30 @@ export class MotionWorkspaceService {
     return previewMepBatch(timeline as MotionTimeline, audit.revision, rawBatch);
   }
 
-  async applyMep(rawBatch: unknown) {
+  async applyMep(rawBatch: unknown, timelineTag?: string) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const raw = await fsp.readFile(this.timelinePath, "utf8");
       const current = TimelineSchema.parse(JSON.parse(raw));
       const audit = await this.readAuditState();
+      if (timelineTag !== undefined && timelineTag !== motionTimelineTag(raw)) {
+        return {
+          ok: false,
+          preview: {
+            ok: false,
+            conflict: true,
+            error: "工程在确认前发生了变化，请重新生成方案。",
+            baseRevision: audit.revision,
+            currentRevision: audit.revision,
+            nextRevision: audit.revision,
+            durationBeforeSec: current.durationSec,
+            durationAfterSec: current.durationSec,
+            durationDeltaSec: 0,
+            changes: [],
+            issues: [],
+          },
+        };
+      }
       // Section 4: Delegate authoritative MEP revision & track-lock validation to Go when active
       if (this.goBackend && rawBatch && typeof rawBatch === "object") {
         const b = rawBatch as { baseRevision?: number; ops?: Array<{ op: string; track?: string }> };
@@ -797,7 +824,7 @@ export class MotionWorkspaceService {
     });
   }
 
-  private async resolveLocalAssetFile(src: string): Promise<string | null> {
+  async resolveLocalAssetFile(src: string): Promise<string | null> {
     if (!src) return null;
     if (src.startsWith("/__motion/media/")) {
       const name = path.basename(decodeURIComponent(src.slice("/__motion/media/".length)));
@@ -807,7 +834,7 @@ export class MotionWorkspaceService {
     if (src.startsWith("/__motion/linked/")) {
       const id = decodeURIComponent(src.slice("/__motion/linked/".length));
       const assets = await this.readAssetsIndex();
-      const found = assets.find((a) => a.id === id);
+      const found = assets.find((a) => a.id === id && a.mode === "linked");
       return found && fs.existsSync(found.localPath) ? found.localPath : null;
     }
     if (src.startsWith("/__motion/bgm/")) {
@@ -1474,7 +1501,7 @@ export class MotionWorkspaceService {
 
   async handleDirectorChat(payload: {
     prompt: string;
-    scope?: "whole" | "clip" | "range";
+    scope?: ChatEditScope;
     targetClipId?: string;
     rangeStart?: number;
     rangeEnd?: number;
@@ -1490,6 +1517,17 @@ export class MotionWorkspaceService {
       ? TimelineSchema.parse(payload.timeline)
       : TimelineSchema.parse((await this.readTimeline()).timeline);
     const audit = await this.readAuditState();
+    const selection = {
+      scope: payload?.scope || "whole",
+      selectedClipId: payload?.targetClipId,
+      rangeStartSec: payload?.rangeStart,
+      rangeEndSec: payload?.rangeEnd,
+    };
+    const agentRole = payload?.agentRole || "director";
+    const selectionError = directorSelectionError(timeline, selection);
+    if (selectionError) {
+      return { ok: false, summary: selectionError, agentRole, batch: null, preview: null };
+    }
 
     // F04: Delegate to live Python/FastAPI ModelGateway when a configured text model is ready
     if (this.aiGateway) {
@@ -1500,8 +1538,9 @@ export class MotionWorkspaceService {
           const systemPrompt = [
             "你是 AI Motion Studio 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
             "仅返回合法 JSON 对象，不要包含解释文字或 Markdown 代码块，格式：",
-            `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${payload?.agentRole || "director"}","reason":"操作原因","ops":[...]}}`,
+            `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${agentRole}","reason":"操作原因","ops":[...]}}`,
             "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
+            "clip 范围只支持修改选中片段及其时间内的字幕。range 范围只修改完全位于起止时间内的片段和字幕。局部裁剪与删除必须设置 magnetic:false。",
           ].join("\n");
           const userInput = JSON.stringify({
             instruction: textPrompt,
@@ -1521,6 +1560,10 @@ export class MotionWorkspaceService {
             batch?: unknown;
           };
           const candidateBatch = parsed.batch ?? parsed;
+          const scopeError = directorBatchScopeError(timeline, selection, candidateBatch);
+          if (scopeError) {
+            return { ok: false, summary: scopeError, agentRole, batch: null, preview: null };
+          }
           const preview = previewMepBatch(timeline, audit.revision, candidateBatch);
           if (!preview.ok) {
             return {
@@ -1529,7 +1572,7 @@ export class MotionWorkspaceService {
               source: "model-gateway" as const,
               summary: parsed.summary || "模型生成的 MEP 方案未通过安全校验",
               error: preview.error || "MEP 校验未通过",
-              agentRole: payload?.agentRole || "director",
+              agentRole,
               batch: candidateBatch,
               preview,
             };
@@ -1538,7 +1581,7 @@ export class MotionWorkspaceService {
             ok: true,
             source: "model-gateway" as const,
             summary: parsed.summary || `模型已规划 ${preview.changes.length} 项原子修改，请确认后应用。`,
-            agentRole: payload?.agentRole || "director",
+            agentRole,
             batch: candidateBatch,
             preview,
           };
@@ -1555,7 +1598,7 @@ export class MotionWorkspaceService {
             source: "model-gateway" as const,
             summary: `在线模型生成方案失败：${msg}`,
             error: msg,
-            agentRole: payload?.agentRole || "director",
+            agentRole,
             batch: null,
             preview: null,
           };
@@ -1566,14 +1609,11 @@ export class MotionWorkspaceService {
     const plan = planDirectorPrompt({
       timeline,
       revision: audit.revision,
-      agentRole: payload?.agentRole || "director",
+      agentRole,
       prompt: textPrompt,
-      selectedClipId: payload?.targetClipId,
-      scope: payload?.scope || "whole",
-      rangeStartSec: payload?.rangeStart,
-      rangeEndSec: payload?.rangeEnd,
+      ...selection,
     });
-    const preview = plan.preview || previewMepBatch(timeline, audit.revision, plan.batch);
+    const preview = plan.preview;
     return {
       ok: Boolean(preview?.ok),
       source: "local-planner" as const,
@@ -2037,11 +2077,11 @@ export class MotionWorkspaceService {
     }
   }
 
-  async readTimeline(): Promise<{ timeline: any; mtimeMs: number }> {
+  async readTimeline(): Promise<{ timeline: any; mtimeMs: number; tag: string }> {
     await this.ensureInitialized();
     const raw = await fsp.readFile(this.timelinePath, "utf8");
     const stat = await fsp.stat(this.timelinePath);
-    return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs };
+    return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs, tag: motionTimelineTag(raw) };
   }
 
   async saveSnapshot(
@@ -2522,7 +2562,7 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/mep/apply" && req.method === "POST") {
       const body = await readBody(req);
-      const result = await this.applyMep(body);
+      const result = await this.applyMep(body, req.headers["if-match"]);
       json(result, result.ok ? 200 : result.preview?.conflict ? 409 : 400);
       return true;
     }

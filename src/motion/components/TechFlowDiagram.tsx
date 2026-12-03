@@ -1,15 +1,31 @@
 import type { MotionClip, MotionTheme } from "../schema";
-import { clamp01, easeOutCubic, getThemePalette, progressBetween } from "./easing";
+import {
+  clamp01,
+  easeOutCubic,
+  enterExitEnvelope,
+  getThemePalette,
+  progressBetween,
+} from "./easing";
 
 type TechFlowClip = Extract<MotionClip, { component: "TechFlowDiagram" }>;
 
 const FONT_STACKS: Record<string, string> = {
   "sf-pro":
-    '"SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+    '"SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
   pingfang: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
   serif: '"Songti SC", "Noto Serif SC", Georgia, serif',
   mono: '"SF Mono", ui-monospace, Menlo, Consolas, monospace',
 };
+
+const colorWash = (color: string, percent: number) =>
+  `color-mix(in srgb, ${color} ${percent}%, transparent)`;
+
+function tracePath(from: number, to: number, circuit: boolean) {
+  const span = to - from;
+  if (circuit)
+    return `M40 ${from} V${from + span * 0.22} L74 ${from + span * 0.38} V${from + span * 0.62} L40 ${from + span * 0.78} V${to}`;
+  return `M40 ${from} C100 ${from + span * 0.28} 100 ${from + span * 0.72} 40 ${to}`;
+}
 
 export function TechFlowDiagram({
   clip,
@@ -25,345 +41,385 @@ export function TechFlowDiagram({
   scaleFactor: number;
 }) {
   const { props } = clip;
+  const { nodes, glowColor, accentColor } = props;
   const palette = getThemePalette(theme);
-  const s = (px: number) => Math.round(px * scaleFactor * 100) / 100;
-
+  const light = theme === "editorial-light";
   const speed = props.animationSpeed ?? 1;
-  const strokeWidth = props.strokeWidth ?? 3;
-  const showCornerMarks = props.showCornerMarks ?? true;
-  const showPulses = props.showPulses ?? true;
-  const fontStack = FONT_STACKS[props.fontFamily || "sf-pro"] || FONT_STACKS["sf-pro"];
-  const scaledTime = localTime * speed;
+  const strokeWidth = (props.strokeWidth ?? 3) * scaleFactor;
 
-  const enter = easeOutCubic(progressBetween(scaledTime, 0, 0.45));
-  const exit = 1 - progressBetween(localTime, Math.max(0.4, duration - 0.3), duration);
-  const opacity = clamp01(enter * exit);
-
-  const nodes = props.nodes || [];
-  const totalCount = Math.max(1, nodes.length);
-  const flowProgress = clamp01(
-    progressBetween(scaledTime, 0.25, Math.max(0.8, duration - 0.35)),
+  const { enter, opacity } = enterExitEnvelope(
+    localTime,
+    duration,
+    Math.min(0.45 / speed, duration * 0.25),
+    Math.min(0.28, duration * 0.15),
   );
-  const scanY = ((scaledTime * 0.42) % 1) * 100;
-  const pulsePhase = (scaledTime * 1.4) % 1;
-
-  const activeFloat = flowProgress * totalCount;
-  const kw = (props.highlightKeyword || "").trim();
-  const headlineParts =
-    kw && props.headline.includes(kw)
-      ? props.headline.split(new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "g"))
-      : [props.headline];
+  const scaledTime = localTime * speed;
+  // The speed control shifts the animation within the clip. Even a very
+  // short or slowed clip completes its traces before the exit.
+  const timelineProgress = Math.pow(
+    progressBetween(
+      localTime,
+      Math.min(0.2, duration * 0.08),
+      duration - Math.min(0.35, duration * 0.2),
+    ),
+    1 / speed,
+  );
+  const nodeSpace = 1000 / nodes.length;
+  const nodeY = (index: number) => (index + 0.5) * nodeSpace;
+  const scan = (scaledTime * 0.28) % 1;
+  const keyword = (props.highlightKeyword || "").trim();
+  const headlineParts = keyword
+    ? props.headline.split(
+        new RegExp(`(${keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "g"),
+      )
+    : [props.headline];
+  const titleSize =
+    props.headline.length > 32 ? "min(4.8cqw, 5.4cqh)" : "min(6.5cqw, 7cqh)";
+  const nodeTitleSize = nodes.length > 4 ? "4.3cqh" : "4.8cqh";
 
   return (
     <div
+      data-tech-flow=""
       style={{
         position: "absolute",
         inset: 0,
-        opacity,
-        display: "flex",
-        flexDirection: "column",
-        justifyContent: "center",
-        padding: `${s(88)}px ${s(72)}px ${s(146)}px`,
-        color: palette.text,
-        fontFamily: fontStack,
+        containerType: "size",
+        pointerEvents: "none",
         overflow: "hidden",
+        opacity,
+        color: palette.text,
+        fontFamily: FONT_STACKS[props.fontFamily || "sf-pro"],
+        background: light
+          ? "linear-gradient(100deg, #f5f8f7e8 0%, #f5f8f7f4 65%, #eff5f0da 100%)"
+          : "linear-gradient(100deg, #101619e6 0%, #101619f0 65%, #111819db 100%)",
       }}
     >
-      {/* Precision Safe-Area Corner Marks (F07) */}
-      {showCornerMarks && (
+      {props.showGrid && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundImage: `radial-gradient(circle, ${colorWash(glowColor, light ? 24 : 20)} 1px, transparent 1px), linear-gradient(${colorWash(glowColor, 8)} 1px, transparent 1px), linear-gradient(90deg, ${colorWash(glowColor, 8)} 1px, transparent 1px)`,
+              backgroundSize:
+                "min(2cqw, 3cqh) min(2cqw, 3cqh), 10cqw 10cqw, 10cqw 10cqw",
+              maskImage: "linear-gradient(110deg, #000, #0008 55%, #000)",
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: "absolute",
+              insetInline: 0,
+              top: `${scan * 100}%`,
+              height: "10cqh",
+              transform: "translateY(-100%)",
+              background: `linear-gradient(transparent, ${colorWash(glowColor, 7)})`,
+              borderBottom: `1px solid ${colorWash(glowColor, 32)}`,
+            }}
+          />
+        </>
+      )}
+      {props.showCornerMarks !== false && (
         <svg
           aria-hidden="true"
           viewBox="0 0 1000 1000"
           preserveAspectRatio="none"
           style={{
             position: "absolute",
-            inset: "6% 5%",
-            width: "90%",
-            height: "88%",
-            pointerEvents: "none",
-            zIndex: 1,
+            inset: "4% 4%",
+            width: "92%",
+            height: "92%",
           }}
         >
           <path
-            d="M 0 42 L 0 0 L 42 0 M 958 0 L 1000 0 L 1000 42 M 0 958 L 0 1000 L 42 1000 M 958 1000 L 1000 1000 L 1000 958"
+            d="M0 54V0H54 M946 0h54v54 M1000 946v54h-54 M54 1000H0v-54"
             fill="none"
-            stroke={props.glowColor}
-            strokeOpacity="0.65"
-            strokeWidth={strokeWidth * 1.4}
+            stroke={glowColor}
+            strokeOpacity="0.52"
+            strokeWidth={strokeWidth * 0.63}
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M65 0h870 M1000 65v870 M935 1000H65 M0 935V65"
+            fill="none"
+            stroke={glowColor}
+            strokeOpacity="0.18"
+            strokeWidth={strokeWidth * 0.34}
             vectorEffect="non-scaling-stroke"
           />
         </svg>
       )}
-      {/* Tech Blueprint Grid + Deterministic Scan Line */}
-      {props.showGrid && (
-        <>
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              backgroundImage: `linear-gradient(${props.glowColor}14 1px, transparent 1px), linear-gradient(90deg, ${props.glowColor}14 1px, transparent 1px)`,
-              backgroundSize: `${s(44)}px ${s(44)}px`,
-              pointerEvents: "none",
-            }}
-          />
-          <div
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              top: `${scanY}%`,
-              height: s(2),
-              background: `linear-gradient(90deg, transparent, ${props.glowColor}99, transparent)`,
-              boxShadow: `0 0 ${s(18)}px ${props.glowColor}88`,
-              pointerEvents: "none",
-            }}
-          />
-        </>
-      )}
 
-      {/* Header Badge + Title */}
       <div
         style={{
-          position: "relative",
-          zIndex: 2,
-          marginBottom: s(34),
-          transform: `translateY(${s((1 - enter) * 24)}px)`,
+          position: "absolute",
+          inset: "8% 8% 16%",
+          display: "grid",
+          gridTemplateRows: "auto minmax(0, 1fr) auto",
+          gap: "min(2.3cqw, 2.4cqh)",
         }}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: s(8),
-            padding: `${s(6)}px ${s(16)}px`,
-            borderRadius: s(999),
-            fontSize: s(20),
-            fontWeight: 700,
-            letterSpacing: "0.08em",
-            color: props.glowColor,
-            background: `${props.accentColor}22`,
-            border: `1px solid ${props.glowColor}55`,
-            marginBottom: s(16),
-          }}
-        >
-          ● {props.badge}
-        </span>
         <div
           style={{
-            fontSize: s(50),
-            fontWeight: 800,
-            letterSpacing: "-0.02em",
-            lineHeight: 1.18,
-            wordBreak: "break-word",
+            minWidth: 0,
+            transform: `translateY(${(1 - enter) * 2}cqh)`,
           }}
         >
-          {headlineParts.map((part, idx) =>
-            kw && part === kw ? (
+          {props.badge && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "min(1.4cqw, 1.7cqh)",
+                color: light ? palette.text : glowColor,
+                fontSize: "min(2.1cqw, 2.5cqh)",
+                fontWeight: 700,
+                letterSpacing: "0.12em",
+                marginBottom: "1.5cqh",
+              }}
+            >
               <span
-                key={idx}
+                aria-hidden="true"
                 style={{
-                  color: props.glowColor,
-                  textShadow: `0 0 ${s(18)}px ${props.accentColor}88`,
+                  width: "min(4cqw, 5cqh)",
+                  height: strokeWidth * 0.68,
+                  background: glowColor,
+                  boxShadow: `0 0 1.25cqh ${colorWash(glowColor, 68)}`,
                 }}
+              />
+              {props.badge}
+            </div>
+          )}
+          <div
+            style={{
+              maxWidth: "100%",
+              fontSize: titleSize,
+              lineHeight: 1.15,
+              fontWeight: 800,
+              letterSpacing: "-0.035em",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {headlineParts.map((part, index) => (
+              <span
+                key={index}
+                style={
+                  keyword && part === keyword
+                    ? {
+                        color: light ? palette.text : glowColor,
+                        textDecoration: light ? "underline" : undefined,
+                        textDecorationColor: glowColor,
+                        textShadow: `0 0 2cqh ${colorWash(glowColor, 30)}`,
+                      }
+                    : undefined
+                }
               >
                 {part}
               </span>
-            ) : (
-              <span key={idx}>{part}</span>
-            ),
-          )}
+            ))}
+          </div>
         </div>
-      </div>
 
-      {/* Connected Tech Nodes with Animated SVG Circuit/Bezier Lines */}
-      <div
-        style={{
-          position: "relative",
-          zIndex: 2,
-          display: "flex",
-          flexDirection: "column",
-          gap: s(26),
-        }}
-      >
-        {nodes.map((node, idx) => {
-          const nodeAccent = node.accentColor || props.accentColor;
-          const nodeReveal = easeOutCubic(clamp01(activeFloat - idx * 0.85));
-          const isReached = activeFloat >= idx + 0.15;
-          const isCompleted = activeFloat >= idx + 0.95;
-          const segProgress = clamp01(activeFloat - (idx + 0.2));
-          const dashLen = 140;
-
-          return (
-            <div key={node.id} style={{ position: "relative" }}>
-              {/* Animated SVG Connector Line to Next Node */}
-              {idx < nodes.length - 1 && (
-                <svg
-                  width={s(110)}
-                  height={s(42)}
-                  viewBox="0 0 110 42"
+        <div
+          style={{
+            position: "relative",
+            display: "grid",
+            gridTemplateColumns: "min(11cqw, 12cqh) minmax(0, 1fr)",
+            gridTemplateRows: `repeat(${nodes.length}, minmax(0, 1fr))`,
+          }}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 100 1000"
+            preserveAspectRatio="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              width: "min(11cqw, 12cqh)",
+              height: "100%",
+              overflow: "visible",
+            }}
+          >
+            {nodes.slice(0, -1).map((node, index) => {
+              const path = tracePath(
+                nodeY(index),
+                nodeY(index + 1),
+                props.lineStyle === "circuit",
+              );
+              const reveal = clamp01(
+                timelineProgress * nodes.length - index - 0.28,
+              );
+              const color = node.accentColor || accentColor;
+              return (
+                <g key={node.id} fill="none" strokeLinecap="round">
+                  <path
+                    d={path}
+                    stroke={color}
+                    strokeOpacity="0.22"
+                    strokeWidth={strokeWidth}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <path
+                    d={path}
+                    pathLength={100}
+                    stroke={color}
+                    strokeWidth={strokeWidth}
+                    vectorEffect="non-scaling-stroke"
+                    strokeDasharray="100 100"
+                    strokeDashoffset={(1 - reveal) * 100}
+                    opacity={reveal > 0 ? 1 : 0}
+                  />
+                  {props.showPulses !== false && reveal > 0 && reveal < 1 && (
+                    <path
+                      d={path}
+                      pathLength={100}
+                      stroke={glowColor}
+                      strokeWidth={strokeWidth * 2}
+                      vectorEffect="non-scaling-stroke"
+                      strokeDasharray="8 100"
+                      strokeDashoffset={8 - reveal * 100}
+                      style={{ filter: `drop-shadow(0 0 1cqh ${color})` }}
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+          {nodes.map((node, index) => {
+            const color = node.accentColor || accentColor;
+            const activation = timelineProgress * nodes.length - index;
+            const reveal = easeOutCubic(activation * 1.45);
+            const active = activation > 0;
+            const completed = activation >= 1;
+            return (
+              <div key={node.id} style={{ display: "contents" }}>
+                <div
+                  aria-hidden="true"
                   style={{
-                    position: "absolute",
-                    left: s(26),
-                    bottom: -s(34),
-                    overflow: "visible",
-                    pointerEvents: "none",
+                    alignSelf: "center",
+                    justifySelf: "start",
+                    marginLeft: "40%",
+                    transform: "translateX(-50%)",
+                    width: "min(2.5cqw, 3.1cqh)",
+                    height: "min(2.5cqw, 3.1cqh)",
+                    display: "grid",
+                    placeItems: "center",
                     zIndex: 1,
+                    borderRadius: "50%",
+                    border: `${strokeWidth * 0.72}px solid ${colorWash(color, active ? 95 : 40)}`,
+                    background: light ? "#f5f8f7" : "#172019",
+                    boxShadow: active
+                      ? `0 0 1.8cqh ${colorWash(color, 48)}`
+                      : undefined,
                   }}
                 >
-                  {props.lineStyle === "circuit" ? (
-                    <>
-                      <path
-                        d="M 18 0 L 18 14 L 46 24 L 46 42"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.12)"
-                        strokeWidth="2.5"
-                      />
-                      <path
-                        d="M 18 0 L 18 14 L 46 24 L 46 42"
-                        fill="none"
-                        stroke={nodeAccent}
-                        strokeWidth={strokeWidth}
-                        strokeLinecap="round"
-                        strokeDasharray={dashLen}
-                        strokeDashoffset={dashLen * (1 - segProgress)}
-                        style={{
-                          filter: `drop-shadow(0 0 8px ${nodeAccent})`,
-                        }}
-                      />
-                      {showPulses && segProgress > 0.05 && segProgress < 0.98 && (
-                        <>
-                          <circle
-                            cx={18 + 28 * clamp01((segProgress - 0.25) / 0.5)}
-                            cy={42 * segProgress}
-                            r={4.5 + pulsePhase * 6}
-                            fill="none"
-                            stroke={props.glowColor}
-                            strokeOpacity={1 - pulsePhase}
-                            strokeWidth="1.5"
-                          />
-                          <circle
-                            cx={18 + 28 * clamp01((segProgress - 0.25) / 0.5)}
-                            cy={42 * segProgress}
-                            r="4.5"
-                            fill="#ffffff"
-                            style={{
-                              filter: `drop-shadow(0 0 10px ${props.glowColor})`,
-                            }}
-                          />
-                        </>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <path
-                        d="M 18 0 C 18 22, 46 20, 46 42"
-                        fill="none"
-                        stroke="rgba(255,255,255,0.12)"
-                        strokeWidth={Math.max(1.5, strokeWidth - 0.5)}
-                      />
-                      <path
-                        d="M 18 0 C 18 22, 46 20, 46 42"
-                        fill="none"
-                        stroke={nodeAccent}
-                        strokeWidth={strokeWidth}
-                        strokeLinecap="round"
-                        strokeDasharray={dashLen}
-                        strokeDashoffset={dashLen * (1 - segProgress)}
-                        style={{
-                          filter: `drop-shadow(0 0 8px ${nodeAccent})`,
-                        }}
-                      />
-                    </>
-                  )}
-                </svg>
-              )}
-
-              {/* Tech Node Card */}
-              <div
-                style={{
-                  position: "relative",
-                  zIndex: 2,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: s(20),
-                  padding: `${s(22)}px ${s(26)}px`,
-                  borderRadius: s(20),
-                  background: isReached
-                    ? `linear-gradient(135deg, rgba(24,28,38,0.92), ${nodeAccent}1a)`
-                    : "rgba(255,255,255,0.04)",
-                  border: `1.5px solid ${isReached ? `${nodeAccent}99` : "rgba(255,255,255,0.1)"}`,
-                  boxShadow: isReached
-                    ? `0 ${s(12)}px ${s(32)}px rgba(0,0,0,0.45), 0 0 ${s(22)}px ${nodeAccent}33`
-                    : "none",
-                  opacity: 0.35 + 0.65 * nodeReveal,
-                  transform: `translateX(${s((1 - nodeReveal) * 28)}px)`,
-                }}
-              >
+                  <span
+                    style={{
+                      width: "42%",
+                      height: "42%",
+                      borderRadius: "50%",
+                      background: colorWash(
+                        color,
+                        completed ? 100 : active ? 80 : 40,
+                      ),
+                    }}
+                  />
+                </div>
                 <div
                   style={{
-                    width: s(56),
-                    height: s(56),
-                    borderRadius: s(14),
-                    display: "flex",
+                    position: "relative",
+                    display: "grid",
+                    gridTemplateColumns: "min(9cqw, 10cqh) minmax(0, 1fr)",
                     alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: s(22),
-                    fontWeight: 800,
-                    color: "#fff",
-                    background: isReached ? nodeAccent : "rgba(255,255,255,0.1)",
-                    boxShadow: isReached ? `0 0 ${s(16)}px ${nodeAccent}88` : "none",
-                    flexShrink: 0,
+                    minHeight: 0,
+                    padding: "0 min(1.5cqw, 1.9cqh)",
+                    marginBlock: "0.5cqh",
+                    border: `${strokeWidth * 0.35}px solid ${colorWash(color, active ? 54 : 18)}`,
+                    borderLeft: `${strokeWidth * (active ? 1.14 : 0.68)}px solid ${colorWash(color, active ? 92 : 30)}`,
+                    borderRadius: "min(0.65cqw, 0.78cqh)",
+                    background: `linear-gradient(90deg, ${colorWash(color, active ? 15 : 5)}, ${palette.cardBg} 56%)`,
+                    transform: `translateX(${(1 - reveal) * 1.3}cqw)`,
+                    opacity: 0.68 + 0.32 * reveal,
                   }}
                 >
-                  {node.step}
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
                   <div
                     style={{
-                      fontSize: s(30),
-                      fontWeight: 700,
-                      marginBottom: s(4),
+                      fontFamily: FONT_STACKS.mono,
+                      color: light
+                        ? palette.text
+                        : active
+                          ? color
+                          : palette.muted,
+                      fontSize: "min(3.5cqw, 4.1cqh)",
+                      fontWeight: 750,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
                     }}
                   >
-                    {node.title}
+                    {node.step}
                   </div>
-                  {node.subtitle && (
+                  <div style={{ minWidth: 0, overflow: "hidden" }}>
                     <div
                       style={{
-                        fontSize: s(21),
-                        color: palette.muted,
-                        lineHeight: 1.35,
+                        fontSize: `min(3.85cqw, ${node.title.length > 26 ? "3.3cqh" : nodeTitleSize})`,
+                        fontWeight: 720,
+                        lineHeight: 1.15,
+                        overflowWrap: "anywhere",
                       }}
                     >
-                      {node.subtitle}
+                      {node.title}
                     </div>
-                  )}
+                    {node.subtitle && (
+                      <div
+                        style={{
+                          marginTop: "0.4cqh",
+                          color: palette.muted,
+                          fontSize: "min(2.6cqw, 2.75cqh)",
+                          lineHeight: 1.18,
+                          overflowWrap: "anywhere",
+                        }}
+                      >
+                        {node.subtitle}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <span
-                  style={{
-                    padding: `${s(5)}px ${s(12)}px`,
-                    borderRadius: s(999),
-                    fontSize: s(16),
-                    fontWeight: 700,
-                    color: isCompleted
-                      ? "#30d158"
-                      : isReached
-                        ? props.glowColor
-                        : "rgba(255,255,255,0.4)",
-                    background: isCompleted
-                      ? "rgba(48,209,88,0.16)"
-                      : isReached
-                        ? `${nodeAccent}26`
-                        : "rgba(255,255,255,0.06)",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {isCompleted ? "已完成 ✓" : isReached ? "执行中 ⚡" : "待执行"}
-                </span>
               </div>
+            );
+          })}
+        </div>
+
+        <div
+          aria-hidden="true"
+          style={{
+            display: "grid",
+            gridTemplateColumns: `repeat(${nodes.length}, minmax(0, 1fr))`,
+            gap: "min(0.7cqw, 1cqh)",
+            height: strokeWidth * 0.65,
+          }}
+        >
+          {nodes.map((node, index) => (
+            <div
+              key={node.id}
+              style={{
+                position: "relative",
+                background: colorWash(node.accentColor || accentColor, 22),
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  width: `${clamp01(timelineProgress * nodes.length - index) * 100}%`,
+                  height: "100%",
+                  background: node.accentColor || accentColor,
+                }}
+              />
             </div>
-          );
-        })}
+          ))}
+        </div>
       </div>
     </div>
   );
