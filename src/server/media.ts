@@ -5,14 +5,16 @@ import ffmpegStatic from "ffmpeg-static";
 import probeStatic from "ffprobe-static";
 import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
-import { frameSize } from "../core/time.js";
-import type { Beat, MediaAsset, Project } from "../core/types.js";
-import { toSrt } from "../core/subtitles.js";
+import type { Beat, MediaAsset, Clip } from "../core/types.js";
 
 const unpack = (file: string) =>
   file.replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
-const ffprobe = unpack((probeStatic as { path: string }).path);
-const ffmpeg = unpack(ffmpegStatic as unknown as string);
+const ffprobe = unpack(
+  process.env.AUTO_STUDIO_FFPROBE || (probeStatic as { path: string }).path,
+);
+const ffmpeg = unpack(
+  process.env.AUTO_STUDIO_FFMPEG || (ffmpegStatic as unknown as string),
+);
 export const binaries = { ffmpeg, ffprobe };
 
 export function run(
@@ -189,222 +191,24 @@ export async function detectSilence(asset: MediaAsset): Promise<Beat[]> {
     }))
     .filter((b) => b.sourceOutMs - b.sourceInMs >= 300);
 }
-export async function renderProject(
-  p: Project,
-  signal: AbortSignal,
-  progress: (value: number, phase: string) => void,
+/** Still-preview composition; keep crop/fade semantics aligned with Go media.go. */
+export function videoFilter(
+  c: Clip,
+  width: number,
+  height: number,
+  atLocalMs?: number,
 ) {
-  const clips = p.clips
-    .filter((c) => c.track === "video")
-    .sort((a, b) => a.timelineInMs - b.timelineInMs);
-  if (!clips.length) throw new AppError("no_video", "时间线上没有视频或图片");
-  const { width, height } = frameSize(p.aspect, "1080");
-  const temp = path.join(p.directory, "render", nid("job"));
-  const outDir = path.join(p.directory, "exports");
-  await fs.mkdir(temp, { recursive: true });
-  await fs.mkdir(outDir, { recursive: true });
-  const parts: string[] = [];
-  let cursor = 0;
-  const encode = [
-    "-c:v",
-    "libx264",
-    "-preset",
-    "veryfast",
-    "-crf",
-    "20",
-    "-pix_fmt",
-    "yuv420p",
-    "-r",
-    String(p.fps),
-    "-c:a",
-    "aac",
-    "-b:a",
-    "160k",
-    "-ar",
-    "48000",
-    "-ac",
-    "2",
-  ];
-  const output = path.join(outDir, "成片-" + nid("export") + ".mp4");
-  try {
-    for (let i = 0; i < clips.length; i++) {
-      const c = clips[i];
-      const a = p.assets.find((a) => a.id === c.assetId);
-      if (!a || a.status !== "ready")
-        throw new AppError(
-          "missing",
-          "素材缺失，先重新导入：" + (a?.name || c.assetId),
-        );
-      if (c.timelineInMs < cursor - 30)
-        throw new AppError("overlap", "视频片段存在重叠，请先调整时间线");
-      if (c.timelineInMs > cursor + 30) {
-        const blank = path.join(temp, "gap" + i + ".mp4");
-        await run(
-          ffmpeg,
-          [
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=black:s=" + width + "x" + height + ":r=" + p.fps,
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=r=48000:cl=stereo",
-            "-t",
-            String((c.timelineInMs - cursor) / 1000),
-            ...encode,
-            "-shortest",
-            blank,
-          ],
-          signal,
-        );
-        parts.push(blank);
-      }
-      const part = path.join(temp, i + ".mp4");
-      const duration = (c.sourceOutMs - c.sourceInMs) / 1000;
-      const args = ["-hide_banner", "-loglevel", "error", "-y"];
-      if (a.kind === "image") args.push("-loop", "1");
-      else args.push("-ss", String(c.sourceInMs / 1000));
-      args.push("-i", a.path);
-      const imported =
-        c.importedAudioAssetId &&
-        p.assets.find((a) => a.id === c.importedAudioAssetId);
-      const native = c.audioStatus === "native" && a.hasAudio;
-      if (imported)
-        args.push("-ss", String(c.sourceInMs / 1000), "-i", imported.path);
-      else if (!native)
-        args.push("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo");
-      let vf =
-        "scale=" +
-        width +
-        ":" +
-        height +
-        ":force_original_aspect_ratio=increase,crop=" +
-        width +
-        ":" +
-        height +
-        ":(iw-ow)*" +
-        c.cropX +
-        ":(ih-oh)*" +
-        c.cropY +
-        ",setsar=1";
-      if (c.transitionIn)
-        vf += ",fade=t=in:d=" + c.transitionIn.durationMs / 1000;
-      args.push(
-        "-t",
-        String(duration),
-        "-map",
-        "0:v:0",
-        "-map",
-        imported || !native ? "1:a:0" : "0:a:0",
-        "-vf",
-        vf,
-        "-af",
-        "volume=" + c.volume + ",apad",
-        ...encode,
-        "-shortest",
-        part,
+  let filter = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-ow)*${c.cropX}:(ih-oh)*${c.cropY},setsar=1`;
+  if (c.transitionIn) {
+    if (atLocalMs === undefined)
+      filter += `,fade=t=in:d=${c.transitionIn.durationMs / 1000}`;
+    else {
+      const gain = Math.min(
+        1,
+        Math.max(0, atLocalMs / c.transitionIn.durationMs),
       );
-      await run(ffmpeg, args, signal);
-      parts.push(part);
-      cursor = c.timelineInMs + duration * 1000;
-      progress(
-        ((i + 1) / (clips.length + 1)) * 90,
-        "渲染片段 " + (i + 1) + "/" + clips.length,
-      );
+      filter += `,lutrgb=r=val*${gain}:g=val*${gain}:b=val*${gain}`;
     }
-    const list = path.join(temp, "list.txt");
-    await fs.writeFile(
-      list,
-      parts.map((f) => "file '" + f.replace(/'/g, "'\\''") + "'").join("\n"),
-    );
-    const joined = path.join(temp, "joined.mp4");
-    await run(
-      ffmpeg,
-      [
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        list,
-        "-c",
-        "copy",
-        "-movflags",
-        "+faststart",
-        joined,
-      ],
-      signal,
-    );
-    const audio = p.clips
-      .filter((c) => c.track === "audio")
-      .sort((a, b) => a.timelineInMs - b.timelineInMs);
-    if (audio.length) {
-      const args = ["-y", "-i", joined];
-      const labels = ["[0:a]"];
-      const filters: string[] = [];
-      audio.forEach((c, i) => {
-        const a = p.assets.find((a) => a.id === c.assetId);
-        if (!a || a.status !== "ready")
-          throw new AppError("missing_audio", "背景音频缺失");
-        args.push(
-          "-ss",
-          String(c.sourceInMs / 1000),
-          "-t",
-          String((c.sourceOutMs - c.sourceInMs) / 1000),
-          "-i",
-          a.path,
-        );
-        filters.push(
-          "[" +
-            (i + 1) +
-            ":a]volume=" +
-            c.volume +
-            ",adelay=" +
-            Math.round(c.timelineInMs) +
-            ":all=1[a" +
-            i +
-            "]",
-        );
-        labels.push("[a" + i + "]");
-      });
-      filters.push(
-        labels.join("") +
-          "amix=inputs=" +
-          labels.length +
-          ":duration=first:normalize=0[mix]",
-      );
-      await run(
-        ffmpeg,
-        [
-          ...args,
-          "-filter_complex",
-          filters.join(";"),
-          "-map",
-          "0:v",
-          "-map",
-          "[mix]",
-          "-c:v",
-          "copy",
-          "-c:a",
-          "aac",
-          "-movflags",
-          "+faststart",
-          output,
-        ],
-        signal,
-      );
-    } else await fs.rename(joined, output);
-    await fs.writeFile(output.replace(/\.mp4$/, ".srt"), toSrt(p));
-    progress(100, "导出完成");
-    return output;
-  } catch (e) {
-    await fs.rm(output, { force: true });
-    await fs.rm(output.replace(/\.mp4$/, ".srt"), { force: true });
-    throw e;
-  } finally {
-    await fs.rm(temp, { recursive: true, force: true });
   }
+  return filter;
 }

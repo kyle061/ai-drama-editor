@@ -1,5 +1,5 @@
 appId: com.jingxu.editor
-productName: 镜叙
+productName: AI Auto Studio
 directories:
   output: release
 files:
@@ -9,9 +9,19 @@ files:
 asarUnpack:
   - node_modules/ffmpeg-static/**
   - node_modules/ffprobe-static/**
+extraResources:
+  - from: .tools/backend
+    to: backend
+  - from: .tools/ai-service
+    to: ai-service
 mac:
   category: public.app-category.video
   target: [dmg]
+  # A null identity leaves Electron's old resource seal invalid after repacking.
+  # Development builds still need a complete ad-hoc seal; this is not notarization.
+  identity: '-'
+  hardenedRuntime: false
+  strictVerify: true
 win:
   target: [nsis]
 nsis:

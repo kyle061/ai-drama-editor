@@ -6,17 +6,25 @@ import { applyCommands } from "../core/edit.js";
 import { contentSnapshot, restoreContent } from "../core/content.js";
 import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
+import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
+import type { EdlRenderer } from "./renderEdl.js";
+import type { AssemblyInput } from "../core/workflow.js";
+import type {
+  AssistantInput,
+  AssistantTranscript,
+  AssistantExecutor,
+  AssistantRun,
+  AssistantReport,
+  RoughCutOptions,
+  RoughCutResult,
+  RoughCutReview,
+} from "../core/assistant.js";
 import {
   buildEditPlan,
   buildGeneratePlan,
   planFromAiOperations,
 } from "../core/planner.js";
-import {
-  cueRange,
-  ensureTranslations,
-  parseSrt,
-  timelineDurationMs,
-} from "../core/subtitles.js";
+import { ensureTranslations, timelineDurationMs } from "../core/subtitles.js";
 import type {
   Command,
   Project,
@@ -26,11 +34,13 @@ import type {
   Job,
   Clip,
   MediaAsset,
+  AtomicOperationRecord,
+  CueStyle,
 } from "../core/types.js";
 import type { Store } from "./store.js";
-import type { AI } from "./ai.js";
+import type { ModelGateway } from "./ai.js";
 import { parseJson } from "./ai.js";
-import { detectSilence, probe, renderProject, thumbnail } from "./media.js";
+import { detectSilence, probe, thumbnail } from "./media.js";
 
 export const newClip = (p: Project, a: MediaAsset): Clip => ({
   id: nid("clip"),
@@ -48,12 +58,71 @@ export const newClip = (p: Project, a: MediaAsset): Clip => ({
   cropY: 0.5,
   audioStatus: a.hasAudio ? "native" : "none",
 });
+export type CommandExecutor = (
+  p: Project,
+  commands: Command[],
+) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>;
+export interface RecoveryExecutor {
+  history: (project: Project, redo: boolean) => Promise<Project>;
+  restoreEdl: (project: Project, edl: unknown) => Promise<Project>;
+}
+export type ImportExecutor = (
+  project: Project,
+  file: string,
+  name: string,
+  audioRole?: string,
+) => Promise<{
+  project: Project;
+  operations: AtomicOperationRecord[];
+  warnings: string[];
+}>;
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
   constructor(
     public store: Store,
-    public ai: AI,
+    public ai: ModelGateway,
+    private renderer?: EdlRenderer,
+    public commandExecutor?: CommandExecutor,
+    public importer?: ImportExecutor,
+    public captionMapper?: (
+      p: Project,
+      assetId: string,
+      segments: {
+        startMs: number;
+        endMs: number;
+        text: string;
+        language: string;
+      }[],
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public captionStyler?: (
+      p: Project,
+      style: CueStyle,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public recovery?: RecoveryExecutor,
+    public productionCaptionMapper?: (
+      p: Project,
+      taskId: string,
+      nodeId: string,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public productionAssembler?: (
+      p: Project,
+      input: AssemblyInput,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public assistant?: AssistantExecutor,
+    public batchExecutor?: (
+      project: Project,
+      request: unknown,
+    ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
+    public overlayPreparer?: (
+      project: Project,
+      assetId: string,
+      atMs: number,
+    ) => Promise<{ commands: Command[] }>,
+    public musicFitPreparer?: (
+      project: Project,
+      clipId: string,
+    ) => Promise<{ commands: Command[] }>,
   ) {}
   assertIdle(p: Project) {
     if (this.busy.has(p.id) || this.running.has(p.id))
@@ -66,7 +135,7 @@ export class Engine {
   }
   async mutate(p: Project, commands: Command[], label: string) {
     this.assertIdle(p);
-    const next = applyCommands(p, commands).project;
+    const { project: next, operations } = await this.apply(p, commands);
     this.snapshot(p);
     p.clips = next.clips;
     p.cues = next.cues;
@@ -77,9 +146,15 @@ export class Engine {
       at: new Date().toISOString(),
       label,
       impact: "工程编辑已保存",
+      operations,
     });
     await this.store.save(p);
     return p;
+  }
+  async apply(p: Project, commands: Command[]) {
+    return this.commandExecutor
+      ? this.commandExecutor(p, commands)
+      : applyCommands(p, commands);
   }
   invalidate(p: Project) {
     const plan = p.plans.find((x) => x.id === p.activePlanId);
@@ -93,6 +168,15 @@ export class Engine {
   }
   async history(p: Project, redo: boolean) {
     this.assertIdle(p);
+    if (this.recovery) {
+      const next = await this.recovery.history(p, redo);
+      // Mirror the full result, including removal of optional snapshot fields.
+      // Go alone applies snapshot and remote-side-effect recovery rules.
+      for (const key of Object.keys(p)) Reflect.deleteProperty(p, key);
+      Object.assign(p, next);
+      await this.store.save(p);
+      return p;
+    }
     const from = redo ? p.redoStack : p.undoStack;
     const to = redo ? p.undoStack : p.redoStack;
     const previous = from.pop();
@@ -114,37 +198,351 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
-  async imported(p: Project, file: string, name: string) {
+  async restoreEdl(p: Project, edl: unknown) {
     this.assertIdle(p);
-    if (/\.srt$/i.test(name)) {
-      this.snapshot(p);
-      const cues = parseSrt(await fs.readFile(file, "utf8"), p.sourceLanguage);
-      for (const cue of cues) {
-        const range = cueRange(cue, p.clips)!;
-        const matching = p.clips.find(
-          (c) =>
-            c.track === "video" &&
-            range.inMs >= c.timelineInMs &&
-            range.outMs <= c.timelineInMs + c.sourceOutMs - c.sourceInMs,
-        );
-        if (matching) {
-          cue.clipId = matching.id;
-          cue.offsetInClipMs = range.inMs - matching.timelineInMs;
-          delete cue.absoluteInMs;
-        }
-      }
-      p.cues.push(...cues);
-      this.invalidate(p);
-    } else {
-      const asset = await probe(file, name);
-      await thumbnail(asset, path.join(p.directory, "thumbnails")).catch(
-        () => {},
+    const next = this.recovery
+      ? await this.recovery.restoreEdl(p, edl)
+      : structuredClone(p);
+    if (!this.recovery) restoreEdlContent(next, edl);
+    this.snapshot(p);
+    p.clips = next.clips;
+    p.cues = next.cues;
+    p.name = next.name;
+    p.aspect = next.aspect;
+    p.fps = next.fps;
+    this.invalidate(p);
+    await this.store.save(p);
+    return p;
+  }
+  async imported(p: Project, file: string, name: string, audioRole = "") {
+    this.assertIdle(p);
+    if (!this.importer)
+      throw new AppError("backend", "缺少 Go 导入服务，请重新启动应用");
+    const result = await this.importer(p, file, name, audioRole);
+    this.snapshot(p);
+    p.assets = result.project.assets;
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: `导入 ${name}`,
+      impact: result.warnings.length
+        ? result.warnings.join("；")
+        : "导入结果已通过 Go 与 EDL 校验",
+      operations: result.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  assistantRun?: AssistantRun;
+  assistantReport?: AssistantReport;
+  async assistEdit(p: Project, input: AssistantInput) {
+    const { signal, onProgress } = this.assistantRun || {};
+    signal?.throwIfAborted();
+    onProgress?.({
+      stage: "checking",
+      detail: "检查时间线、所选功能与发送授权",
+    });
+    this.assertIdle(p);
+    if (!this.assistant)
+      throw new AppError("backend", "缺少AI剪辑执行服务，请重新启动应用");
+    let context = await this.assistant.context(p, input, []);
+    // Preflight all selected services before sending either kind of content.
+    this.ai.preflightAssistant(input);
+    const transcripts: AssistantTranscript[] = [];
+    for (const [index, asset] of context.assets.entries()) {
+      signal?.throwIfAborted();
+      const speech = this.ai.speechTaskStatus();
+      onProgress?.({
+        stage: "transcribing",
+        detail: `识别原声 ${index + 1}/${context.assets.length} · ${asset.name}`,
+        provider: speech.providerName,
+        model: speech.model,
+      });
+      const value = await this.ai.transcribe(
+        p.id,
+        asset.id,
+        asset.path,
+        input.language,
+        true,
+        signal,
       );
-      this.snapshot(p);
-      p.assets.push(asset);
-      p.clips.push(newClip(p, asset));
-      this.invalidate(p);
+      transcripts.push({ assetId: asset.id, segments: value.segments });
     }
+    context = await this.assistant.context(p, input, transcripts);
+    signal?.throwIfAborted();
+    if (input.autoCut) {
+      const status = this.ai.textTaskStatus("plan");
+      onProgress?.({
+        stage: "planning",
+        detail: "请求完整剪辑方案，等待模型返回",
+        provider: status.providerName,
+        model: status.model,
+      });
+    }
+    const reply = input.autoCut
+      ? await this.ai.chat("plan", context.system, context.input, true, signal)
+      : "";
+    signal?.throwIfAborted();
+    onProgress?.({
+      stage: "validating",
+      detail: "模型已返回，校验完整句段、源范围、锁定与同步关系",
+    });
+    const result = await this.assistant.prepare(p, input, transcripts, reply);
+    signal?.throwIfAborted();
+    return this.applyAssistantResult(p, result);
+  }
+  async overlay(p: Project, assetId: string, atMs: number) {
+    this.assertIdle(p);
+    if (!this.overlayPreparer)
+      throw new AppError("backend", "缺少Go画面布局服务");
+    const result = await this.overlayPreparer(p, assetId, atMs);
+    return this.mutate(p, result.commands, "添加画中画");
+  }
+  async fitMusic(p: Project, clipId: string) {
+    this.assertIdle(p);
+    if (!this.musicFitPreparer)
+      throw new AppError("backend", "缺少 Go 音乐裁切服务");
+    const { commands } = await this.musicFitPreparer(p, clipId);
+    return this.mutate(p, commands, "对齐视频结尾");
+  }
+  async batchEdit(p: Project, request: unknown) {
+    this.assertIdle(p);
+    if (!this.batchExecutor)
+      throw new AppError("backend", "缺少Go批量编辑服务");
+    const result = await this.batchExecutor(p, request);
+    this.snapshot(p);
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "批量编辑",
+      impact: "基础MEP ops转换；整体预览后提交",
+      operations: result.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async savedAssistant(p: Project, taskId: string) {
+    this.assertIdle(p);
+    if (!this.assistant?.saved)
+      throw new AppError("backend", "缺少已保存方案执行服务");
+    const result = await this.assistant.saved(p, taskId);
+    return this.applyAssistantResult(p, result, taskId);
+  }
+  roughCutSourceHashes?: Record<string, string>;
+  roughCutReview?: RoughCutReview;
+  sceneSplitSourceHashes?: Record<string, string>;
+  async sceneSplit(p: Project, clipId: string) {
+    this.assertIdle(p);
+    if (!this.assistant?.sceneSplit)
+      throw new AppError("backend", "缺少本地镜头检测服务");
+    const signal = this.assistantRun?.signal;
+    const result = await this.assistant.sceneSplit(p, clipId, signal);
+    signal?.throwIfAborted();
+    const count = result.operations.length;
+    if (count && !Object.keys(result.sourceHashes || {}).length)
+      throw new AppError("backend", "镜头检测缺少源素材校验结果");
+    this.sceneSplitSourceHashes = count ? result.sourceHashes : undefined;
+    return this.applyAssistantResult(
+      p,
+      {
+        project: { ...p, clips: result.clips, cues: result.cues },
+        operations: result.operations,
+        report: {
+          summary: count
+            ? `检测到 ${count} 个可分割的画面切点。分割保留原有内容和时长。`
+            : "所选片段内没有可分割的画面切点。",
+          summarySource: "validated-result",
+          durationMs: timelineDurationMs(result.clips),
+          subtitleCount: result.cues.length,
+          clips: [],
+          removedClipIds: [],
+        },
+      },
+      undefined,
+      "按镜头分割",
+    );
+  }
+  async openingTitle(
+    p: Project,
+    options: import("../core/assistant.js").OpeningTitleOptions,
+  ) {
+    this.assertIdle(p);
+    if (!this.assistant?.openingTitle)
+      throw new AppError("backend", "缺少本地片头标题服务");
+    const result = await this.assistant.openingTitle(p, options);
+    return this.applyAssistantResult(
+      p,
+      result,
+      undefined,
+      options.cueId ? "更新片头标题" : "添加片头标题",
+    );
+  }
+  async roughCut(p: Project, options: RoughCutOptions) {
+    this.assertIdle(p);
+    if (!this.assistant?.roughCut)
+      throw new AppError("backend", "缺少本地停顿检测服务");
+    const result = await this.assistant.roughCut(
+      p,
+      options,
+      this.assistantRun?.signal,
+    );
+    return this.stageRoughCut(p, options, [], result);
+  }
+  async selectRoughCut(
+    p: Project,
+    review: RoughCutReview,
+    sourceHashes: Record<string, string>,
+  ) {
+    this.assertIdle(p);
+    if (!this.assistant?.selectRoughCut)
+      throw new AppError("backend", "缺少本地停顿调整服务");
+    const result = await this.assistant.selectRoughCut(
+      p,
+      review,
+      sourceHashes,
+      this.assistantRun?.signal,
+    );
+    return this.stageRoughCut(p, review.options, review.excludedIds, result);
+  }
+  private async stageRoughCut(
+    p: Project,
+    options: RoughCutOptions,
+    excludedIds: string[],
+    result: RoughCutResult,
+  ) {
+    this.assistantRun?.signal?.throwIfAborted();
+    if (
+      !Array.isArray(result.candidates) ||
+      ((result.operations.length || result.candidates.length) &&
+        !Object.keys(result.sourceHashes || {}).length)
+    )
+      throw new AppError("backend", "停顿检测缺少源文件校验结果，请重新检测");
+    this.roughCutSourceHashes = result.sourceHashes;
+    this.roughCutReview = {
+      options,
+      candidates: result.candidates,
+      excludedIds,
+    };
+    return this.applyAssistantResult(p, result, undefined, "去掉长停顿");
+  }
+  async validateSavedAssistant(p: Project, taskId: string) {
+    if (!this.assistant?.saved)
+      throw new AppError("backend", "缺少已保存方案执行服务");
+    await this.assistant.saved(p, taskId);
+  }
+  private async applyAssistantResult(
+    p: Project,
+    result: {
+      project: Project;
+      operations: AtomicOperationRecord[];
+      report: AssistantReport;
+    },
+    taskId?: string,
+    label = "AI剪辑与字幕",
+  ) {
+    this.assistantReport = result.report;
+    this.snapshot(p);
+    p.clips = result.project.clips;
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      assistantReport: result.report,
+      assistantTaskId: taskId,
+      label,
+      impact: result.report.summary,
+      operations: result.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async transcribe(p: Project, assetId: string, language: string) {
+    this.assertIdle(p);
+    const asset = p.assets.find(
+      (a) => a.id === assetId && a.status === "ready" && a.hasAudio,
+    );
+    if (!asset) throw new AppError("audio", "请选择带音轨的可用素材");
+    if (!this.captionMapper)
+      throw new AppError("backend", "缺少 Go 字幕执行服务");
+    const result = await this.ai.transcribe(
+      p.id,
+      asset.id,
+      asset.path,
+      language,
+    );
+    const mapped = await this.captionMapper(p, assetId, result.segments);
+    this.snapshot(p);
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "应用语音转写字幕",
+      impact: `真实转写 ${result.chunks} 段，复用 ${result.cachedChunks} 段缓存；字幕需人工校对`,
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async productionCaptions(p: Project, taskId: string, nodeId: string) {
+    this.assertIdle(p);
+    if (!this.productionCaptionMapper)
+      throw new AppError("backend", "缺少已审核字幕执行服务");
+    const mapped = await this.productionCaptionMapper(p, taskId, nodeId);
+    this.snapshot(p);
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "应用已审核配音字幕",
+      impact: "复用已保存的真实时间戳；确认不会重新转写",
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async productionAssembly(p: Project, input: AssemblyInput) {
+    this.assertIdle(p);
+    if (!this.productionAssembler)
+      throw new AppError("backend", "缺少分镜组合执行服务");
+    const mapped = await this.productionAssembler(p, input);
+    this.snapshot(p);
+    p.clips = mapped.project.clips;
+    p.cues = mapped.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "组合分镜画面、配音和字幕",
+      impact: "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
+      operations: mapped.operations,
+    });
+    await this.store.save(p);
+    return p;
+  }
+  async captionStyle(p: Project, style: CueStyle) {
+    this.assertIdle(p);
+    if (!this.captionStyler)
+      throw new AppError("backend", "缺少 Go 字幕样式服务");
+    const result = await this.captionStyler(p, style);
+    this.snapshot(p);
+    p.cues = result.project.cues;
+    this.invalidate(p);
+    p.history.push({
+      id: nid("history"),
+      at: new Date().toISOString(),
+      label: "统一字幕样式",
+      impact: "应用到已有字幕；可撤销",
+      operations: result.operations,
+    });
     await this.store.save(p);
     return p;
   }
@@ -466,6 +864,7 @@ export class Engine {
           break;
         }
         p.execution.phase = "running";
+        let stepOperations: AtomicOperationRecord[] = [];
         if (step.kind === "generate") {
           const existing = p.generationTasks.some(
             (t) => t.planId === plan.id && t.shotId === step.shotId,
@@ -526,7 +925,11 @@ export class Engine {
               });
           }
         } else if (step.commands.length) {
-          const result = applyCommands(p, step.commands).project;
+          const { project: result, operations } = await this.apply(
+            p,
+            step.commands,
+          );
+          stepOperations = operations;
           p.clips = result.clips;
           p.cues = result.cues;
         }
@@ -536,6 +939,7 @@ export class Engine {
           id: nid("history"),
           at: new Date().toISOString(),
           label: step.action,
+          operations: stepOperations,
           impact: step.impact,
         });
         await this.store.save(p);
@@ -718,16 +1122,25 @@ export class Engine {
       "等待超时。远程任务保留，继续执行时查询原任务",
     );
   }
-  async export(p: Project) {
+  async export(p: Project, subtitleMode: "sidecar" | "burn-in" = "sidecar") {
     this.assertIdle(p);
+    if (!this.renderer) throw new AppError("renderer", "缺少 Go 导出服务");
+    const edl = toProtocolEdl(p);
+    edl.render.subtitleMode = subtitleMode;
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");
     const snapshot = structuredClone(p);
-    void renderProject(snapshot, control.signal, (n, phase) => {
-      job.progress = n;
-      job.phase = phase;
-    })
+    void this.renderer(
+      job.id,
+      edl,
+      snapshot.assets,
+      control.signal,
+      (n, phase) => {
+        job.progress = n;
+        job.phase = phase;
+      },
+    )
       .then(async (file) => {
         job.state = "completed";
         job.outputPath = file;
@@ -741,7 +1154,11 @@ export class Engine {
         });
       })
       .catch((e) => {
-        job.state = control.signal.aborted ? "cancelled" : "failed";
+        job.state =
+          (e instanceof AppError && e.code === "render_cancelled") ||
+          (e instanceof Error && e.name === "AbortError")
+            ? "cancelled"
+            : "failed";
         job.error = this.ai.safeError(e);
       })
       .finally(async () => {
@@ -752,6 +1169,7 @@ export class Engine {
   }
   shutdown() {
     for (const controller of this.running.values()) controller.abort();
+    this.ai.shutdown();
   }
   cancelExport(p: Project) {
     this.running.get(p.id)?.abort();

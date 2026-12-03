@@ -5,9 +5,11 @@ import path from "node:path";
 import os from "node:os";
 import { Store } from "../src/server/store.js";
 import { AI } from "../src/server/ai.js";
-import { Engine } from "../src/server/engine.js";
+import { Engine, newClip } from "../src/server/engine.js";
+import { OperationService } from "../src/server/operations.js";
 import { run, binaries } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
+import { withProviderPermissions } from "../src/core/permissions.js";
 let root: string;
 let remote: http.Server;
 let store: Store;
@@ -16,6 +18,7 @@ let engine: Engine;
 let bytes: Buffer;
 let submitted = 0;
 let queries = 0;
+let textRequests = 0;
 let remoteState = "completed";
 async function stopped(p: Project) {
   for (let i = 0; i < 150; i++) {
@@ -72,6 +75,7 @@ beforeAll(async () => {
     } else if (req.url === "/v1/models")
       res.end(JSON.stringify({ data: [{ id: "local-fixture-model" }] }));
     else if (req.url === "/v1/chat/completions") {
+      textRequests++;
       const data = JSON.parse(body);
       expect(data.model).toBe("local-fixture-model");
       res.end(
@@ -123,6 +127,102 @@ afterAll(async () => {
   if (root) await fs.rm(root, { recursive: true, force: true });
 });
 describe("模拟供应商协议与远程任务一致性", () => {
+  it("Gateway 逐次检查已保存的服务权限：授权后可复用，撤销后阻止请求", async () => {
+    const previous = structuredClone(store.settings);
+    const denied = { text: false, audio: false, frames: false, video: false };
+    const before = textRequests;
+    try {
+      store.settings.assignments.translate = "openai";
+      store.settings.dataScope = withProviderPermissions(
+        store.settings.dataScope,
+        {
+          openai: { ...denied, audio: true },
+          compatible: { ...denied, text: true, frames: true },
+        },
+      );
+      const provider = ai.getProvider("openai");
+      expect(() => ai.authorize(provider, "audio")).not.toThrow();
+      expect(() => ai.authorize(provider, "frames")).toThrow(/关键帧/);
+      await expect(ai.translate("原文", "zh", "en")).rejects.toThrow(/允许/);
+      expect(textRequests).toBe(before);
+      store.settings.dataScope.providerPermissions!.openai.text = true;
+      expect(await ai.translate("原文", "zh", "en")).toBe("A translated line");
+      expect(await ai.translate("原文二", "zh", "en")).toBe(
+        "A translated line",
+      );
+      expect(textRequests).toBe(before + 2);
+      store.settings.dataScope.providerPermissions!.openai.text = false;
+      await expect(ai.translate("原文三", "zh", "en")).rejects.toThrow(/允许/);
+      expect(textRequests).toBe(before + 2);
+    } finally {
+      store.settings = previous;
+    }
+  });
+  it("规划检查实际任务分配和模型，失败不请求供应商或伪造方案", async () => {
+    const previous = structuredClone(store.settings);
+    const calls = textRequests;
+    try {
+      const openai = store.settings.providers.find((p) => p.id === "openai")!;
+      const compatible = store.settings.providers.find(
+        (p) => p.id === "compatible",
+      )!;
+      openai.model = " ";
+      store.settings.assignments.plan = openai.id;
+      expect(ai.textTaskStatus("plan")).toMatchObject({
+        ready: false,
+        code: "model",
+        providerId: "openai",
+      });
+      compatible.model = "local-fixture-model";
+      expect(ai.textTaskStatus("plan").ready).toBe(false);
+      const p = await store.create("规划配置验证", "edit", "9:16");
+      const fixtureAsset = {
+        id: "fixture",
+        name: "mock-service-output.mp4",
+        path: path.join(root, "mock-service-output.mp4"),
+        kind: "video" as const,
+        durationMs: 2000,
+        hasAudio: false,
+        status: "ready" as const,
+        origin: "import" as const,
+        analysisStatus: "none" as const,
+        fingerprint: { size: bytes.length, mtimeMs: 0 },
+      };
+      p.assets.push(fixtureAsset);
+      p.clips.push(newClip(p, fixtureAsset));
+      await engine.plan(p, "本地测试", 3000, false);
+      const existing = p.activePlanId;
+      await expect(engine.plan(p, "在线测试", 3000, true)).rejects.toThrow(
+        /选择模型/,
+      );
+      expect(p.activePlanId).toBe(existing);
+      expect(p.plans).toHaveLength(1);
+      expect(textRequests).toBe(calls);
+      store.settings.assignments.plan = compatible.id;
+      expect(ai.textTaskStatus("plan")).toMatchObject({
+        ready: true,
+        providerId: compatible.id,
+        model: compatible.model,
+      });
+      compatible.enabled = false;
+      expect(ai.textTaskStatus("plan").code).toBe("provider");
+      compatible.enabled = true;
+      compatible.baseUrl = "invalid";
+      expect(ai.textTaskStatus("plan").code).toBe("base_url");
+      compatible.baseUrl = "https://example.com/v1";
+      expect(ai.textTaskStatus("plan").code).toBe("key");
+      await ai.setKey(compatible.id, "test-only-key");
+      expect(ai.textTaskStatus("plan").ready).toBe(true);
+      store.settings.dataScope.authorizedProviderIds = [];
+      expect(ai.textTaskStatus("plan").code).toBe("data_scope");
+      expect(JSON.stringify(ai.textTaskStatus("plan"))).not.toContain(
+        "test-only-key",
+      );
+    } finally {
+      store.settings = previous;
+      await ai.setKey("compatible", "");
+    }
+  });
   it("原生响应适配、模型列表和数据授权拦截", async () => {
     expect(await ai.models("openai")).toEqual(["local-fixture-model"]);
     for (const [id, expected] of [
@@ -180,6 +280,38 @@ describe("模拟供应商协议与远程任务一致性", () => {
       undefined;
     await engine.plan(p, "test", 6000, false);
     await expect(engine.start(p)).rejects.toThrow(/单价/);
+  });
+  it("翻译预览通过 Gateway 真实协议取结果，取消不落盘，确认不再次请求", async () => {
+    store.settings.assignments.translate = "openai";
+    const p = await store.create("翻译确认", "edit", "16:9");
+    const operations = new OperationService(store, engine);
+    try {
+      let preview = await operations.prepare(p, "add-cue", {
+        text: "测试原文",
+        startMs: 0,
+        durationMs: 1000,
+      });
+      const q = await operations.confirm(p, preview.id);
+      const before = textRequests;
+      preview = await operations.prepare(q, "translate", { language: "en" });
+      expect(textRequests).toBe(before + 1);
+      expect(
+        preview.after.cues.some((c) => c.text === "A translated line"),
+      ).toBe(true);
+      expect(q.cues).toHaveLength(1);
+      await operations.discard(q.id, preview.id);
+      expect(
+        JSON.parse(
+          await fs.readFile(path.join(q.directory, "project.json"), "utf8"),
+        ).cues,
+      ).toHaveLength(1);
+      preview = await operations.prepare(q, "translate", { language: "en" });
+      const next = await operations.confirm(q, preview.id);
+      expect(textRequests).toBe(before + 2);
+      expect(next.cues).toHaveLength(2);
+    } finally {
+      await operations.dispose();
+    }
   });
   it("请求错误中的密钥被脱敏", async () => {
     await ai.setKey("openai", "secret-fixture-key");

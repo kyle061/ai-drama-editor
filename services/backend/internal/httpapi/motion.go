@@ -1,0 +1,103 @@
+package httpapi
+
+import (
+	"auto-studio/backend/internal/motion"
+	"encoding/json"
+	"net/http"
+)
+
+func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.HandlerFunc) http.HandlerFunc) {
+	if store == nil {
+		return
+	}
+
+	mux.HandleFunc("GET /api/v1/motion/projects", protect(func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, store.ListProjects())
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/projects/{id}/timeline", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Timeline json.RawMessage `json:"timeline"`
+		}
+		if err := decode(w, r, &body); err != nil || len(body.Timeline) == 0 {
+			write(w, 422, map[string]string{"code": "motion_input", "error": "无效的时间线数据"})
+			return
+		}
+		meta, err := store.SaveProjectTimeline(r.PathValue("id"), body.Timeline)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_save", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"ok": true, "project": meta})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/projects/switch", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID string `json:"id"`
+		}
+		if err := decode(w, r, &body); err != nil || body.ID == "" {
+			write(w, 422, map[string]string{"code": "motion_input", "error": "缺少目标工程 ID"})
+			return
+		}
+		idx, raw, err := store.SwitchProject(body.ID)
+		if err != nil {
+			write(w, 404, map[string]string{"code": "motion_not_found", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"ok": true, "index": idx, "timeline": raw})
+	}))
+
+	mux.HandleFunc("GET /api/v1/motion/assets", protect(func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, map[string]any{"assets": store.ListAssets()})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/assets", protect(func(w http.ResponseWriter, r *http.Request) {
+		var rec motion.AssetRecord
+		if err := decode(w, r, &rec); err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": "无效的素材记录"})
+			return
+		}
+		saved, dup, err := store.UpsertAsset(rec)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"ok": true, "deduplicated": dup, "asset": saved})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/mep/validate", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.MepValidateRequest
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "mep_input", "error": "无效的 MEP 校验请求"})
+			return
+		}
+		res := motion.ValidateMepBatch(req)
+		status := 200
+		if !res.OK {
+			if res.Conflict {
+				status = 409
+			} else {
+				status = 400
+			}
+		}
+		write(w, status, res)
+	}))
+
+	mux.HandleFunc("GET /api/v1/motion/provenance", protect(func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, map[string]any{"logs": store.ListProvenance()})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/provenance", protect(func(w http.ResponseWriter, r *http.Request) {
+		var entry motion.ProvenanceEntry
+		if err := decode(w, r, &entry); err != nil {
+			write(w, 422, map[string]string{"code": "motion_prov", "error": "无效的溯源日志"})
+			return
+		}
+		saved, err := store.AppendProvenance(entry)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_prov", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"ok": true, "entry": saved})
+	}))
+}

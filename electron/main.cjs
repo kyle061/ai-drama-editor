@@ -1,28 +1,628 @@
-const { app, BrowserWindow, safeStorage, shell, dialog } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  ipcMain,
+  safeStorage,
+  session,
+  shell,
+} = require("electron");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
 const path = require("node:path");
+const { spawn } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
+
+// Isolate package verification from an already running editor and its projects.
+// Normal launches preserve Electron's existing userData location.
+if (process.env.AUTO_STUDIO_USER_DATA_DIR) {
+  app.setPath("userData", path.resolve(process.env.AUTO_STUDIO_USER_DATA_DIR));
+}
+
 let service;
 let window;
-if (!app.requestSingleInstanceLock()) app.quit();
+let ipcRegistered = false;
+let activeRender = null;
+const primaryInstance = app.requestSingleInstanceLock();
+
 app.on("second-instance", () => {
   if (window) {
     if (window.isMinimized()) window.restore();
     window.focus();
   }
 });
+
+function resolveFfmpegBin() {
+  try {
+    const bin = require("ffmpeg-static");
+    if (bin && fs.existsSync(bin)) return bin;
+  } catch {
+    // ignore
+  }
+  return "ffmpeg";
+}
+
+function sendMenuAction(action) {
+  if (window && !window.isDestroyed()) {
+    window.webContents.send("desktop:menu-action", action);
+  }
+}
+
+function setupDesktopMenu() {
+  const isMac = process.platform === "darwin";
+  const template = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: "about" },
+              { type: "separator" },
+              { role: "services" },
+              { type: "separator" },
+              { role: "hide" },
+              { role: "hideOthers" },
+              { role: "unhide" },
+              { type: "separator" },
+              { role: "quit" },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "文件",
+      submenu: [
+        {
+          label: "导入本地音频 / 视频素材…",
+          accelerator: "CmdOrCtrl+I",
+          click: () => sendMenuAction("import-media"),
+        },
+        {
+          label: "导入 SRT/VTT 字幕自动分镜…",
+          accelerator: "CmdOrCtrl+Shift+I",
+          click: () => sendMenuAction("import-subtitle"),
+        },
+        { type: "separator" },
+        {
+          label: "保存工程快照",
+          accelerator: "CmdOrCtrl+S",
+          click: () => sendMenuAction("save-snapshot"),
+        },
+        {
+          label: "导出 1080P MP4…",
+          accelerator: "CmdOrCtrl+E",
+          click: () => sendMenuAction("export-mp4"),
+        },
+        { type: "separator" },
+        isMac ? { role: "close" } : { role: "quit" },
+      ],
+    },
+    {
+      label: "编辑",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "视图",
+      submenu: [
+        {
+          label: "切换 9:16 竖屏",
+          click: () => sendMenuAction("aspect-9-16"),
+        },
+        {
+          label: "切换 16:9 横屏",
+          click: () => sendMenuAction("aspect-16-9"),
+        },
+        { type: "separator" },
+        { role: "reload" },
+        { role: "toggleDevTools" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function resolveNonOverwritingPath(targetPath) {
+  if (!fs.existsSync(targetPath)) return targetPath;
+  const dir = path.dirname(targetPath);
+  const ext = path.extname(targetPath);
+  const base = path.basename(targetPath, ext);
+  for (let i = 2; i < 1000; i++) {
+    const candidate = path.join(dir, `${base} (${i})${ext}`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(dir, `${base}_${Date.now()}${ext}`);
+}
+
+function scaleDimensionsForPreset(width, height, resolution) {
+  const shortSideTarget =
+    resolution === "720p" ? 720 : resolution === "4k" ? 2160 : 1080;
+  const curShort = Math.min(width, height) || 1080;
+  const ratio = shortSideTarget / curShort;
+  const outW = Math.max(320, Math.round((width * ratio) / 2) * 2);
+  const outH = Math.max(320, Math.round((height * ratio) / 2) * 2);
+  return { width: outW, height: outH };
+}
+
+async function renderOffscreenMp4(rawOutputPath, options = {}) {
+  if (!service?.motionWorkspace) {
+    throw new Error("桌面引擎尚未就绪");
+  }
+  const outputPath = resolveNonOverwritingPath(rawOutputPath);
+  const { timeline } = await service.motionWorkspace.readTimeline();
+  const format = options.format || "mp4";
+  const fps = Number(options.fps) || timeline.fps || 30;
+  const baseWidth = timeline.width || 1080;
+  const baseHeight = timeline.height || 1920;
+  const scaled = options.resolution
+    ? scaleDimensionsForPreset(baseWidth, baseHeight, options.resolution)
+    : { width: baseWidth, height: baseHeight };
+  const width = scaled.width;
+  const height = scaled.height;
+  const lufsTarget = Number.isFinite(Number(options.lufsTarget))
+    ? Number(options.lufsTarget)
+    : -16;
+  const durationSec = Math.max(0.5, timeline.durationSec || 10);
+  const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
+
+  const notify = (frame, stage) => {
+    if (window && !window.isDestroyed()) {
+      window.webContents.send("desktop:render-progress", {
+        frame,
+        totalFrames,
+        percent: Math.min(100, Math.round((frame / totalFrames) * 100)),
+        stage,
+      });
+    }
+  };
+
+  // Prepare audio + SFX inputs (respecting muted + fadeInSec + fadeOutSec)
+  const audioInputs = [];
+  for (const track of timeline.audioTracks || []) {
+    if (track.muted) continue;
+    let abs = track.src;
+    if (String(track.src).startsWith("/__motion/bgm/")) {
+      const u = new URL("http://127.0.0.1" + track.src);
+      const presetId = decodeURIComponent(
+        u.pathname.slice("/__motion/bgm/".length),
+      ).replace(/\.wav$/i, "");
+      const dur = Number(u.searchParams.get("duration")) || durationSec;
+      abs = await service.motionWorkspace.ensureBgm(presetId, dur);
+    } else if (String(track.src).startsWith("/__motion/media/")) {
+      const name = path.basename(
+        decodeURIComponent(track.src.slice("/__motion/media/".length)),
+      );
+      abs = path.join(service.motionWorkspace.mediaDir, name);
+    } else if (!path.isAbsolute(abs)) {
+      abs = path.resolve(service.motionWorkspace.baseDir, abs);
+    }
+    if (fs.existsSync(abs)) {
+      const clipDurationSec =
+        typeof track.end === "number" &&
+        typeof track.start === "number" &&
+        track.end > track.start
+          ? Number((track.end - track.start).toFixed(3))
+          : 0;
+      audioInputs.push({
+        file: abs,
+        role: track.role || "voiceover",
+        delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
+        sourceStart: Math.max(0, Number(track.sourceStart || 0)),
+        durationSec: clipDurationSec,
+        volume: track.volume ?? 1,
+        fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
+        fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
+      });
+    }
+  }
+
+  for (const clip of timeline.motionTrack || []) {
+    if (!clip.sfx?.name) continue;
+    const sfxFile = await service.motionWorkspace.ensureSfx(clip.sfx.name);
+    if (fs.existsSync(sfxFile)) {
+      audioInputs.push({
+        file: sfxFile,
+        role: "sfx",
+        delayMs: Math.max(
+          0,
+          Math.round((clip.start || 0) * 1000 + (clip.sfx.offsetMs || 0)),
+        ),
+        volume: clip.sfx.volume ?? 0.85,
+      });
+    }
+  }
+
+  const ffArgs = [
+    "-y",
+    "-f",
+    "image2pipe",
+    "-vcodec",
+    "png",
+    "-framerate",
+    String(fps),
+    "-i",
+    "pipe:0",
+  ];
+  for (const input of audioInputs) {
+    ffArgs.push("-i", input.file);
+  }
+
+  if (audioInputs.length > 0) {
+    const filters = [];
+    const voiceIndices = [];
+    const bgmIndices = [];
+    const sfxIndices = [];
+    audioInputs.forEach((a, idx) => {
+      const chain = [];
+      const srcStart = Number(a.sourceStart || 0);
+      const clipDur = Number(a.durationSec || 0);
+      if (srcStart > 0 || clipDur > 0) {
+        const trimParts = [];
+        if (srcStart > 0) trimParts.push(`start=${srcStart.toFixed(3)}`);
+        if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
+        chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
+      }
+      if (a.fadeInSec > 0) {
+        chain.push(`afade=t=in:st=0:d=${a.fadeInSec.toFixed(3)}`);
+      }
+      const explicitFadeOut = a.fadeOutSec > 0 ? a.fadeOutSec : a.role === "bgm" && clipDur >= 1.5 ? Math.min(1.2, clipDur * 0.15) : 0;
+      if (explicitFadeOut > 0 && clipDur > explicitFadeOut) {
+        const fadeStart = Math.max(0, clipDur - explicitFadeOut);
+        chain.push(
+          `afade=t=out:st=${fadeStart.toFixed(3)}:d=${explicitFadeOut.toFixed(3)}`,
+        );
+      }
+      chain.push(`adelay=${a.delayMs}|${a.delayMs}`);
+      if (a.role === "voiceover" || a.role === "voice") {
+        chain.push("highpass=f=80", "afftdn=nf=-25");
+        voiceIndices.push(idx);
+      } else if (a.role === "bgm") {
+        bgmIndices.push(idx);
+      } else {
+        sfxIndices.push(idx);
+      }
+      chain.push(`volume=${a.volume}`);
+      filters.push(`[${idx + 1}:a]${chain.join(",")}[a${idx}]`);
+    });
+    const mixLabels = [];
+    if (voiceIndices.length > 0 && bgmIndices.length > 0) {
+      let voBus = `a${voiceIndices[0]}`;
+      if (voiceIndices.length > 1) {
+        const voIn = voiceIndices.map((i) => `[a${i}]`).join("");
+        filters.push(
+          `${voIn}amix=inputs=${voiceIndices.length}:duration=longest:dropout_transition=0[vobus]`,
+        );
+        voBus = "vobus";
+      }
+      const scLabels = bgmIndices.map((_, n) => `[vo_sc${n}]`);
+      filters.push(
+        `[${voBus}]asplit=${1 + bgmIndices.length}[vo_main]${scLabels.join("")}`,
+      );
+      mixLabels.push("[vo_main]");
+      bgmIndices.forEach((bgmIdx, n) => {
+        filters.push(
+          `[a${bgmIdx}][vo_sc${n}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250:makeup=1[bgm_duck${n}]`,
+        );
+        mixLabels.push(`[bgm_duck${n}]`);
+      });
+      for (const sfxIdx of sfxIndices) mixLabels.push(`[a${sfxIdx}]`);
+    } else {
+      for (let idx = 0; idx < audioInputs.length; idx++) {
+        mixLabels.push(`[a${idx}]`);
+      }
+    }
+    if (mixLabels.length === 1) {
+      filters.push(`${mixLabels[0]}loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`);
+    } else {
+      filters.push(
+        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`,
+      );
+    }
+    ffArgs.push("-filter_complex", filters.join(";"));
+    if (format === "wav") {
+      ffArgs.push("-map", "[aout]", "-vn", "-c:a", "pcm_s16le", outputPath);
+    } else if (format === "gif") {
+      ffArgs.push("-map", "0:v", "-vf", `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`, outputPath);
+    } else {
+      ffArgs.push("-map", "0:v", "-map", "[aout]");
+      ffArgs.push("-c:a", "aac", "-b:a", "192k");
+    }
+  } else {
+    if (format === "wav") {
+      throw new Error("当前工程没有可用的音轨，无法导出纯音频 WAV");
+    }
+    ffArgs.push("-map", "0:v");
+  }
+
+  if (format === "mp4") {
+    ffArgs.push(
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      "-shortest",
+      outputPath,
+    );
+  } else if (format === "gif" && audioInputs.length === 0) {
+    ffArgs.push(
+      "-vf",
+      `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`,
+      outputPath,
+    );
+  }
+
+  await fsp.mkdir(path.dirname(outputPath), { recursive: true });
+  notify(0, "正在初始化离屏渲染器…");
+
+  const offscreen = new BrowserWindow({
+    width,
+    height,
+    show: false,
+    frame: false,
+    useContentSize: true,
+    backgroundColor: "#000000",
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  const ffmpeg = spawn(resolveFfmpegBin(), ffArgs, {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let ffErr = "";
+  let ffClosed = false;
+  let stdinError = null;
+  const renderToken = {
+    ffmpeg,
+    offscreen,
+    outputPath,
+    canceled: false,
+  };
+  activeRender = renderToken;
+  ffmpeg.stderr.on("data", (d) => (ffErr += d.toString()));
+  ffmpeg.stdin.on("error", (err) => {
+    stdinError = err;
+  });
+
+  const ffDone = new Promise((resolve, reject) => {
+    ffmpeg.on("error", (err) => {
+      ffClosed = true;
+      reject(err);
+    });
+    ffmpeg.on("close", (code) => {
+      ffClosed = true;
+      if (code === 0) resolve();
+      else
+        reject(
+          new Error(`FFmpeg 编码失败 (code ${code}): ${ffErr.slice(-500)}`),
+        );
+    });
+  });
+
+  try {
+    await offscreen.loadURL(`${service.url}/?t=0&render=1`);
+    // Wait until MotionStudio has finished async timeline hydration and mounted the stage
+    await offscreen.webContents.executeJavaScript(
+      `new Promise((resolve, reject) => {
+        const deadline = Date.now() + 15000;
+        const check = () => {
+          if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
+            requestAnimationFrame(() => requestAnimationFrame(resolve));
+            return;
+          }
+          if (Date.now() > deadline) {
+            reject(new Error("离屏舞台初始化超时"));
+            return;
+          }
+          setTimeout(check, 50);
+        };
+        check();
+      })`,
+    );
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (renderToken.canceled) {
+        throw new Error("RENDER_CANCELED");
+      }
+      if (ffClosed || stdinError) {
+        throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
+      }
+      const t = i / fps;
+      await offscreen.webContents.executeJavaScript(
+        `window.__setMotionTime && window.__setMotionTime(${t});
+         new Promise((resolve) => {
+           requestAnimationFrame(() => {
+             const vid = document.querySelector('[data-motion-stage="true"] video');
+             if (vid && vid.seeking) {
+               const done = () => requestAnimationFrame(resolve);
+               const fallback = setTimeout(done, 400);
+               vid.addEventListener('seeked', () => { clearTimeout(fallback); done(); }, { once: true });
+             } else {
+               requestAnimationFrame(resolve);
+             }
+           });
+         })`,
+      );
+      const image = await offscreen.webContents.capturePage();
+      const png = image.toPNG();
+      if (!ffmpeg.stdin.write(png)) {
+        await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
+      }
+      if (i % Math.max(1, Math.floor(fps / 3)) === 0 || i + 1 === totalFrames) {
+        notify(i + 1, `正在渲染并编码第 ${i + 1} / ${totalFrames} 帧…`);
+      }
+    }
+    ffmpeg.stdin.end();
+    notify(totalFrames, "正在执行 -16 LUFS 混音封装…");
+    await ffDone;
+  } catch (err) {
+    if (!ffClosed) {
+      try {
+        ffmpeg.stdin.destroy();
+        ffmpeg.kill("SIGTERM");
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    if (renderToken.canceled || (err && err.message === "RENDER_CANCELED")) {
+      // Remove any partial output file so canceled exports never leave corrupt artifacts
+      await fsp.unlink(outputPath).catch(() => undefined);
+      notify(0, "已取消导出并清理临时文件");
+      return { ok: false, canceled: true, outputPath, frames: 0, durationSec };
+    }
+    await fsp.unlink(outputPath).catch(() => undefined);
+    throw err;
+  } finally {
+    if (activeRender === renderToken) activeRender = null;
+    if (!offscreen.isDestroyed()) offscreen.destroy();
+  }
+
+  notify(totalFrames, "导出完成");
+  return { ok: true, outputPath, frames: totalFrames, durationSec };
+}
+
+function registerDesktopIpc() {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
+
+  ipcMain.handle("desktop:open-media", async () => {
+    const res = await dialog.showOpenDialog(window, {
+      title: "选择本地音频或视频素材",
+      properties: ["openFile"],
+      filters: [
+        {
+          name: "音视频与图片",
+          extensions: [
+            "mp3",
+            "wav",
+            "m4a",
+            "aac",
+            "ogg",
+            "flac",
+            "mp4",
+            "mov",
+            "webm",
+            "png",
+            "jpg",
+            "jpeg",
+            "webp",
+          ],
+        },
+      ],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const filePath = res.filePaths[0];
+    return { canceled: false, filePath, name: path.basename(filePath) };
+  });
+
+  ipcMain.handle("desktop:open-subtitle", async () => {
+    const res = await dialog.showOpenDialog(window, {
+      title: "选择 SRT / VTT 字幕文件生成自动分镜",
+      properties: ["openFile"],
+      filters: [{ name: "字幕文件", extensions: ["srt", "vtt"] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return { canceled: true };
+    const filePath = res.filePaths[0];
+    const content = await fsp.readFile(filePath, "utf8");
+    return {
+      canceled: false,
+      filePath,
+      name: path.basename(filePath),
+      content,
+    };
+  });
+
+  ipcMain.handle("desktop:save-export-path", async (_event, defaultName) => {
+    const res = await dialog.showSaveDialog(window, {
+      title: "选择 MP4 成片保存位置",
+      defaultPath: defaultName || "AI-Motion-Studio-Export.mp4",
+      filters: [{ name: "MP4 视频", extensions: ["mp4"] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    return { canceled: false, filePath: res.filePath };
+  });
+
+  ipcMain.handle("desktop:render-mp4", async (_event, options) => {
+    const outputPath = options?.outputPath;
+    if (!outputPath) throw new Error("未指定导出文件路径");
+    return renderOffscreenMp4(outputPath, options);
+  });
+
+  ipcMain.handle("desktop:cancel-render", async () => {
+    if (!activeRender) return { canceled: false };
+    activeRender.canceled = true;
+    try {
+      activeRender.ffmpeg.stdin.destroy();
+      activeRender.ffmpeg.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    try {
+      if (!activeRender.offscreen.isDestroyed()) {
+        activeRender.offscreen.destroy();
+      }
+    } catch {
+      // ignore
+    }
+    await fsp.unlink(activeRender.outputPath).catch(() => undefined);
+    return { canceled: true };
+  });
+
+  ipcMain.handle("desktop:reveal-in-folder", async (_event, filePath) => {
+    if (filePath && fs.existsSync(filePath)) {
+      shell.showItemInFolder(filePath);
+    }
+  });
+}
+
 async function openWindow() {
   if (!service) {
+    if (app.isPackaged) {
+      process.env.AUTO_STUDIO_BACKEND_BINARY = path.join(
+        process.resourcesPath,
+        "backend",
+        "auto-studio-backend" + (process.platform === "win32" ? ".exe" : ""),
+      );
+      process.env.AUTO_STUDIO_AI_BINARY = path.join(
+        process.resourcesPath,
+        "ai-service",
+        "auto-studio-ai",
+        "auto-studio-ai" + (process.platform === "win32" ? ".exe" : ""),
+      );
+    }
     const { startServer } = await import(
       pathToFileURL(path.join(__dirname, "../dist/server/server/main.js")).href
     );
-    const cipher = safeStorage.isEncryptionAvailable()
-      ? {
-          encrypt: (value) =>
-            safeStorage.encryptString(value).toString("base64"),
-          decrypt: (value) =>
-            safeStorage.decryptString(Buffer.from(value, "base64")),
-        }
-      : undefined;
+    const requireEncryption = () => {
+      if (!safeStorage.isEncryptionAvailable())
+        throw new Error("系统安全存储不可用，请解锁系统钥匙串后重试");
+    };
+    const cipher = {
+      encrypt: (value) => {
+        requireEncryption();
+        return safeStorage.encryptString(value).toString("base64");
+      },
+      decrypt: (value) => {
+        requireEncryption();
+        return safeStorage.decryptString(Buffer.from(value, "base64"));
+      },
+    };
     service = await startServer({
       port: 0,
       directory: path.join(app.getPath("userData"), "workspace"),
@@ -30,29 +630,52 @@ async function openWindow() {
       cipher,
     });
   }
+
+  registerDesktopIpc();
+  setupDesktopMenu();
+
+  const isMac = process.platform === "darwin";
   window = new BrowserWindow({
     width: 1440,
     height: 960,
-    minWidth: 900,
+    minWidth: 960,
     minHeight: 680,
-    title: "镜叙 · AI 短剧工作台",
-    backgroundColor: "#111214",
-    autoHideMenuBar: true,
+    title: "AI Motion Studio · 视频剪辑工作台",
+    backgroundColor: "#141416",
+    autoHideMenuBar: !isMac,
+    ...(isMac
+      ? {
+          titleBarStyle: "hiddenInset",
+          trafficLightPosition: { x: 14, y: 16 },
+        }
+      : {}),
     webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
     },
   });
+
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\//.test(url)) void shell.openExternal(url);
+    if (
+      /^https?:\/\//.test(url) &&
+      !new URL(url).username &&
+      !new URL(url).password
+    )
+      void shell.openExternal(url);
     return { action: "deny" };
   });
   window.webContents.on("will-navigate", (event, url) => {
     if (new URL(url).origin !== service.url) {
       event.preventDefault();
-      if (/^https:\/\//.test(url)) void shell.openExternal(url);
+      if (
+        /^https?:\/\//.test(url) &&
+        !new URL(url).username &&
+        !new URL(url).password
+      )
+        void shell.openExternal(url);
     }
   });
   window.webContents.session.setPermissionRequestHandler(
@@ -70,23 +693,45 @@ async function openWindow() {
       origin.replace(/\/$/, "") === service.url,
   );
   window.webContents.session.on("will-download", (_event, item) => {
-    item.setSaveDialogOptions({ title: "保存镜叙导出文件" });
+    item.setSaveDialogOptions({ title: "保存AI Auto Studio导出文件" });
   });
   window.on("closed", () => {
     window = undefined;
   });
   await window.loadURL(service.url);
 }
-app
-  .whenReady()
-  .then(openWindow)
-  .catch((error) => {
-    dialog.showErrorBox("镜叙启动失败", error.message);
-    app.quit();
-  });
-app.on("activate", () => {
-  if (BrowserWindow.getAllWindows().length === 0) void openWindow();
-});
+
+function handleStartupError(error) {
+  dialog.showErrorBox("AI Auto Studio启动失败", error.message);
+  app.quit();
+}
+
+if (primaryInstance) {
+  app
+    .whenReady()
+    .then(async () => {
+      const editorSession = session.defaultSession;
+      const results = await Promise.allSettled([
+        editorSession.clearCache(),
+        editorSession.clearCodeCaches({ urls: [] }),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected")
+          console.warn(
+            "AI Auto Studio could not clear its startup cache",
+            result.reason,
+          );
+      }
+      await openWindow();
+      app.on("activate", () => {
+        if (BrowserWindow.getAllWindows().length === 0)
+          void openWindow().catch(handleStartupError);
+      });
+    })
+    .catch(handleStartupError);
+} else {
+  app.quit();
+}
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

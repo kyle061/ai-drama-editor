@@ -100,10 +100,6 @@ export class Store {
       path.join(this.directory, "settings.json"),
       this.settings,
     );
-    this.trends = await readJson(
-      path.join(this.directory, "trends.json"),
-      this.trends,
-    );
     for (const entry of await fs.readdir(
       path.join(this.directory, "projects"),
       { withFileTypes: true },
@@ -118,6 +114,16 @@ export class Store {
       const p = await readJson<Project | null>(file, null);
       if (!p || p.formatVersion !== 1 || p.id !== entry.name) continue;
       p.directory = path.dirname(file);
+      // Migrate only former application defaults; preserve user-authored content.
+      const former = String.fromCodePoint(0x77ed, 0x5267);
+      if (p.name === "我的" + former) p.name = "我的视频";
+      if (p.style === "写实" + former) p.style = "写实视频";
+      for (const snapshot of [...p.undoStack, ...p.redoStack]) {
+        if (snapshot.profile?.name === "我的" + former)
+          snapshot.profile.name = "我的视频";
+        if (snapshot.profile?.style === "写实" + former)
+          snapshot.profile.style = "写实视频";
+      }
       if (["running", "previewing", "pausing"].includes(p.execution.phase)) {
         p.execution.phase = "paused";
         p.execution.note = "应用曾中断，确认后可继续未完成步骤。";
@@ -174,10 +180,7 @@ export class Store {
       throw e;
     }
   }
-  async saveSettings() {
-    await writeJson(path.join(this.directory, "settings.json"), this.settings);
-  }
-  async saveTrends() {
-    await writeJson(path.join(this.directory, "trends.json"), this.trends);
+  async flush(projectId: string) {
+    while (this.saves.has(projectId)) await this.saves.get(projectId);
   }
 }

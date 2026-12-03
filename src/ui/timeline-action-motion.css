@@ -1,0 +1,192 @@
+.pro-timeline .timeline-scroll {
+  overflow-y: auto;
+}
+
+.timeline-canvas[data-action-moving] .pro-lane {
+  overflow: visible;
+}
+
+.timeline-canvas .timeline-action-anchor {
+  --action-color: #ffd60a;
+  --action-label-bg: rgba(48, 36, 12, 0.9);
+  z-index: 6;
+  width: 2px;
+  background: var(--action-color);
+}
+
+.timeline-canvas .timeline-action-anchor.applied {
+  --action-color: #30d158;
+  --action-label-bg: rgba(16, 42, 26, 0.9);
+}
+
+.timeline-action-port {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  display: block;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--action-color);
+  border-radius: 50%;
+  background: var(--studio-stage, #101114);
+  transform: translate(-50%, -50%);
+}
+
+.timeline-canvas .timeline-action-anchor .timeline-action-label {
+  position: absolute;
+  top: 3px;
+  left: 7px;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 6px 3px 7px;
+  border: 1px solid color-mix(in srgb, var(--action-color), transparent 50%);
+  border-radius: 4px;
+  background: var(--action-label-bg);
+  color: var(--action-color);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 2px 7px #0005;
+}
+
+.timeline-action-label b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timeline-action-label time {
+  opacity: 0.84;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-canvas
+  .timeline-action-anchor[data-label-side="left"]
+  .timeline-action-label {
+  left: auto;
+  right: 5px;
+}
+
+.timeline-action-anchor[data-animating="true"] .timeline-action-port {
+  animation: timeline-action-impact 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.timeline-canvas .timeline-action-anchor:not(.applied) .timeline-action-port {
+  box-shadow: 0 0 0 0 rgba(255, 214, 10, 0.6);
+  animation: pending-sonar-pulse 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.timeline-canvas .timeline-action-anchor .timeline-action-label {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.timeline-action-range {
+  position: absolute;
+  z-index: 3;
+  inset-block: 5px;
+  border: 1.5px dashed rgba(255, 214, 10, 0.75);
+  border-radius: 6px;
+  background: rgba(255, 214, 10, 0.1);
+  pointer-events: none;
+  animation: pending-range-glow 1.6s ease-in-out infinite;
+}
+
+.timeline-action-range.applied {
+  border-color: rgba(48, 209, 88, 0.7);
+  border-style: solid;
+  background: rgba(48, 209, 88, 0.12);
+}
+
+.timeline-action-upcoming {
+  position: absolute;
+  z-index: 5;
+  --action-color: #64d2ff;
+  inset-block: 6px;
+  width: 1px;
+  border-left: 1px dashed var(--action-color);
+  opacity: 0.74;
+  pointer-events: none;
+}
+
+.timeline-action-upcoming .timeline-action-port {
+  top: 17px;
+  width: 5px;
+  height: 5px;
+}
+
+.pro-timeline .timeline-action-departure {
+  z-index: 4;
+  outline: 2px solid #ff453a;
+  outline-offset: -2px;
+  transform-origin: left center;
+  pointer-events: none;
+  animation: timeline-action-remove 510ms cubic-bezier(0.18, 0.82, 0.28, 1) both;
+}
+
+@keyframes timeline-action-remove {
+  0%,
+  15% {
+    opacity: 0.92;
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(0.06);
+  }
+}
+
+@keyframes timeline-action-impact {
+  from {
+    transform: translate(-50%, -50%) scale(1.7);
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes pending-sonar-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 214, 10, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 9px rgba(255, 214, 10, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 214, 10, 0);
+  }
+}
+
+@keyframes pending-range-glow {
+  0%,
+  100% {
+    background: rgba(255, 214, 10, 0.08);
+    border-color: rgba(255, 214, 10, 0.65);
+  }
+  50% {
+    background: rgba(255, 214, 10, 0.17);
+    border-color: rgba(255, 214, 10, 0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pro-timeline .timeline-action-departure {
+    animation-name: timeline-action-remove-opacity;
+    animation-duration: 360ms;
+  }
+  .timeline-action-anchor[data-animating="true"] .timeline-action-port,
+  .timeline-canvas .timeline-action-anchor:not(.applied) .timeline-action-port,
+  .timeline-action-range {
+    animation: none;
+  }
+}
+
+@keyframes timeline-action-remove-opacity {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+  }
+}

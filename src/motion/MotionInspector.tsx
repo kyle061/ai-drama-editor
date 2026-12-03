@@ -1,0 +1,1118 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  Copy,
+  FileJson,
+  Sparkles,
+  AlertTriangle,
+  CheckCircle2,
+  History,
+  RotateCcw,
+  Wrench,
+  Volume2,
+} from "lucide-react";
+import {
+  MIN_CLIP_DURATION_SEC,
+  MotionClipSchema,
+  SfxNameSchema,
+  type MotionClip,
+  type MotionTimeline,
+  type SfxName,
+  type TimelineIssue,
+} from "./schema";
+import { buildLocalEditPrompt, copyText } from "./clipboard";
+import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
+import { QcAuditPanel } from "./panels/QcAuditPanel";
+import type {
+  MepAuditReceipt,
+  MepBatchRequest,
+  MepPreviewResult,
+} from "../shared/mepProtocol";
+import type { TimelineQcReport } from "../shared/motionQc";
+
+export interface SnapshotEntry {
+  id: string;
+  createdAt: string;
+  reason: string;
+  clipCount: number;
+}
+
+type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
+
+export const MotionInspector = React.memo(function MotionInspector({
+  timeline,
+  revision = 1,
+  selectedClip,
+  issues,
+  snapshots,
+  qcReport,
+  mepReceipts = [],
+  onSelectClip,
+  onSeek,
+  onApproveMepBatch,
+  onAutoFixQc,
+  onRunDeepMediaQc,
+  deepQcBusy = false,
+  onRollbackReceipt,
+  onUndoSingleOp,
+  onMarkIntentionalGap,
+  onUpdateClip,
+  onAutoAlign,
+  onCreateSnapshot,
+  onRestoreSnapshot,
+}: {
+  timeline: MotionTimeline;
+  revision?: number;
+  selectedClip?: MotionClip;
+  issues: TimelineIssue[];
+  snapshots: SnapshotEntry[];
+  qcReport?: TimelineQcReport;
+  mepReceipts?: MepAuditReceipt[];
+  onSelectClip?: (clipId: string) => void;
+  onSeek?: (sec: number) => void;
+  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
+  onAutoFixQc?: (selectedFindingIds?: string[]) => void;
+  onRunDeepMediaQc?: () => void;
+  deepQcBusy?: boolean;
+  onRollbackReceipt?: (receiptId: string) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
+  onMarkIntentionalGap?: (gapId: string) => void;
+  onUpdateClip: (updated: MotionClip, originalId?: string) => void;
+  onAutoAlign: () => void;
+  onCreateSnapshot: (reason: string) => void;
+  onRestoreSnapshot: (id: string) => void;
+}) {
+  const [tab, setTab] = useState<InspectorTab>(
+    onApproveMepBatch ? "chat" : "props",
+  );
+  const [jsonDraft, setJsonDraft] = useState("");
+  const [jsonError, setJsonError] = useState("");
+  const [copiedKey, setCopiedKey] = useState<string>("");
+  const [keywordsDraft, setKeywordsDraft] = useState("");
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (selectedClip) {
+      setJsonDraft(JSON.stringify(selectedClip, null, 2));
+      setJsonError("");
+      if (selectedClip.component === "HighlightQuote") {
+        setKeywordsDraft(selectedClip.props.keywords.join(", "));
+      }
+    } else {
+      setJsonDraft("");
+      setJsonError("");
+      setKeywordsDraft("");
+    }
+  }, [selectedClip]);
+
+  const handleCopy = async (key: string, value: string) => {
+    const ok = await copyText(value);
+    if (ok) {
+      setCopiedKey(key);
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedKey((curr) => (curr === key ? "" : curr));
+      }, 1800);
+    }
+  };
+
+  const applyJsonDraft = () => {
+    try {
+      const parsed = JSON.parse(jsonDraft);
+      const result = MotionClipSchema.safeParse(parsed);
+      if (!result.success) {
+        setJsonError(
+          result.error.issues
+            .map((i) => `${i.path.join(".")}: ${i.message}`)
+            .join("；"),
+        );
+        return;
+      }
+      setJsonError("");
+      onUpdateClip(result.data, selectedClip?.id);
+    } catch (err) {
+      setJsonError(err instanceof Error ? err.message : "JSON 解析失败");
+    }
+  };
+
+  const updateProps = (patch: Record<string, unknown>) => {
+    if (!selectedClip) return;
+    const candidate = {
+      ...selectedClip,
+      props: { ...selectedClip.props, ...patch },
+    };
+    const parsed = MotionClipSchema.safeParse(candidate);
+    if (parsed.success) onUpdateClip(parsed.data);
+  };
+
+  const errorCount = issues.filter((i) => i.severity === "error").length;
+
+  return (
+    <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
+      <div className="panel-tabs apple-right-tabs" role="tablist">
+        {onApproveMepBatch && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "chat"}
+            onClick={() => setTab("chat")}
+          >
+            AI 助手
+          </button>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "props"}
+          onClick={() => setTab("props")}
+        >
+          属性
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "validate"}
+          onClick={() => setTab("validate")}
+        >
+          质检{qcReport && qcReport.findings.length ? ` (${qcReport.findings.length})` : issues.length ? ` (${issues.length})` : ""}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "snapshots"}
+          onClick={() => setTab("snapshots")}
+        >
+          版本
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "json"}
+          onClick={() => setTab("json")}
+        >
+          代码
+        </button>
+      </div>
+
+      <div className="inspector-content motion-inspector-body">
+        {tab === "chat" && onApproveMepBatch && onSelectClip && onSeek && (
+          <DirectorAgentPanel
+            timeline={timeline}
+            revision={revision}
+            selectedClipId={selectedClip?.id || ""}
+            onSelectClip={onSelectClip}
+            onSeek={onSeek}
+            onApproveMepBatch={onApproveMepBatch}
+          />
+        )}
+        {tab === "props" &&
+          (!selectedClip ? (
+            <div className="inspector-empty">
+              <Sparkles />
+              <h3>选中时间线上的动效镜头</h3>
+              <p>
+                点击时间线中的任意镜头切片，即可实时调整文案、配色、缩放焦点与音效，或一键复制
+                JSON 参数。
+              </p>
+            </div>
+          ) : (
+            <div className="motion-prop-groups">
+              <div className="inspector-file">
+                <span className="inspector-file-icon">
+                  <Sparkles size={16} />
+                </span>
+                <div>
+                  <strong>{selectedClip.label || selectedClip.id}</strong>
+                  <span>
+                    {selectedClip.component} ·{" "}
+                    {(selectedClip.end - selectedClip.start).toFixed(2)}s
+                  </span>
+                </div>
+              </div>
+
+              <section className="property-group">
+                <h3>镜头时间与标识</h3>
+                <label className="motion-field">
+                  <span>镜头标题 / 备注</span>
+                  <input
+                    value={selectedClip.label || ""}
+                    onChange={(e) =>
+                      onUpdateClip({ ...selectedClip, label: e.target.value })
+                    }
+                  />
+                </label>
+                <div className="property-grid">
+                  <label>
+                    开始 <span>秒</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={0}
+                      value={selectedClip.start}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const start = Number(Math.max(0, parsed).toFixed(3));
+                        if (start <= selectedClip.end - MIN_CLIP_DURATION_SEC) {
+                          onUpdateClip({ ...selectedClip, start });
+                        }
+                      }}
+                    />
+                  </label>
+                  <label>
+                    结束 <span>秒</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      min={MIN_CLIP_DURATION_SEC}
+                      value={selectedClip.end}
+                      onChange={(e) => {
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const end = Number(parsed.toFixed(3));
+                        if (end >= selectedClip.start + MIN_CLIP_DURATION_SEC) {
+                          onUpdateClip({ ...selectedClip, end });
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <section className="property-group">
+                <h3>组件参数 · {selectedClip.component}</h3>
+                {selectedClip.component === "TitleHook" && (
+                  <>
+                    <label className="motion-field">
+                      <span>主标题</span>
+                      <input
+                        value={selectedClip.props.title}
+                        onChange={(e) =>
+                          updateProps({ title: e.target.value || "标题" })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>高亮关键词</span>
+                      <input
+                        value={selectedClip.props.highlight}
+                        onChange={(e) =>
+                          updateProps({ highlight: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>副标题</span>
+                      <input
+                        value={selectedClip.props.subtitle}
+                        onChange={(e) =>
+                          updateProps({ subtitle: e.target.value })
+                        }
+                      />
+                    </label>
+                    <div className="property-grid">
+                      <label>
+                        字号 <span>px</span>
+                        <input
+                          type="number"
+                          min={24}
+                          max={160}
+                          value={selectedClip.props.fontSize}
+                          onChange={(e) =>
+                            updateProps({ fontSize: Number(e.target.value) })
+                          }
+                        />
+                      </label>
+                      <label>
+                        强调色
+                        <input
+                          type="color"
+                          value={selectedClip.props.highlightColor}
+                          onChange={(e) =>
+                            updateProps({ highlightColor: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+
+                {selectedClip.component === "KeyPointCard" && (
+                  <>
+                    <div className="property-grid">
+                      <label>
+                        序号
+                        <input
+                          value={selectedClip.props.index}
+                          onChange={(e) =>
+                            updateProps({ index: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        强调色
+                        <input
+                          type="color"
+                          value={selectedClip.props.accentColor}
+                          onChange={(e) =>
+                            updateProps({ accentColor: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <label className="motion-field">
+                      <span>卡片主标题</span>
+                      <input
+                        value={selectedClip.props.title}
+                        onChange={(e) =>
+                          updateProps({ title: e.target.value || "要点" })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>说明文案</span>
+                      <textarea
+                        rows={3}
+                        value={selectedClip.props.description}
+                        onChange={(e) =>
+                          updateProps({ description: e.target.value })
+                        }
+                      />
+                    </label>
+                  </>
+                )}
+
+                {selectedClip.component === "DataCounter" && (
+                  <>
+                    <label className="motion-field">
+                      <span>数据标题</span>
+                      <input
+                        value={selectedClip.props.headline}
+                        onChange={(e) =>
+                          updateProps({ headline: e.target.value || "数据" })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>副说明</span>
+                      <input
+                        value={selectedClip.props.caption}
+                        onChange={(e) =>
+                          updateProps({ caption: e.target.value })
+                        }
+                      />
+                    </label>
+                    {selectedClip.props.metrics.map((m, idx) => (
+                      <div key={idx} className="motion-metric-edit">
+                        <label className="motion-field">
+                          <span>指标 {idx + 1} 名称</span>
+                          <input
+                            value={m.label}
+                            onChange={(e) => {
+                              const metrics = selectedClip.props.metrics.map(
+                                (entry, i) =>
+                                  i === idx
+                                    ? {
+                                        ...entry,
+                                        label: e.target.value || "指标",
+                                      }
+                                    : entry,
+                              );
+                              updateProps({ metrics });
+                            }}
+                          />
+                        </label>
+                        <div className="property-grid">
+                          <label>
+                            目标值
+                            <input
+                              type="number"
+                              step={0.5}
+                              value={m.to}
+                              onChange={(e) => {
+                                const metrics = selectedClip.props.metrics.map(
+                                  (entry, i) =>
+                                    i === idx
+                                      ? { ...entry, to: Number(e.target.value) }
+                                      : entry,
+                                );
+                                updateProps({ metrics });
+                              }}
+                            />
+                          </label>
+                          <label>
+                            单位
+                            <input
+                              value={m.unit}
+                              onChange={(e) => {
+                                const metrics = selectedClip.props.metrics.map(
+                                  (entry, i) =>
+                                    i === idx
+                                      ? { ...entry, unit: e.target.value }
+                                      : entry,
+                                );
+                                updateProps({ metrics });
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+                  </>
+                )}
+
+                {selectedClip.component === "SplitCompare" && (
+                  <>
+                    <label className="motion-field">
+                      <span>对比标题</span>
+                      <input
+                        value={selectedClip.props.headline}
+                        onChange={(e) =>
+                          updateProps({ headline: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>分屏方向</span>
+                      <select
+                        value={selectedClip.props.direction}
+                        onChange={(e) =>
+                          updateProps({ direction: e.target.value })
+                        }
+                      >
+                        <option value="vertical">上下分屏（竖屏推荐）</option>
+                        <option value="horizontal">左右分屏</option>
+                      </select>
+                    </label>
+                    <label className="motion-field">
+                      <span>左侧 / 上方标题</span>
+                      <input
+                        value={selectedClip.props.before.title}
+                        onChange={(e) =>
+                          updateProps({
+                            before: {
+                              ...selectedClip.props.before,
+                              title: e.target.value || "Before",
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>右侧 / 下方标题</span>
+                      <input
+                        value={selectedClip.props.after.title}
+                        onChange={(e) =>
+                          updateProps({
+                            after: {
+                              ...selectedClip.props.after,
+                              title: e.target.value || "After",
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </>
+                )}
+
+                {selectedClip.component === "HighlightQuote" && (
+                  <>
+                    <label className="motion-field">
+                      <span>金句文本</span>
+                      <textarea
+                        rows={3}
+                        value={selectedClip.props.quote}
+                        onChange={(e) =>
+                          updateProps({ quote: e.target.value || "金句" })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>高亮关键词（逗号分隔）</span>
+                      <input
+                        value={keywordsDraft}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setKeywordsDraft(raw);
+                          updateProps({
+                            keywords: raw
+                              .split(/[,，]/)
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          });
+                        }}
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>说话人 / 署名</span>
+                      <input
+                        value={selectedClip.props.speaker}
+                        onChange={(e) =>
+                          updateProps({ speaker: e.target.value })
+                        }
+                      />
+                    </label>
+                  </>
+                )}
+
+                {selectedClip.component === "PipOverlay" && (
+                  <>
+                    <label className="motion-field">
+                      <span>画中画标题</span>
+                      <input
+                        value={selectedClip.props.title}
+                        onChange={(e) =>
+                          updateProps({ title: e.target.value || "演示" })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>说明文案</span>
+                      <input
+                        value={selectedClip.props.caption}
+                        onChange={(e) =>
+                          updateProps({ caption: e.target.value })
+                        }
+                      />
+                    </label>
+                    <div className="property-slider">
+                      <span>局部缩放倍数</span>
+                      <output>
+                        {selectedClip.props.zoomFocus.scale.toFixed(2)}x
+                      </output>
+                      <input
+                        type="range"
+                        min={1}
+                        max={2.4}
+                        step={0.05}
+                        value={selectedClip.props.zoomFocus.scale}
+                        onChange={(e) =>
+                          updateProps({
+                            zoomFocus: {
+                              ...selectedClip.props.zoomFocus,
+                              scale: Number(e.target.value),
+                            },
+                          })
+                        }
+                      />
+                    </div>
+                  </>
+                )}
+
+                {selectedClip.component === "TechFlowDiagram" && (
+                  <>
+                    <label className="motion-field">
+                      <span>流程标题</span>
+                      <input
+                        value={selectedClip.props.headline}
+                        onChange={(e) =>
+                          updateProps({
+                            headline: e.target.value.slice(0, 50) || "流程",
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>高亮关键词</span>
+                      <input
+                        value={selectedClip.props.highlightKeyword || ""}
+                        placeholder="在标题中高亮显示的词"
+                        onChange={(e) =>
+                          updateProps({
+                            highlightKeyword: e.target.value.slice(0, 24),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
+                      <span>顶部角标</span>
+                      <input
+                        value={selectedClip.props.badge}
+                        onChange={(e) =>
+                          updateProps({ badge: e.target.value.slice(0, 24) })
+                        }
+                      />
+                    </label>
+                    <div className="property-grid">
+                      <label>
+                        线条样式
+                        <select
+                          value={selectedClip.props.lineStyle}
+                          onChange={(e) =>
+                            updateProps({
+                              lineStyle:
+                                e.target.value === "bezier"
+                                  ? "bezier"
+                                  : "circuit",
+                            })
+                          }
+                        >
+                          <option value="circuit">电路折线 (circuit)</option>
+                          <option value="bezier">柔光曲线 (bezier)</option>
+                        </select>
+                      </label>
+                      <label>
+                        字体风格
+                        <select
+                          value={selectedClip.props.fontFamily || "sf-pro"}
+                          onChange={(e) =>
+                            updateProps({ fontFamily: e.target.value })
+                          }
+                        >
+                          <option value="sf-pro">SF Pro 现代无衬线</option>
+                          <option value="pingfang">苹方中文</option>
+                          <option value="serif">思源宋体</option>
+                          <option value="mono">SF Mono 极客等宽</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="property-grid">
+                      <label>
+                        线宽 <span>px</span>
+                        <input
+                          type="number"
+                          min={1.5}
+                          max={6}
+                          step={0.5}
+                          value={selectedClip.props.strokeWidth ?? 3}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateProps({
+                                strokeWidth: Math.max(1.5, Math.min(6, v)),
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                      <label>
+                        动画倍速 <span>x</span>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={2.5}
+                          step={0.1}
+                          value={selectedClip.props.animationSpeed ?? 1}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateProps({
+                                animationSpeed: Math.max(0.5, Math.min(2.5, v)),
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="property-grid">
+                      <label>
+                        主强调色
+                        <input
+                          type="color"
+                          value={selectedClip.props.accentColor}
+                          onChange={(e) =>
+                            updateProps({ accentColor: e.target.value })
+                          }
+                        />
+                      </label>
+                      <label>
+                        流光辅助色
+                        <input
+                          type="color"
+                          value={selectedClip.props.glowColor}
+                          onChange={(e) =>
+                            updateProps({ glowColor: e.target.value })
+                          }
+                        />
+                      </label>
+                    </div>
+                    <div className="row wrap" style={{ gap: 10 }}>
+                      <label className="template-bgm-toggle">
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showGrid}
+                          onChange={(e) =>
+                            updateProps({ showGrid: e.target.checked })
+                          }
+                        />
+                        <span>网格</span>
+                      </label>
+                      <label className="template-bgm-toggle">
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showCornerMarks !== false}
+                          onChange={(e) =>
+                            updateProps({ showCornerMarks: e.target.checked })
+                          }
+                        />
+                        <span>角标框</span>
+                      </label>
+                      <label className="template-bgm-toggle">
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showPulses !== false}
+                          onChange={(e) =>
+                            updateProps({ showPulses: e.target.checked })
+                          }
+                        />
+                        <span>脉冲光点</span>
+                      </label>
+                    </div>
+                    {selectedClip.props.nodes.map((node, idx) => (
+                      <div key={node.id} className="motion-field">
+                        <span>节点 {node.step} 标题与说明</span>
+                        <input
+                          value={node.title}
+                          onChange={(e) => {
+                            const nextNodes = selectedClip.props.nodes.map(
+                              (n, nIdx) =>
+                                nIdx === idx
+                                  ? {
+                                      ...n,
+                                      title: e.target.value.slice(0, 32) || "节点",
+                                    }
+                                  : n,
+                            );
+                            updateProps({ nodes: nextNodes });
+                          }}
+                        />
+                        <input
+                          value={node.subtitle}
+                          placeholder="节点说明"
+                          onChange={(e) => {
+                            const nextNodes = selectedClip.props.nodes.map(
+                              (n, nIdx) =>
+                                nIdx === idx
+                                  ? {
+                                      ...n,
+                                      subtitle: e.target.value.slice(0, 64),
+                                    }
+                                  : n,
+                            );
+                            updateProps({ nodes: nextNodes });
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </>
+                )}
+              </section>
+
+              <section className="property-group">
+                <h3>
+                  <Volume2 size={14} /> 转场音效挂载
+                </h3>
+                <div className="property-grid">
+                  <label>
+                    音效
+                    <select
+                      value={selectedClip.sfx?.name || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) {
+                          onUpdateClip({ ...selectedClip, sfx: undefined });
+                        } else {
+                          const name = SfxNameSchema.parse(val) as SfxName;
+                          onUpdateClip({
+                            ...selectedClip,
+                            sfx: {
+                              name,
+                              offsetMs: selectedClip.sfx?.offsetMs ?? 0,
+                              volume: selectedClip.sfx?.volume ?? 0.85,
+                            },
+                          });
+                        }
+                      }}
+                    >
+                      <option value="">无音效</option>
+                      <option value="whoosh">whoosh（转场滑入）</option>
+                      <option value="pop">pop（卡片弹出）</option>
+                      <option value="ding">ding（数据强调）</option>
+                      <option value="swoosh">swoosh（分屏切换）</option>
+                      <option value="tap">tap（轻量点击）</option>
+                    </select>
+                  </label>
+                  <label>
+                    偏移 <span>ms</span>
+                    <input
+                      type="number"
+                      step={10}
+                      value={selectedClip.sfx?.offsetMs ?? 0}
+                      disabled={!selectedClip.sfx}
+                      onChange={(e) => {
+                        if (!selectedClip.sfx) return;
+                        const parsed = Number(e.target.value);
+                        if (!Number.isFinite(parsed)) return;
+                        const offsetMs = Math.max(-2000, Math.min(5000, parsed));
+                        onUpdateClip({
+                          ...selectedClip,
+                          sfx: {
+                            ...selectedClip.sfx,
+                            offsetMs,
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <section className="property-group">
+                <h3>口播词锚点绑定 (F09)</h3>
+                <div className="property-grid">
+                  <label>
+                    绑定词 / 短语
+                    <input
+                      value={selectedClip.wordAnchor?.phrase || ""}
+                      placeholder="例如：破万"
+                      onChange={(e) => {
+                        const phrase = e.target.value;
+                        onUpdateClip({
+                          ...selectedClip,
+                          wordAnchor: phrase.trim()
+                            ? {
+                                phrase: phrase.slice(0, 40),
+                                offsetSec: selectedClip.wordAnchor?.offsetSec ?? 0,
+                              }
+                            : undefined,
+                        });
+                      }}
+                    />
+                  </label>
+                  <label>
+                    偏移 <span>秒</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={selectedClip.wordAnchor?.offsetSec ?? 0}
+                      disabled={!selectedClip.wordAnchor}
+                      onChange={(e) => {
+                        if (!selectedClip.wordAnchor) return;
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v)) return;
+                        onUpdateClip({
+                          ...selectedClip,
+                          wordAnchor: {
+                            ...selectedClip.wordAnchor,
+                            offsetSec: Math.max(-5, Math.min(5, v)),
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+              </section>
+            </div>
+          ))}
+
+        {tab === "json" && (
+          <div className="motion-json-tab">
+            <section className="property-group">
+              <h3>多维度一键复制</h3>
+              <div className="motion-copy-grid">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={!selectedClip}
+                  onClick={() =>
+                    selectedClip &&
+                    void handleCopy(
+                      "clip",
+                      JSON.stringify(selectedClip, null, 2),
+                    )
+                  }
+                >
+                  {copiedKey === "clip" ? (
+                    <Check size={14} />
+                  ) : (
+                    <Copy size={14} />
+                  )}
+                  {copiedKey === "clip" ? "已复制 ✓" : "复制当前镜头 JSON"}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() =>
+                    void handleCopy(
+                      "timeline",
+                      JSON.stringify(timeline, null, 2),
+                    )
+                  }
+                >
+                  {copiedKey === "timeline" ? (
+                    <Check size={14} />
+                  ) : (
+                    <FileJson size={14} />
+                  )}
+                  {copiedKey === "timeline"
+                    ? "已复制 ✓"
+                    : "复制完整 timeline.json"}
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={!selectedClip}
+                  onClick={() =>
+                    selectedClip &&
+                    void handleCopy(
+                      "prompt",
+                      buildLocalEditPrompt(selectedClip, timeline),
+                    )
+                  }
+                >
+                  {copiedKey === "prompt" ? (
+                    <Check size={14} />
+                  ) : (
+                    <Sparkles size={14} />
+                  )}
+                  {copiedKey === "prompt"
+                    ? "已复制 ✓"
+                    : "复制局部修改 Prompt 模板"}
+                </button>
+              </div>
+            </section>
+
+            {selectedClip ? (
+              <section className="property-group">
+                <h3>实时 JSON 编辑 · {selectedClip.id}</h3>
+                <textarea
+                  className="motion-json-editor mono"
+                  rows={14}
+                  value={jsonDraft}
+                  onChange={(e) => setJsonDraft(e.target.value)}
+                  spellCheck={false}
+                />
+                {jsonError && <p className="warning">{jsonError}</p>}
+                <button
+                  type="button"
+                  className="button primary full"
+                  onClick={applyJsonDraft}
+                >
+                  应用 JSON 参数到当前镜头
+                </button>
+              </section>
+            ) : (
+              <p className="hint">
+                在底部时间线选择任意动效镜头，可在此直接编辑或复制单镜头 JSON
+                与局部修改提示词。
+              </p>
+            )}
+          </div>
+        )}
+
+        {tab === "validate" && (
+          <div className="motion-validate-tab">
+            {qcReport && onSeek && onAutoFixQc && onRollbackReceipt ? (
+              <QcAuditPanel
+                qcReport={qcReport}
+                receipts={mepReceipts}
+                onSeek={onSeek}
+                onAutoFixQc={onAutoFixQc}
+                onRunDeepMediaQc={onRunDeepMediaQc}
+                deepQcBusy={deepQcBusy}
+                onRollbackReceipt={onRollbackReceipt}
+                onUndoSingleOp={onUndoSingleOp}
+                onMarkIntentionalGap={onMarkIntentionalGap}
+                onCreateNamedCheckpoint={onCreateSnapshot}
+              />
+            ) : (
+              <div className="motion-validate-summary">
+                {errorCount === 0 && issues.length === 0 ? (
+                  <div className="motion-validate-ok">
+                    <CheckCircle2 size={18} />
+                    <div>
+                      <strong>时间轴校验通过</strong>
+                      <p>无轨道重叠、越界或缺失字段。</p>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="motion-validate-warn">
+                      <AlertTriangle size={18} />
+                      <div>
+                        <strong>发现 {issues.length} 项时间轴问题</strong>
+                        <p>可点击下方自动顺延对齐，避免渲染重叠。</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="button primary full"
+                      onClick={onAutoAlign}
+                    >
+                      <Wrench size={14} />
+                      一键自动对齐修复轨道冲突
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {issues.length > 0 && (
+              <ul className="motion-issue-list">
+                {issues.map((issue, idx) => (
+                  <li key={idx} data-severity={issue.severity}>
+                    <strong>{issue.message}</strong>
+                    <p>{issue.suggestion}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {tab === "snapshots" && (
+          <div className="motion-snapshots-tab">
+            <div className="motion-snapshot-actions">
+              <button
+                type="button"
+                className="button primary full"
+                onClick={() => onCreateSnapshot("手动创建工程快照")}
+              >
+                <History size={14} />
+                立即保存工程快照
+              </button>
+            </div>
+            {snapshots.length === 0 ? (
+              <p className="hint">
+                每次修改或自动分镜都会生成快照，点击即可无损回滚到任意版本。
+              </p>
+            ) : (
+              <ul className="motion-snapshot-list">
+                {snapshots.map((snap) => (
+                  <li key={snap.id}>
+                    <div>
+                      <strong>{snap.reason}</strong>
+                      <span>
+                        {new Date(snap.createdAt).toLocaleTimeString("zh-CN")} ·{" "}
+                        {snap.clipCount} 个镜头
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => onRestoreSnapshot(snap.id)}
+                    >
+                      <RotateCcw size={13} />
+                      回滚
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+});
