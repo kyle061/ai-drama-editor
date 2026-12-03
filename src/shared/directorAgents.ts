@@ -4,15 +4,15 @@ import {
   type MotionComponentType,
   type MotionTheme,
   type MotionTimeline,
-} from "../motion/schema";
-import { BGM_LIBRARY, recommendBgmForTimeline } from "./bgmLibrary";
+} from "../motion/schema.js";
+import { BGM_LIBRARY, recommendBgmForTimeline } from "./bgmLibrary.js";
 import {
   type DirectorAgentRole,
   type MepBatchRequest,
   type MepOperation,
   previewMepBatch,
-} from "./mepProtocol";
-import { analyzeTranscriptSegments } from "./motionRoughCut";
+} from "./mepProtocol.js";
+import { analyzeTranscriptSegments } from "./motionRoughCut.js";
 
 export interface AgentPersona {
   role: Exclude<DirectorAgentRole, "external" | "qc">;

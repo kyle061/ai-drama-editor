@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef } from "react";
-import type { MotionTimeline } from "../schema";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { CanvasOverlay, MotionTimeline } from "../schema";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
 import { KeyPointCard } from "./KeyPointCard";
@@ -8,6 +8,7 @@ import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
+import { evaluateCustomMotionFrame } from "../../shared/customMotionLayer";
 
 export const MotionStage = React.memo(function MotionStage({
   timeline,
@@ -17,6 +18,7 @@ export const MotionStage = React.memo(function MotionStage({
   playing = false,
   playbackRate = 1,
   showSafeArea = false,
+  onUpdateOverlay,
 }: {
   timeline: MotionTimeline;
   currentTimeSec: number;
@@ -25,11 +27,23 @@ export const MotionStage = React.memo(function MotionStage({
   playing?: boolean;
   playbackRate?: number;
   showSafeArea?: boolean;
+  onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
 }) {
   const palette = getThemePalette(timeline.theme);
   const scaleFactor = displayWidth / timeline.width;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playPendingRef = useRef(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
+  const dragOverlayRef = useRef<{ id: string } | null>(null);
+
+  const activeOverlays = useMemo(
+    () =>
+      (timeline.canvasOverlays || []).filter(
+        (ov) => currentTimeSec >= ov.start && currentTimeSec < ov.end,
+      ),
+    [timeline.canvasOverlays, currentTimeSec],
+  );
 
   const activeMedia = timeline.mediaTrack.find(
     (m) => currentTimeSec >= m.start && currentTimeSec < m.end,
@@ -260,7 +274,21 @@ export const MotionStage = React.memo(function MotionStage({
 
   return (
     <div
+      ref={stageRef}
       data-motion-stage="true"
+      onPointerMove={(e) => {
+        if (!dragOverlayRef.current || !stageRef.current || !onUpdateOverlay) return;
+        const rect = stageRef.current.getBoundingClientRect();
+        const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
+        const y = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100));
+        onUpdateOverlay(dragOverlayRef.current.id, {
+          x: Number(x.toFixed(1)),
+          y: Number(y.toFixed(1)),
+        });
+      }}
+      onPointerUp={() => {
+        dragOverlayRef.current = null;
+      }}
       style={{
         position: "relative",
         width: displayWidth,
@@ -320,6 +348,114 @@ export const MotionStage = React.memo(function MotionStage({
       )}
 
       {!timeline.hideMotionLayer && renderMotionComponent()}
+      {!timeline.hideMotionLayer &&
+        activeOverlays.map((ov) => {
+          const localT = Math.max(0, currentTimeSec - ov.start);
+          const dur = Math.max(0.1, ov.end - ov.start);
+          const progress = Math.min(1, localT / dur);
+
+          let x = ov.x;
+          let y = ov.y;
+          let scale = ov.scale;
+          let opacity = 1;
+          let rotateDeg = 0;
+          let text = ov.text;
+
+          if (ov.type === "customCode" && ov.code) {
+            const evalRes = evaluateCustomMotionFrame(ov.code, localT, dur, {
+              x: ov.x,
+              y: ov.y,
+              scale: ov.scale,
+              text: ov.text,
+            });
+            if (evalRes.ok) {
+              x = evalRes.value.x;
+              y = evalRes.value.y;
+              scale = evalRes.value.scale;
+              opacity = evalRes.value.opacity;
+              rotateDeg = evalRes.value.rotateDeg;
+              text = evalRes.value.text ?? ov.text;
+            }
+          } else {
+            if (ov.animation === "entrance") {
+              const p = Math.min(1, localT / Math.min(0.45, dur * 0.4));
+              opacity = p;
+              scale = ov.scale * (0.85 + 0.15 * p);
+            } else if (ov.animation === "exit") {
+              const rem = Math.max(0, dur - localT);
+              const p = Math.min(1, rem / Math.min(0.45, dur * 0.4));
+              opacity = p;
+            } else if (ov.animation === "loop") {
+              scale = ov.scale * (1 + Math.sin(progress * Math.PI * 4) * 0.05);
+            }
+          }
+
+          return (
+            <div
+              key={ov.id}
+              onPointerDown={(e) => {
+                if (!onUpdateOverlay || editingOverlayId === ov.id) return;
+                e.stopPropagation();
+                dragOverlayRef.current = { id: ov.id };
+              }}
+              onDoubleClick={(e) => {
+                if (!onUpdateOverlay) return;
+                e.stopPropagation();
+                setEditingOverlayId(ov.id);
+              }}
+              style={{
+                position: "absolute",
+                left: `${x}%`,
+                top: `${y}%`,
+                transform: `translate(-50%, -50%) scale(${scale}) rotate(${rotateDeg}deg)`,
+                opacity,
+                zIndex: 6,
+                cursor: onUpdateOverlay ? "grab" : "default",
+                padding: `${10 * scaleFactor}px ${18 * scaleFactor}px`,
+                borderRadius: (ov.type === "sticker" ? 999 : 14) * scaleFactor,
+                background: ov.bgColor || "rgba(10, 132, 255, 0.28)",
+                border: "1px solid rgba(255,255,255,0.22)",
+                backdropFilter: "blur(14px)",
+                WebkitBackdropFilter: "blur(14px)",
+                color: ov.color || "#ffffff",
+                fontSize: (ov.type === "sticker" ? 36 : 30) * scaleFactor,
+                fontWeight: 680,
+                boxShadow: `0 ${8 * scaleFactor}px ${22 * scaleFactor}px rgba(0,0,0,0.36)`,
+                whiteSpace: "nowrap",
+                pointerEvents: onUpdateOverlay ? "auto" : "none",
+              }}
+            >
+              {editingOverlayId === ov.id && onUpdateOverlay ? (
+                <input
+                  type="text"
+                  autoFocus
+                  value={ov.text}
+                  onChange={(e) =>
+                    onUpdateOverlay(ov.id, { text: e.target.value })
+                  }
+                  onBlur={() => setEditingOverlayId(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "Escape") {
+                      setEditingOverlayId(null);
+                    }
+                  }}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    outline: "none",
+                    color: "inherit",
+                    fontSize: "inherit",
+                    fontWeight: "inherit",
+                    textAlign: "center",
+                    width: `${Math.max(6, ov.text.length + 2)}ch`,
+                  }}
+                />
+              ) : (
+                text
+              )}
+            </div>
+          );
+        })}
       {renderSubtitle()}
 
       {showSafeArea && (

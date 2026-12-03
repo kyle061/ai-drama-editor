@@ -3,8 +3,8 @@ import {
   AlertCircle,
   CheckCircle2,
   FileText,
-  Film,
-  Image as ImageIcon,
+  FolderOpen,
+  Link2,
   Music,
   Plus,
   Search,
@@ -21,6 +21,11 @@ export interface WorkspaceMediaAsset {
   durationSec?: number;
   width?: number;
   height?: number;
+  fps?: number;
+  codec?: string;
+  mode?: "copy" | "linked";
+  deduplicated?: boolean;
+  missing?: boolean;
   ext: string;
   srtText?: string;
 }
@@ -39,6 +44,73 @@ function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("文件读取失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function tryUploadToDisk(
+  file: File,
+  ext: string,
+): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
+  if (file.size > 48 * 1024 * 1024) return null;
+  try {
+    const dataBase64 = await fileToBase64(file);
+    const res = await fetch("/__motion/upload-media", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: file.name, dataBase64 }),
+    });
+    if (res.status === 404 || res.status === 405) return null;
+    const data = await res.json();
+    if (!res.ok) {
+      return {
+        error: {
+          fileName: file.name,
+          reason: data.error || "媒体解析或落盘失败",
+        },
+      };
+    }
+    const probe = data.probe || {};
+    const kind: WorkspaceMediaAsset["kind"] =
+      IMAGE_EXTS.has(ext)
+        ? "image"
+        : AUDIO_EXTS.has(ext)
+          ? "audio"
+          : "video";
+    const codec = [probe.videoCodec, probe.audioCodec]
+      .filter(Boolean)
+      .join("/");
+    return {
+      asset: {
+        id: data.asset?.id || `ast_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: data.name || file.name,
+        kind,
+        src: data.url,
+        sizeBytes: probe.sizeBytes || file.size,
+        durationSec:
+          kind === "image"
+            ? 4
+            : Number(probe.durationSec || 0) || undefined,
+        width: probe.width || undefined,
+        height: probe.height || undefined,
+        fps: probe.fps || undefined,
+        codec: codec || undefined,
+        mode: "copy",
+        deduplicated: Boolean(data.deduplicated),
+        missing: false,
+        ext,
+      },
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function inspectMediaFile(
@@ -195,6 +267,10 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
 }) {
   const [query, setQuery] = useState("");
   const [dragOver, setDragOver] = useState(false);
+  const [folderPath, setFolderPath] = useState("");
+  const [linkingFolder, setLinkingFolder] = useState(false);
+  const [relinkId, setRelinkId] = useState<string | null>(null);
+  const [relinkPath, setRelinkPath] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
   const usedSrcs = useMemo(() => {
@@ -211,7 +287,8 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
       (a) =>
         a.name.toLowerCase().includes(q) ||
         a.kind.includes(q) ||
-        a.ext.includes(q),
+        a.ext.includes(q) ||
+        (a.codec || "").toLowerCase().includes(q),
     );
   }, [assets, query]);
 
@@ -220,11 +297,107 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
     const valid: WorkspaceMediaAsset[] = [];
     const errors: BatchImportError[] = [];
     for (const file of Array.from(fileList)) {
+      const dotIdx = file.name.lastIndexOf(".");
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+      if (!SUB_EXTS.has(ext) && (VIDEO_EXTS.has(ext) || IMAGE_EXTS.has(ext) || AUDIO_EXTS.has(ext))) {
+        const diskRes = await tryUploadToDisk(file, ext);
+        if (diskRes) {
+          if (diskRes.asset) valid.push(diskRes.asset);
+          if (diskRes.error) errors.push(diskRes.error);
+          continue;
+        }
+      }
       const res = await inspectMediaFile(file, onTrackObjectUrl);
       if (res.asset) valid.push(res.asset);
       if (res.error) errors.push(res.error);
     }
     onAssetsAdded(valid, errors);
+  };
+
+  const handleLinkFolder = async () => {
+    const trimmed = folderPath.trim();
+    if (!trimmed) return;
+    setLinkingFolder(true);
+    try {
+      const res = await fetch("/__motion/link-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderPath: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onAssetsAdded([], [{ fileName: trimmed, reason: data.error || "文件夹链接失败" }]);
+      } else {
+        const linked: WorkspaceMediaAsset[] = (data.linked || []).map((rec: any) => ({
+          id: rec.id,
+          name: rec.name,
+          kind: rec.kind,
+          src: rec.url,
+          sizeBytes: rec.probe?.sizeBytes || 0,
+          durationSec: rec.probe?.durationSec || undefined,
+          width: rec.probe?.width || undefined,
+          height: rec.probe?.height || undefined,
+          fps: rec.probe?.fps || undefined,
+          codec: [rec.probe?.videoCodec, rec.probe?.audioCodec].filter(Boolean).join("/"),
+          mode: "linked",
+          missing: false,
+          ext: rec.name.includes(".") ? rec.name.slice(rec.name.lastIndexOf(".")) : "",
+        }));
+        const errs: BatchImportError[] = (data.errors || []).map((e: any) => ({
+          fileName: e.file,
+          reason: e.error,
+        }));
+        onAssetsAdded(linked, errs);
+        setFolderPath("");
+      }
+    } catch {
+      onAssetsAdded([], [{ fileName: trimmed, reason: "仅桌面本地服务运行时支持链接本地文件夹" }]);
+    } finally {
+      setLinkingFolder(false);
+    }
+  };
+
+  const handleRelink = async (assetId: string) => {
+    if (!relinkPath.trim()) return;
+    try {
+      const res = await fetch("/__motion/assets/relink", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ assetId, filePath: relinkPath.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok && data.asset) {
+        onAssetsAdded(
+          [
+            {
+              id: data.asset.id,
+              name: data.asset.name,
+              kind: data.asset.kind,
+              src: data.asset.url,
+              sizeBytes: data.asset.probe?.sizeBytes || 0,
+              durationSec: data.asset.probe?.durationSec,
+              width: data.asset.probe?.width,
+              height: data.asset.probe?.height,
+              codec: [data.asset.probe?.videoCodec, data.asset.probe?.audioCodec]
+                .filter(Boolean)
+                .join("/"),
+              mode: data.asset.mode,
+              missing: false,
+              ext: data.asset.name.includes(".")
+                ? data.asset.name.slice(data.asset.name.lastIndexOf("."))
+                : "",
+            },
+          ],
+          [],
+        );
+        setRelinkId(null);
+        setRelinkPath("");
+      } else {
+        onAssetsAdded([], [{ fileName: assetId, reason: data.error || "重新链接失败" }]);
+      }
+    } catch {
+      onAssetsAdded([], [{ fileName: assetId, reason: "重新链接请求失败" }]);
+    }
   };
 
   return (
@@ -273,6 +446,27 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
           <Upload size={12} /> 桌面端落盘导入（用于 FFmpeg 编码）
         </button>
       )}
+
+      {/* Read-Only Linked Folder Import (F02) */}
+      <div className="row" style={{ gap: 6 }}>
+        <input
+          type="text"
+          className="captions-term-input"
+          value={folderPath}
+          onChange={(e) => setFolderPath(e.target.value)}
+          placeholder="链接本地只读素材文件夹路径…"
+          aria-label="链接本地只读素材文件夹路径"
+        />
+        <button
+          type="button"
+          className="button subtle small"
+          disabled={linkingFolder || !folderPath.trim()}
+          onClick={() => void handleLinkFolder()}
+          title="只读链接外部素材目录，不修改原文件与修改时间"
+        >
+          <FolderOpen size={12} /> 链接
+        </button>
+      </div>
 
       {/* Search Assets */}
       <div className="director-locator-input">
@@ -336,13 +530,45 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                     </span>
                   </div>
                   <span className="mono media-asset-meta">
-                    {asset.ext.replace(".", "").toUpperCase()}
+                    {asset.codec || asset.ext.replace(".", "").toUpperCase()}
                     {asset.width && asset.height
                       ? ` · ${asset.width}×${asset.height}`
                       : ""}
                     {asset.durationSec ? ` · ${asset.durationSec}s` : ""} ·{" "}
                     {formatBytes(asset.sizeBytes)}
+                    {asset.mode === "linked" ? " · 只读链接" : asset.mode === "copy" ? " · 已落盘" : ""}
+                    {asset.deduplicated ? " · 指纹去重" : ""}
                   </span>
+                  {asset.missing && (
+                    <div className="row" style={{ gap: 4, marginTop: 4 }}>
+                      {relinkId === asset.id ? (
+                        <>
+                          <input
+                            type="text"
+                            className="captions-term-input"
+                            value={relinkPath}
+                            onChange={(e) => setRelinkPath(e.target.value)}
+                            placeholder="输入新路径重新链接…"
+                          />
+                          <button
+                            type="button"
+                            className="button primary small"
+                            onClick={() => void handleRelink(asset.id)}
+                          >
+                            确认
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button subtle small"
+                          onClick={() => setRelinkId(asset.id)}
+                        >
+                          <Link2 size={10} /> 离线 · 重新链接
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

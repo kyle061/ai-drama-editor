@@ -18,21 +18,32 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
   receipts,
   onSeek,
   onAutoFixQc,
+  onRunDeepMediaQc,
+  deepQcBusy = false,
   onRollbackReceipt,
+  onUndoSingleOp,
   onMarkIntentionalGap,
   onCreateNamedCheckpoint,
 }: {
   qcReport: TimelineQcReport;
   receipts: MepAuditReceipt[];
   onSeek: (sec: number) => void;
-  onAutoFixQc: () => void;
+  onAutoFixQc: (selectedFindingIds?: string[]) => void;
+  onRunDeepMediaQc?: () => void;
+  deepQcBusy?: boolean;
   onRollbackReceipt: (receiptId: string) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
   onMarkIntentionalGap?: (gapId: string) => void;
   onCreateNamedCheckpoint?: (name: string) => void;
 }) {
   const [checkpointName, setCheckpointName] = useState("");
   const [compareReceiptId, setCompareReceiptId] = useState("");
-  const hasAutoFixable = qcReport.findings.some((f) => f.autoFixable);
+  const [skippedFixIds, setSkippedFixIds] = useState<Record<string, boolean>>({});
+  const autoFixableFindings = qcReport.findings.filter((f) => f.autoFixable);
+  const selectedFixIds = autoFixableFindings
+    .filter((f) => !skippedFixIds[f.id])
+    .map((f) => f.id);
+  const hasAutoFixable = autoFixableFindings.length > 0;
 
   return (
     <div className="qc-audit-panel">
@@ -64,15 +75,29 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
             </span>
           </div>
         </div>
-        {hasAutoFixable && (
-          <button
-            type="button"
-            className="button primary small full"
-            onClick={onAutoFixQc}
-          >
-            <Wrench size={12} /> 一键安全修复（自动对齐/消黑屏/降削波）
-          </button>
-        )}
+        <div className="row wrap" style={{ gap: 6 }}>
+          {onRunDeepMediaQc && (
+            <button
+              type="button"
+              className="button subtle small"
+              disabled={deepQcBusy}
+              onClick={onRunDeepMediaQc}
+              title="使用本地 FFmpeg 对落盘音视频素材执行黑屏、静音与 LUFS 响度实测"
+            >
+              <ShieldCheck size={12} /> {deepQcBusy ? "FFmpeg 深度检测中…" : "FFmpeg 深度质检"}
+            </button>
+          )}
+          {hasAutoFixable && (
+            <button
+              type="button"
+              className="button primary small"
+              disabled={selectedFixIds.length === 0}
+              onClick={() => onAutoFixQc(selectedFixIds)}
+            >
+              <Wrench size={12} /> 应用已选修复 ({selectedFixIds.length}/{autoFixableFindings.length})
+            </button>
+          )}
+        </div>
       </div>
 
       {qcReport.findings.length === 0 ? (
@@ -85,6 +110,19 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
           {qcReport.findings.map((f) => (
             <li key={f.id} className={`qc-finding ${f.severity}`}>
               <div className="qc-finding-top">
+                {f.autoFixable && (
+                  <input
+                    type="checkbox"
+                    checked={!skippedFixIds[f.id]}
+                    title="勾选后将在点击应用修复时执行此项，取消勾选则跳过"
+                    onChange={(e) =>
+                      setSkippedFixIds((prev) => ({
+                        ...prev,
+                        [f.id]: !e.target.checked,
+                      }))
+                    }
+                  />
+                )}
                 <AlertTriangle size={13} />
                 <strong>{f.title}</strong>
                 {typeof f.atSec === "number" && (
@@ -190,8 +228,25 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     </div>
                     <ul>
                       {r.changes.map((c) => (
-                        <li key={`${c.opIndex}-${c.op}`}>
-                          <code>{c.op}</code> {c.description}
+                        <li
+                          key={`${c.opIndex}-${c.op}`}
+                          className="row between"
+                          style={{ gap: 6, alignItems: "center" }}
+                        >
+                          <span>
+                            <code>{c.op}</code> {c.description}
+                          </span>
+                          {onUndoSingleOp && (
+                            <button
+                              type="button"
+                              className="button subtle small"
+                              style={{ padding: "2px 6px", fontSize: 10 }}
+                              title="仅撤回这一条修改（自动检查后续依赖冲突）"
+                              onClick={() => onUndoSingleOp(r.id, c.opIndex)}
+                            >
+                              单步撤回
+                            </button>
+                          )}
                         </li>
                       ))}
                     </ul>

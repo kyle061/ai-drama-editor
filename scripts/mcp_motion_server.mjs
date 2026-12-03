@@ -143,13 +143,32 @@ export const MCP_TOOLS = [
     description: "Run automated pre-export safety & QC checks (gaps/black frames, overlaps, duration overflow, audio clipping risk) on timeline.json.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
+  {
+    name: "mep_preview",
+    description: "Dry-run validate a Motion Edit Protocol (mep/1.0) batch without modifying timeline.json.",
+    inputSchema: {
+      type: "object",
+      required: ["batch"],
+      properties: { batch: { type: "object" } },
+      additionalProperties: false,
+    },
+  },
 ];
 
 export function createMcpHandler({
   timelinePath = path.join(process.cwd(), "public", "workspace", "timeline.json"),
   historyDir = path.join(process.cwd(), ".motion", "history"),
   cacheDir = path.join(process.cwd(), ".motion", "segment-cache"),
+  authorized = process.env.MOTION_MCP_AUTHORIZED !== "0",
 } = {}) {
+  const WRITE_TOOLS = new Set(["patch_clip", "add_clip", "delete_clip", "restore_snapshot"]);
+  function assertAuthorized(toolName) {
+    if (WRITE_TOOLS.has(toolName) && !authorized) {
+      throw new Error(
+        "MCP 写入未授权：请在工作台「外部 AI 协议桥接 & MCP 授权」中开启当前工程授权后再试。",
+      );
+    }
+  }
   async function readTimeline() {
     const raw = await fsp.readFile(timelinePath, "utf8");
     return JSON.parse(raw);
@@ -192,6 +211,7 @@ export function createMcpHandler({
   }
 
   async function callTool(name, args = {}) {
+    assertAuthorized(name);
     if (name === "get_timeline") {
       const timeline = await readTimeline();
       return {
@@ -321,6 +341,21 @@ export function createMcpHandler({
         gaps,
         loudAudioIds: loudAudio.map((a) => a.id),
         issues,
+      };
+    }
+
+    if (name === "mep_preview") {
+      const timeline = await readTimeline();
+      const batch = args.batch;
+      if (!batch || batch.protocolVersion !== "mep/1.0" || !Array.isArray(batch.ops)) {
+        return { ok: false, error: "Invalid MEP/1.0 batch structure" };
+      }
+      const issues = validateTimelineShape(timeline);
+      return {
+        ok: true,
+        opCount: batch.ops.length,
+        reason: batch.reason || "",
+        currentIssues: issues,
       };
     }
 

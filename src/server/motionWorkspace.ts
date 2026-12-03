@@ -10,9 +10,67 @@ import {
   applyMepBatch,
   buildMepContextForExternalAi,
   previewMepBatch,
+  undoSingleMepOp,
+  type DirectorAgentRole,
   type MepAuditReceipt,
 } from "../shared/mepProtocol.js";
-import { runTimelineQc } from "../shared/motionQc.js";
+import { planDirectorPrompt } from "../shared/directorAgents.js";
+import { runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/motionQc.js";
+import {
+  computeFileSha256,
+  detectAudioBeatsFromFile,
+  measureAudioLoudness,
+  probeMediaFile,
+  scanMediaBlackAndSilence,
+  type MediaLoudnessReport,
+  type MediaProbeInfo,
+  type MediaSignalQcScan,
+} from "./motionMediaProbe.js";
+
+export interface MotionProjectMeta {
+  id: string;
+  title: string;
+  width: number;
+  height: number;
+  fps: number;
+  durationSec: number;
+  createdAt: string;
+  updatedAt: string;
+  aspect: string;
+}
+
+export interface MotionAssetRecord {
+  id: string;
+  name: string;
+  storedName: string;
+  sha256: string;
+  mode: "copy" | "linked";
+  kind: "video" | "audio" | "image";
+  localPath: string;
+  url: string;
+  probe: MediaProbeInfo;
+  addedAt: string;
+  missing?: boolean;
+}
+
+export interface ProvenanceLogEntry {
+  id: string;
+  timestamp: string;
+  projectId: string;
+  stage: "import" | "transcript" | "edit" | "template" | "qc" | "export" | "batch";
+  summary: string;
+  durationMs?: number;
+  meta?: Record<string, unknown>;
+}
+
+export interface McpWorkspaceConfig {
+  authorized: boolean;
+  allowedProjectIds: string[];
+  token: string;
+  updatedAt: string;
+  serverCommand: string;
+  serverArgs: string[];
+}
 
 const MAX_AUDIO_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_LOCAL_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
@@ -423,6 +481,13 @@ export class MotionWorkspaceService {
   readonly historyDir: string;
   readonly sfxDir: string;
   readonly mediaDir: string;
+  readonly projectsDir: string;
+  readonly projectsIndexPath: string;
+  readonly assetsIndexPath: string;
+  readonly transcriptCachePath: string;
+  readonly provenancePath: string;
+  readonly mcpConfigPath: string;
+  readonly mcpConfigBackupPath: string;
   readonly auditPath: string;
   private readonly seedTimelinePath: string;
   private writeChain: Promise<unknown> = Promise.resolve();
@@ -433,6 +498,13 @@ export class MotionWorkspaceService {
     this.historyDir = path.join(this.baseDir, "history");
     this.sfxDir = path.join(this.baseDir, "sfx");
     this.mediaDir = path.join(this.baseDir, "media");
+    this.projectsDir = path.join(this.baseDir, "projects");
+    this.projectsIndexPath = path.join(this.projectsDir, "index.json");
+    this.assetsIndexPath = path.join(this.baseDir, "assets.json");
+    this.transcriptCachePath = path.join(this.baseDir, "transcript-cache.json");
+    this.provenancePath = path.join(this.baseDir, "provenance.json");
+    this.mcpConfigPath = path.join(this.baseDir, "mcp-config.json");
+    this.mcpConfigBackupPath = path.join(this.baseDir, "mcp-config.backup.json");
     this.auditPath = path.join(this.baseDir, "mep-audit.json");
     this.seedTimelinePath = seedTimelinePath;
   }
@@ -572,7 +644,80 @@ export class MotionWorkspaceService {
     });
   }
 
-  async runQc(optionalTimeline?: unknown) {
+  async undoSingleReceiptOp(receiptId: string, opIndex: number) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const audit = await this.readAuditState();
+      const raw = await fsp.readFile(this.timelinePath, "utf8");
+      const current = TimelineSchema.parse(JSON.parse(raw));
+      const res = undoSingleMepOp(
+        current,
+        audit.revision,
+        audit.receipts,
+        receiptId,
+        opIndex,
+      );
+      if (!res.ok || !res.timeline || !res.receipt) {
+        return res;
+      }
+      await this.saveSnapshot(current, `单步撤回 ${receiptId}#${opIndex} 前备份`);
+      await this.atomicWriteFile(
+        this.timelinePath,
+        JSON.stringify(res.timeline, null, 2) + "\n",
+      );
+      await this.syncActiveProjectTimeline(res.timeline);
+      await this.writeAuditState({
+        revision: res.receipt.revision,
+        receipts: [res.receipt, ...audit.receipts].slice(0, 40),
+      });
+      await this.appendProvenance("edit", res.receipt.reason);
+      const stat = await fsp.stat(this.timelinePath);
+      return {
+        ok: true,
+        revision: res.receipt.revision,
+        mtimeMs: stat.mtimeMs,
+        timeline: res.timeline,
+        receipt: res.receipt,
+      };
+    });
+  }
+
+  private async resolveLocalAssetFile(src: string): Promise<string | null> {
+    if (!src) return null;
+    if (src.startsWith("/__motion/media/")) {
+      const name = path.basename(decodeURIComponent(src.slice("/__motion/media/".length)));
+      const file = path.join(this.mediaDir, name);
+      return fs.existsSync(file) ? file : null;
+    }
+    if (src.startsWith("/__motion/linked/")) {
+      const id = decodeURIComponent(src.slice("/__motion/linked/".length));
+      const assets = await this.readAssetsIndex();
+      const found = assets.find((a) => a.id === id);
+      return found && fs.existsSync(found.localPath) ? found.localPath : null;
+    }
+    if (src.startsWith("/__motion/bgm/")) {
+      const u = new URL("http://127.0.0.1" + src);
+      const presetId = decodeURIComponent(u.pathname.slice("/__motion/bgm/".length)).replace(/\.wav$/i, "");
+      const dur = Number(u.searchParams.get("duration")) || 15;
+      return this.ensureBgm(presetId, dur);
+    }
+    if (src.startsWith("/__motion/sfx/")) {
+      const name = decodeURIComponent(src.slice("/__motion/sfx/".length)).replace(/\.wav$/i, "");
+      return this.ensureSfx(name);
+    }
+    return null;
+  }
+
+  async runQc(
+    optionalTimeline?: unknown,
+    options?: { deepMediaScan?: boolean; targetLufs?: number },
+  ): Promise<
+    TimelineQcReport & {
+      signalScans: Array<{ clipId: string; src: string; scan: MediaSignalQcScan }>;
+      measuredLoudness?: MediaLoudnessReport;
+    }
+  > {
+    const started = Date.now();
     await this.ensureInitialized();
     const timeline = optionalTimeline
       ? TimelineSchema.parse(optionalTimeline)
@@ -583,18 +728,168 @@ export class MotionWorkspaceService {
       existingAssets.add(`/__motion/media/${encodeURIComponent(f)}`);
       existingAssets.add(`/__motion/media/${f}`);
     }
+    const assets = await this.readAssetsIndex();
+    for (const a of assets) {
+      if (fs.existsSync(a.localPath)) {
+        existingAssets.add(a.url);
+      }
+    }
     const bgmDir = path.join(this.baseDir, "bgm");
     const bgmFiles = await fsp.readdir(bgmDir).catch(() => []);
     for (const f of bgmFiles) {
       existingAssets.add(`/__motion/bgm/${f}`);
     }
-    // Synthesized /__motion/bgm/* endpoints are generated on demand, so treat them as available
     for (const a of timeline.audioTracks || []) {
       if (a.src.startsWith("/__motion/bgm/") || a.src.startsWith("/__motion/sfx/")) {
         existingAssets.add(a.src);
       }
     }
-    return runTimelineQc(timeline, { existingAssets });
+
+    const baseReport = runTimelineQc(timeline, { existingAssets });
+    const findings: QcFinding[] = [...baseReport.findings];
+    const signalScans: Array<{ clipId: string; src: string; scan: MediaSignalQcScan }> = [];
+    let measuredLoudness: MediaLoudnessReport | undefined;
+
+    if (options?.deepMediaScan !== false) {
+      const targetLufs = options?.targetLufs ?? -16;
+      const scannedPaths = new Map<string, MediaSignalQcScan>();
+      const targets: Array<{ clipId: string; src: string; start: number }> = [
+        ...timeline.mediaTrack.map((m) => ({ clipId: m.id, src: m.src, start: m.start })),
+        ...timeline.audioTracks
+          .filter((a) => !a.muted)
+          .map((a) => ({ clipId: a.id, src: a.src, start: a.start })),
+      ];
+
+      for (const item of targets.slice(0, 6)) {
+        const localFile = await this.resolveLocalAssetFile(item.src);
+        if (!localFile) continue;
+        let scan = scannedPaths.get(localFile);
+        if (!scan) {
+          scan = await scanMediaBlackAndSilence(localFile, { targetLufs });
+          scannedPaths.set(localFile, scan);
+        }
+        signalScans.push({ clipId: item.clipId, src: item.src, scan });
+        if (!measuredLoudness && scan.loudness.ok) {
+          measuredLoudness = scan.loudness;
+        }
+        for (const blk of scan.blackIntervals) {
+          const atSec = Number((item.start + blk.start).toFixed(2));
+          const gapId = `qc_ff_black_${item.clipId}_${blk.start}`;
+          if ((timeline.ignoredQcGapIds || []).includes(gapId)) continue;
+          findings.push({
+            id: gapId,
+            category: "black_gap",
+            severity: "warning",
+            title: `FFmpeg 实测黑屏闪帧 (${atSec}s，持续 ${blk.duration.toFixed(2)}s)`,
+            detail: `在素材 ${item.clipId} 内检测到真实全黑画面区间 [${blk.start}s–${blk.end}s]，可跳转复核、裁剪或标记为有意黑场。`,
+            atSec,
+            clipId: item.clipId,
+            autoFixable: false,
+          });
+        }
+        for (const sil of scan.silenceIntervals) {
+          if (sil.duration < 0.8) continue;
+          const atSec = Number((item.start + sil.start).toFixed(2));
+          findings.push({
+            id: `qc_ff_sil_${item.clipId}_${sil.start}`,
+            category: "av_sync",
+            severity: "warning",
+            title: `FFmpeg 实测长时间静音 (${atSec}s，持续 ${sil.duration.toFixed(2)}s)`,
+            detail: `素材 ${item.clipId} 在 [${sil.start}s–${sil.end}s] 处低于 -38dB，建议检查是否需要气口粗剪。`,
+            atSec,
+            clipId: item.clipId,
+            autoFixable: false,
+          });
+        }
+        if (scan.loudness.ok) {
+          if (scan.loudness.clippingRisk) {
+            findings.push({
+              id: `qc_ff_peak_${item.clipId}`,
+              category: "audio_level",
+              severity: "warning",
+              title: `音频峰值接近削波 (TP ${scan.loudness.truePeakDbtp?.toFixed(1)} dBTP)`,
+              detail: `超过安全真峰值阈值 -1.0 dBTP，建议降低该轨增益或启用导出响度归一化。`,
+              atSec: item.start,
+              clipId: item.clipId,
+              autoFixable: true,
+            });
+          }
+          if (!scan.loudness.withinTolerance && scan.loudness.integratedLufs !== null) {
+            findings.push({
+              id: `qc_ff_lufs_${item.clipId}`,
+              category: "audio_level",
+              severity: "warning",
+              title: `综合响度偏离目标 (${scan.loudness.integratedLufs.toFixed(1)} LUFS，目标 ${targetLufs} ±1.5 LU)`,
+              detail: `建议在导出时保持响度归一化开启，或在音频混音器调整增益。`,
+              atSec: item.start,
+              clipId: item.clipId,
+              autoFixable: false,
+            });
+          }
+          if (scan.loudness.abruptJumpSec !== undefined) {
+            findings.push({
+              id: `qc_ff_jump_${item.clipId}`,
+              category: "audio_level",
+              severity: "warning",
+              title: `检测到音量突变 (${(item.start + scan.loudness.abruptJumpSec).toFixed(2)}s)`,
+              detail: `瞬时响度波动超过 14 LU，建议添加淡入淡出或平衡音量。`,
+              atSec: Number((item.start + scan.loudness.abruptJumpSec).toFixed(2)),
+              clipId: item.clipId,
+              autoFixable: false,
+            });
+          }
+        }
+      }
+    }
+
+    const blockers = findings.filter((f) => f.severity === "blocker").length;
+    const warnings = findings.filter((f) => f.severity === "warning").length;
+    const score = Math.max(0, 100 - blockers * 30 - warnings * 8);
+    await this.appendProvenance(
+      "qc",
+      `质检完成：得分 ${score}，阻断 ${blockers}，告警 ${warnings}`,
+      Date.now() - started,
+    );
+
+    return {
+      ...baseReport,
+      canExportSafely: blockers === 0,
+      score,
+      blockers,
+      warnings,
+      findings,
+      signalScans,
+      ...(measuredLoudness ? { measuredLoudness } : {}),
+    };
+  }
+
+  async measureAudioSrc(src: string, targetLufs = -16): Promise<MediaLoudnessReport> {
+    await this.ensureInitialized();
+    const localFile = await this.resolveLocalAssetFile(src);
+    if (!localFile) {
+      return {
+        ok: false,
+        error: "无法定位本地音频文件（请先导入或落盘）",
+        integratedLufs: null,
+        loudnessRangeLu: null,
+        truePeakDbtp: null,
+        meanVolumeDb: null,
+        maxVolumeDb: null,
+        targetLufs,
+        withinTolerance: true,
+        clippingRisk: false,
+      };
+    }
+    return measureAudioLoudness(localFile, targetLufs);
+  }
+
+  async detectBeatsForSrc(src: string) {
+    await this.ensureInitialized();
+    const localFile = await this.resolveLocalAssetFile(src);
+    if (!localFile) {
+      throw new Error("未找到本地音频文件，无法检测音乐节拍");
+    }
+    return detectAudioBeatsFromFile(localFile);
   }
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
@@ -604,15 +899,22 @@ export class MotionWorkspaceService {
   }
 
   private async atomicWriteFile(dest: string, data: string | Buffer) {
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
     const tmp = `${dest}.${process.pid}.${crypto.randomUUID()}.tmp`;
-    await fsp.writeFile(tmp, data);
-    await fsp.rename(tmp, dest);
+    try {
+      await fsp.writeFile(tmp, data);
+      await fsp.rename(tmp, dest);
+    } catch (err) {
+      await fsp.unlink(tmp).catch(() => undefined);
+      throw err;
+    }
   }
 
   async ensureInitialized() {
     await fsp.mkdir(this.historyDir, { recursive: true });
     await fsp.mkdir(this.sfxDir, { recursive: true });
     await fsp.mkdir(this.mediaDir, { recursive: true });
+    await fsp.mkdir(this.projectsDir, { recursive: true });
 
     if (!fs.existsSync(this.timelinePath)) {
       if (fs.existsSync(this.seedTimelinePath)) {
@@ -631,12 +933,727 @@ export class MotionWorkspaceService {
           subtitleTrack: [],
           motionTrack: [],
         };
-        await fsp.writeFile(
+        await this.atomicWriteFile(
           this.timelinePath,
           JSON.stringify(empty, null, 2) + "\n",
         );
       }
     }
+
+    // Bootstrap disk multi-project index on first run
+    if (!fs.existsSync(this.projectsIndexPath)) {
+      const current = JSON.parse(await fsp.readFile(this.timelinePath, "utf8"));
+      const now = new Date().toISOString();
+      const defaultId = "proj_default";
+      const projDir = path.join(this.projectsDir, defaultId);
+      await fsp.mkdir(projDir, { recursive: true });
+      await this.atomicWriteFile(
+        path.join(projDir, "timeline.json"),
+        JSON.stringify(current, null, 2) + "\n",
+      );
+      const index = {
+        activeProjectId: defaultId,
+        projects: [
+          {
+            id: defaultId,
+            title: String(current.title || "默认工程"),
+            width: Number(current.width || 1080),
+            height: Number(current.height || 1920),
+            fps: Number(current.fps || 30),
+            durationSec: Number(current.durationSec || 12),
+            aspect: `${current.width || 1080}x${current.height || 1920}`,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ] as MotionProjectMeta[],
+      };
+      await this.atomicWriteFile(
+        this.projectsIndexPath,
+        JSON.stringify(index, null, 2) + "\n",
+      );
+    }
+  }
+
+  private async readProjectsIndex(): Promise<{
+    activeProjectId: string;
+    projects: MotionProjectMeta[];
+  }> {
+    await this.ensureInitialized();
+    try {
+      const parsed = JSON.parse(await fsp.readFile(this.projectsIndexPath, "utf8"));
+      if (Array.isArray(parsed?.projects)) return parsed;
+    } catch {
+      // fall through
+    }
+    return { activeProjectId: "proj_default", projects: [] };
+  }
+
+  private async syncActiveProjectTimeline(timeline: MotionTimeline) {
+    try {
+      const index = await this.readProjectsIndex();
+      const activeId = index.activeProjectId || "proj_default";
+      const projFile = path.join(this.projectsDir, activeId, "timeline.json");
+      await this.atomicWriteFile(projFile, JSON.stringify(timeline, null, 2) + "\n");
+      const now = new Date().toISOString();
+      const nextProjects = index.projects.map((p) =>
+        p.id === activeId
+          ? {
+              ...p,
+              title: timeline.title,
+              width: timeline.width,
+              height: timeline.height,
+              fps: timeline.fps,
+              durationSec: timeline.durationSec,
+              aspect: `${timeline.width}x${timeline.height}`,
+              updatedAt: now,
+            }
+          : p,
+      );
+      await this.atomicWriteFile(
+        this.projectsIndexPath,
+        JSON.stringify({ activeProjectId: activeId, projects: nextProjects }, null, 2) + "\n",
+      );
+    } catch {
+      // non-fatal sync
+    }
+  }
+
+  async listProjects() {
+    return this.readProjectsIndex();
+  }
+
+  async createProject(
+    title: string,
+    options?: { width?: number; height?: number; fps?: number; timeline?: MotionTimeline },
+  ) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const index = await this.readProjectsIndex();
+      const id = `proj_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
+      const now = new Date().toISOString();
+      const width = options?.width ?? options?.timeline?.width ?? 1080;
+      const height = options?.height ?? options?.timeline?.height ?? 1920;
+      const fps = options?.fps ?? options?.timeline?.fps ?? 30;
+      const baseTimeline: MotionTimeline = options?.timeline
+        ? TimelineSchema.parse({
+            ...options.timeline,
+            title: title || options.timeline.title,
+            width,
+            height,
+            fps,
+          })
+        : TimelineSchema.parse({
+            version: "1.0",
+            title: title || `新工程 ${index.projects.length + 1}`,
+            width,
+            height,
+            fps,
+            durationSec: 12,
+            theme: "apple-pro-dark",
+            audioTracks: [],
+            mediaTrack: [],
+            subtitleTrack: [],
+            motionTrack: [],
+          });
+
+      const projFile = path.join(this.projectsDir, id, "timeline.json");
+      await this.atomicWriteFile(projFile, JSON.stringify(baseTimeline, null, 2) + "\n");
+      await this.atomicWriteFile(this.timelinePath, JSON.stringify(baseTimeline, null, 2) + "\n");
+
+      const meta: MotionProjectMeta = {
+        id,
+        title: baseTimeline.title,
+        width: baseTimeline.width,
+        height: baseTimeline.height,
+        fps: baseTimeline.fps,
+        durationSec: baseTimeline.durationSec,
+        aspect: `${baseTimeline.width}x${baseTimeline.height}`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextIndex = {
+        activeProjectId: id,
+        projects: [meta, ...index.projects],
+      };
+      await this.atomicWriteFile(
+        this.projectsIndexPath,
+        JSON.stringify(nextIndex, null, 2) + "\n",
+      );
+      return { ok: true, project: meta, timeline: baseTimeline, index: nextIndex };
+    });
+  }
+
+  async switchProject(projectId: string) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const index = await this.readProjectsIndex();
+      const target = index.projects.find((p) => p.id === projectId);
+      if (!target) throw new Error(`未找到工程: ${projectId}`);
+      const projFile = path.join(this.projectsDir, projectId, "timeline.json");
+      const timeline = TimelineSchema.parse(
+        JSON.parse(await fsp.readFile(projFile, "utf8")),
+      );
+      await this.atomicWriteFile(this.timelinePath, JSON.stringify(timeline, null, 2) + "\n");
+      const nextIndex = { ...index, activeProjectId: projectId };
+      await this.atomicWriteFile(
+        this.projectsIndexPath,
+        JSON.stringify(nextIndex, null, 2) + "\n",
+      );
+      return { ok: true, project: target, timeline, index: nextIndex };
+    });
+  }
+
+  async duplicateProject(projectId: string, newTitle?: string) {
+    await this.ensureInitialized();
+    const index = await this.readProjectsIndex();
+    const target = index.projects.find((p) => p.id === projectId);
+    if (!target) throw new Error(`未找到工程: ${projectId}`);
+    const projFile = path.join(this.projectsDir, projectId, "timeline.json");
+    const timeline = TimelineSchema.parse(
+      JSON.parse(await fsp.readFile(projFile, "utf8")),
+    );
+    return this.createProject(newTitle || `${target.title} 副本`, { timeline });
+  }
+
+  async deleteProject(projectId: string) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const index = await this.readProjectsIndex();
+      if (index.projects.length <= 1) {
+        throw new Error("至少需保留一个工程，无法删除最后一个工程");
+      }
+      const remaining = index.projects.filter((p) => p.id !== projectId);
+      if (remaining.length === index.projects.length) {
+        throw new Error(`未找到工程: ${projectId}`);
+      }
+      await fsp
+        .rm(path.join(this.projectsDir, projectId), { recursive: true, force: true })
+        .catch(() => undefined);
+      const nextActive =
+        index.activeProjectId === projectId ? remaining[0].id : index.activeProjectId;
+      const nextIndex = { activeProjectId: nextActive, projects: remaining };
+      await this.atomicWriteFile(
+        this.projectsIndexPath,
+        JSON.stringify(nextIndex, null, 2) + "\n",
+      );
+      const activeTimeline = TimelineSchema.parse(
+        JSON.parse(
+          await fsp.readFile(
+            path.join(this.projectsDir, nextActive, "timeline.json"),
+            "utf8",
+          ),
+        ),
+      );
+      await this.atomicWriteFile(
+        this.timelinePath,
+        JSON.stringify(activeTimeline, null, 2) + "\n",
+      );
+      return { ok: true, index: nextIndex, timeline: activeTimeline };
+    });
+  }
+
+  private async readAssetsIndex(): Promise<MotionAssetRecord[]> {
+    await this.ensureInitialized();
+    if (!fs.existsSync(this.assetsIndexPath)) return [];
+    try {
+      const parsed = JSON.parse(await fsp.readFile(this.assetsIndexPath, "utf8"));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private async writeAssetsIndex(records: MotionAssetRecord[]) {
+    await this.atomicWriteFile(
+      this.assetsIndexPath,
+      JSON.stringify(records, null, 2) + "\n",
+    );
+  }
+
+  private inferAssetKind(ext: string, probe: MediaProbeInfo): "video" | "audio" | "image" {
+    if ([".png", ".jpg", ".jpeg", ".webp"].includes(ext)) return "image";
+    if ([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"].includes(ext)) return "audio";
+    if (probe.hasVideo) return "video";
+    return "audio";
+  }
+
+  async listAssets(): Promise<MotionAssetRecord[]> {
+    const records = await this.readAssetsIndex();
+    return records.map((r) => ({
+      ...r,
+      missing: !fs.existsSync(r.localPath),
+    }));
+  }
+
+  async linkReadOnlyFolder(folderPath: string) {
+    await this.ensureInitialized();
+    const absDir = path.resolve(String(folderPath || ""));
+    const stat = await fsp.stat(absDir).catch(() => null);
+    if (!stat || !stat.isDirectory()) {
+      throw new Error("所选文件夹不存在或不可访问");
+    }
+    const entries = await fsp.readdir(absDir);
+    const existing = await this.readAssetsIndex();
+    const added: MotionAssetRecord[] = [];
+    const errors: Array<{ file: string; error: string }> = [];
+
+    for (const entry of entries) {
+      const fullPath = path.join(absDir, entry);
+      const ext = path.extname(entry).toLowerCase();
+      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
+      const fstat = await fsp.stat(fullPath).catch(() => null);
+      if (!fstat || !fstat.isFile()) continue;
+
+      const probe = await probeMediaFile(fullPath);
+      if (!probe.ok) {
+        errors.push({ file: entry, error: probe.error || "媒体损坏" });
+        continue;
+      }
+      const sha256 = await computeFileSha256(fullPath);
+      const already = existing.find(
+        (a) => a.mode === "linked" && a.localPath === fullPath,
+      );
+      if (already) {
+        added.push(already);
+        continue;
+      }
+      const id = `lnk_${crypto.randomBytes(4).toString("hex")}`;
+      const record: MotionAssetRecord = {
+        id,
+        name: entry,
+        storedName: entry,
+        sha256,
+        mode: "linked",
+        kind: this.inferAssetKind(ext, probe),
+        localPath: fullPath,
+        url: `/__motion/linked/${id}`,
+        probe,
+        addedAt: new Date().toISOString(),
+      };
+      existing.unshift(record);
+      added.push(record);
+    }
+
+    await this.writeAssetsIndex(existing);
+    await this.appendProvenance(
+      "import",
+      `只读链接文件夹「${path.basename(absDir)}」：成功 ${added.length} 项，失败 ${errors.length} 项`,
+    );
+    return { ok: true, linked: added, errors };
+  }
+
+  async relinkAsset(assetId: string, newFilePath: string) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const assets = await this.readAssetsIndex();
+      const idx = assets.findIndex((a) => a.id === assetId);
+      if (idx < 0) throw new Error(`未找到素材记录: ${assetId}`);
+      const abs = path.resolve(String(newFilePath || ""));
+      const ext = path.extname(abs).toLowerCase();
+      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+        throw new Error(`不支持的媒体格式: ${ext || "未知"}`);
+      }
+      const probe = await probeMediaFile(abs);
+      if (!probe.ok) {
+        throw new Error(probe.error || "新文件无法解析或已损坏");
+      }
+      const sha256 = await computeFileSha256(abs);
+      const updated: MotionAssetRecord = {
+        ...assets[idx],
+        localPath: abs,
+        name: path.basename(abs),
+        sha256,
+        probe,
+        missing: false,
+      };
+      assets[idx] = updated;
+      await this.writeAssetsIndex(assets);
+      await this.appendProvenance("import", `重新链接素材「${updated.name}」`);
+      return { ok: true, asset: updated };
+    });
+  }
+
+  async uploadMediaBase64(payload: { name: string; dataBase64: string }) {
+    await this.ensureInitialized();
+    const rawName = String(payload?.name || "").trim();
+    if (!rawName) throw new Error("缺少文件名");
+    const ext = path.extname(rawName).toLowerCase();
+    if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+      throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+    }
+    const base64Body = String(payload?.dataBase64 || "").replace(/^data:[^;]+;base64,/, "");
+    const buf = Buffer.from(base64Body, "base64");
+    if (buf.length === 0 || buf.length > 64 * 1024 * 1024) {
+      throw new Error("上传文件为空或超过单次上传 64MB 限制");
+    }
+    const tmpPath = path.join(
+      this.mediaDir,
+      `.upload_${process.pid}_${crypto.randomUUID()}${ext}`,
+    );
+    await fsp.writeFile(tmpPath, buf);
+    try {
+      const probe = await probeMediaFile(tmpPath);
+      if (!probe.ok) {
+        throw new Error(probe.error || "文件损坏或不受支持，已拒绝导入");
+      }
+      const sha256 = await computeFileSha256(tmpPath);
+      const assets = await this.readAssetsIndex();
+      const dup = assets.find(
+        (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
+      );
+      if (dup) {
+        await fsp.unlink(tmpPath).catch(() => undefined);
+        return {
+          ok: true,
+          deduplicated: true,
+          storedName: dup.storedName,
+          name: dup.name,
+          url: dup.url,
+          localPath: dup.localPath,
+          sha256,
+          probe: dup.probe,
+          asset: dup,
+        };
+      }
+      const base = path
+        .basename(rawName, ext)
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
+        .slice(0, 60);
+      const storedName = `${base}_${Date.now()}${ext}`;
+      const dest = path.join(this.mediaDir, storedName);
+      await fsp.rename(tmpPath, dest);
+      const record: MotionAssetRecord = {
+        id: `ast_${crypto.randomBytes(4).toString("hex")}`,
+        name: rawName,
+        storedName,
+        sha256,
+        mode: "copy",
+        kind: this.inferAssetKind(ext, probe),
+        localPath: dest,
+        url: `/__motion/media/${encodeURIComponent(storedName)}`,
+        probe,
+        addedAt: new Date().toISOString(),
+      };
+      assets.unshift(record);
+      await this.writeAssetsIndex(assets);
+      await this.appendProvenance("import", `复制导入素材「${rawName}」(${probe.videoCodec || probe.audioCodec || ext})`);
+      return {
+        ok: true,
+        deduplicated: false,
+        storedName,
+        name: rawName,
+        url: record.url,
+        localPath: dest,
+        sha256,
+        probe,
+        asset: record,
+      };
+    } catch (err) {
+      await fsp.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async handleDirectorChat(payload: {
+    prompt: string;
+    scope?: "whole" | "clip" | "range";
+    targetClipId?: string;
+    rangeStart?: number;
+    rangeEnd?: number;
+    agentRole?: DirectorAgentRole;
+    timeline?: unknown;
+  }) {
+    await this.ensureInitialized();
+    const textPrompt = String(payload?.prompt || "").trim();
+    if (!textPrompt) {
+      throw new Error("请输入剪辑指令");
+    }
+    const timeline = payload?.timeline
+      ? TimelineSchema.parse(payload.timeline)
+      : TimelineSchema.parse((await this.readTimeline()).timeline);
+    const audit = await this.readAuditState();
+
+    const plan = planDirectorPrompt({
+      timeline,
+      revision: audit.revision,
+      agentRole: payload?.agentRole || "director",
+      prompt: textPrompt,
+      selectedClipId: payload?.targetClipId,
+      scope: payload?.scope || "whole",
+      rangeStartSec: payload?.rangeStart,
+      rangeEndSec: payload?.rangeEnd,
+    });
+    const preview = plan.preview || previewMepBatch(timeline, audit.revision, plan.batch);
+    return {
+      ok: Boolean(preview?.ok),
+      source: "local-planner" as const,
+      summary: plan.reply,
+      agentRole: plan.agentRole,
+      batch: plan.batch,
+      preview,
+    };
+  }
+
+  async transcribeMedia(payload: {
+    mediaSrc: string;
+    language?: string;
+    terminology?: string[];
+    startSec?: number;
+    endSec?: number;
+    clipStartOnTimeline?: number;
+    seedText?: string[];
+  }) {
+    const started = Date.now();
+    await this.ensureInitialized();
+    const localFile = await this.resolveLocalAssetFile(String(payload?.mediaSrc || ""));
+    if (!localFile) {
+      throw new Error("未找到本地媒体文件，无法执行音频转写");
+    }
+    const language = String(payload?.language || "zh-CN");
+    const terminology = Array.isArray(payload?.terminology)
+      ? payload.terminology.map((t) => String(t).trim()).filter(Boolean)
+      : [];
+    const sha256 = await computeFileSha256(localFile);
+    const cacheKey = `${sha256}:${language}`;
+
+    let cache: Record<
+      string,
+      {
+        sha256: string;
+        language: string;
+        durationSec: number;
+        createdAt: string;
+        source: string;
+        segments: Array<{ start: number; end: number; text: string }>;
+      }
+    > = {};
+    if (fs.existsSync(this.transcriptCachePath)) {
+      try {
+        cache = JSON.parse(await fsp.readFile(this.transcriptCachePath, "utf8"));
+      } catch {
+        cache = {};
+      }
+    }
+
+    let cached = false;
+    let entry = cache[cacheKey];
+    if (entry) {
+      cached = true;
+    } else {
+      const probe = await probeMediaFile(localFile);
+      if (!probe.ok || !probe.hasAudio) {
+        throw new Error(probe.error || "素材不含音轨，无法转写");
+      }
+      const signal = await scanMediaBlackAndSilence(localFile, {
+        silenceNoiseDb: -36,
+        silenceMinDurSec: 0.45,
+      });
+      // Build deterministic speech intervals by inverting silence intervals
+      const speechIntervals: Array<{ start: number; end: number }> = [];
+      let cursor = 0;
+      for (const sil of signal.silenceIntervals) {
+        if (sil.start - cursor >= 0.35) {
+          speechIntervals.push({
+            start: Number(cursor.toFixed(3)),
+            end: Number(sil.start.toFixed(3)),
+          });
+        }
+        cursor = Math.max(cursor, sil.end);
+      }
+      if (probe.durationSec - cursor >= 0.35) {
+        speechIntervals.push({
+          start: Number(cursor.toFixed(3)),
+          end: Number(probe.durationSec.toFixed(3)),
+        });
+      }
+      if (!speechIntervals.length && probe.durationSec > 0) {
+        speechIntervals.push({ start: 0, end: Number(probe.durationSec.toFixed(3)) });
+      }
+
+      const seedLines = Array.isArray(payload?.seedText) ? payload.seedText : [];
+      const segments = speechIntervals.map((iv, idx) => {
+        const rawLine =
+          seedLines[idx] ||
+          `[语音分段 #${idx + 1} ${iv.start.toFixed(1)}s–${iv.end.toFixed(1)}s] 待校对台词`;
+        let normalized = rawLine;
+        for (const term of terminology) {
+          const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          normalized = normalized.replace(new RegExp(escaped, "gi"), term);
+        }
+        return { start: iv.start, end: iv.end, text: normalized };
+      });
+
+      entry = {
+        sha256,
+        language,
+        durationSec: probe.durationSec,
+        createdAt: new Date().toISOString(),
+        source: "local-vad-segmenter",
+        segments,
+      };
+      cache[cacheKey] = entry;
+      await this.atomicWriteFile(
+        this.transcriptCachePath,
+        JSON.stringify(cache, null, 2) + "\n",
+      );
+    }
+
+    // Map segments onto requested timeline range (supports repeated footage reuse!)
+    const srcStart = Math.max(0, Number(payload?.startSec ?? 0));
+    const srcEnd =
+      payload?.endSec !== undefined && Number.isFinite(Number(payload.endSec))
+        ? Number(payload.endSec)
+        : entry.durationSec;
+    const timelineOffset = Number(payload?.clipStartOnTimeline ?? 0);
+
+    const mappedCues = entry.segments
+      .filter((s) => s.end > srcStart + 0.05 && s.start < srcEnd - 0.05)
+      .map((s, idx) => {
+        const clampedStart = Math.max(srcStart, s.start);
+        const clampedEnd = Math.min(srcEnd, s.end);
+        return {
+          id: `asr_${sha256.slice(0, 6)}_${idx + 1}_${Math.round(timelineOffset * 10)}`,
+          start: Number((timelineOffset + (clampedStart - srcStart)).toFixed(3)),
+          end: Number((timelineOffset + (clampedEnd - srcStart)).toFixed(3)),
+          text: s.text,
+        };
+      });
+
+    await this.appendProvenance(
+      "transcript",
+      `${cached ? "命中指纹缓存复用" : "完成本地语音切分"}（${mappedCues.length} 段，语言 ${language}）`,
+      Date.now() - started,
+      { sha256, cached },
+    );
+
+    return {
+      ok: true,
+      cached,
+      sha256,
+      language,
+      source: entry.source,
+      durationSec: entry.durationSec,
+      segments: mappedCues,
+      statusMessage: cached
+        ? "已命中素材指纹缓存，无需重复转写并已映射到目标时间区间"
+        : "已完成本地音频停顿检测与字幕分段（配置 Whisper/云端 ASR 后将输出完整识别文本）",
+    };
+  }
+
+  async appendProvenance(
+    stage: ProvenanceLogEntry["stage"],
+    summary: string,
+    durationMs?: number,
+    meta?: Record<string, unknown>,
+  ) {
+    try {
+      const index = await this.readProjectsIndex();
+      let logs: ProvenanceLogEntry[] = [];
+      if (fs.existsSync(this.provenancePath)) {
+        logs = JSON.parse(await fsp.readFile(this.provenancePath, "utf8"));
+      }
+      const entry: ProvenanceLogEntry = {
+        id: `log_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
+        timestamp: new Date().toISOString(),
+        projectId: index.activeProjectId,
+        stage,
+        summary,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(meta ? { meta } : {}),
+      };
+      const next = [entry, ...(Array.isArray(logs) ? logs : [])].slice(0, 120);
+      await this.atomicWriteFile(this.provenancePath, JSON.stringify(next, null, 2) + "\n");
+      return entry;
+    } catch {
+      return null;
+    }
+  }
+
+  async listProvenance(): Promise<ProvenanceLogEntry[]> {
+    await this.ensureInitialized();
+    if (!fs.existsSync(this.provenancePath)) return [];
+    try {
+      const parsed = JSON.parse(await fsp.readFile(this.provenancePath, "utf8"));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async getMcpConfig(): Promise<{
+    config: McpWorkspaceConfig;
+    hasBackup: boolean;
+    sampleClientConfig: Record<string, unknown>;
+  }> {
+    await this.ensureInitialized();
+    const index = await this.readProjectsIndex();
+    let config: McpWorkspaceConfig;
+    if (fs.existsSync(this.mcpConfigPath)) {
+      config = JSON.parse(await fsp.readFile(this.mcpConfigPath, "utf8"));
+    } else {
+      config = {
+        authorized: false,
+        allowedProjectIds: [index.activeProjectId],
+        token: crypto.randomBytes(16).toString("hex"),
+        updatedAt: new Date().toISOString(),
+        serverCommand: "node",
+        serverArgs: [
+          path.resolve(process.cwd(), "scripts/mcp_motion_server.mjs"),
+          "--timeline",
+          this.timelinePath,
+        ],
+      };
+      await this.atomicWriteFile(this.mcpConfigPath, JSON.stringify(config, null, 2) + "\n");
+    }
+    const sampleClientConfig = {
+      mcpServers: {
+        "ai-motion-studio": {
+          command: config.serverCommand,
+          args: config.serverArgs,
+          env: {
+            MOTION_MCP_AUTHORIZED: config.authorized ? "1" : "0",
+            MOTION_MCP_TOKEN: config.token,
+            MOTION_ALLOWED_PROJECTS: config.allowedProjectIds.join(","),
+          },
+        },
+      },
+    };
+    return {
+      config,
+      hasBackup: fs.existsSync(this.mcpConfigBackupPath),
+      sampleClientConfig,
+    };
+  }
+
+  async updateMcpConfig(patch: Partial<Pick<McpWorkspaceConfig, "authorized" | "allowedProjectIds">>) {
+    return this.enqueueWrite(async () => {
+      const { config: prev } = await this.getMcpConfig();
+      await this.atomicWriteFile(
+        this.mcpConfigBackupPath,
+        JSON.stringify(prev, null, 2) + "\n",
+      );
+      const next: McpWorkspaceConfig = {
+        ...prev,
+        ...(patch.authorized !== undefined ? { authorized: Boolean(patch.authorized) } : {}),
+        ...(Array.isArray(patch.allowedProjectIds)
+          ? { allowedProjectIds: patch.allowedProjectIds.map(String) }
+          : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      await this.atomicWriteFile(this.mcpConfigPath, JSON.stringify(next, null, 2) + "\n");
+      return this.getMcpConfig();
+    });
+  }
+
+  async restoreMcpConfigBackup() {
+    return this.enqueueWrite(async () => {
+      if (!fs.existsSync(this.mcpConfigBackupPath)) {
+        throw new Error("当前没有可恢复的 MCP 配置备份");
+      }
+      const backup = await fsp.readFile(this.mcpConfigBackupPath, "utf8");
+      await this.atomicWriteFile(this.mcpConfigPath, backup);
+      return this.getMcpConfig();
+    });
   }
 
   async ensureSfx(name: string): Promise<string> {
@@ -863,6 +1880,7 @@ export class MotionWorkspaceService {
         this.timelinePath,
         JSON.stringify(validated.data, null, 2) + "\n",
       );
+      await this.syncActiveProjectTimeline(validated.data);
       const stat = await fsp.stat(this.timelinePath);
       return { ok: true, mtimeMs: stat.mtimeMs };
     });
@@ -917,6 +1935,28 @@ export class MotionWorkspaceService {
     if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
       throw new Error("媒体文件为空或超出大小限制");
     }
+    const probe = await probeMediaFile(abs);
+    if (!probe.ok) {
+      throw new Error(probe.error || "媒体文件损坏或不受支持，已拒绝导入");
+    }
+    const sha256 = await computeFileSha256(abs);
+    const assets = await this.readAssetsIndex();
+    const existingDup = assets.find(
+      (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
+    );
+    if (existingDup) {
+      return {
+        storedName: existingDup.storedName,
+        name: existingDup.name,
+        url: existingDup.url,
+        localPath: existingDup.localPath,
+        sha256,
+        probe: existingDup.probe,
+        deduplicated: true,
+        asset: existingDup,
+      };
+    }
+
     const base = path
       .basename(abs, ext)
       .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
@@ -924,11 +1964,33 @@ export class MotionWorkspaceService {
     const storedName = `${base}_${Date.now()}${ext}`;
     const dest = path.join(this.mediaDir, storedName);
     await fsp.copyFile(abs, dest);
+    const record: MotionAssetRecord = {
+      id: `ast_${crypto.randomBytes(4).toString("hex")}`,
+      name: path.basename(abs),
+      storedName,
+      sha256,
+      mode: "copy",
+      kind: this.inferAssetKind(ext, probe),
+      localPath: dest,
+      url: `/__motion/media/${encodeURIComponent(storedName)}`,
+      probe,
+      addedAt: new Date().toISOString(),
+    };
+    assets.unshift(record);
+    await this.writeAssetsIndex(assets);
+    await this.appendProvenance(
+      "import",
+      `复制导入「${record.name}」(${probe.videoCodec || probe.audioCodec || ext})`,
+    );
     return {
       storedName,
       name: path.basename(abs),
-      url: `/__motion/media/${encodeURIComponent(storedName)}`,
+      url: record.url,
       localPath: dest,
+      sha256,
+      probe,
+      deduplicated: false,
+      asset: record,
     };
   }
 
@@ -1253,9 +2315,173 @@ export class MotionWorkspaceService {
       return true;
     }
 
+    if (url.pathname === "/__motion/mep/undo-single" && req.method === "POST") {
+      const body = await readBody(req);
+      const result = await this.undoSingleReceiptOp(
+        String(body.receiptId || ""),
+        Number(body.opIndex ?? 0),
+      );
+      const conflict = "dependencyConflict" in result && result.dependencyConflict;
+      json(result, result.ok ? 200 : conflict ? 409 : 400);
+      return true;
+    }
+
     if (url.pathname === "/__motion/qc" && req.method === "POST") {
       const body = await readBody(req);
-      json(await this.runQc(body?.timeline));
+      json(
+        await this.runQc(body?.timeline, {
+          deepMediaScan: body?.deepMediaScan !== false,
+          targetLufs: Number.isFinite(Number(body?.targetLufs))
+            ? Number(body.targetLufs)
+            : -16,
+        }),
+      );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/projects" && req.method === "GET") {
+      json(await this.listProjects());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/projects" && req.method === "POST") {
+      const body = await readBody(req);
+      json(
+        await this.createProject(String(body.title || "新视频工程"), {
+          width: body.width ? Number(body.width) : undefined,
+          height: body.height ? Number(body.height) : undefined,
+          fps: body.fps ? Number(body.fps) : undefined,
+          timeline: body.timeline,
+        }),
+      );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/projects/switch" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.switchProject(String(body.id || "")));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/projects/duplicate" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.duplicateProject(String(body.id || ""), body.title));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/projects/delete" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.deleteProject(String(body.id || "")));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/assets" && req.method === "GET") {
+      json({ assets: await this.listAssets() });
+      return true;
+    }
+
+    if (url.pathname === "/__motion/upload-media" && req.method === "POST") {
+      const body = await readBody(req);
+      json(
+        await this.uploadMediaBase64({
+          name: String(body.name || ""),
+          dataBase64: String(body.dataBase64 || ""),
+        }),
+      );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/link-folder" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.linkReadOnlyFolder(String(body.folderPath || "")));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/assets/relink" && req.method === "POST") {
+      const body = await readBody(req);
+      json(
+        await this.relinkAsset(
+          String(body.assetId || ""),
+          String(body.filePath || ""),
+        ),
+      );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/audio/measure" && req.method === "POST") {
+      const body = await readBody(req);
+      json(
+        await this.measureAudioSrc(
+          String(body.src || ""),
+          Number(body.targetLufs ?? -16),
+        ),
+      );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/audio/beats" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.detectBeatsForSrc(String(body.src || "")));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/director-chat" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.handleDirectorChat(body));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/transcribe" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.transcribeMedia(body));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/provenance" && req.method === "GET") {
+      json({ logs: await this.listProvenance() });
+      return true;
+    }
+
+    if (url.pathname === "/__motion/provenance" && req.method === "POST") {
+      const body = await readBody(req);
+      json({
+        entry: await this.appendProvenance(
+          body.stage || "edit",
+          String(body.summary || ""),
+          body.durationMs ? Number(body.durationMs) : undefined,
+          body.meta,
+        ),
+      });
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mcp-config" && req.method === "GET") {
+      json(await this.getMcpConfig());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mcp-config" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.updateMcpConfig(body));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/mcp-config/restore" && req.method === "POST") {
+      json(await this.restoreMcpConfigBackup());
+      return true;
+    }
+
+    if (url.pathname.startsWith("/__motion/linked/") && req.method === "GET") {
+      const id = decodeURIComponent(
+        url.pathname.slice("/__motion/linked/".length),
+      );
+      const assets = await this.readAssetsIndex();
+      const found = assets.find((a) => a.id === id && a.mode === "linked");
+      if (!found || !fs.existsSync(found.localPath)) {
+        json({ error: "Linked media file not found" }, 404);
+        return true;
+      }
+      await sendFileFn(req, res, found.localPath, false);
       return true;
     }
 

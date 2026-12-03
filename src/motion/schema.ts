@@ -247,6 +247,27 @@ export const LockedTracksSchema = z.object({
 });
 export type LockedTracks = z.infer<typeof LockedTracksSchema>;
 
+export const CanvasOverlaySchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(["text", "sticker", "customCode"]).default("text"),
+  label: z.string().max(60).optional(),
+  start: z.number().finite().nonnegative(),
+  end: z.number().finite().positive(),
+  x: z.number().finite().min(0).max(100).default(50),
+  y: z.number().finite().min(0).max(100).default(22),
+  scale: z.number().finite().min(0.3).max(3).default(1),
+  animation: z.enum(["entrance", "hold", "exit", "loop"]).default("entrance"),
+  text: z.string().max(160).default("自由标题图层"),
+  color: z.string().default("#ffffff"),
+  bgColor: z.string().default("rgba(10, 132, 255, 0.24)"),
+  /**
+   * F09: Optional pure JS expression/function body for deterministic frame(t, params) motion layers.
+   * Evaluated safely without DOM/network access to return { x, y, scale, opacity, rotateDeg, text? }.
+   */
+  code: z.string().max(2000).optional(),
+});
+export type CanvasOverlay = z.infer<typeof CanvasOverlaySchema>;
+
 export const TimelineSchema = z.object({
   version: z.string().default("1.0"),
   title: z.string().min(1).max(120),
@@ -262,6 +283,7 @@ export const TimelineSchema = z.object({
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
   terminology: z.array(z.string()).optional(),
+  canvasOverlays: z.array(CanvasOverlaySchema).default([]).optional(),
   audioTracks: z.array(AudioClipSchema).default([]),
   subtitleTrack: z.array(SubtitleCueSchema).default([]),
   motionTrack: z.array(MotionClipSchema).default([]),

@@ -131,14 +131,46 @@ function setupDesktopMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-async function renderOffscreenMp4(outputPath) {
+function resolveNonOverwritingPath(targetPath) {
+  if (!fs.existsSync(targetPath)) return targetPath;
+  const dir = path.dirname(targetPath);
+  const ext = path.extname(targetPath);
+  const base = path.basename(targetPath, ext);
+  for (let i = 2; i < 1000; i++) {
+    const candidate = path.join(dir, `${base} (${i})${ext}`);
+    if (!fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(dir, `${base}_${Date.now()}${ext}`);
+}
+
+function scaleDimensionsForPreset(width, height, resolution) {
+  const shortSideTarget =
+    resolution === "720p" ? 720 : resolution === "4k" ? 2160 : 1080;
+  const curShort = Math.min(width, height) || 1080;
+  const ratio = shortSideTarget / curShort;
+  const outW = Math.max(320, Math.round((width * ratio) / 2) * 2);
+  const outH = Math.max(320, Math.round((height * ratio) / 2) * 2);
+  return { width: outW, height: outH };
+}
+
+async function renderOffscreenMp4(rawOutputPath, options = {}) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
   }
+  const outputPath = resolveNonOverwritingPath(rawOutputPath);
   const { timeline } = await service.motionWorkspace.readTimeline();
-  const fps = timeline.fps || 30;
-  const width = timeline.width || 1080;
-  const height = timeline.height || 1920;
+  const format = options.format || "mp4";
+  const fps = Number(options.fps) || timeline.fps || 30;
+  const baseWidth = timeline.width || 1080;
+  const baseHeight = timeline.height || 1920;
+  const scaled = options.resolution
+    ? scaleDimensionsForPreset(baseWidth, baseHeight, options.resolution)
+    : { width: baseWidth, height: baseHeight };
+  const width = scaled.width;
+  const height = scaled.height;
+  const lufsTarget = Number.isFinite(Number(options.lufsTarget))
+    ? Number(options.lufsTarget)
+    : -16;
   const durationSec = Math.max(0.5, timeline.durationSec || 10);
   const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
 
@@ -153,9 +185,10 @@ async function renderOffscreenMp4(outputPath) {
     }
   };
 
-  // Prepare audio + SFX inputs
+  // Prepare audio + SFX inputs (respecting muted + fadeInSec + fadeOutSec)
   const audioInputs = [];
   for (const track of timeline.audioTracks || []) {
+    if (track.muted) continue;
     let abs = track.src;
     if (String(track.src).startsWith("/__motion/bgm/")) {
       const u = new URL("http://127.0.0.1" + track.src);
@@ -186,6 +219,8 @@ async function renderOffscreenMp4(outputPath) {
         sourceStart: Math.max(0, Number(track.sourceStart || 0)),
         durationSec: clipDurationSec,
         volume: track.volume ?? 1,
+        fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
+        fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
       });
     }
   }
@@ -236,11 +271,14 @@ async function renderOffscreenMp4(outputPath) {
         if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
         chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
       }
-      if (a.role === "bgm" && clipDur >= 1.5) {
-        const fadeDur = Math.min(1.2, clipDur * 0.15);
-        const fadeStart = Math.max(0, clipDur - fadeDur);
+      if (a.fadeInSec > 0) {
+        chain.push(`afade=t=in:st=0:d=${a.fadeInSec.toFixed(3)}`);
+      }
+      const explicitFadeOut = a.fadeOutSec > 0 ? a.fadeOutSec : a.role === "bgm" && clipDur >= 1.5 ? Math.min(1.2, clipDur * 0.15) : 0;
+      if (explicitFadeOut > 0 && clipDur > explicitFadeOut) {
+        const fadeStart = Math.max(0, clipDur - explicitFadeOut);
         chain.push(
-          `afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`,
+          `afade=t=out:st=${fadeStart.toFixed(3)}:d=${explicitFadeOut.toFixed(3)}`,
         );
       }
       chain.push(`adelay=${a.delayMs}|${a.delayMs}`);
@@ -283,29 +321,46 @@ async function renderOffscreenMp4(outputPath) {
       }
     }
     if (mixLabels.length === 1) {
-      filters.push(`${mixLabels[0]}loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+      filters.push(`${mixLabels[0]}loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`);
     } else {
       filters.push(
-        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
+        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`,
       );
     }
     ffArgs.push("-filter_complex", filters.join(";"));
-    ffArgs.push("-map", "0:v", "-map", "[aout]");
-    ffArgs.push("-c:a", "aac", "-b:a", "192k");
+    if (format === "wav") {
+      ffArgs.push("-map", "[aout]", "-vn", "-c:a", "pcm_s16le", outputPath);
+    } else if (format === "gif") {
+      ffArgs.push("-map", "0:v", "-vf", `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`, outputPath);
+    } else {
+      ffArgs.push("-map", "0:v", "-map", "[aout]");
+      ffArgs.push("-c:a", "aac", "-b:a", "192k");
+    }
   } else {
+    if (format === "wav") {
+      throw new Error("当前工程没有可用的音轨，无法导出纯音频 WAV");
+    }
     ffArgs.push("-map", "0:v");
   }
 
-  ffArgs.push(
-    "-c:v",
-    "libx264",
-    "-pix_fmt",
-    "yuv420p",
-    "-movflags",
-    "+faststart",
-    "-shortest",
-    outputPath,
-  );
+  if (format === "mp4") {
+    ffArgs.push(
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-movflags",
+      "+faststart",
+      "-shortest",
+      outputPath,
+    );
+  } else if (format === "gif" && audioInputs.length === 0) {
+    ffArgs.push(
+      "-vf",
+      `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`,
+      outputPath,
+    );
+  }
 
   await fsp.mkdir(path.dirname(outputPath), { recursive: true });
   notify(0, "正在初始化离屏渲染器…");
@@ -487,7 +542,7 @@ function registerDesktopIpc() {
   ipcMain.handle("desktop:render-mp4", async (_event, options) => {
     const outputPath = options?.outputPath;
     if (!outputPath) throw new Error("未指定导出文件路径");
-    return renderOffscreenMp4(outputPath);
+    return renderOffscreenMp4(outputPath, options);
   });
 
   ipcMain.handle("desktop:reveal-in-folder", async (_event, filePath) => {

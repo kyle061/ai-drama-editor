@@ -748,3 +748,256 @@ export function buildMepContextForExternalAi(
 
   return { context: safeContext, prompt };
 }
+
+export interface SingleUndoResult {
+  ok: boolean;
+  dependencyConflict?: boolean;
+  error?: string;
+  timeline?: MotionTimeline;
+  receipt?: MepAuditReceipt;
+}
+
+const GLOBAL_STRUCTURAL_OPS = new Set<MepOperation["op"]>([
+  "roughCut",
+  "packTracks",
+  "autoAlign",
+]);
+
+/**
+ * F04 P1: Undo a single operation from a prior MEP batch receipt while checking whether
+ * any subsequent receipt modified the same target or restructured the timeline.
+ */
+export function undoSingleMepOp(
+  timeline: MotionTimeline,
+  currentRevision: number,
+  receipts: MepAuditReceipt[],
+  receiptId: string,
+  opIndex: number,
+): SingleUndoResult {
+  const receiptIdx = receipts.findIndex((r) => r.id === receiptId);
+  if (receiptIdx < 0) {
+    return { ok: false, error: `未找到审计回执: ${receiptId}` };
+  }
+  const targetReceipt = receipts[receiptIdx];
+  const change = targetReceipt.changes.find((c) => c.opIndex === opIndex);
+  if (!change) {
+    return { ok: false, error: `未找到第 ${opIndex + 1} 条修改记录` };
+  }
+
+  if (GLOBAL_STRUCTURAL_OPS.has(change.op)) {
+    return {
+      ok: false,
+      dependencyConflict: true,
+      error: `「${change.description}」属于全轨结构性修改，请使用「整批撤回」安全恢复。`,
+    };
+  }
+
+  // Dependency check against newer receipts (index < receiptIdx in newest-first array)
+  const newerReceipts = receipts.slice(0, receiptIdx);
+  for (const newer of newerReceipts) {
+    for (const nc of newer.changes) {
+      if (GLOBAL_STRUCTURAL_OPS.has(nc.op)) {
+        return {
+          ok: false,
+          dependencyConflict: true,
+          error: `依赖冲突：后续回执 r${newer.revision} 执行了全轨重排（${nc.description}），请先撤回 r${newer.revision} 后再单步撤回。`,
+        };
+      }
+      if (change.targetId && nc.targetId && nc.targetId === change.targetId) {
+        return {
+          ok: false,
+          dependencyConflict: true,
+          error: `依赖冲突：后续回执 r${newer.revision} 已修改了同一目标 ${change.targetId}（${nc.description}），无法单独撤回，请先撤回 r${newer.revision}。`,
+        };
+      }
+      if (
+        (change.op === "setTheme" && nc.op === "setTheme") ||
+        (change.op === "setCanvas" && nc.op === "setCanvas") ||
+        (change.op === "setBgm" && nc.op === "setBgm")
+      ) {
+        return {
+          ok: false,
+          dependencyConflict: true,
+          error: `依赖冲突：后续回执 r${newer.revision} 已覆盖该全局属性（${nc.description}），请先撤回 r${newer.revision}。`,
+        };
+      }
+    }
+  }
+
+  // Check track locks before reversing
+  const locks = timeline.lockedTracks;
+  if (
+    ["addClip", "patchClip", "moveClip", "trimClip", "splitClip", "removeClip"].includes(
+      change.op,
+    ) &&
+    locks?.motion
+  ) {
+    return { ok: false, error: "动效轨道已锁定，请先解锁后再单步撤回" };
+  }
+  if (
+    ["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) &&
+    locks?.subtitle
+  ) {
+    return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
+  }
+  if (["setBgm", "setAudioVolume"].includes(change.op) && locks?.audio) {
+    return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
+  }
+
+  const before = targetReceipt.beforeTimeline;
+  const draft = cloneTimeline(timeline);
+  const tid = change.targetId;
+
+  switch (change.op) {
+    case "addClip":
+      if (!tid) return { ok: false, error: "缺少目标镜头 ID" };
+      draft.motionTrack = draft.motionTrack.filter((c) => c.id !== tid);
+      break;
+    case "patchClip":
+    case "moveClip":
+    case "trimClip": {
+      if (!tid) return { ok: false, error: "缺少目标片段 ID" };
+      const origMotion = before.motionTrack.find((c) => c.id === tid);
+      const origMedia = before.mediaTrack.find((m) => m.id === tid);
+      if (origMotion) {
+        draft.motionTrack = draft.motionTrack.map((c) =>
+          c.id === tid ? cloneTimeline({ ...draft, motionTrack: [origMotion] }).motionTrack[0] : c,
+        );
+      } else if (origMedia) {
+        draft.mediaTrack = draft.mediaTrack.map((m) =>
+          m.id === tid ? { ...origMedia } : m,
+        );
+      } else {
+        return { ok: false, error: `修改前快照中未找到 ${tid}` };
+      }
+      break;
+    }
+    case "removeClip": {
+      if (!tid) return { ok: false, error: "缺少目标片段 ID" };
+      const origMotion = before.motionTrack.find((c) => c.id === tid);
+      const origMedia = before.mediaTrack.find((m) => m.id === tid);
+      if (origMotion && !draft.motionTrack.some((c) => c.id === tid)) {
+        draft.motionTrack = [...draft.motionTrack, origMotion].sort(
+          (a, b) => a.start - b.start,
+        );
+      } else if (origMedia && !draft.mediaTrack.some((m) => m.id === tid)) {
+        draft.mediaTrack = [...draft.mediaTrack, origMedia].sort(
+          (a, b) => a.start - b.start,
+        );
+      }
+      break;
+    }
+    case "splitClip": {
+      if (!tid) return { ok: false, error: "缺少目标片段 ID" };
+      const origMotion = before.motionTrack.find((c) => c.id === tid);
+      if (origMotion) {
+        draft.motionTrack = [
+          ...draft.motionTrack.filter(
+            (c) => c.id !== tid && !c.id.startsWith(`${tid}_r`),
+          ),
+          origMotion,
+        ].sort((a, b) => a.start - b.start);
+      }
+      const origMedia = before.mediaTrack.find((m) => m.id === tid);
+      if (origMedia) {
+        draft.mediaTrack = [
+          ...draft.mediaTrack.filter(
+            (m) => m.id !== tid && !m.id.startsWith(`${tid}_r`),
+          ),
+          origMedia,
+        ].sort((a, b) => a.start - b.start);
+      }
+      break;
+    }
+    case "addSubtitle":
+      if (!tid) return { ok: false, error: "缺少目标字幕 ID" };
+      draft.subtitleTrack = draft.subtitleTrack.filter((s) => s.id !== tid);
+      break;
+    case "patchSubtitle": {
+      if (!tid) return { ok: false, error: "缺少目标字幕 ID" };
+      const origSub = before.subtitleTrack.find((s) => s.id === tid);
+      if (!origSub) return { ok: false, error: `修改前快照中未找到字幕 ${tid}` };
+      draft.subtitleTrack = draft.subtitleTrack.map((s) =>
+        s.id === tid ? { ...origSub } : s,
+      );
+      break;
+    }
+    case "removeSubtitle": {
+      if (!tid) return { ok: false, error: "缺少目标字幕 ID" };
+      const origSub = before.subtitleTrack.find((s) => s.id === tid);
+      if (origSub && !draft.subtitleTrack.some((s) => s.id === tid)) {
+        draft.subtitleTrack = [...draft.subtitleTrack, origSub].sort(
+          (a, b) => a.start - b.start,
+        );
+      }
+      break;
+    }
+    case "setTheme":
+      draft.theme = before.theme;
+      break;
+    case "setCanvas":
+      draft.width = before.width;
+      draft.height = before.height;
+      draft.fps = before.fps;
+      break;
+    case "setBgm":
+      draft.audioTracks = [
+        ...draft.audioTracks.filter((a) => a.role !== "bgm"),
+        ...before.audioTracks.filter((a) => a.role === "bgm"),
+      ];
+      break;
+    case "setAudioVolume": {
+      if (!tid) return { ok: false, error: "缺少目标音轨 ID" };
+      const origAudio = before.audioTracks.find((a) => a.id === tid);
+      if (!origAudio) return { ok: false, error: `修改前快照中未找到音轨 ${tid}` };
+      draft.audioTracks = draft.audioTracks.map((a) =>
+        a.id === tid ? { ...a, volume: origAudio.volume } : a,
+      );
+      break;
+    }
+  }
+
+  draft.durationSec = computeTimelineDurationSec(draft, before.durationSec);
+  const validated = TimelineSchema.safeParse(draft);
+  if (!validated.success) {
+    return {
+      ok: false,
+      error: `单步撤回后校验失败: ${validated.error.issues.map((i) => i.message).join("; ")}`,
+    };
+  }
+  const structCheck = validateTimeline(validated.data);
+  if (!structCheck.valid) {
+    return {
+      ok: false,
+      dependencyConflict: true,
+      error: `单步撤回后会产生轨道冲突（${structCheck.issues
+        .filter((i) => i.severity === "error")
+        .map((i) => i.message)
+        .join("; ")}），请使用整批撤回。`,
+    };
+  }
+
+  const nextRevision = currentRevision + 1;
+  const receipt: MepAuditReceipt = {
+    id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
+    revision: nextRevision,
+    baseRevision: currentRevision,
+    createdAt: new Date().toISOString(),
+    agentRole: "director",
+    reason: `单步撤回 r${targetReceipt.revision} #${opIndex + 1}：${change.description}`,
+    opCount: 1,
+    durationBeforeSec: timeline.durationSec,
+    durationAfterSec: validated.data.durationSec,
+    changes: [
+      {
+        opIndex: 0,
+        op: change.op,
+        targetId: change.targetId,
+        description: `单步撤回「${change.description}」`,
+      },
+    ],
+    beforeTimeline: cloneTimeline(timeline),
+  };
+
+  return { ok: true, timeline: validated.data, receipt };
+}

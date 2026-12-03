@@ -6,8 +6,10 @@ import {
   Code2,
   Crosshair,
   Play,
+  RotateCcw,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
@@ -76,6 +78,88 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     null,
   );
   const [copiedContext, setCopiedContext] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<{ prompt: string; message: string } | null>(null);
+  const [mcpConfigState, setMcpConfigState] = useState<{
+    authorized: boolean;
+    hasBackup: boolean;
+    sampleJson: string;
+    status: string;
+  } | null>(null);
+
+  const loadMcpConfig = async () => {
+    try {
+      const res = await fetch("/__motion/mcp-config");
+      if (!res.ok) return;
+      const data = await res.json();
+      setMcpConfigState({
+        authorized: Boolean(data.config?.authorized),
+        hasBackup: Boolean(data.hasBackup),
+        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
+        status: "",
+      });
+    } catch {
+      // offline static fallback
+      setMcpConfigState({
+        authorized: false,
+        hasBackup: false,
+        sampleJson: JSON.stringify(
+          {
+            mcpServers: {
+              "ai-motion-studio": {
+                command: "node",
+                args: ["scripts/mcp_motion_server.mjs"],
+                env: { MOTION_MCP_AUTHORIZED: "0" },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+        status: "本地预览模式（启动桌面服务后可持久化授权与备份）",
+      });
+    }
+  };
+
+  const handleToggleMcpAuth = async (authorized: boolean) => {
+    try {
+      const res = await fetch("/__motion/mcp-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ authorized }),
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setMcpConfigState({
+        authorized: Boolean(data.config?.authorized),
+        hasBackup: Boolean(data.hasBackup),
+        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
+        status: authorized
+          ? "已授权外部 MCP 助手访问当前工程（已自动备份旧配置）"
+          : "已撤销外部 MCP 助手授权（已自动备份旧配置）",
+      });
+    } catch {
+      setMcpConfigState((prev) =>
+        prev ? { ...prev, authorized, status: "离线模式仅预览配置差异" } : prev,
+      );
+    }
+  };
+
+  const handleRestoreMcpBackup = async () => {
+    try {
+      const res = await fetch("/__motion/mcp-config/restore", { method: "POST" });
+      if (!res.ok) return;
+      const data = await res.json();
+      setMcpConfigState({
+        authorized: Boolean(data.config?.authorized),
+        hasBackup: Boolean(data.hasBackup),
+        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
+        status: "已从备份恢复上一份 MCP 配置 ✓",
+      });
+    } catch {
+      // ignore
+    }
+  };
 
   const persona = useMemo(
     () => DIRECTOR_AGENTS.find((a) => a.role === activeAgent) || DIRECTOR_AGENTS[0],
@@ -122,38 +206,94 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     ];
   }, [scope, rangeStart, rangeEnd, selectedClip]);
 
-  const handleSend = (raw?: string) => {
+  const handleSend = async (raw?: string) => {
     const text = (raw ?? promptInput).trim();
-    if (!text) return;
-    setPromptInput("");
+    if (!text || sending) return;
+    setSending(true);
+    setSendError(null);
     const userMsg: ChatMessage = {
       id: `u_${Date.now()}`,
       sender: "user",
       text,
     };
-    const planned = planDirectorPrompt({
-      timeline,
-      revision,
-      agentRole: activeAgent,
-      prompt: text,
-      selectedClipId,
-      scope,
-      rangeStartSec: rangeStart,
-      rangeEndSec: rangeEnd,
-    });
-    if (typeof planned.focusSec === "number") {
-      onSeek(planned.focusSec);
+
+    try {
+      let plannedReply = "";
+      let plannedRole: DirectorAgentRole = activeAgent;
+      let plannedBatch: MepBatchRequest | null = null;
+      let plannedPreview: MepPreviewResult | null = null;
+      let focusSec: number | undefined;
+
+      // Try server-side director chat endpoint first; fall back cleanly to local deterministic planner
+      let handledByServer = false;
+      try {
+        const res = await fetch("/__motion/director-chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: text,
+            scope,
+            targetClipId: selectedClipId,
+            rangeStart,
+            rangeEnd,
+            agentRole: activeAgent,
+            timeline,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          plannedReply = String(data.summary || "");
+          plannedRole = data.agentRole || activeAgent;
+          plannedBatch = data.batch || null;
+          plannedPreview = data.preview || null;
+          handledByServer = true;
+        } else if (res.status >= 500) {
+          throw new Error(`服务返回 ${res.status}`);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith("服务返回")) {
+          // Preserve user's input and show clear retryable error without auto-retrying (F04)
+          setPromptInput(text);
+          setSendError({ prompt: text, message: `生成编辑方案失败（${err.message}），已保留你的输入，请点击重试。` });
+          return;
+        }
+      }
+
+      if (!handledByServer) {
+        const planned = planDirectorPrompt({
+          timeline,
+          revision,
+          agentRole: activeAgent,
+          prompt: text,
+          selectedClipId,
+          scope,
+          rangeStartSec: rangeStart,
+          rangeEndSec: rangeEnd,
+        });
+        plannedReply = planned.reply;
+        plannedRole = planned.agentRole;
+        plannedBatch = planned.batch;
+        plannedPreview = planned.preview;
+        focusSec = planned.focusSec;
+      }
+
+      setPromptInput("");
+      if (typeof focusSec === "number") {
+        onSeek(focusSec);
+      }
+      const agentMsg: ChatMessage = {
+        id: `a_${Date.now() + 1}`,
+        sender: "agent",
+        agentRole: plannedRole,
+        text: plannedReply,
+        batch: plannedBatch,
+        preview: plannedPreview,
+        applied: false,
+      };
+      setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
+    } finally {
+      setSending(false);
     }
-    const agentMsg: ChatMessage = {
-      id: `a_${Date.now() + 1}`,
-      sender: "agent",
-      agentRole: planned.agentRole,
-      text: planned.reply,
-      batch: planned.batch,
-      preview: planned.preview,
-      applied: false,
-    };
-    setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
   };
 
   const handleCancelProposal = (msgId: string) => {
@@ -435,12 +575,28 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         ))}
       </div>
 
+      {/* Retryable Error Banner (preserves user input without auto-retrying) */}
+      {sendError && (
+        <div className="media-error-box" role="alert">
+          <div className="row between" style={{ gap: 6 }}>
+            <span style={{ fontSize: 11 }}>{sendError.message}</span>
+            <button
+              type="button"
+              className="button small"
+              onClick={() => void handleSend(sendError.prompt)}
+            >
+              <RotateCcw size={11} /> 重试
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Prompt Composer */}
       <form
         className="director-composer"
         onSubmit={(e) => {
           e.preventDefault();
-          handleSend();
+          void handleSend();
         }}
       >
         <input
@@ -452,25 +608,67 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <button
           type="submit"
           className="button primary small"
-          disabled={!promptInput.trim()}
+          disabled={!promptInput.trim() || sending}
           aria-label="发送导演指令"
         >
           <Send size={13} />
         </button>
       </form>
 
-      {/* External AI MEP Bridge */}
+      {/* External AI MEP Bridge & MCP Authorization (F11) */}
       <div className="director-mep-bridge">
         <button
           type="button"
           className="button subtle full small"
-          onClick={() => setShowExternalMep((v) => !v)}
+          onClick={() => {
+            setShowExternalMep((v) => {
+              const next = !v;
+              if (next && !mcpConfigState) void loadMcpConfig();
+              return next;
+            });
+          }}
         >
           <Code2 size={13} />
-          {showExternalMep ? "收起外部 AI MEP 桥接" : "外部 AI 助手 MEP 协议桥接"}
+          {showExternalMep ? "收起外部 AI / MCP 配置" : "外部 AI 协议桥接 & MCP 授权"}
         </button>
         {showExternalMep && (
           <div className="director-mep-bridge-body">
+            {mcpConfigState && (
+              <div className="captions-options-box" style={{ marginBottom: 6 }}>
+                <div className="row between">
+                  <strong style={{ fontSize: 12 }}>
+                    <ShieldCheck size={12} style={{ verticalAlign: -2 }} /> 外部 MCP 助手授权
+                  </strong>
+                  <div className="row" style={{ gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`button small ${mcpConfigState.authorized ? "primary" : "subtle"}`}
+                      onClick={() => void handleToggleMcpAuth(!mcpConfigState.authorized)}
+                    >
+                      {mcpConfigState.authorized ? "已授权 · 点击撤销" : "开启当前工程授权"}
+                    </button>
+                    {mcpConfigState.hasBackup && (
+                      <button
+                        type="button"
+                        className="button subtle small"
+                        onClick={() => void handleRestoreMcpBackup()}
+                        title="恢复上一份 MCP 配置备份"
+                      >
+                        <RotateCcw size={11} /> 恢复备份
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <pre className="mono" style={{ fontSize: 10, maxHeight: 110, overflow: "auto", margin: "4px 0 0", opacity: 0.85 }}>
+                  {mcpConfigState.sampleJson}
+                </pre>
+                {mcpConfigState.status && (
+                  <p className="motion-empty-tip" style={{ margin: "4px 0 0", fontSize: 11 }}>
+                    {mcpConfigState.status}
+                  </p>
+                )}
+              </div>
+            )}
             <button
               type="button"
               className="button full small"

@@ -725,7 +725,21 @@ export async function startServer(
         if (req.headers["sec-fetch-site"] === "cross-site")
           throw new AppError("origin", "拒绝跨站请求");
       }
-      if (await motionWorkspace.handleHttp(req, res, url, jsonBody, sendFile)) {
+      if (
+        await motionWorkspace.handleHttp(
+          req,
+          res,
+          url,
+          (r) =>
+            jsonBody(
+              r,
+              url.pathname === "/__motion/upload-media"
+                ? 96 * 1024 * 1024
+                : 4 * 1024 * 1024,
+            ),
+          sendFile,
+        )
+      ) {
         return;
       }
       const decoded = decodeURIComponent(url.pathname);

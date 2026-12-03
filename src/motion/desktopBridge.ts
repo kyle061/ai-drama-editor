@@ -23,7 +23,13 @@ export interface DesktopBridge {
     canceled: boolean;
     filePath?: string;
   }>;
-  renderMp4: (options: { outputPath: string }) => Promise<{
+  renderMp4: (options: {
+    outputPath: string;
+    resolution?: "720p" | "1080p" | "4k";
+    fps?: 24 | 30 | 60;
+    format?: "mp4" | "wav" | "gif";
+    lufsTarget?: number;
+  }) => Promise<{
     ok: boolean;
     outputPath: string;
     frames: number;

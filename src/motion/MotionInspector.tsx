@@ -51,7 +51,10 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSeek,
   onApproveMepBatch,
   onAutoFixQc,
+  onRunDeepMediaQc,
+  deepQcBusy = false,
   onRollbackReceipt,
+  onUndoSingleOp,
   onMarkIntentionalGap,
   onUpdateClip,
   onAutoAlign,
@@ -68,8 +71,11 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
   onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
-  onAutoFixQc?: () => void;
+  onAutoFixQc?: (selectedFindingIds?: string[]) => void;
+  onRunDeepMediaQc?: () => void;
+  deepQcBusy?: boolean;
   onRollbackReceipt?: (receiptId: string) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
   onMarkIntentionalGap?: (gapId: string) => void;
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
   onAutoAlign: () => void;
@@ -1013,7 +1019,10 @@ export const MotionInspector = React.memo(function MotionInspector({
                 receipts={mepReceipts}
                 onSeek={onSeek}
                 onAutoFixQc={onAutoFixQc}
+                onRunDeepMediaQc={onRunDeepMediaQc}
+                deepQcBusy={deepQcBusy}
                 onRollbackReceipt={onRollbackReceipt}
+                onUndoSingleOp={onUndoSingleOp}
                 onMarkIntentionalGap={onMarkIntentionalGap}
                 onCreateNamedCheckpoint={onCreateSnapshot}
               />

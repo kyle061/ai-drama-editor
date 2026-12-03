@@ -11,7 +11,7 @@ import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary";
 export interface MotionTemplatePreset {
   id: string;
   name: string;
-  category: "口播爆款" | "科技科普" | "产品发布" | "痛点转化" | "录屏教程";
+  category: "口播爆款" | "科技科普" | "产品发布" | "痛点转化" | "录屏教程" | "节奏卡点";
   aspect: "9:16" | "16:9";
   theme: MotionTheme;
   bgmPresetId: string;
@@ -429,7 +429,161 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
       ],
     }),
   },
+  {
+    id: "photo-beat-story",
+    name: "旅拍照片卡点 · 视觉叙事",
+    category: "节奏卡点",
+    aspect: "9:16",
+    theme: "liquid-glass",
+    bgmPresetId: "warm-story",
+    durationSec: 14.0,
+    description: "5 镜头 14 秒照片/空镜按音乐节拍卡点叙事模板（F08/F09），导入 5 张照片或视频即可一键成片。",
+    tags: ["照片卡点", "5 镜头", "视觉故事"],
+    accentColor: "#ff9f0a",
+    build: (topic = "周末城市光影随拍") => ({
+      width: 1080,
+      height: 1920,
+      theme: "liquid-glass",
+      motionTrack: [
+        {
+          id: "tpl_pb_01",
+          label: "封面定场（照片槽 1）",
+          start: 0,
+          end: 2.8,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            badge: "VISUAL STORY",
+            title: topic.slice(0, 26),
+            highlight: topic.slice(0, 4),
+            subtitle: "按音乐鼓点自动切换 5 组镜头",
+            accentColor: "#ff9f0a",
+            highlightColor: "#ffd60a",
+            shake: false,
+          },
+        } as MotionClip,
+        {
+          id: "tpl_pb_02",
+          label: "照片卡点镜头 2",
+          start: 2.8,
+          end: 5.6,
+          component: "PipOverlay",
+          sfx: { name: "tap", offsetMs: 0, volume: 0.7 },
+          props: {
+            ...defaultPropsFor("PipOverlay"),
+            title: "镜头 02 · 晨光初现",
+            caption: "在素材库拖入第 2 张照片或空镜替换",
+            accentColor: "#ff9f0a",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_pb_03",
+          label: "照片卡点镜头 3",
+          start: 5.6,
+          end: 8.4,
+          component: "PipOverlay",
+          sfx: { name: "tap", offsetMs: 0, volume: 0.7 },
+          props: {
+            ...defaultPropsFor("PipOverlay"),
+            title: "镜头 03 · 细节特写",
+            caption: "在素材库拖入第 3 张照片或空镜替换",
+            accentColor: "#ffd60a",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_pb_04",
+          label: "照片卡点镜头 4",
+          start: 8.4,
+          end: 11.2,
+          component: "KeyPointCard",
+          sfx: { name: "pop", offsetMs: 20, volume: 0.75 },
+          props: {
+            ...defaultPropsFor("KeyPointCard"),
+            index: "04",
+            title: "高潮转场瞬间",
+            description: "可开启时间轴「节拍卡点」自动将 5 个镜头切点吸附到鼓点。",
+            accentColor: "#ff9f0a",
+          },
+        } as MotionClip,
+        {
+          id: "tpl_pb_05",
+          label: "落版金句（照片槽 5）",
+          start: 11.2,
+          end: 14.0,
+          component: "HighlightQuote",
+          sfx: { name: "ding", offsetMs: 40, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("HighlightQuote"),
+            quote: `记录每一个值得珍藏的瞬间 —— ${topic}`,
+            speaker: "AI Motion Studio",
+            keywords: [topic.slice(0, 6)],
+            accentColor: "#ffd60a",
+          },
+        } as MotionClip,
+      ],
+      subtitleTrack: [
+        { id: "sub_pb_1", start: 0.2, end: 2.6, text: topic, highlightWords: [topic.slice(0, 4)] },
+        { id: "sub_pb_2", start: 11.4, end: 13.8, text: "把生活剪成一首有节奏的视觉诗。", highlightWords: ["视觉诗"] },
+      ],
+    }),
+  },
 ];
+
+export interface TemplateEmptySlot {
+  id: string;
+  slotName: string;
+  kind: "media" | "pip" | "subtitle" | "audio";
+  hint: string;
+}
+
+/**
+ * F08: Identify empty or placeholder media/subtitle slots after applying a template
+ * so the creator immediately knows what footage to drop in.
+ */
+export function inspectTemplateEmptySlots(
+  timeline: MotionTimeline,
+): TemplateEmptySlot[] {
+  const slots: TemplateEmptySlot[] = [];
+  if (timeline.mediaTrack.length === 0) {
+    slots.push({
+      id: "slot_main_media",
+      slotName: "主画面实拍 / 照片轨道",
+      kind: "media",
+      hint: "在左侧「素材」页拖入视频或照片并加入时间线",
+    });
+  }
+  for (const clip of timeline.motionTrack) {
+    if (clip.component === "PipOverlay") {
+      const p = clip.props as { mediaSrc?: string; mediaType?: string };
+      if (!p.mediaSrc || p.mediaType === "demo") {
+        slots.push({
+          id: `slot_pip_${clip.id}`,
+          slotName: `画中画槽位「${clip.label || clip.id}」`,
+          kind: "pip",
+          hint: `在 ${clip.start.toFixed(1)}s–${clip.end.toFixed(1)}s 替换为真实录屏或照片`,
+        });
+      }
+    }
+  }
+  if (timeline.subtitleTrack.length === 0) {
+    slots.push({
+      id: "slot_subtitles",
+      slotName: "字幕 / 口播文稿槽位",
+      kind: "subtitle",
+      hint: "在「字幕」页执行音频转写或导入 SRT",
+    });
+  }
+  if (!timeline.audioTracks.some((a) => a.role === "voice")) {
+    slots.push({
+      id: "slot_voice",
+      slotName: "口播人声轨道（可选）",
+      kind: "audio",
+      hint: "如为口播节目，请导入人声视频或音频",
+    });
+  }
+  return slots;
+}
 
 export function instantiateTemplate(
   baseTimeline: MotionTimeline,

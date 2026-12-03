@@ -1,8 +1,19 @@
-import React, { useRef, useState } from "react";
-import { BookmarkPlus, Download, Layers, Sparkles, Upload } from "lucide-react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  BookmarkPlus,
+  Download,
+  Layers,
+  Play,
+  Sparkles,
+  Square,
+  Upload,
+} from "lucide-react";
 import type { MotionTimeline } from "../schema";
+import { MotionStage } from "../components/MotionStage";
 import {
   MOTION_TEMPLATES,
+  inspectTemplateEmptySlots,
   instantiateTemplate,
   parseMotionBundle,
   saveTimelineAsTemplate,
@@ -27,7 +38,36 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   const [importError, setImportError] = useState("");
   const [savedSummary, setSavedSummary] =
     useState<SavedStyleTemplateSummary | null>(null);
+  const [previewTplId, setPreviewTplId] = useState<string | null>(null);
+  const [previewTimeSec, setPreviewTimeSec] = useState(1.2);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const emptySlots = useMemo(
+    () => inspectTemplateEmptySlots(timeline),
+    [timeline],
+  );
+
+  const previewTimeline = useMemo(() => {
+    if (!previewTplId) return null;
+    return instantiateTemplate(timeline, previewTplId, topic || undefined, false);
+  }, [previewTplId, topic]);
+
+  useEffect(() => {
+    if (!previewTplId || !previewTimeline) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      setPreviewTimeSec((prev) => {
+        const next = prev + dt;
+        return next >= previewTimeline.durationSec ? 0 : next;
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [previewTplId, previewTimeline]);
 
   const downloadJson = (content: string, fileName: string) => {
     const blob = new Blob([content], { type: "application/json;charset=utf-8" });
@@ -165,44 +205,101 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
         {importError && <p className="warning small">{importError}</p>}
       </div>
 
+      {emptySlots.length > 0 && (
+        <div className="captions-options-box" style={{ marginBottom: 8 }}>
+          <strong style={{ fontSize: 12 }}>
+            <AlertCircle size={12} style={{ verticalAlign: -2, color: "#ffd60a" }} /> 当前工程待填充模板槽位 ({emptySlots.length})
+          </strong>
+          <ul style={{ margin: "4px 0 0", paddingLeft: 16, fontSize: 11, opacity: 0.88 }}>
+            {emptySlots.slice(0, 5).map((slot) => (
+              <li key={slot.id}>
+                <strong>{slot.slotName}</strong>：{slot.hint}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="template-card-list">
-        {MOTION_TEMPLATES.map((tpl) => (
-          <div key={tpl.id} className="template-card">
-            <div className="template-card-top">
-              <span
-                className="template-cat-badge"
-                style={{ borderColor: tpl.accentColor, color: tpl.accentColor }}
-              >
-                <Layers size={11} /> {tpl.category}
-              </span>
-              <span className="mono template-meta">
-                {tpl.aspect} · {tpl.durationSec}s
-              </span>
+        {MOTION_TEMPLATES.map((tpl) => {
+          const isPreviewing = previewTplId === tpl.id && previewTimeline;
+          return (
+            <div key={tpl.id} className="template-card">
+              <div className="template-card-top">
+                <span
+                  className="template-cat-badge"
+                  style={{ borderColor: tpl.accentColor, color: tpl.accentColor }}
+                >
+                  <Layers size={11} /> {tpl.category}
+                </span>
+                <span className="mono template-meta">
+                  {tpl.aspect} · {tpl.durationSec}s
+                </span>
+              </div>
+              <strong>{tpl.name}</strong>
+              <p>{tpl.description}</p>
+              {isPreviewing && (
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "center",
+                    margin: "6px 0",
+                    borderRadius: 10,
+                    overflow: "hidden",
+                    border: "1px solid rgba(255,255,255,0.14)",
+                    background: "#000",
+                  }}
+                >
+                  <MotionStage
+                    timeline={previewTimeline}
+                    currentTimeSec={previewTimeSec}
+                    displayWidth={tpl.aspect === "16:9" ? 220 : 124}
+                    displayHeight={tpl.aspect === "16:9" ? 124 : 220}
+                    playing={false}
+                  />
+                </div>
+              )}
+              <div className="template-tags">
+                {tpl.tags.map((tag) => (
+                  <span key={tag}>{tag}</span>
+                ))}
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="button subtle small"
+                  onClick={() => {
+                    if (previewTplId === tpl.id) {
+                      setPreviewTplId(null);
+                    } else {
+                      setPreviewTimeSec(0.5);
+                      setPreviewTplId(tpl.id);
+                    }
+                  }}
+                >
+                  {isPreviewing ? <Square size={11} /> : <Play size={11} />}
+                  {isPreviewing ? "停止预览" : "实时预览"}
+                </button>
+                <button
+                  type="button"
+                  className="button primary small"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    const next = instantiateTemplate(
+                      timeline,
+                      tpl.id,
+                      topic,
+                      includeBgm,
+                    );
+                    onApplyTemplate(next, tpl);
+                  }}
+                >
+                  <Sparkles size={12} /> 套用模板
+                </button>
+              </div>
             </div>
-            <strong>{tpl.name}</strong>
-            <p>{tpl.description}</p>
-            <div className="template-tags">
-              {tpl.tags.map((tag) => (
-                <span key={tag}>{tag}</span>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="button primary small full"
-              onClick={() => {
-                const next = instantiateTemplate(
-                  timeline,
-                  tpl.id,
-                  topic,
-                  includeBgm,
-                );
-                onApplyTemplate(next, tpl);
-              }}
-            >
-              <Sparkles size={12} /> 一键套用此代码模板
-            </button>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

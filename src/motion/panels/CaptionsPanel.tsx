@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Link2,
   Merge,
+  Mic,
   Scissors,
   Sparkles,
   Trash2,
@@ -50,6 +51,82 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [termDraft, setTermDraft] = useState(
     (timeline.terminology || []).join(", "),
   );
+  const [asrLang, setAsrLang] = useState("zh-CN");
+  const [asrMediaSrc, setAsrMediaSrc] = useState("");
+  const [asrBusy, setAsrBusy] = useState(false);
+  const [asrStatus, setAsrStatus] = useState<string>("");
+
+  const transcribableSources = useMemo(() => {
+    const out: Array<{ label: string; src: string; start: number; end: number }> = [];
+    for (const m of timeline.mediaTrack) {
+      if (m.type === "video") {
+        out.push({
+          label: `视频 · ${m.label || m.id} (${m.start.toFixed(1)}–${m.end.toFixed(1)}s)`,
+          src: m.src,
+          start: m.start,
+          end: m.end,
+        });
+      }
+    }
+    for (const a of timeline.audioTracks) {
+      if (a.role === "voice") {
+        out.push({
+          label: `人声 · ${a.label || a.id} (${a.start.toFixed(1)}–${a.end.toFixed(1)}s)`,
+          src: a.src,
+          start: a.start,
+          end: a.end,
+        });
+      }
+    }
+    return out;
+  }, [timeline.mediaTrack, timeline.audioTracks]);
+
+  const handleRunTranscribe = async () => {
+    const targetSrc = asrMediaSrc || transcribableSources[0]?.src || "";
+    if (!targetSrc) {
+      setAsrStatus("请先导入并添加含人声的视频或音频素材到时间线。");
+      return;
+    }
+    const matched = transcribableSources.find((s) => s.src === targetSrc);
+    setAsrBusy(true);
+    setAsrStatus("");
+    try {
+      const res = await fetch("/__motion/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mediaSrc: targetSrc,
+          language: asrLang,
+          terminology: timeline.terminology || [],
+          clipStartOnTimeline: matched?.start ?? 0,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setAsrStatus(data.error || "转写失败，请检查素材是否已落盘");
+        return;
+      }
+      const nextCues: SubtitleCue[] = (data.segments || []).map((s: any) => ({
+        id: s.id,
+        start: Number(s.start),
+        end: Number(s.end),
+        text: String(s.text),
+      }));
+      if (nextCues.length > 0) {
+        onUpdateSubtitles(
+          [...timeline.subtitleTrack, ...nextCues].sort((a, b) => a.start - b.start),
+          data.cached ? "命中指纹缓存复用转写字幕" : "音视频转写生成字幕",
+        );
+      }
+      setAsrStatus(
+        `${data.cached ? "⚡ 命中缓存 · " : ""}${data.statusMessage || `已生成 ${nextCues.length} 条字幕`}`,
+      );
+    } catch {
+      setAsrStatus("仅在本地桌面服务运行时可执行音频转写与指纹缓存");
+    } finally {
+      setAsrBusy(false);
+    }
+  };
 
   const handleEditSource = (id: string, text: string) => {
     const next = timeline.subtitleTrack.map((c) =>
@@ -189,6 +266,49 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             });
           }}
         />
+        {/* F05: Local/Cached ASR Transcription Launcher */}
+        <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
+          <select
+            className="apple-select small"
+            aria-label="转写语言"
+            value={asrLang}
+            onChange={(e) => setAsrLang(e.target.value)}
+          >
+            <option value="zh-CN">中文 (zh-CN)</option>
+            <option value="en-US">English (en-US)</option>
+            <option value="ja-JP">日本語 (ja-JP)</option>
+            <option value="auto">自动检测</option>
+          </select>
+          {transcribableSources.length > 0 && (
+            <select
+              className="apple-select small"
+              aria-label="选择转写素材"
+              value={asrMediaSrc || transcribableSources[0].src}
+              onChange={(e) => setAsrMediaSrc(e.target.value)}
+              style={{ flex: 1, minWidth: 110 }}
+            >
+              {transcribableSources.map((src, i) => (
+                <option key={`${src.src}-${i}`} value={src.src}>
+                  {src.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className="button subtle small"
+            disabled={asrBusy}
+            onClick={() => void handleRunTranscribe()}
+            title="按内容指纹缓存转写，相同素材重复出现在时间线上仅转写一次"
+          >
+            <Mic size={11} /> {asrBusy ? "转写中…" : "转写/复用缓存"}
+          </button>
+        </div>
+        {asrStatus && (
+          <p className="motion-empty-tip" style={{ margin: "4px 0 0", fontSize: 11 }}>
+            {asrStatus}
+          </p>
+        )}
       </div>
 
       {subMode === "edit" ? (

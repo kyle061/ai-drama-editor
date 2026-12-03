@@ -64,6 +64,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDeleteMedia,
   onPackClips,
   onCloseGap,
+  onSnapToBeats,
+  beatsSec,
   onOpenAiEdit,
   onToggleTrackLock,
   onUndo,
@@ -78,26 +80,40 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onSeek: (sec: number) => void;
   onSelect: (id: string) => void;
   onSplitAt: (clip: MotionClip, atSec: number) => void;
-  onMoveClip: (clipId: string, newStart: number, magnetic: boolean) => void;
+  onMoveClip: (
+    clipId: string,
+    newStart: number,
+    magnetic: boolean,
+    linkSubtitles?: boolean,
+  ) => void;
   onTrimClip: (
     clipId: string,
     start: number,
     end: number,
     magnetic: boolean,
+    linkSubtitles?: boolean,
   ) => void;
   onDuplicate: (clip: MotionClip) => void;
   onDelete: (clipId: string, magnetic: boolean) => void;
-  onMoveMedia?: (mediaId: string, newStart: number, magnetic: boolean) => void;
+  onMoveMedia?: (
+    mediaId: string,
+    newStart: number,
+    magnetic: boolean,
+    linkSubtitles?: boolean,
+  ) => void;
   onTrimMedia?: (
     mediaId: string,
     start: number,
     end: number,
     magnetic: boolean,
+    linkSubtitles?: boolean,
   ) => void;
   onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onPackClips?: () => void;
   onCloseGap?: (gapStart: number, gapEnd: number) => void;
+  onSnapToBeats?: () => void;
+  beatsSec?: number[];
   onOpenAiEdit?: () => void;
   onToggleTrackLock?: (track: "motion" | "media" | "subtitle" | "audio") => void;
   onUndo: () => void;
@@ -106,6 +122,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const [zoom, setZoom] = useState(1);
   const [width, setWidth] = useState(760);
   const [snap, setSnap] = useState(true);
+  const [linkSubtitles, setLinkSubtitles] = useState(true);
   const [tool, setTool] = useState<"select" | "blade">("select");
   const [intent, setIntent] = useState<"split" | "duplicate" | "delete" | null>(
     null,
@@ -308,7 +325,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
       const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
       if (id && dropState?.track === "motion") {
         notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropState.sec)}`);
-        onMoveClip(id, dropState.sec, snap);
+        onMoveClip(id, dropState.sec, snap, linkSubtitles);
       }
     }
     dragIdRef.current = "";
@@ -382,9 +399,9 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     if (d.curStart !== d.origStart || d.curEnd !== d.origEnd) {
       notify(`已裁切 · ${formatSec(d.curEnd - d.curStart)}`);
       if (d.track === "media") {
-        onTrimMedia?.(d.id, d.curStart, d.curEnd, snap);
+        onTrimMedia?.(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
       } else {
-        onTrimClip(d.id, d.curStart, d.curEnd, snap);
+        onTrimClip(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
       }
     }
     setTrim(null);
@@ -530,6 +547,33 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               <Magnet />
               <span>{snap ? "磁吸开" : "自由"}</span>
             </button>
+            <button
+              type="button"
+              className={"timeline-tool " + (linkSubtitles ? "active" : "")}
+              aria-pressed={linkSubtitles}
+              title="开启后：移动或裁切片段时，绑定的字幕会自动跟随同步移动"
+              onClick={() => {
+                setLinkSubtitles((v) => {
+                  const next = !v;
+                  notify(next ? "已开启片段-字幕联动" : "已关闭字幕联动（独立移动）");
+                  return next;
+                });
+              }}
+            >
+              <Captions size={13} />
+              <span>{linkSubtitles ? "联动字幕" : "独立字幕"}</span>
+            </button>
+            {onSnapToBeats && (
+              <button
+                type="button"
+                className="timeline-tool"
+                title="自动分析背景音乐节拍，将片段切点吸附对齐到鼓点"
+                onClick={onSnapToBeats}
+              >
+                <Volume2 size={13} />
+                <span>节拍卡点</span>
+              </button>
+            )}
             {onPackClips && (
               <button
                 type="button"
@@ -698,6 +742,22 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   {tick.label}
                   <i />
                 </span>
+              ))}
+              {(beatsSec || []).map((b, i) => (
+                <span
+                  key={`beat-${i}`}
+                  title={`音乐节拍 ${b.toFixed(2)}s`}
+                  style={{
+                    left: b * pps,
+                    position: "absolute",
+                    bottom: 0,
+                    width: 2,
+                    height: 8,
+                    background: "#ffd60a",
+                    borderRadius: 1,
+                    pointerEvents: "none",
+                  }}
+                />
               ))}
             </div>
 
@@ -1072,7 +1132,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       ? "视频片段已磁吸衔接"
                       : `视频移动至 ${formatSec(dropState.sec)}`,
                   );
-                  onMoveMedia?.(id, dropState.sec, snap);
+                  onMoveMedia?.(id, dropState.sec, snap, linkSubtitles);
                 }
                 dragIdRef.current = "";
                 dragTrackRef.current = "motion";
