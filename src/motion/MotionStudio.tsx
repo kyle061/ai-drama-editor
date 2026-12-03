@@ -52,6 +52,10 @@ import {
   analyzeTranscriptSegments,
   computeRoughCut,
 } from "../shared/motionRoughCut";
+import {
+  magneticMoveAndJoin,
+  packClipsSeamlessly,
+} from "../shared/motionMagnetic";
 import "./motion-studio.css";
 
 const COMPONENT_CATALOG: Array<{
@@ -127,6 +131,10 @@ export function MotionStudio() {
   );
   const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
   const [trimLongPauses, setTrimLongPauses] = useState(true);
+  const [showAiEditModal, setShowAiEditModal] = useState(false);
+  const [aiScriptInput, setAiScriptInput] = useState("");
+  const [aiClipPrompt, setAiClipPrompt] = useState("");
+  const [aiFeedback, setAiFeedback] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [syncStatus, setSyncStatus] = useState<
@@ -439,25 +447,15 @@ export function MotionStudio() {
     commitTimeline(next, "复制动效镜头");
   };
 
-  const handleDelete = (clipId: string) => {
+  const handleDelete = (clipId: string, magnetic = true) => {
     if (!timeline) return;
-    const nextTrack = timeline.motionTrack.filter((c) => c.id !== clipId);
+    const filtered = timeline.motionTrack.filter((c) => c.id !== clipId);
+    const nextTrack = magnetic ? packClipsSeamlessly(filtered) : filtered;
     if (selectedId === clipId) setSelectedId(nextTrack[0]?.id || "");
-    commitTimeline({ ...timeline, motionTrack: nextTrack }, "删除动效镜头");
-  };
-
-  const handleMoveClip = (clipId: string, newStart: number) => {
-    if (!timeline) return;
-    const nextTrack = timeline.motionTrack.map((c) => {
-      if (c.id !== clipId) return c;
-      const dur = c.end - c.start;
-      const start = Number(Math.max(0, newStart).toFixed(3));
-      const end = Number((start + dur).toFixed(3));
-      return { ...c, start, end };
-    });
     const maxEnd = Math.max(
-      timeline.durationSec,
+      2,
       ...nextTrack.map((c) => c.end),
+      ...(magnetic ? [] : [timeline.durationSec]),
     );
     commitTimeline(
       {
@@ -465,19 +463,58 @@ export function MotionStudio() {
         durationSec: Number(maxEnd.toFixed(3)),
         motionTrack: nextTrack,
       },
-      "拖动调整镜头位置",
+      magnetic ? "删除镜头并自动磁吸衔接" : "删除动效镜头",
     );
   };
 
-  const handleTrimClip = (clipId: string, start: number, end: number) => {
+  const handleMoveClip = (
+    clipId: string,
+    newStart: number,
+    magnetic = true,
+  ) => {
+    if (!timeline) return;
+    const nextTrack = magnetic
+      ? magneticMoveAndJoin(timeline.motionTrack, clipId, newStart)
+      : timeline.motionTrack.map((c) => {
+          if (c.id !== clipId) return c;
+          const dur = c.end - c.start;
+          const start = Number(Math.max(0, newStart).toFixed(3));
+          const end = Number((start + dur).toFixed(3));
+          return { ...c, start, end };
+        });
+    const maxEnd = Math.max(
+      magnetic ? 2 : timeline.durationSec,
+      ...nextTrack.map((c) => c.end),
+    );
+    const moved = nextTrack.find((c) => c.id === clipId);
+    if (moved) setCurrentTime(moved.start);
+    commitTimeline(
+      {
+        ...timeline,
+        durationSec: Number(maxEnd.toFixed(3)),
+        motionTrack: nextTrack,
+      },
+      magnetic ? "磁吸拖动并无缝衔接" : "拖动调整镜头位置",
+    );
+  };
+
+  const handleTrimClip = (
+    clipId: string,
+    start: number,
+    end: number,
+    magnetic = true,
+  ) => {
     if (!timeline || end <= start) return;
-    const nextTrack = timeline.motionTrack.map((c) =>
+    const updated = timeline.motionTrack.map((c) =>
       c.id === clipId
         ? { ...c, start: Number(start.toFixed(3)), end: Number(end.toFixed(3)) }
         : c,
     );
+    const nextTrack = magnetic
+      ? packClipsSeamlessly([...updated].sort((a, b) => a.start - b.start))
+      : updated;
     const maxEnd = Math.max(
-      timeline.durationSec,
+      magnetic ? 2 : timeline.durationSec,
       ...nextTrack.map((c) => c.end),
     );
     commitTimeline(
@@ -486,7 +523,22 @@ export function MotionStudio() {
         durationSec: Number(maxEnd.toFixed(3)),
         motionTrack: nextTrack,
       },
-      "边缘裁切镜头时长",
+      magnetic ? "边缘裁切并无缝衔接" : "边缘裁切镜头时长",
+    );
+  };
+
+  const handlePackClips = () => {
+    if (!timeline) return;
+    const sorted = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
+    const packed = packClipsSeamlessly(sorted);
+    const maxEnd = Math.max(2, ...packed.map((c) => c.end));
+    commitTimeline(
+      {
+        ...timeline,
+        durationSec: Number(maxEnd.toFixed(3)),
+        motionTrack: packed,
+      },
+      "一键无缝衔接全部短片",
     );
   };
 
@@ -746,6 +798,266 @@ export function MotionStudio() {
     setCurrentTime(0);
   };
 
+  const handleAiAutoStoryboard = async () => {
+    if (!timeline) return;
+    const raw = aiScriptInput.trim();
+    if (!raw) {
+      setAiFeedback("请先输入口播文案或粘贴 SRT 字幕，或点击「填入示例文案」。");
+      return;
+    }
+    // If SRT format, try desktop server storyboard endpoint first
+    if (raw.includes("-->")) {
+      try {
+        const res = await fetch("/__motion/storyboard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ srt: raw, title: timeline.title }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const parsed = TimelineSchema.safeParse(data.timeline);
+          if (parsed.success) {
+            const packed = packClipsSeamlessly(parsed.data.motionTrack);
+            commitTimeline(
+              {
+                ...parsed.data,
+                motionTrack: packed,
+                durationSec: Math.max(2, ...packed.map((c) => c.end)),
+              },
+              "AI SRT 自动剪辑分镜",
+            );
+            setSelectedId(packed[0]?.id || "");
+            setCurrentTime(0);
+            setAiFeedback(`✓ 已自动生成 ${packed.length} 个无缝衔接的动效短片`);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to local parser below
+      }
+    }
+
+    // Local deterministic script-to-storyboard splitter (3.5s beats, seamless join)
+    const lines = raw
+      .split(/[\n。！？!?]+/)
+      .map((l) => l.trim())
+      .filter((l) => l.length >= 2);
+    if (!lines.length) {
+      setAiFeedback("未识别到有效文案段落。");
+      return;
+    }
+    let cursor = 0;
+    const nextClips: MotionClip[] = lines.map((line, idx) => {
+      const dur = Number(Math.min(5, Math.max(2.6, line.length * 0.16)).toFixed(2));
+      const start = Number(cursor.toFixed(3));
+      const end = Number((start + dur).toFixed(3));
+      cursor = end;
+      const headline = line.slice(0, 10);
+      const id = `shot_ai_${String(idx + 1).padStart(2, "0")}`;
+      const numMatch = line.match(/(\d+(?:\.\d+)?)\s*(%|倍|x|万|秒)/i);
+      if (idx === 0) {
+        return {
+          id,
+          label: `${headline} (开场)`,
+          start,
+          end,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.9 },
+          props: {
+            ...defaultPropsFor("TitleHook"),
+            title: headline,
+            subtitle: line.slice(0, 42),
+            highlight: headline.slice(0, Math.min(4, headline.length)),
+          },
+        } as MotionClip;
+      }
+      if (numMatch) {
+        const val = Number(numMatch[1]);
+        return {
+          id,
+          label: `${headline} (数据)`,
+          start,
+          end,
+          component: "DataCounter",
+          sfx: { name: "ding", offsetMs: 50, volume: 0.85 },
+          props: {
+            headline,
+            caption: line.slice(0, 48),
+            accentColor: "#30d158",
+            layout: "bars",
+            metrics: [
+              {
+                label: headline,
+                from: 0,
+                to: val,
+                unit: numMatch[2],
+                prefix: "",
+                decimals: Number.isInteger(val) ? 0 : 1,
+                progress: Math.min(100, Math.max(25, val)),
+              },
+            ],
+          },
+        } as MotionClip;
+      }
+      if (/对比|传统|之前|现在|vs/i.test(line)) {
+        return {
+          id,
+          label: `${headline} (对比)`,
+          start,
+          end,
+          component: "SplitCompare",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.8 },
+          props: {
+            ...defaultPropsFor("SplitCompare"),
+            headline,
+            after: {
+              badge: "AI 方案",
+              title: headline,
+              points: [line.slice(0, 32)],
+              accentColor: "#30d158",
+            },
+          },
+        } as MotionClip;
+      }
+      if (idx === lines.length - 1) {
+        return {
+          id,
+          label: `${headline} (金句)`,
+          start,
+          end,
+          component: "HighlightQuote",
+          sfx: { name: "tap", offsetMs: 40, volume: 0.75 },
+          props: {
+            ...defaultPropsFor("HighlightQuote"),
+            quote: line,
+            keywords: [headline.slice(0, 4)],
+          },
+        } as MotionClip;
+      }
+      return {
+        id,
+        label: `${headline} (要点)`,
+        start,
+        end,
+        component: "KeyPointCard",
+        sfx: { name: "pop", offsetMs: 30, volume: 0.85 },
+        props: {
+          ...defaultPropsFor("KeyPointCard"),
+          index: String(idx + 1).padStart(2, "0"),
+          title: headline,
+          description: line,
+        },
+      } as MotionClip;
+    });
+    const nextSubs = nextClips.map((c, idx) => ({
+      id: `sub_ai_${idx + 1}`,
+      start: c.start,
+      end: c.end,
+      text: lines[idx],
+      highlightWords: [lines[idx].slice(0, 5)],
+    }));
+    commitTimeline(
+      {
+        ...timeline,
+        durationSec: Number(Math.max(2, cursor).toFixed(3)),
+        motionTrack: nextClips,
+        subtitleTrack: nextSubs,
+      },
+      `AI 自动剪辑生成 ${nextClips.length} 个短片`,
+    );
+    setSelectedId(nextClips[0]?.id || "");
+    setCurrentTime(0);
+    setAiFeedback(`✓ 已根据文案自动生成 ${nextClips.length} 个无缝衔接的动效短片`);
+  };
+
+  const handleAiOneClickClean = () => {
+    if (!timeline) return;
+    const fillerIds = new Set(
+      transcriptSegments
+        .filter((s) => s.fillers.length > 0)
+        .map((s) => s.id),
+    );
+    const res = computeRoughCut(timeline, fillerIds, {
+      trimLongPauses: true,
+      pauseThresholdSec: 0.8,
+      maxPauseSec: 0.35,
+    });
+    const packed = packClipsSeamlessly(res.nextTimeline.motionTrack);
+    commitTimeline(
+      {
+        ...res.nextTimeline,
+        motionTrack: packed,
+        durationSec: Number(Math.max(2, ...packed.map((c) => c.end)).toFixed(3)),
+      },
+      `AI 一键去语气词并无缝衔接（精简 ${res.savedSec.toFixed(1)}s）`,
+    );
+    setAiFeedback(
+      `✓ 已自动去除 ${fillerIds.size} 处语气词、压缩长停顿并无缝衔接所有短片（节省 ${res.savedSec.toFixed(1)}s）`,
+    );
+  };
+
+  const handleAiEditSelectedClip = () => {
+    if (!timeline || !selectedClip || !aiClipPrompt.trim()) return;
+    const instruction = aiClipPrompt.trim();
+    const secMatch = instruction.match(/(\d+(?:\.\d+)?)\s*秒/);
+    let nextClip: MotionClip = { ...selectedClip };
+    if (secMatch) {
+      const targetDur = Math.max(0.8, Math.min(12, Number(secMatch[1])));
+      nextClip = {
+        ...nextClip,
+        end: Number((nextClip.start + targetDur).toFixed(3)),
+      };
+    }
+    if (/数据|指标|增长/.test(instruction) && nextClip.component !== "DataCounter") {
+      nextClip = {
+        ...nextClip,
+        component: "DataCounter",
+        props: {
+          ...defaultPropsFor("DataCounter"),
+          headline: instruction.slice(0, 12),
+        },
+      } as MotionClip;
+    } else if (/对比|分屏/.test(instruction) && nextClip.component !== "SplitCompare") {
+      nextClip = {
+        ...nextClip,
+        component: "SplitCompare",
+        props: {
+          ...defaultPropsFor("SplitCompare"),
+          headline: instruction.slice(0, 12),
+        },
+      } as MotionClip;
+    } else if (/金句|字幕/.test(instruction) && nextClip.component !== "HighlightQuote") {
+      nextClip = {
+        ...nextClip,
+        component: "HighlightQuote",
+        props: {
+          ...defaultPropsFor("HighlightQuote"),
+          quote: instruction,
+        },
+      } as MotionClip;
+    } else {
+      const props = { ...(nextClip.props as Record<string, unknown>) };
+      if ("title" in props) props.title = instruction.slice(0, 24);
+      else if ("headline" in props) props.headline = instruction.slice(0, 24);
+      else if ("quote" in props) props.quote = instruction;
+      nextClip = { ...nextClip, props } as MotionClip;
+    }
+    const replaced = timeline.motionTrack.map((c) =>
+      c.id === selectedClip.id ? nextClip : c,
+    );
+    const packed = packClipsSeamlessly(replaced);
+    commitTimeline(
+      {
+        ...timeline,
+        motionTrack: packed,
+        durationSec: Number(Math.max(2, ...packed.map((c) => c.end)).toFixed(3)),
+      },
+      `AI 局部优化镜头 ${selectedClip.id}`,
+    );
+    setAiClipPrompt("");
+    setAiFeedback(`✓ 已按指令优化镜头「${selectedClip.label || selectedClip.id}」并自动衔接时间轴`);
+  };
+
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
   return (
@@ -843,6 +1155,18 @@ export function MotionStudio() {
                 ? "正在保存…"
                 : "本地缓存模式"}
           </span>
+
+          <button
+            type="button"
+            className="button motion-ai-primary-btn"
+            onClick={() => {
+              setAiFeedback("");
+              setShowAiEditModal(true);
+            }}
+          >
+            <Sparkles size={14} />
+            AI 智能剪辑
+          </button>
 
           <button
             type="button"
@@ -1314,11 +1638,107 @@ export function MotionStudio() {
             onTrimClip={handleTrimClip}
             onDuplicate={handleDuplicate}
             onDelete={handleDelete}
+            onPackClips={handlePackClips}
+            onOpenAiEdit={() => {
+              setAiFeedback("");
+              setShowAiEditModal(true);
+            }}
             onUndo={handleUndo}
             onRedo={handleRedo}
           />
         </main>
       </div>
+
+      {showAiEditModal && (
+        <Modal
+          title="AI 智能自动剪辑工作台"
+          onClose={() => setShowAiEditModal(false)}
+          className="studio-export-dialog"
+        >
+          <div className="motion-ai-modal-body">
+            {aiFeedback && <div className="motion-ai-feedback">{aiFeedback}</div>}
+
+            <div className="motion-ai-section">
+              <div className="row between">
+                <strong>1. AI 一键文案 / SRT 自动剪辑成片</strong>
+                <button
+                  type="button"
+                  className="button subtle"
+                  onClick={() =>
+                    setAiScriptInput(
+                      "3 分钟做出 Apple 发布会质感短视频！\n传统剪辑需要反复手动对齐关键帧，现在用代码时间轴自动生成。\n渲染效率提升 5 倍，局部修改只重渲染变更片段。\n记住：让 AI 管节奏和动效，你只管创意和表达！",
+                    )
+                  }
+                >
+                  填入示例文案
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                placeholder="粘贴口播文案（按句自动拆分为 3–5 秒动效短片）或直接粘贴 SRT 字幕…"
+                value={aiScriptInput}
+                onChange={(e) => setAiScriptInput(e.target.value)}
+              />
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => void handleAiAutoStoryboard()}
+              >
+                <Sparkles size={14} />
+                一键 AI 自动分镜并无缝衔接
+              </button>
+            </div>
+
+            <div className="motion-ai-section">
+              <strong>2. AI 一键节奏精简 &amp; 磁力衔接</strong>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={handleAiOneClickClean}
+                >
+                  <Sparkles size={14} />
+                  一键去语气词与停顿（自动衔接）
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    handlePackClips();
+                    setAiFeedback("✓ 已消除所有空隙并将全部短片首尾无缝衔接");
+                  }}
+                >
+                  一键消除缝隙 · 无缝衔接全部短片
+                </button>
+              </div>
+            </div>
+
+            {selectedClip && (
+              <div className="motion-ai-section">
+                <strong>
+                  3. AI 局部调整当前镜头（{selectedClip.label || selectedClip.id}）
+                </strong>
+                <div className="row" style={{ gap: 8 }}>
+                  <input
+                    type="text"
+                    placeholder="例如：改为 2.5 秒、换成数据增长卡片、标题改为「效率翻倍」"
+                    value={aiClipPrompt}
+                    onChange={(e) => setAiClipPrompt(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={!aiClipPrompt.trim()}
+                    onClick={handleAiEditSelectedClip}
+                  >
+                    应用
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {showRenderModal && (
         <Modal

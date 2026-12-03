@@ -480,3 +480,92 @@
   font-size: 11.5px;
   color: rgba(235, 235, 245, 0.78);
 }
+
+/* AI Smart Edit Button & Modal + Magnetic Snap Visuals */
+.motion-ai-primary-btn {
+  background: linear-gradient(135deg, #0a84ff 0%, #5e5ce6 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 0 4px 16px rgba(10, 132, 255, 0.35);
+  font-weight: 600;
+}
+
+.motion-ai-primary-btn:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 6px 22px rgba(94, 92, 230, 0.48);
+}
+
+.motion-ai-pill-btn {
+  background: linear-gradient(135deg, rgba(10, 132, 255, 0.28), rgba(94, 92, 230, 0.32)) !important;
+  border-color: rgba(100, 210, 255, 0.45) !important;
+  color: #e8f4ff !important;
+}
+
+.motion-drop-ghost {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  border-radius: 10px;
+  border: 1.5px dashed rgba(100, 210, 255, 0.85);
+  background: rgba(10, 132, 255, 0.16);
+  pointer-events: none;
+  z-index: 8;
+}
+
+.drop-line.magnetic-locked {
+  background: #ffd60a !important;
+  width: 2px !important;
+  box-shadow: 0 0 12px rgba(255, 214, 10, 0.9);
+  z-index: 12;
+}
+
+.motion-snap-pill {
+  position: absolute;
+  top: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #ffd60a;
+  color: #111;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.motion-ai-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.motion-ai-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.motion-ai-section textarea,
+.motion-ai-section input[type="text"] {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.28);
+  color: #fff;
+  font-size: 13px;
+}
+
+.motion-ai-feedback {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(48, 209, 88, 0.14);
+  border: 1px solid rgba(48, 209, 88, 0.35);
+  color: #7ee787;
+  font-size: 12.5px;
+}

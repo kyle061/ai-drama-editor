@@ -10,11 +10,13 @@ import {
   Copy,
   Film,
   Layers,
+  Link2,
   Magnet,
   MousePointer2,
   Redo2,
   Scan,
   Scissors,
+  Sparkles,
   Trash2,
   Undo2,
   Volume2,
@@ -23,6 +25,7 @@ import {
   Captions,
 } from "lucide-react";
 import type { MotionClip, MotionTimeline } from "./schema";
+import { computeMagneticSnap } from "../shared/motionMagnetic";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
 
@@ -47,6 +50,8 @@ export function MotionTimelineBar({
   onTrimClip,
   onDuplicate,
   onDelete,
+  onPackClips,
+  onOpenAiEdit,
   onUndo,
   onRedo,
 }: {
@@ -59,10 +64,17 @@ export function MotionTimelineBar({
   onSeek: (sec: number) => void;
   onSelect: (id: string) => void;
   onSplitAt: (clip: MotionClip, atSec: number) => void;
-  onMoveClip: (clipId: string, newStart: number) => void;
-  onTrimClip: (clipId: string, start: number, end: number) => void;
+  onMoveClip: (clipId: string, newStart: number, magnetic: boolean) => void;
+  onTrimClip: (
+    clipId: string,
+    start: number,
+    end: number,
+    magnetic: boolean,
+  ) => void;
   onDuplicate: (clip: MotionClip) => void;
-  onDelete: (clipId: string) => void;
+  onDelete: (clipId: string, magnetic: boolean) => void;
+  onPackClips?: () => void;
+  onOpenAiEdit?: () => void;
   onUndo: () => void;
   onRedo: () => void;
 }) {
@@ -80,6 +92,7 @@ export function MotionTimelineBar({
   } | null>(null);
   const [hoveredClipId, setHoveredClipId] = useState("");
   const [dropSec, setDropSec] = useState<number | null>(null);
+  const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
     start: number;
@@ -89,6 +102,8 @@ export function MotionTimelineBar({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragIdRef = useRef("");
+  const dragOffsetSecRef = useRef(0);
+  const dragDurRef = useRef(3);
   const trimRef = useRef<{
     id: string;
     side: "start" | "end";
@@ -180,19 +195,41 @@ export function MotionTimelineBar({
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
-    const raw = (e.clientX - rect.left) / pps;
-    setDropSec(snapTime(raw, dragIdRef.current));
+    const raw = Math.max(
+      0,
+      (e.clientX - rect.left) / pps - dragOffsetSecRef.current,
+    );
+    if (!snap) {
+      setDropSec(Number(raw.toFixed(3)));
+      setSnapGuideSec(null);
+      return;
+    }
+    const others = timeline.motionTrack.filter(
+      (c) => c.id !== dragIdRef.current,
+    );
+    const thresholdSec = Math.max(0.35, 16 / Math.max(pps, 20));
+    const snapped = computeMagneticSnap(
+      raw,
+      dragDurRef.current,
+      others,
+      currentTimeSec,
+      thresholdSec,
+    );
+    setDropSec(snapped.snappedStart);
+    setSnapGuideSec(snapped.guideSec);
   };
 
   const handleDropMotion = (e: DragEvent) => {
     e.preventDefault();
     const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
     if (id && dropSec !== null) {
-      notify(`已移动至 ${formatSec(dropSec)}`);
-      onMoveClip(id, dropSec);
+      notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropSec)}`);
+      onMoveClip(id, dropSec, snap);
     }
     dragIdRef.current = "";
+    dragOffsetSecRef.current = 0;
     setDropSec(null);
+    setSnapGuideSec(null);
   };
 
   const startTrim = (
@@ -239,7 +276,7 @@ export function MotionTimelineBar({
     e.currentTarget.releasePointerCapture(e.pointerId);
     if (trim.start !== d.origStart || trim.end !== d.origEnd) {
       notify(`已裁切 · ${formatSec(trim.end - trim.start)}`);
-      onTrimClip(d.id, trim.start, trim.end);
+      onTrimClip(d.id, trim.start, trim.end, snap);
     }
     setTrim(null);
   };
@@ -354,8 +391,8 @@ export function MotionTimelineBar({
               onMouseLeave={() => setIntent(null)}
               onClick={() => {
                 if (selectedClip) {
-                  notify("已删除镜头");
-                  onDelete(selectedClip.id);
+                  notify(snap ? "已删除并自动衔接" : "已删除镜头");
+                  onDelete(selectedClip.id, snap);
                 }
               }}
               title="删除选中镜头"
@@ -367,14 +404,46 @@ export function MotionTimelineBar({
           <div className="timeline-tool-group">
             <button
               type="button"
-              className={"icon-button " + (snap ? "active" : "")}
-              aria-label="切换磁吸对齐"
+              className={"timeline-tool " + (snap ? "active" : "")}
+              aria-label="切换磁吸衔接"
               aria-pressed={snap}
-              title="拖动与裁切磁吸对齐"
-              onClick={() => setSnap((s) => !s)}
+              title="开启后：拖动/裁切/删除会自动磁力吸附并首尾无缝衔接"
+              onClick={() => {
+                setSnap((s) => {
+                  const next = !s;
+                  notify(next ? "已开启磁吸无缝衔接" : "已切换为自由定位");
+                  return next;
+                });
+              }}
             >
               <Magnet />
+              <span>{snap ? "磁吸开" : "自由"}</span>
             </button>
+            {onPackClips && (
+              <button
+                type="button"
+                className="timeline-tool"
+                title="一键消除所有缝隙，将短片首尾无缝衔接"
+                onClick={() => {
+                  notify("已一键无缝衔接全部短片");
+                  onPackClips();
+                }}
+              >
+                <Link2 />
+                <span>无缝衔接</span>
+              </button>
+            )}
+            {onOpenAiEdit && (
+              <button
+                type="button"
+                className="timeline-tool motion-ai-pill-btn"
+                title="打开 AI 智能剪辑工作台"
+                onClick={onOpenAiEdit}
+              >
+                <Sparkles />
+                <span>AI 剪辑</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -474,7 +543,10 @@ export function MotionTimelineBar({
               className="pro-lane video"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={handleDragOverMotion}
-              onDragLeave={() => setDropSec(null)}
+              onDragLeave={() => {
+                setDropSec(null);
+                setSnapGuideSec(null);
+              }}
               onDrop={handleDropMotion}
               onPointerMove={(e) => {
                 if (trimRef.current) return;
@@ -519,14 +591,22 @@ export function MotionTimelineBar({
                         e.preventDefault();
                         return;
                       }
+                      const rect = e.currentTarget.getBoundingClientRect();
                       dragIdRef.current = clip.id;
+                      dragOffsetSecRef.current = Math.max(
+                        0,
+                        (e.clientX - rect.left) / pps,
+                      );
+                      dragDurRef.current = Math.max(0.25, clip.end - clip.start);
                       e.dataTransfer.setData("text/motion-clip", clip.id);
                       e.dataTransfer.effectAllowed = "move";
                       onSelect(clip.id);
                     }}
                     onDragEnd={() => {
                       dragIdRef.current = "";
+                      dragOffsetSecRef.current = 0;
                       setDropSec(null);
+                      setSnapGuideSec(null);
                     }}
                     className={
                       "timeline-clip " +
@@ -633,7 +713,29 @@ export function MotionTimelineBar({
               })}
 
               {dropSec !== null && (
-                <div className="drop-line" style={{ left: dropSec * pps }} />
+                <>
+                  <div
+                    className="motion-drop-ghost"
+                    style={{
+                      left: dropSec * pps,
+                      width: Math.max(24, dragDurRef.current * pps),
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className={
+                      "drop-line " +
+                      (snapGuideSec !== null ? "magnetic-locked" : "")
+                    }
+                    style={{
+                      left: (snapGuideSec !== null ? snapGuideSec : dropSec) * pps,
+                    }}
+                  >
+                    {snapGuideSec !== null && (
+                      <span className="motion-snap-pill">磁吸衔接</span>
+                    )}
+                  </div>
+                </>
               )}
 
               {timeline.motionTrack
@@ -694,8 +796,8 @@ export function MotionTimelineBar({
                         onMouseEnter={() => setIntent("delete")}
                         onMouseLeave={() => setIntent(null)}
                         onClick={() => {
-                          notify("已删除镜头");
-                          onDelete(c.id);
+                          notify(snap ? "已删除并自动衔接" : "已删除镜头");
+                          onDelete(c.id, snap);
                         }}
                       >
                         <Trash2 size={12} />

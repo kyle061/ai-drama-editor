@@ -6,6 +6,11 @@ import {
   analyzeTranscriptSegments,
   computeRoughCut,
 } from "../src/shared/motionRoughCut";
+import {
+  computeMagneticSnap,
+  magneticMoveAndJoin,
+  packClipsSeamlessly,
+} from "../src/shared/motionMagnetic";
 import type { MotionTimeline } from "../src/motion/schema";
 
 // @ts-expect-error untyped ESM script
@@ -242,5 +247,35 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     });
     expect(failed.passed).toBe(false);
     expect(failed.errors.length).toBe(2);
+  });
+
+  it("Magnetic timeline snaps leading/trailing edges and packs reordered clips seamlessly with zero gaps", () => {
+    const tl = sampleTimeline();
+    // Trailing edge of a 3s clip dragged to 1.2s (end=4.2s) snaps to shot_02 start (4.0s => start=1.0s)
+    const snap = computeMagneticSnap(1.2, 3, [tl.motionTrack[1]], 99, 0.35);
+    expect(snap.snappedStart).toBe(1);
+    expect(snap.guideSec).toBe(4);
+    expect(snap.snappedEdge).toBe("end");
+
+    // Dragging shot_03 (8..12s) to the front (0.2s) reorders to [shot_03, shot_01, shot_02] with 0 gaps
+    const joined = magneticMoveAndJoin(tl.motionTrack, "shot_03", 0.2);
+    expect(joined.map((c) => c.id)).toEqual(["shot_03", "shot_01", "shot_02"]);
+    expect(joined[0].start).toBe(0);
+    expect(joined[0].end).toBe(4);
+    expect(joined[1].start).toBe(4);
+    expect(joined[1].end).toBe(8);
+    expect(joined[2].start).toBe(8);
+    expect(joined[2].end).toBe(12);
+
+    // Packing gapped clips closes all holes seamlessly
+    const gapped = [
+      { ...tl.motionTrack[0], start: 1.5, end: 4.5 },
+      { ...tl.motionTrack[1], start: 7.0, end: 10.0 },
+    ];
+    const packed = packClipsSeamlessly(gapped);
+    expect(packed[0].start).toBe(0);
+    expect(packed[0].end).toBe(3);
+    expect(packed[1].start).toBe(3);
+    expect(packed[1].end).toBe(6);
   });
 });
