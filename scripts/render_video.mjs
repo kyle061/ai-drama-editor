@@ -20,11 +20,84 @@ function resolveFfmpeg() {
   return "ffmpeg";
 }
 
+export function buildAudioFilterGraph(
+  audioInputs,
+  { ducking = true, voiceEnhance = true } = {},
+) {
+  if (!audioInputs.length) return null;
+
+  const filters = [];
+  const voiceIndices = [];
+  const bgmIndices = [];
+  const sfxIndices = [];
+
+  audioInputs.forEach((a, idx) => {
+    const inputIdx = idx + 1;
+    const role = a.role || "sfx";
+    const isVoice = role === "voiceover" || role === "voice";
+    const chain = [`adelay=${a.delayMs}|${a.delayMs}`];
+    if (isVoice && voiceEnhance) {
+      chain.push("highpass=f=80", "afftdn=nf=-25");
+    }
+    chain.push(`volume=${a.volume}`);
+    filters.push(`[${inputIdx}:a]${chain.join(",")}[a${idx}]`);
+    if (isVoice) voiceIndices.push(idx);
+    else if (role === "bgm") bgmIndices.push(idx);
+    else sfxIndices.push(idx);
+  });
+
+  const mixLabels = [];
+  if (ducking && voiceIndices.length > 0 && bgmIndices.length > 0) {
+    // Combine voiceover(s) into a sidechain trigger + main voice bus.
+    let voBusLabel = `a${voiceIndices[0]}`;
+    if (voiceIndices.length > 1) {
+      const voIn = voiceIndices.map((i) => `[a${i}]`).join("");
+      filters.push(
+        `${voIn}amix=inputs=${voiceIndices.length}:duration=longest:dropout_transition=0[vobus]`,
+      );
+      voBusLabel = "vobus";
+    }
+    const splitCount = 1 + bgmIndices.length;
+    const scLabels = bgmIndices.map((_, n) => `[vo_sc${n}]`);
+    filters.push(
+      `[${voBusLabel}]asplit=${splitCount}[vo_main]${scLabels.join("")}`,
+    );
+    mixLabels.push("[vo_main]");
+
+    bgmIndices.forEach((bgmIdx, n) => {
+      const duckOut = `[bgm_duck${n}]`;
+      filters.push(
+        `[a${bgmIdx}][vo_sc${n}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250:makeup=1${duckOut}`,
+      );
+      mixLabels.push(duckOut);
+    });
+
+    for (const sfxIdx of sfxIndices) {
+      mixLabels.push(`[a${sfxIdx}]`);
+    }
+  } else {
+    for (let idx = 0; idx < audioInputs.length; idx++) {
+      mixLabels.push(`[a${idx}]`);
+    }
+  }
+
+  if (mixLabels.length === 1) {
+    filters.push(`${mixLabels[0]}loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+  } else {
+    filters.push(
+      `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
+    );
+  }
+  return filters.join(";");
+}
+
 export function buildFfmpegArgs({
   timeline,
   framesDir,
   outPath,
   rootDir = root,
+  ducking = true,
+  voiceEnhance = true,
 }) {
   const fps = timeline.fps || 30;
   const args = [
@@ -48,6 +121,7 @@ export function buildFfmpegArgs({
     if (fs.existsSync(abs)) {
       audioInputs.push({
         file: abs,
+        role: track.role || "voiceover",
         delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
         volume: track.volume ?? 1,
       });
@@ -73,6 +147,7 @@ export function buildFfmpegArgs({
     if (fs.existsSync(sfxFile)) {
       audioInputs.push({
         file: sfxFile,
+        role: "sfx",
         delayMs: Math.max(
           0,
           Math.round((clip.start || 0) * 1000 + (clip.sfx.offsetMs || 0)),
@@ -86,16 +161,12 @@ export function buildFfmpegArgs({
     args.push("-i", input.file);
   }
 
-  if (audioInputs.length > 0) {
-    const filters = audioInputs.map((a, idx) => {
-      const inputIdx = idx + 1;
-      return `[${inputIdx}:a]adelay=${a.delayMs}|${a.delayMs},volume=${a.volume}[a${idx}]`;
-    });
-    const mixInputs = audioInputs.map((_, idx) => `[a${idx}]`).join("");
-    filters.push(
-      `${mixInputs}amix=inputs=${audioInputs.length}:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
-    );
-    args.push("-filter_complex", filters.join(";"));
+  const filterGraph = buildAudioFilterGraph(audioInputs, {
+    ducking,
+    voiceEnhance,
+  });
+  if (filterGraph) {
+    args.push("-filter_complex", filterGraph);
     args.push("-map", "0:v", "-map", "[aout]");
     args.push("-c:a", "aac", "-b:a", "192k");
   } else {
@@ -141,6 +212,8 @@ async function main() {
     timeline,
     framesDir: defaultFramesDir,
     outPath,
+    ducking: !args.includes("--no-ducking"),
+    voiceEnhance: !args.includes("--no-voice-enhance"),
   });
 
   await new Promise((resolve, reject) => {

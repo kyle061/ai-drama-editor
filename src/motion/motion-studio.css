@@ -367,3 +367,116 @@
     --studio-inspector-width: clamp(280px, 25vw, 360px);
   }
 }
+
+/* Text-Based Rough Cut (P3) */
+.motion-left-tabs {
+  width: 100%;
+  margin-bottom: 10px;
+}
+
+.motion-left-tabs button {
+  flex: 1;
+}
+
+.motion-roughcut-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.motion-roughcut-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.motion-roughcut-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.72);
+  cursor: pointer;
+}
+
+.motion-roughcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.motion-roughcut-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+
+.motion-roughcut-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(10, 132, 255, 0.35);
+}
+
+.motion-roughcut-item.excluded {
+  opacity: 0.45;
+  background: rgba(255, 69, 58, 0.08);
+  border-color: rgba(255, 69, 58, 0.35);
+}
+
+.motion-roughcut-item.excluded p {
+  text-decoration: line-through;
+}
+
+.motion-roughcut-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: rgba(235, 235, 245, 0.55);
+  margin-bottom: 4px;
+}
+
+.motion-roughcut-meta em {
+  font-style: normal;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+}
+
+.motion-roughcut-meta .badge-pause {
+  background: rgba(255, 214, 10, 0.16);
+  color: #ffd60a;
+}
+
+.motion-roughcut-meta .badge-filler {
+  background: rgba(255, 69, 58, 0.18);
+  color: #ff6961;
+}
+
+.motion-roughcut-item p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.motion-roughcut-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: rgba(235, 235, 245, 0.78);
+}

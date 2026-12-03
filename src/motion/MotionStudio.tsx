@@ -48,6 +48,10 @@ import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { Modal } from "../ui/Modal";
 import { copyText } from "./clipboard";
+import {
+  analyzeTranscriptSegments,
+  computeRoughCut,
+} from "../shared/motionRoughCut";
 import "./motion-studio.css";
 
 const COMPONENT_CATALOG: Array<{
@@ -118,6 +122,11 @@ export function MotionStudio() {
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
+  const [leftTab, setLeftTab] = useState<"components" | "transcript">(
+    "components",
+  );
+  const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
+  const [trimLongPauses, setTrimLongPauses] = useState(true);
   const [selectedId, setSelectedId] = useState("");
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [syncStatus, setSyncStatus] = useState<
@@ -701,6 +710,42 @@ export function MotionStudio() {
     currentTime > selectedClip.start + 0.15 &&
     currentTime < selectedClip.end - 0.15;
 
+  const transcriptSegments = analyzeTranscriptSegments(timeline, 0.8);
+  const excludedSet = new Set(excludedCueIds);
+  const roughCutPreview = computeRoughCut(timeline, excludedSet, {
+    trimLongPauses,
+    pauseThresholdSec: 0.8,
+    maxPauseSec: 0.35,
+  });
+
+  const handleToggleCueExclude = (cueId: string, startSec: number) => {
+    setCurrentTime(startSec);
+    setExcludedCueIds((prev) =>
+      prev.includes(cueId)
+        ? prev.filter((id) => id !== cueId)
+        : [...prev, cueId],
+    );
+  };
+
+  const handleSelectAllFillers = () => {
+    const fillerIds = transcriptSegments
+      .filter((s) => s.fillers.length > 0)
+      .map((s) => s.id);
+    setExcludedCueIds((prev) => Array.from(new Set([...prev, ...fillerIds])));
+  };
+
+  const handleApplyRoughCut = () => {
+    if (roughCutPreview.savedSec <= 0 && roughCutPreview.removedCount === 0) {
+      return;
+    }
+    commitTimeline(
+      roughCutPreview.nextTimeline,
+      `文稿波纹粗剪（精简 ${roughCutPreview.savedSec.toFixed(1)}s）`,
+    );
+    setExcludedCueIds([]);
+    setCurrentTime(0);
+  };
+
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
   return (
@@ -742,6 +787,18 @@ export function MotionStudio() {
               }
             >
               16:9 横屏
+            </button>
+            <button
+              type="button"
+              className={timeline.width === timeline.height ? "active" : ""}
+              onClick={() =>
+                commitTimeline(
+                  { ...timeline, width: 1080, height: 1080 },
+                  "切换 1:1 方形",
+                )
+              }
+            >
+              1:1 方形
             </button>
           </div>
 
@@ -810,11 +867,27 @@ export function MotionStudio() {
       <div className="shell">
         <main className="main editor-main motion-editor-main">
           <div className="editor-grid">
-            {/* Left Sidebar: 6 Motion Components + Global Config */}
-            <aside className="library motion-library" aria-label="动效组件库">
-              <div className="section-heading">
-                <h2>6 类动效组件库</h2>
-                <span className="library-count">6 个</span>
+            {/* Left Sidebar: 6 Motion Components + Transcript Rough Cut + Global Config */}
+            <aside className="library motion-library" aria-label="动效组件与文稿粗剪">
+              <div className="segments motion-left-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={leftTab === "components"}
+                  className={leftTab === "components" ? "active" : ""}
+                  onClick={() => setLeftTab("components")}
+                >
+                  动效组件 (6)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={leftTab === "transcript"}
+                  className={leftTab === "transcript" ? "active" : ""}
+                  onClick={() => setLeftTab("transcript")}
+                >
+                  文稿粗剪 ({transcriptSegments.length})
+                </button>
               </div>
               {desktop && (
                 <div className="motion-desktop-actions">
@@ -836,32 +909,116 @@ export function MotionStudio() {
                   </button>
                 </div>
               )}
-              <p className="library-subhead">
-                点击组件卡片，立即追加到时间轴并定位调试。
-              </p>
 
-              <div className="motion-component-list">
-                {COMPONENT_CATALOG.map((item) => {
-                  const Icon = item.icon;
-                  return (
+              {leftTab === "components" ? (
+                <>
+                  <p className="library-subhead">
+                    点击组件卡片，立即追加到时间轴并定位调试。
+                  </p>
+
+                  <div className="motion-component-list">
+                    {COMPONENT_CATALOG.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.type}
+                          type="button"
+                          className="motion-component-card"
+                          onClick={() => handleAddComponent(item.type)}
+                        >
+                          <span className="motion-component-icon">
+                            <Icon size={16} />
+                          </span>
+                          <div>
+                            <strong>{item.name}</strong>
+                            <span>{item.desc}</span>
+                          </div>
+                          <Plus size={14} className="motion-add-glyph" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="motion-roughcut-panel">
+                  <div className="motion-roughcut-toolbar">
                     <button
-                      key={item.type}
                       type="button"
-                      className="motion-component-card"
-                      onClick={() => handleAddComponent(item.type)}
+                      className="button subtle"
+                      onClick={handleSelectAllFillers}
                     >
-                      <span className="motion-component-icon">
-                        <Icon size={16} />
-                      </span>
-                      <div>
-                        <strong>{item.name}</strong>
-                        <span>{item.desc}</span>
-                      </div>
-                      <Plus size={14} className="motion-add-glyph" />
+                      标选语气词
                     </button>
-                  );
-                })}
-              </div>
+                    <label className="motion-roughcut-check">
+                      <input
+                        type="checkbox"
+                        checked={trimLongPauses}
+                        onChange={(e) => setTrimLongPauses(e.target.checked)}
+                      />
+                      压缩停顿 (&gt;0.8s)
+                    </label>
+                  </div>
+                  <div className="motion-roughcut-list">
+                    {transcriptSegments.length === 0 ? (
+                      <p className="library-subhead">
+                        暂无字幕文稿，请先导入 SRT 自动分镜。
+                      </p>
+                    ) : (
+                      transcriptSegments.map((seg) => {
+                        const excluded = excludedSet.has(seg.id);
+                        return (
+                          <button
+                            key={seg.id}
+                            type="button"
+                            className={
+                              "motion-roughcut-item" +
+                              (excluded ? " excluded" : "")
+                            }
+                            onClick={() =>
+                              handleToggleCueExclude(seg.id, seg.start)
+                            }
+                          >
+                            <div className="motion-roughcut-meta">
+                              <span>
+                                {formatClock(seg.start)}–{formatClock(seg.end)}
+                              </span>
+                              {seg.hasLongPause && (
+                                <em className="badge-pause">
+                                  停顿 {seg.leadingPauseSec.toFixed(1)}s
+                                </em>
+                              )}
+                              {seg.fillers.length > 0 && (
+                                <em className="badge-filler">
+                                  语气词: {seg.fillers.join("/")}
+                                </em>
+                              )}
+                            </div>
+                            <p>{seg.text}</p>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                  <div className="motion-roughcut-footer">
+                    <span>
+                      预计精简{" "}
+                      <strong>{roughCutPreview.savedSec.toFixed(1)}s</strong>（
+                      {roughCutPreview.removedCount} 句）
+                    </span>
+                    <button
+                      type="button"
+                      className="button primary"
+                      disabled={
+                        roughCutPreview.savedSec <= 0 &&
+                        roughCutPreview.removedCount === 0
+                      }
+                      onClick={handleApplyRoughCut}
+                    >
+                      应用波纹粗剪
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="motion-global-card">
                 <h3>

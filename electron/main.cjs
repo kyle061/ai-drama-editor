@@ -168,7 +168,7 @@ async function renderOffscreenMp4(outputPath) {
     if (fs.existsSync(abs)) {
       audioInputs.push({
         file: abs,
-        role: track.role || "voice",
+        role: track.role || "voiceover",
         delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
         volume: track.volume ?? 1,
       });
@@ -207,14 +207,57 @@ async function renderOffscreenMp4(outputPath) {
   }
 
   if (audioInputs.length > 0) {
-    const filters = audioInputs.map(
-      (a, idx) =>
-        `[${idx + 1}:a]adelay=${a.delayMs}|${a.delayMs},volume=${a.volume}[a${idx}]`,
-    );
-    const mixInputs = audioInputs.map((_, idx) => `[a${idx}]`).join("");
-    filters.push(
-      `${mixInputs}amix=inputs=${audioInputs.length}:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
-    );
+    const filters = [];
+    const voiceIndices = [];
+    const bgmIndices = [];
+    const sfxIndices = [];
+    audioInputs.forEach((a, idx) => {
+      const chain = [`adelay=${a.delayMs}|${a.delayMs}`];
+      if (a.role === "voiceover" || a.role === "voice") {
+        chain.push("highpass=f=80", "afftdn=nf=-25");
+        voiceIndices.push(idx);
+      } else if (a.role === "bgm") {
+        bgmIndices.push(idx);
+      } else {
+        sfxIndices.push(idx);
+      }
+      chain.push(`volume=${a.volume}`);
+      filters.push(`[${idx + 1}:a]${chain.join(",")}[a${idx}]`);
+    });
+    const mixLabels = [];
+    if (voiceIndices.length > 0 && bgmIndices.length > 0) {
+      let voBus = `a${voiceIndices[0]}`;
+      if (voiceIndices.length > 1) {
+        const voIn = voiceIndices.map((i) => `[a${i}]`).join("");
+        filters.push(
+          `${voIn}amix=inputs=${voiceIndices.length}:duration=longest:dropout_transition=0[vobus]`,
+        );
+        voBus = "vobus";
+      }
+      const scLabels = bgmIndices.map((_, n) => `[vo_sc${n}]`);
+      filters.push(
+        `[${voBus}]asplit=${1 + bgmIndices.length}[vo_main]${scLabels.join("")}`,
+      );
+      mixLabels.push("[vo_main]");
+      bgmIndices.forEach((bgmIdx, n) => {
+        filters.push(
+          `[a${bgmIdx}][vo_sc${n}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250:makeup=1[bgm_duck${n}]`,
+        );
+        mixLabels.push(`[bgm_duck${n}]`);
+      });
+      for (const sfxIdx of sfxIndices) mixLabels.push(`[a${sfxIdx}]`);
+    } else {
+      for (let idx = 0; idx < audioInputs.length; idx++) {
+        mixLabels.push(`[a${idx}]`);
+      }
+    }
+    if (mixLabels.length === 1) {
+      filters.push(`${mixLabels[0]}loudnorm=I=-16:TP=-1.5:LRA=11[aout]`);
+    } else {
+      filters.push(
+        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=-16:TP=-1.5:LRA=11[aout]`,
+      );
+    }
     ffArgs.push("-filter_complex", filters.join(";"));
     ffArgs.push("-map", "0:v", "-map", "[aout]");
     ffArgs.push("-c:a", "aac", "-b:a", "192k");
