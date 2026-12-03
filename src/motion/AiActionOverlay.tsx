@@ -25,6 +25,98 @@ interface BoxRect {
   cy: number;
 }
 
+interface SwarmCursorSpec {
+  id: string;
+  name: string;
+  color: string;
+  targets: string[];
+  offsetX: number;
+  offsetY: number;
+}
+
+const SWARM_CURSORS: SwarmCursorSpec[] = [
+  {
+    id: "c1",
+    name: "✂️ 粗剪 AI",
+    color: "#ff453a",
+    targets: ['[data-ai-target="timeline-blade"]', '[data-ai-target="timeline-media-lane"]'],
+    offsetX: -12,
+    offsetY: -4,
+  },
+  {
+    id: "c2",
+    name: "🧲 磁吸 AI",
+    color: "#ffd60a",
+    targets: ['[data-ai-target="timeline-magnet"]', '[data-ai-target="timeline-pack"]'],
+    offsetX: 6,
+    offsetY: 2,
+  },
+  {
+    id: "c3",
+    name: "✨ 动效 AI",
+    color: "#0a84ff",
+    targets: ['[data-ai-target="timeline-lane"]', ".motion-component-list"],
+    offsetX: -80,
+    offsetY: -6,
+  },
+  {
+    id: "c4",
+    name: "⚡ 分镜 AI",
+    color: "#bf5af2",
+    targets: ['[data-ai-target="timeline-lane"]', '[data-ai-target="timeline-pack"]'],
+    offsetX: 110,
+    offsetY: 4,
+  },
+  {
+    id: "c5",
+    name: "📝 字幕 AI",
+    color: "#ff9f0a",
+    targets: [".pro-lane.subtitle", ".motion-left-tabs"],
+    offsetX: -40,
+    offsetY: 0,
+  },
+  {
+    id: "c6",
+    name: "🎵 混音 AI",
+    color: "#30d158",
+    targets: [".pro-lane.audio", '[data-ai-target="timeline-lane"]'],
+    offsetX: 60,
+    offsetY: 2,
+  },
+  {
+    id: "c7",
+    name: "🎨 调色 AI",
+    color: "#ff375f",
+    targets: [".motion-stage-frame", ".motion-topbar-controls"],
+    offsetX: 48,
+    offsetY: -36,
+  },
+  {
+    id: "c8",
+    name: "📐 构图 AI",
+    color: "#64d2ff",
+    targets: [".motion-stage-frame", '[data-ai-target="timeline-media-lane"]'],
+    offsetX: -54,
+    offsetY: 42,
+  },
+  {
+    id: "c9",
+    name: "🔍 质检 AI",
+    color: "#5e5ce6",
+    targets: [".inspector", ".motion-status-pill"],
+    offsetX: -24,
+    offsetY: -16,
+  },
+  {
+    id: "c10",
+    name: "🚀 渲染 AI",
+    color: "#32d74b",
+    targets: [".inspector", '[data-ai-target="timeline-pack"]'],
+    offsetX: 30,
+    offsetY: 64,
+  },
+];
+
 function measureSelector(selector: string): BoxRect | null {
   const el = document.querySelector(selector);
   if (!el) return null;
@@ -43,6 +135,9 @@ function measureSelector(selector: string): BoxRect | null {
 export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
   const [origin, setOrigin] = useState<BoxRect | null>(null);
   const [target, setTarget] = useState<BoxRect | null>(null);
+  const [cursorCoords, setCursorCoords] = useState<
+    Array<{ id: string; name: string; color: string; x: number; y: number }>
+  >([]);
 
   const currentStep = run ? run.steps[Math.min(run.stepIndex, run.steps.length - 1)] : null;
 
@@ -50,6 +145,7 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
     if (!run || !currentStep) {
       setOrigin(null);
       setTarget(null);
+      setCursorCoords([]);
       return;
     }
 
@@ -68,6 +164,24 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
         measureSelector('[data-ai-target="timeline-lane"]');
       setOrigin(orig);
       setTarget(tgt);
+
+      // Compute live positions for all 10 colorful AI agent cursors
+      const coords = SWARM_CURSORS.map((spec, i) => {
+        const sel = spec.targets[(run.stepIndex + i) % spec.targets.length];
+        const box = measureSelector(sel) || tgt || orig;
+        const jitterX = ((run.stepIndex + 1) * (i % 2 === 0 ? 18 : -16));
+        const jitterY = ((run.stepIndex % 2 === 0 ? 1 : -1) * (6 + (i % 3) * 5));
+        const x = Math.min(
+          window.innerWidth - 110,
+          Math.max(24, box.cx + spec.offsetX + jitterX),
+        );
+        const y = Math.min(
+          window.innerHeight - 44,
+          Math.max(48, box.cy + spec.offsetY + jitterY),
+        );
+        return { id: spec.id, name: spec.name, color: spec.color, x, y };
+      });
+      setCursorCoords(coords);
     };
 
     update();
@@ -111,7 +225,7 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
           {run.done ? <CheckCircle2 size={14} /> : <Sparkles size={14} />}
         </span>
         <div className="ai-exec-copy">
-          <strong>{run.title}</strong>
+          <strong>{run.title} · 10 AI 光标协同执行</strong>
           <span>
             {run.done
               ? "全部操作已完成并自动保存快照 ✓"
@@ -172,6 +286,46 @@ export function AiActionOverlay({ run }: { run: AiVisualRun | null }) {
           <circle cx={target.cx} cy={target.cy} r="5.5" fill={accent} filter="url(#aiBeamGlow)" />
         </svg>
       )}
+
+      {/* 10 Colorful Figma-Style Multiplayer AI Agent Cursors */}
+      {cursorCoords.map((cur, idx) => (
+        <div
+          key={cur.id}
+          className="ai-swarm-cursor"
+          style={{
+            transform: `translate3d(${cur.x}px, ${cur.y}px, 0)`,
+            transitionDelay: `${(idx % 5) * 35}ms`,
+          }}
+        >
+          <span
+            className="ai-cursor-ripple"
+            style={{ borderColor: cur.color }}
+          />
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 20 20"
+            className="ai-cursor-arrow"
+          >
+            <path
+              d="M3 2 L17 9.5 L10.2 11.4 L8.2 18 Z"
+              fill={cur.color}
+              stroke="#ffffff"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span
+            className="ai-cursor-tag"
+            style={{
+              background: cur.color,
+              boxShadow: `0 4px 14px ${cur.color}88`,
+            }}
+          >
+            {cur.name}
+          </span>
+        </div>
+      ))}
 
       {/* Pulsing Target Spotlight Frame */}
       {target && (
