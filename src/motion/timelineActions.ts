@@ -300,3 +300,88 @@ export function updateMotionClipInTimeline(
     ),
   };
 }
+
+/**
+ * F03: Close a specific timeline gap [gapStart, gapEnd] and shift subsequent
+ * motion clips, linked subtitles, media clips, and non-BGM audio earlier by the exact gap duration.
+ * Rejects if any affected track is locked.
+ */
+export function closeGapInTimeline(
+  timeline: MotionTimeline,
+  gapStart: number,
+  gapEnd: number,
+): { ok: true; timeline: MotionTimeline; shiftedSec: number } | { ok: false; error: string } {
+  const delta = Number((gapEnd - gapStart).toFixed(3));
+  if (delta <= 0.01) {
+    return { ok: false, error: "空隙时长过小，无需消除" };
+  }
+  const locks = timeline.lockedTracks;
+  if (locks?.motion) {
+    return { ok: false, error: "动效轨道已锁定，无法波纹消除空隙" };
+  }
+  const hasAffectedSub = timeline.subtitleTrack.some((s) => s.start >= gapEnd - 0.005);
+  if (hasAffectedSub && locks?.subtitle) {
+    return { ok: false, error: "字幕轨道已锁定，波纹消除空隙会造成音画与字幕失同步，已拒绝" };
+  }
+  const hasAffectedMedia = timeline.mediaTrack.some((m) => m.start >= gapEnd - 0.005);
+  if (hasAffectedMedia && locks?.media) {
+    return { ok: false, error: "视频素材轨道已锁定，无法执行波纹前移，已拒绝" };
+  }
+
+  const shiftItem = <T extends { start: number; end: number }>(item: T): T =>
+    item.start >= gapEnd - 0.005
+      ? {
+          ...item,
+          start: Number(Math.max(0, item.start - delta).toFixed(3)),
+          end: Number(Math.max(0.1, item.end - delta).toFixed(3)),
+        }
+      : item;
+
+  const nextMotion = timeline.motionTrack.map(shiftItem);
+  const nextMedia = timeline.mediaTrack.map(shiftItem);
+  const nextSubs = timeline.subtitleTrack.map((s) => {
+    if (s.start < gapEnd - 0.005) return s;
+    return {
+      ...shiftItem(s),
+      ...(s.words
+        ? {
+            words: s.words.map((w) => ({
+              ...w,
+              start: Number(Math.max(0, w.start - delta).toFixed(3)),
+              end: Number(Math.max(0.05, w.end - delta).toFixed(3)),
+            })),
+          }
+        : {}),
+    };
+  });
+  const nextAudio = timeline.audioTracks.map((a) =>
+    a.role === "bgm" ? a : shiftItem(a),
+  );
+  const nextDur = computeTimelineDurationSec(
+    {
+      motionTrack: nextMotion,
+      mediaTrack: nextMedia,
+      subtitleTrack: nextSubs,
+      audioTracks: nextAudio,
+    },
+    Math.max(2, Number((timeline.durationSec - delta).toFixed(3))),
+  );
+  const adjustedAudio = nextAudio.map((a) =>
+    a.role === "bgm"
+      ? { ...a, end: Number(Math.min(a.end, nextDur).toFixed(3)) }
+      : a,
+  );
+
+  return {
+    ok: true,
+    shiftedSec: delta,
+    timeline: {
+      ...timeline,
+      durationSec: nextDur,
+      motionTrack: nextMotion,
+      mediaTrack: nextMedia,
+      subtitleTrack: nextSubs,
+      audioTracks: adjustedAudio,
+    },
+  };
+}

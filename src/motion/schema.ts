@@ -118,10 +118,19 @@ export const TechFlowNodeSchema = z.object({
 
 export const TechFlowDiagramPropsSchema = z.object({
   headline: z.string().min(1).max(50),
+  highlightKeyword: z.string().max(24).default("").optional(),
   badge: z.string().max(24).default("AI WORKFLOW"),
   lineStyle: z.enum(["circuit", "bezier"]).default("circuit"),
   accentColor: z.string().default("#0a84ff"),
   glowColor: z.string().default("#64d2ff"),
+  fontFamily: z
+    .enum(["sf-pro", "pingfang", "serif", "mono"])
+    .default("sf-pro")
+    .optional(),
+  strokeWidth: z.number().finite().min(1.5).max(6).default(3).optional(),
+  animationSpeed: z.number().finite().min(0.5).max(2.5).default(1).optional(),
+  showCornerMarks: z.boolean().default(true).optional(),
+  showPulses: z.boolean().default(true).optional(),
   showGrid: z.boolean().default(true),
   nodes: z.array(TechFlowNodeSchema).min(2).max(5),
 });
@@ -137,12 +146,19 @@ export const MotionComponentTypeSchema = z.enum([
 ]);
 export type MotionComponentType = z.infer<typeof MotionComponentTypeSchema>;
 
+export const WordAnchorSchema = z.object({
+  phrase: z.string().min(1).max(40),
+  offsetSec: z.number().finite().min(-5).max(5).default(0),
+});
+export type WordAnchor = z.infer<typeof WordAnchorSchema>;
+
 const BaseMotionClipSchema = z.object({
   id: z.string().min(1),
   label: z.string().max(60).optional(),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
   sfx: SfxAttachmentSchema.optional(),
+  wordAnchor: WordAnchorSchema.optional(),
 });
 
 export const MotionClipSchema = z.discriminatedUnion("component", [
@@ -186,6 +202,9 @@ export const AudioClipSchema = z.object({
   end: z.number().finite().positive(),
   sourceStart: z.number().finite().nonnegative().default(0).optional(),
   volume: z.number().finite().min(0).max(2).default(1),
+  muted: z.boolean().default(false).optional(),
+  fadeInSec: z.number().finite().min(0).max(10).default(0).optional(),
+  fadeOutSec: z.number().finite().min(0).max(10).default(0).optional(),
   lufsTarget: z.number().finite().min(-30).max(-6).default(-16),
 });
 export type AudioClip = z.infer<typeof AudioClipSchema>;
@@ -201,6 +220,8 @@ export const SubtitleCueSchema = z.object({
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
   text: z.string().min(1),
+  translation: z.string().max(300).optional(),
+  translationStale: z.boolean().optional(),
   highlightWords: z.array(z.string()).optional(),
   words: z.array(WordTimingSchema).optional(),
 });
@@ -235,9 +256,12 @@ export const TimelineSchema = z.object({
   durationSec: z.number().finite().positive(),
   theme: MotionThemeSchema.default("apple-pro-dark"),
   hideMotionLayer: z.boolean().default(false).optional(),
+  showBilingualCaptions: z.boolean().default(true).optional(),
+  burnInSubtitles: z.boolean().default(true).optional(),
   aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
+  terminology: z.array(z.string()).optional(),
   audioTracks: z.array(AudioClipSchema).default([]),
   subtitleTrack: z.array(SubtitleCueSchema).default([]),
   motionTrack: z.array(MotionClipSchema).default([]),
@@ -362,10 +386,16 @@ export function defaultPropsFor(
     case "TechFlowDiagram":
       return {
         headline: "AI 批量视频完整工作流",
+        highlightKeyword: "AI 批量",
         badge: "TECH PIPELINE",
         lineStyle: "circuit",
         accentColor: "#0a84ff",
         glowColor: "#64d2ff",
+        fontFamily: "sf-pro",
+        strokeWidth: 3,
+        animationSpeed: 1,
+        showCornerMarks: true,
+        showPulses: true,
         showGrid: true,
         nodes: [
           {

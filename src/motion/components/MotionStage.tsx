@@ -241,6 +241,18 @@ export const MotionStage = React.memo(function MotionStage({
               <span key={idx}>{token.text}</span>
             ),
           )}
+          {timeline.showBilingualCaptions !== false && activeSub.translation && (
+            <div
+              style={{
+                marginTop: 4 * scaleFactor,
+                fontSize: 22 * scaleFactor,
+                fontWeight: 500,
+                opacity: 0.84,
+              }}
+            >
+              {activeSub.translation}
+            </div>
+          )}
         </div>
       </div>
     );

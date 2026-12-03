@@ -63,6 +63,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onSplitMediaAt,
   onDeleteMedia,
   onPackClips,
+  onCloseGap,
   onOpenAiEdit,
   onToggleTrackLock,
   onUndo,
@@ -96,6 +97,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onPackClips?: () => void;
+  onCloseGap?: (gapStart: number, gapEnd: number) => void;
   onOpenAiEdit?: () => void;
   onToggleTrackLock?: (track: "motion" | "media" | "subtitle" | "audio") => void;
   onUndo: () => void;
@@ -218,6 +220,20 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     [totalSec, rulerStep, pps],
   );
 
+  // Detect explicit gaps >= 0.2s on motionTrack so user can click a gap to ripple-close it (F03)
+  const motionGaps = useMemo(() => {
+    const sorted = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
+    const out: Array<{ start: number; end: number }> = [];
+    let cursor = 0;
+    for (const c of sorted) {
+      if (c.start - cursor >= 0.2) {
+        out.push({ start: Number(cursor.toFixed(3)), end: Number(c.start.toFixed(3)) });
+      }
+      cursor = Math.max(cursor, c.end);
+    }
+    return out;
+  }, [timeline.motionTrack]);
+
   const snapTime = (rawSec: number, excludeId?: string) => {
     const clamped = Math.max(0, rawSec);
     if (!snap) return Number(clamped.toFixed(3));
@@ -286,10 +302,14 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const handleDropMotion = (e: DragEvent) => {
     if (dragTrackRef.current !== "motion") return;
     e.preventDefault();
-    const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
-    if (id && dropState?.track === "motion") {
-      notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropState.sec)}`);
-      onMoveClip(id, dropState.sec, snap);
+    if (timeline.lockedTracks?.motion) {
+      notify("动效轨道已锁定，请先解锁");
+    } else {
+      const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
+      if (id && dropState?.track === "motion") {
+        notify(snap ? "已磁吸并无缝衔接" : `已移动至 ${formatSec(dropState.sec)}`);
+        onMoveClip(id, dropState.sec, snap);
+      }
     }
     dragIdRef.current = "";
     dragOffsetSecRef.current = 0;
@@ -305,6 +325,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    if (
+      (track === "motion" && timeline.lockedTracks?.motion) ||
+      (track === "media" && timeline.lockedTracks?.media)
+    ) {
+      notify(track === "motion" ? "动效轨道已锁定，无法裁切" : "视频素材轨道已锁定，无法裁切");
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     trimRef.current = {
       id: clip.id,
@@ -702,6 +729,29 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(sec);
               }}
             >
+              {motionGaps.map((gap) => (
+                <button
+                  key={`gap-${gap.start}-${gap.end}`}
+                  type="button"
+                  className="timeline-gap-block"
+                  style={{
+                    left: gap.start * pps,
+                    width: Math.max(24, (gap.end - gap.start) * pps),
+                  }}
+                  title={`点击波纹消除 ${(gap.end - gap.start).toFixed(2)}s 空隙并同步前移后续字幕与片段`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (timeline.lockedTracks?.motion) {
+                      notify("动效轨道已锁定，无法消除空隙");
+                      return;
+                    }
+                    onCloseGap?.(gap.start, gap.end);
+                  }}
+                >
+                  <span>× {(gap.end - gap.start).toFixed(1)}s</span>
+                </button>
+              ))}
+
               {timeline.motionTrack.map((clip) => {
                 const activeTrim = trim?.id === clip.id ? trim : null;
                 const renderStart = activeTrim ? activeTrim.start : clip.start;

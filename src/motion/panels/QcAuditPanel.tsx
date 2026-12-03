@@ -31,6 +31,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
   onCreateNamedCheckpoint?: (name: string) => void;
 }) {
   const [checkpointName, setCheckpointName] = useState("");
+  const [compareReceiptId, setCompareReceiptId] = useState("");
   const hasAutoFixable = qcReport.findings.some((f) => f.autoFixable);
 
   return (
@@ -161,14 +162,41 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     {r.opCount} 步 ·{" "}
                     {new Date(r.createdAt).toLocaleTimeString("zh-CN")}
                   </span>
-                  <button
-                    type="button"
-                    className="button subtle small"
-                    onClick={() => onRollbackReceipt(r.id)}
-                  >
-                    <RotateCcw size={11} /> 撤回
-                  </button>
+                  <div className="row" style={{ gap: 4 }}>
+                    <button
+                      type="button"
+                      className="button subtle small"
+                      onClick={() =>
+                        setCompareReceiptId((cur) => (cur === r.id ? "" : r.id))
+                      }
+                    >
+                      {compareReceiptId === r.id ? "收起对比" : "对比差异"}
+                    </button>
+                    <button
+                      type="button"
+                      className="button subtle small"
+                      onClick={() => onRollbackReceipt(r.id)}
+                    >
+                      <RotateCcw size={11} /> 撤回
+                    </button>
+                  </div>
                 </div>
+                {compareReceiptId === r.id && (
+                  <div className="qc-diff-box">
+                    <div className="mono">
+                      改动前：{r.beforeTimeline.motionTrack.length} 镜头 ·{" "}
+                      {r.beforeTimeline.subtitleTrack.length} 字幕 · 主题{" "}
+                      {r.beforeTimeline.theme} · {r.durationBeforeSec.toFixed(2)}s
+                    </div>
+                    <ul>
+                      {r.changes.map((c) => (
+                        <li key={`${c.opIndex}-${c.op}`}>
+                          <code>{c.op}</code> {c.description}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </li>
             ))}
           </ul>

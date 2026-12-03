@@ -618,6 +618,18 @@ export const MotionInspector = React.memo(function MotionInspector({
                       />
                     </label>
                     <label className="motion-field">
+                      <span>高亮关键词</span>
+                      <input
+                        value={selectedClip.props.highlightKeyword || ""}
+                        placeholder="在标题中高亮显示的词"
+                        onChange={(e) =>
+                          updateProps({
+                            highlightKeyword: e.target.value.slice(0, 24),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="motion-field">
                       <span>顶部角标</span>
                       <input
                         value={selectedClip.props.badge}
@@ -645,6 +657,60 @@ export const MotionInspector = React.memo(function MotionInspector({
                         </select>
                       </label>
                       <label>
+                        字体风格
+                        <select
+                          value={selectedClip.props.fontFamily || "sf-pro"}
+                          onChange={(e) =>
+                            updateProps({ fontFamily: e.target.value })
+                          }
+                        >
+                          <option value="sf-pro">SF Pro 现代无衬线</option>
+                          <option value="pingfang">苹方中文</option>
+                          <option value="serif">思源宋体</option>
+                          <option value="mono">SF Mono 极客等宽</option>
+                        </select>
+                      </label>
+                    </div>
+                    <div className="property-grid">
+                      <label>
+                        线宽 <span>px</span>
+                        <input
+                          type="number"
+                          min={1.5}
+                          max={6}
+                          step={0.5}
+                          value={selectedClip.props.strokeWidth ?? 3}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateProps({
+                                strokeWidth: Math.max(1.5, Math.min(6, v)),
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                      <label>
+                        动画倍速 <span>x</span>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={2.5}
+                          step={0.1}
+                          value={selectedClip.props.animationSpeed ?? 1}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              updateProps({
+                                animationSpeed: Math.max(0.5, Math.min(2.5, v)),
+                              });
+                            }
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <div className="property-grid">
+                      <label>
                         主强调色
                         <input
                           type="color"
@@ -654,20 +720,49 @@ export const MotionInspector = React.memo(function MotionInspector({
                           }
                         />
                       </label>
+                      <label>
+                        流光辅助色
+                        <input
+                          type="color"
+                          value={selectedClip.props.glowColor}
+                          onChange={(e) =>
+                            updateProps({ glowColor: e.target.value })
+                          }
+                        />
+                      </label>
                     </div>
-                    <label className="motion-field">
-                      <span>
+                    <div className="row wrap" style={{ gap: 10 }}>
+                      <label className="template-bgm-toggle">
                         <input
                           type="checkbox"
                           checked={selectedClip.props.showGrid}
                           onChange={(e) =>
                             updateProps({ showGrid: e.target.checked })
                           }
-                          style={{ width: "auto", marginRight: 6 }}
                         />
-                        显示科技网格底纹
-                      </span>
-                    </label>
+                        <span>网格</span>
+                      </label>
+                      <label className="template-bgm-toggle">
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showCornerMarks !== false}
+                          onChange={(e) =>
+                            updateProps({ showCornerMarks: e.target.checked })
+                          }
+                        />
+                        <span>角标框</span>
+                      </label>
+                      <label className="template-bgm-toggle">
+                        <input
+                          type="checkbox"
+                          checked={selectedClip.props.showPulses !== false}
+                          onChange={(e) =>
+                            updateProps({ showPulses: e.target.checked })
+                          }
+                        />
+                        <span>脉冲光点</span>
+                      </label>
+                    </div>
                     {selectedClip.props.nodes.map((node, idx) => (
                       <div key={node.id} className="motion-field">
                         <span>节点 {node.step} 标题与说明</span>
@@ -759,6 +854,52 @@ export const MotionInspector = React.memo(function MotionInspector({
                           sfx: {
                             ...selectedClip.sfx,
                             offsetMs,
+                          },
+                        });
+                      }}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <section className="property-group">
+                <h3>口播词锚点绑定 (F09)</h3>
+                <div className="property-grid">
+                  <label>
+                    绑定词 / 短语
+                    <input
+                      value={selectedClip.wordAnchor?.phrase || ""}
+                      placeholder="例如：破万"
+                      onChange={(e) => {
+                        const phrase = e.target.value;
+                        onUpdateClip({
+                          ...selectedClip,
+                          wordAnchor: phrase.trim()
+                            ? {
+                                phrase: phrase.slice(0, 40),
+                                offsetSec: selectedClip.wordAnchor?.offsetSec ?? 0,
+                              }
+                            : undefined,
+                        });
+                      }}
+                    />
+                  </label>
+                  <label>
+                    偏移 <span>秒</span>
+                    <input
+                      type="number"
+                      step={0.1}
+                      value={selectedClip.wordAnchor?.offsetSec ?? 0}
+                      disabled={!selectedClip.wordAnchor}
+                      onChange={(e) => {
+                        if (!selectedClip.wordAnchor) return;
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v)) return;
+                        onUpdateClip({
+                          ...selectedClip,
+                          wordAnchor: {
+                            ...selectedClip.wordAnchor,
+                            offsetSec: Math.max(-5, Math.min(5, v)),
                           },
                         });
                       }}

@@ -150,8 +150,18 @@ export class MotionAudioEngine {
 
       const baseVol = Math.min(1, Math.max(0, track.volume ?? 1));
       const duckFactor = track.role === "bgm" && voiceActive ? 0.35 : 1;
-      el.muted = muted;
-      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor));
+      const localElapsed = Math.max(0, currentTimeSec - track.start);
+      const localRemain = Math.max(0, track.end - currentTimeSec);
+      const fadeIn =
+        track.fadeInSec && track.fadeInSec > 0
+          ? Math.min(1, localElapsed / track.fadeInSec)
+          : 1;
+      const fadeOut =
+        track.fadeOutSec && track.fadeOutSec > 0
+          ? Math.min(1, localRemain / track.fadeOutSec)
+          : 1;
+      el.muted = muted || Boolean(track.muted);
+      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut));
       el.playbackRate = rate;
 
       const inRange =

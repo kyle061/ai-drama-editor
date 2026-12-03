@@ -44,7 +44,16 @@ export function buildAudioFilterGraph(
       if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
       chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
     }
-    if (role === "bgm" && clipDur >= 1.5) {
+    const fadeInSec = Number(a.fadeInSec || 0);
+    const fadeOutSec = Number(a.fadeOutSec || 0);
+    if (fadeInSec > 0) {
+      chain.push(`afade=t=in:st=0:d=${fadeInSec.toFixed(3)}`);
+    }
+    if (fadeOutSec > 0 && clipDur > fadeOutSec) {
+      chain.push(
+        `afade=t=out:st=${Math.max(0, clipDur - fadeOutSec).toFixed(3)}:d=${fadeOutSec.toFixed(3)}`,
+      );
+    } else if (role === "bgm" && clipDur >= 1.5) {
       const fadeDur = Math.min(1.2, clipDur * 0.15);
       const fadeStart = Math.max(0, clipDur - fadeDur);
       chain.push(`afade=t=out:st=${fadeStart.toFixed(3)}:d=${fadeDur.toFixed(3)}`);
@@ -124,6 +133,7 @@ export function buildFfmpegArgs({
 
   const audioInputs = [];
   for (const track of timeline.audioTracks || []) {
+    if (track.muted) continue;
     const rawSrc = String(track.src || "");
     if (!rawSrc || rawSrc.startsWith("blob:") || rawSrc.startsWith("http")) {
       continue;
@@ -158,6 +168,8 @@ export function buildFfmpegArgs({
         delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
         sourceStart: Math.max(0, Number(track.sourceStart || 0)),
         durationSec,
+        fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
+        fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
         volume: track.volume ?? 1,
       });
     }

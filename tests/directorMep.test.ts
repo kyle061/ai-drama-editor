@@ -24,6 +24,10 @@ import {
 } from "../src/shared/motionTemplates";
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../src/shared/motionQc";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
+import { closeGapInTimeline } from "../src/motion/timelineActions";
+import { remapWordAnchors } from "../src/shared/wordAnchors";
+// @ts-expect-error untyped ESM script
+import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
 // @ts-expect-error untyped ESM script
 import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
 
@@ -376,5 +380,78 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
       ignoredQcGapIds: [gapFinding!.id],
     });
     expect(qcAfterMark.findings.some((f) => f.category === "black_gap")).toBe(false);
+  });
+
+  it("PRD F03/F06/F07/F09 acceptance: gap closure shifts linked subtitles by exact duration, locked subtitle rejects gap close, word anchor '破万' follows +4s intro, and audio fades render in FFmpeg", () => {
+    // F03: Leave a 1.5s gap (4.0..5.5), close gap -> subsequent clips AND subtitles shift earlier by exactly 1.5s
+    const tl = baseTimeline();
+    tl.motionTrack[1].start = 5.5;
+    tl.motionTrack[1].end = 9.5;
+    tl.motionTrack[2].start = 9.5;
+    tl.motionTrack[2].end = 13.5;
+    tl.subtitleTrack[2].start = 6.0;
+    tl.subtitleTrack[2].end = 8.5;
+
+    const closed = closeGapInTimeline(tl, 4.0, 5.5);
+    expect(closed.ok).toBe(true);
+    if (closed.ok) {
+      expect(closed.shiftedSec).toBe(1.5);
+      expect(closed.timeline.motionTrack[1].start).toBe(4.0);
+      expect(closed.timeline.subtitleTrack[2].start).toBe(4.5);
+      expect(closed.timeline.subtitleTrack[2].end).toBe(7.0);
+    }
+
+    // F03: Locked subtitle track rejects gap close
+    const lockedSub = closeGapInTimeline(
+      {
+        ...tl,
+        lockedTracks: { motion: false, media: false, subtitle: true, audio: false },
+      },
+      4.0,
+      5.5,
+    );
+    expect(lockedSub.ok).toBe(false);
+
+    // F09: Bind wireframe effect to spoken phrase "破万", insert 4s intro -> anchor shifts from 3s to 7s
+    const anchoredTl = baseTimeline();
+    anchoredTl.subtitleTrack = [
+      { id: "s_intro", start: 0, end: 4, text: "片头 4 秒导入" },
+      {
+        id: "s_main",
+        start: 6.0,
+        end: 9.0,
+        text: "今天播放量正式破万啦",
+        words: [
+          { text: "今天播放量正式", start: 6.0, end: 7.0 },
+          { text: "破万", start: 7.0, end: 7.6 },
+        ],
+      },
+    ];
+    anchoredTl.motionTrack[1] = {
+      ...anchoredTl.motionTrack[1],
+      start: 3.0,
+      end: 6.0,
+      wordAnchor: { phrase: "破万", offsetSec: 0 },
+    };
+    const remapped = remapWordAnchors(anchoredTl);
+    expect(remapped.reports).toHaveLength(1);
+    expect(remapped.reports[0].resolved).toBe(true);
+    expect(remapped.timeline.motionTrack[1].start).toBe(7.0);
+    expect(remapped.timeline.motionTrack[1].end).toBe(10.0);
+
+    // F06: Audio fadeInSec and fadeOutSec emit FFmpeg afade filters
+    const fadeGraph = buildAudioFilterGraph([
+      {
+        file: "music.wav",
+        role: "bgm",
+        delayMs: 0,
+        durationSec: 10,
+        fadeInSec: 1.2,
+        fadeOutSec: 1.8,
+        volume: 0.3,
+      },
+    ]);
+    expect(fadeGraph).toContain("afade=t=in:st=0:d=1.200");
+    expect(fadeGraph).toContain("afade=t=out:st=8.200:d=1.800");
   });
 });

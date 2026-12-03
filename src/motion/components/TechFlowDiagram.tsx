@@ -3,6 +3,14 @@ import { clamp01, easeOutCubic, getThemePalette, progressBetween } from "./easin
 
 type TechFlowClip = Extract<MotionClip, { component: "TechFlowDiagram" }>;
 
+const FONT_STACKS: Record<string, string> = {
+  "sf-pro":
+    '"SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
+  pingfang: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+  serif: '"Songti SC", "Noto Serif SC", Georgia, serif',
+  mono: '"SF Mono", ui-monospace, Menlo, Consolas, monospace',
+};
+
 export function TechFlowDiagram({
   clip,
   localTime,
@@ -20,18 +28,31 @@ export function TechFlowDiagram({
   const palette = getThemePalette(theme);
   const s = (px: number) => Math.round(px * scaleFactor * 100) / 100;
 
-  const enter = easeOutCubic(progressBetween(localTime, 0, 0.45));
+  const speed = props.animationSpeed ?? 1;
+  const strokeWidth = props.strokeWidth ?? 3;
+  const showCornerMarks = props.showCornerMarks ?? true;
+  const showPulses = props.showPulses ?? true;
+  const fontStack = FONT_STACKS[props.fontFamily || "sf-pro"] || FONT_STACKS["sf-pro"];
+  const scaledTime = localTime * speed;
+
+  const enter = easeOutCubic(progressBetween(scaledTime, 0, 0.45));
   const exit = 1 - progressBetween(localTime, Math.max(0.4, duration - 0.3), duration);
   const opacity = clamp01(enter * exit);
 
   const nodes = props.nodes || [];
   const totalCount = Math.max(1, nodes.length);
   const flowProgress = clamp01(
-    progressBetween(localTime, 0.25, Math.max(0.8, duration - 0.35)),
+    progressBetween(scaledTime, 0.25, Math.max(0.8, duration - 0.35)),
   );
-  const scanY = ((localTime * 0.42) % 1) * 100;
+  const scanY = ((scaledTime * 0.42) % 1) * 100;
+  const pulsePhase = (scaledTime * 1.4) % 1;
 
   const activeFloat = flowProgress * totalCount;
+  const kw = (props.highlightKeyword || "").trim();
+  const headlineParts =
+    kw && props.headline.includes(kw)
+      ? props.headline.split(new RegExp(`(${kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "g"))
+      : [props.headline];
 
   return (
     <div
@@ -42,11 +63,37 @@ export function TechFlowDiagram({
         display: "flex",
         flexDirection: "column",
         justifyContent: "center",
-        padding: `${s(84)}px ${s(64)}px ${s(140)}px`,
+        padding: `${s(88)}px ${s(72)}px ${s(146)}px`,
         color: palette.text,
+        fontFamily: fontStack,
         overflow: "hidden",
       }}
     >
+      {/* Precision Safe-Area Corner Marks (F07) */}
+      {showCornerMarks && (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 1000 1000"
+          preserveAspectRatio="none"
+          style={{
+            position: "absolute",
+            inset: "6% 5%",
+            width: "90%",
+            height: "88%",
+            pointerEvents: "none",
+            zIndex: 1,
+          }}
+        >
+          <path
+            d="M 0 42 L 0 0 L 42 0 M 958 0 L 1000 0 L 1000 42 M 0 958 L 0 1000 L 42 1000 M 958 1000 L 1000 1000 L 1000 958"
+            fill="none"
+            stroke={props.glowColor}
+            strokeOpacity="0.65"
+            strokeWidth={strokeWidth * 1.4}
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
+      )}
       {/* Tech Blueprint Grid + Deterministic Scan Line */}
       {props.showGrid && (
         <>
@@ -103,13 +150,28 @@ export function TechFlowDiagram({
         </span>
         <div
           style={{
-            fontSize: s(52),
+            fontSize: s(50),
             fontWeight: 800,
             letterSpacing: "-0.02em",
-            lineHeight: 1.15,
+            lineHeight: 1.18,
+            wordBreak: "break-word",
           }}
         >
-          {props.headline}
+          {headlineParts.map((part, idx) =>
+            kw && part === kw ? (
+              <span
+                key={idx}
+                style={{
+                  color: props.glowColor,
+                  textShadow: `0 0 ${s(18)}px ${props.accentColor}88`,
+                }}
+              >
+                {part}
+              </span>
+            ) : (
+              <span key={idx}>{part}</span>
+            ),
+          )}
         </div>
       </div>
 
@@ -160,7 +222,7 @@ export function TechFlowDiagram({
                         d="M 18 0 L 18 14 L 46 24 L 46 42"
                         fill="none"
                         stroke={nodeAccent}
-                        strokeWidth="3"
+                        strokeWidth={strokeWidth}
                         strokeLinecap="round"
                         strokeDasharray={dashLen}
                         strokeDashoffset={dashLen * (1 - segProgress)}
@@ -168,16 +230,27 @@ export function TechFlowDiagram({
                           filter: `drop-shadow(0 0 8px ${nodeAccent})`,
                         }}
                       />
-                      {segProgress > 0.05 && segProgress < 0.98 && (
-                        <circle
-                          cx={18 + 28 * clamp01((segProgress - 0.25) / 0.5)}
-                          cy={42 * segProgress}
-                          r="4.5"
-                          fill="#ffffff"
-                          style={{
-                            filter: `drop-shadow(0 0 10px ${props.glowColor})`,
-                          }}
-                        />
+                      {showPulses && segProgress > 0.05 && segProgress < 0.98 && (
+                        <>
+                          <circle
+                            cx={18 + 28 * clamp01((segProgress - 0.25) / 0.5)}
+                            cy={42 * segProgress}
+                            r={4.5 + pulsePhase * 6}
+                            fill="none"
+                            stroke={props.glowColor}
+                            strokeOpacity={1 - pulsePhase}
+                            strokeWidth="1.5"
+                          />
+                          <circle
+                            cx={18 + 28 * clamp01((segProgress - 0.25) / 0.5)}
+                            cy={42 * segProgress}
+                            r="4.5"
+                            fill="#ffffff"
+                            style={{
+                              filter: `drop-shadow(0 0 10px ${props.glowColor})`,
+                            }}
+                          />
+                        </>
                       )}
                     </>
                   ) : (
@@ -186,13 +259,13 @@ export function TechFlowDiagram({
                         d="M 18 0 C 18 22, 46 20, 46 42"
                         fill="none"
                         stroke="rgba(255,255,255,0.12)"
-                        strokeWidth="2.5"
+                        strokeWidth={Math.max(1.5, strokeWidth - 0.5)}
                       />
                       <path
                         d="M 18 0 C 18 22, 46 20, 46 42"
                         fill="none"
                         stroke={nodeAccent}
-                        strokeWidth="3"
+                        strokeWidth={strokeWidth}
                         strokeLinecap="round"
                         strokeDasharray={dashLen}
                         strokeDashoffset={dashLen * (1 - segProgress)}
