@@ -6,6 +6,7 @@ import { DataCounter } from "./DataCounter";
 import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
+import { TechFlowDiagram } from "./TechFlowDiagram";
 
 export function MotionStage({
   timeline,
@@ -90,6 +91,16 @@ export function MotionStage({
       case "PipOverlay":
         return (
           <PipOverlay
+            clip={activeMotion}
+            localTime={localTime}
+            duration={duration}
+            theme={timeline.theme}
+            scaleFactor={scaleFactor}
+          />
+        );
+      case "TechFlowDiagram":
+        return (
+          <TechFlowDiagram
             clip={activeMotion}
             localTime={localTime}
             duration={duration}

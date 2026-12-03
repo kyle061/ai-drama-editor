@@ -106,6 +106,24 @@ export const PipOverlayPropsSchema = z.object({
   accentColor: z.string().default("#0a84ff"),
 });
 
+export const TechFlowNodeSchema = z.object({
+  id: z.string().min(1),
+  step: z.string().max(10).default("01"),
+  title: z.string().min(1).max(32),
+  subtitle: z.string().max(64).default(""),
+  accentColor: z.string().optional(),
+});
+
+export const TechFlowDiagramPropsSchema = z.object({
+  headline: z.string().min(1).max(50),
+  badge: z.string().max(24).default("AI WORKFLOW"),
+  lineStyle: z.enum(["circuit", "bezier"]).default("circuit"),
+  accentColor: z.string().default("#0a84ff"),
+  glowColor: z.string().default("#64d2ff"),
+  showGrid: z.boolean().default(true),
+  nodes: z.array(TechFlowNodeSchema).min(2).max(5),
+});
+
 export const MotionComponentTypeSchema = z.enum([
   "TitleHook",
   "KeyPointCard",
@@ -113,6 +131,7 @@ export const MotionComponentTypeSchema = z.enum([
   "SplitCompare",
   "HighlightQuote",
   "PipOverlay",
+  "TechFlowDiagram",
 ]);
 export type MotionComponentType = z.infer<typeof MotionComponentTypeSchema>;
 
@@ -148,6 +167,10 @@ export const MotionClipSchema = z.discriminatedUnion("component", [
   BaseMotionClipSchema.extend({
     component: z.literal("PipOverlay"),
     props: PipOverlayPropsSchema,
+  }),
+  BaseMotionClipSchema.extend({
+    component: z.literal("TechFlowDiagram"),
+    props: TechFlowDiagramPropsSchema,
   }),
 ]);
 export type MotionClip = z.infer<typeof MotionClipSchema>;
@@ -319,6 +342,45 @@ export function defaultPropsFor(
           label: "实时 JSON 检查器",
         },
         accentColor: "#0a84ff",
+      };
+    case "TechFlowDiagram":
+      return {
+        headline: "AI 批量视频完整工作流",
+        badge: "TECH PIPELINE",
+        lineStyle: "circuit",
+        accentColor: "#0a84ff",
+        glowColor: "#64d2ff",
+        showGrid: true,
+        nodes: [
+          {
+            id: "n1",
+            step: "01",
+            title: "选题拆解 & AI 脚本",
+            subtitle: "锁定爆款前 3 秒痛点与干货结构",
+            accentColor: "#0a84ff",
+          },
+          {
+            id: "n2",
+            step: "02",
+            title: "自动分镜 & 科技线条",
+            subtitle: "JSON 驱动 SVG 电路连线与动态图表",
+            accentColor: "#64d2ff",
+          },
+          {
+            id: "n3",
+            step: "03",
+            title: "语音克隆 & 侧链混音",
+            subtitle: "人声降噪 + BGM 自动避让 + -16 LUFS",
+            accentColor: "#bf5af2",
+          },
+          {
+            id: "n4",
+            step: "04",
+            title: "局部缓存 & 批量出片",
+            subtitle: "仅重渲染变更分片，效率提升 5x",
+            accentColor: "#30d158",
+          },
+        ],
       };
   }
 }

@@ -19,9 +19,9 @@ describe("motion timeline schema and validator", () => {
     expect(result.issues).toEqual([]);
   });
 
-  test("generates valid default props for all 6 motion components", () => {
+  test("generates valid default props for all 7 motion components", () => {
     const types = MotionComponentTypeSchema.options;
-    expect(types).toHaveLength(6);
+    expect(types).toHaveLength(7);
     for (const [idx, component] of types.entries()) {
       const timeline = TimelineSchema.parse({
         title: "Component Check",

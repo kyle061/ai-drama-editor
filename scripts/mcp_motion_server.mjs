@@ -76,7 +76,7 @@ export const MCP_TOOLS = [
         label: { type: "string" },
         component: {
           type: "string",
-          enum: ["TitleHook", "KeyPointCard", "DataCounter", "SplitCompare", "HighlightQuote", "PipOverlay"],
+          enum: ["TitleHook", "KeyPointCard", "DataCounter", "SplitCompare", "HighlightQuote", "PipOverlay", "TechFlowDiagram"],
         },
         start: { type: "number" },
         end: { type: "number" },

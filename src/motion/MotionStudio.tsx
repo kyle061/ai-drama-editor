@@ -105,6 +105,12 @@ const COMPONENT_CATALOG: Array<{
     desc: "圆角阴影画中画 + ZoomFocus 局部聚焦",
     icon: Film,
   },
+  {
+    type: "TechFlowDiagram",
+    name: "科技线条流程图",
+    desc: "暗黑网格 + 电路流光连线 + 节点依次点亮",
+    icon: Sparkles,
+  },
 ];
 
 const LOCAL_STORAGE_KEY = "ai_motion_studio_timeline_v1";
@@ -950,6 +956,20 @@ export function MotionStudio() {
           },
         } as MotionClip;
       }
+      if (/流程|步骤|架构|链路|管线|工作流/.test(line)) {
+        return {
+          id,
+          label: `${headline} (科技线条)`,
+          start,
+          end,
+          component: "TechFlowDiagram",
+          sfx: { name: "swoosh", offsetMs: 0, volume: 0.85 },
+          props: {
+            ...defaultPropsFor("TechFlowDiagram"),
+            headline,
+          },
+        } as MotionClip;
+      }
       if (/对比|传统|之前|现在|vs/i.test(line)) {
         return {
           id,
@@ -1317,7 +1337,7 @@ export function MotionStudio() {
                   className={leftTab === "components" ? "active" : ""}
                   onClick={() => setLeftTab("components")}
                 >
-                  动效组件 (6)
+                  动效组件 ({COMPONENT_CATALOG.length})
                 </button>
                 <button
                   type="button"
@@ -1795,14 +1815,158 @@ export function MotionStudio() {
                 value={aiScriptInput}
                 onChange={(e) => setAiScriptInput(e.target.value)}
               />
-              <button
-                type="button"
-                className="button primary"
-                onClick={() => void handleAiAutoStoryboard()}
-              >
-                <Sparkles size={14} />
-                一键 AI 自动分镜并无缝衔接
-              </button>
+              <div className="row wrap" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => void handleAiAutoStoryboard()}
+                >
+                  <Sparkles size={14} />
+                  一键 AI 自动分镜并无缝衔接
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => {
+                    if (!timeline) return;
+                    const techClips: MotionClip[] = [
+                      {
+                        id: "shot_tech_01",
+                        label: "爆款开场 · 14条AI视频",
+                        start: 0,
+                        end: 3.5,
+                        component: "TitleHook",
+                        sfx: { name: "whoosh", offsetMs: 0, volume: 0.9 },
+                        props: {
+                          ...defaultPropsFor("TitleHook"),
+                          badge: "AI 工业化流水线",
+                          title: "上个月用 AI 做了 14 条视频",
+                          highlight: "14 条视频",
+                          subtitle: "完整科技线条工作流深度拆解",
+                        },
+                      } as MotionClip,
+                      {
+                        id: "shot_tech_02",
+                        label: "科技线条 · 4步工作流",
+                        start: 3.5,
+                        end: 9.0,
+                        component: "TechFlowDiagram",
+                        sfx: { name: "swoosh", offsetMs: 0, volume: 0.85 },
+                        props: defaultPropsFor("TechFlowDiagram"),
+                      } as MotionClip,
+                      {
+                        id: "shot_tech_03",
+                        label: "数据复盘 · 效率提升",
+                        start: 9.0,
+                        end: 13.0,
+                        component: "DataCounter",
+                        sfx: { name: "ding", offsetMs: 60, volume: 0.85 },
+                        props: {
+                          headline: "单人批量生产力对比",
+                          caption: "从脚本到渲染全链路代码自动化",
+                          accentColor: "#30d158",
+                          layout: "bars",
+                          metrics: [
+                            {
+                              label: "月度稳定出片",
+                              from: 0,
+                              to: 14,
+                              unit: "条",
+                              prefix: "",
+                              decimals: 0,
+                              progress: 92,
+                            },
+                            {
+                              label: "单条剪辑提速",
+                              from: 0,
+                              to: 5,
+                              unit: "倍",
+                              prefix: "",
+                              decimals: 0,
+                              progress: 86,
+                            },
+                          ],
+                        },
+                      } as MotionClip,
+                      {
+                        id: "shot_tech_04",
+                        label: "金句收尾",
+                        start: 13.0,
+                        end: 16.5,
+                        component: "HighlightQuote",
+                        sfx: { name: "tap", offsetMs: 40, volume: 0.75 },
+                        props: {
+                          ...defaultPropsFor("HighlightQuote"),
+                          quote: "AI 是放大器：用代码生成科技线条与节奏，把时间留给创意和表达。",
+                          keywords: ["科技线条", "创意和表达"],
+                        },
+                      } as MotionClip,
+                    ];
+                    runAiVisualSequence(
+                      "套用「科技线条 AI 批量工作流」模板",
+                      [
+                        {
+                          targetSelector: '[data-ai-target="timeline-lane"]',
+                          badge: "1/2 注入科技线条模板",
+                          detail: "生成 TitleHook + 科技电路流程图 + 数据对比",
+                          color: "#64d2ff",
+                        },
+                        {
+                          targetSelector: '[data-ai-target="timeline-pack"]',
+                          badge: "2/2 磁力无缝衔接",
+                          detail: "4 段短片 0 缝隙贴合，自动保存快照",
+                          color: "#30d158",
+                        },
+                      ],
+                      () => {
+                        commitTimeline(
+                          {
+                            ...timeline,
+                            theme: "midnight-cyan",
+                            durationSec: 16.5,
+                            motionTrack: techClips,
+                            subtitleTrack: [
+                              {
+                                id: "sub_t1",
+                                start: 0,
+                                end: 3.5,
+                                text: "上个月用 AI 做了 14 条视频，今天揭秘完整科技工作流",
+                                highlightWords: ["14 条视频", "科技工作流"],
+                              },
+                              {
+                                id: "sub_t2",
+                                start: 3.5,
+                                end: 9.0,
+                                text: "从选题拆解、科技线条动效、侧链混音到局部缓存批量出片",
+                                highlightWords: ["科技线条动效", "批量出片"],
+                              },
+                              {
+                                id: "sub_t3",
+                                start: 9.0,
+                                end: 13.0,
+                                text: "单人月产 14 条高质量科技视频，剪辑效率直接提升 5 倍",
+                                highlightWords: ["14 条", "5 倍"],
+                              },
+                              {
+                                id: "sub_t4",
+                                start: 13.0,
+                                end: 16.5,
+                                text: "用代码生成科技线条与节奏，把时间留给真正的创意和表达",
+                                highlightWords: ["创意和表达"],
+                              },
+                            ],
+                          },
+                          "套用科技线条 AI 批量工作流模板",
+                        );
+                        setSelectedId("shot_tech_02");
+                        setCurrentTime(6.2);
+                      },
+                    );
+                  }}
+                >
+                  一键套用：科技线条 4 步流模板
+                </button>
+              </div>
             </div>
 
             <div className="motion-ai-section">
