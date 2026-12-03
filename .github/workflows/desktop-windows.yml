@@ -2,7 +2,7 @@ name: Desktop installers and release
 on:
   workflow_dispatch:
   push:
-    branches: [codex/protocol-foundation, main]
+    branches: [main]
     paths:
       - '.github/workflows/desktop-windows.yml'
       - 'electron-builder.yml'
@@ -182,7 +182,7 @@ jobs:
           enableCrossOsArchive: true
   publish:
     needs: [windows-x64, macos-arm64]
-    if: github.ref == 'refs/heads/codex/protocol-foundation' || github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
