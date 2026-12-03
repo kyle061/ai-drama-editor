@@ -303,13 +303,16 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(packed[1].end).toBe(6);
   });
 
-  it("AI video planner analyzes video, builds reviewable plan, and executes atomic cuts + tech overlays", () => {
+  it("measured workbench cuts align source video and audio and retain editable tech overlays", () => {
     const analysis = buildVideoAnalysisFromMeta({
       name: "demo_tech.mp4",
       src: "/media/demo_tech.mp4",
       durationSec: 15.0,
       width: 1080,
       height: 1920,
+      hasAudio: true,
+      detectedSilences: [{ start: 0, end: 0.8 }, { start: 4, end: 5 }, { start: 10, end: 11 }],
+      detectedSceneCuts: [3, 8],
     });
     expect(analysis.silentRanges.length).toBeGreaterThanOrEqual(2);
     expect(analysis.sceneCuts.length).toBeGreaterThanOrEqual(2);
@@ -329,6 +332,9 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       );
     }
     expect(executed.motionTrack.some((c) => c.component === "TechFlowDiagram")).toBe(true);
+    expect(executed.audioTracks.filter((track) => track.role === "voice").map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart }))).toEqual(
+      executed.mediaTrack.map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart })),
+    );
   });
 
   it("BGM library recommends matching music, auto-trims to timeline duration, and synthesizes valid WAV", async () => {
@@ -390,11 +396,12 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       name: "demo_tech.mp4",
       src: "/__motion/media/demo_tech.mp4",
       durationSec: 15.0,
+      detectedSilences: [{ start: 2, end: 3.2 }],
     });
     const realPlan = buildAiVideoPlan(realAnalysis, "科技口播");
     const realExecuted = applyAiVideoPlan(sampleTimeline(), realAnalysis, realPlan);
     expect(TimelineSchema.safeParse(realExecuted).success).toBe(true);
-    expect(realExecuted.mediaTrack[0].sourceStart).toBeGreaterThan(0);
+    expect(realExecuted.mediaTrack[0].sourceStart).toBe(0);
     expect(realExecuted.mediaTrack[1].sourceStart).toBeGreaterThan(
       realExecuted.mediaTrack[0].sourceStart ?? 0,
     );
@@ -404,6 +411,8 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       src: "",
       durationSec: 12.0,
     });
+    expect(demoAnalysis.silentRanges).toEqual([]);
+    expect(demoAnalysis.sceneCuts).toEqual([]);
     const demoExecuted = applyAiVideoPlan(
       sampleTimeline(),
       demoAnalysis,

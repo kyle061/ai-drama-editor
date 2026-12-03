@@ -542,19 +542,13 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			if n.ID == control.NodeID && n.Kind == "approval" && t.Steps[i].State == Waiting {
 				found = true
 				if control.Action == "approve" {
-					review, err := e.reviewedPublication(t, i, control.PublishCopy)
-					if err != nil {
+					if err := e.acceptValidatedStep(&t, i, t.OperatorID, control.PublishCopy); err != nil {
 						e.mu.Unlock()
 						return Task{}, err
 					}
-					t.Steps[i].State = Succeeded
-					output := map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": t.Steps[i].Input}
-					for key, value := range review {
-						output[key] = value
-					}
-					t.Steps[i].Output, _ = json.Marshal(output)
 					t.State = Queued
 				} else {
+					t.Approvals = append(t.Approvals, Approval{n.ID, "reject", now(), t.OperatorID})
 					t.Steps[i].State = Cancelled
 					t.State = Cancelled
 					for j := range t.Steps {
@@ -563,7 +557,6 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 						}
 					}
 				}
-				t.Approvals = append(t.Approvals, Approval{control.NodeID, control.Action, now(), "local-operator"})
 				break
 			}
 		}
@@ -620,6 +613,24 @@ func (e *Engine) kick() error {
 	return nil
 }
 
+const automaticWorkflowOperator = "auto-workflow"
+
+func (e *Engine) acceptValidatedStep(t *Task, index int, operator string, copy *PublishCopy) error {
+	review, err := e.reviewedPublication(*t, index, copy)
+	if err != nil {
+		return err
+	}
+	step := &t.Steps[index]
+	output := map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": step.Input}
+	for key, value := range review {
+		output[key] = value
+	}
+	step.Output, _ = json.Marshal(output)
+	step.State = Succeeded
+	t.Approvals = append(t.Approvals, Approval{step.NodeID, "approve", now(), operator})
+	return nil
+}
+
 type nodeResult struct {
 	index  int
 	output json.RawMessage
@@ -643,6 +654,7 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			return
 		}
 		ready := []int{}
+		automaticallySettled := false
 		states := map[string]State{}
 		outputs := map[string]json.RawMessage{}
 		for _, s := range t.Steps {
@@ -683,8 +695,27 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				return
 			}
 			if n.Kind == "approval" {
-				step.State = Waiting
-				logEvent(&t, n.ID, "检查结果已保存，等待人工审核")
+				if t.Input.Agent == nil || t.Input.Agent.Mode != "auto" {
+					step.State = Waiting
+					logEvent(&t, n.ID, "检查结果已保存，等待人工审核")
+					continue
+				}
+				_, err := e.checkInput(t.Input)
+				if err == nil {
+					err = e.acceptValidatedStep(&t, i, automaticWorkflowOperator, nil)
+				}
+				if err != nil {
+					step.State = Failed
+					step.Error = err.Error()
+					t.State, t.Error = Failed, step.Error
+					logEvent(&t, n.ID, step.Error)
+					_ = e.save(t)
+					e.mu.Unlock()
+					return
+				}
+				automaticallySettled = true
+				states[n.ID], outputs[n.ID] = step.State, step.Output
+				logEvent(&t, n.ID, "工作流自动校验通过，已保存结果")
 				continue
 			}
 			if len(ready) < 2 {
@@ -700,6 +731,14 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			}
 			step.Error = ""
 			logEvent(&t, step.NodeID, "开始："+t.Workflow.Nodes[i].Label)
+		}
+		if len(ready) == 0 && automaticallySettled {
+			err := e.save(t)
+			e.mu.Unlock()
+			if err != nil {
+				return
+			}
+			continue
 		}
 		if len(ready) == 0 {
 			t.State = Succeeded

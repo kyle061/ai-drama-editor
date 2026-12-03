@@ -243,8 +243,8 @@ export function ProductionPage({
           ...(usesModels
             ? {
                 article,
-                goal: usesVoice ? "将正文合成配音并试听审核" : goal,
-                mode: usesVoice || usesImage ? "copilot" : mode,
+                goal: usesVoice ? "将正文合成为配音" : goal,
+                mode: usesVoice || usesImage ? "auto" : mode,
                 providerId: selectedProvider,
                 targetSeconds: usesVoice || usesImage ? 10 : seconds,
                 ...(usesVoice ? { voice, speed } : {}),
@@ -397,13 +397,13 @@ export function ProductionPage({
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {usesImage
-                ? "描述 → 可用模型核对 → 生成PNG → 解码校验 → 人工审核 → 预览加入视频轨"
+                ? "描述 → 可用模型核对 → 生成 PNG → 解码校验 → 保存素材"
                 : usesVoice
-                  ? "正文 → 语音合成 → 完整解码 → 试听审核 → 预览加入音频轨"
+                  ? "正文 → 语音合成 → 完整解码 → 保存可试听配音"
                   : usesPublication
                     ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
                     : usesModels
-                      ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
+                      ? "文章 → 视频脚本 → 分镜 → 保存策划报告"
                       : checksExport
                         ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
                         : checksScenes
@@ -507,7 +507,7 @@ export function ProductionPage({
               </label>
               {usesImage ? (
                 <p className="text-xs text-[var(--muted)]">
-                  Copilot · 图像审核后，通过操作预览加入视频轨
+                  Auto · 校验后保存图像
                 </p>
               ) : usesVoice ? (
                 <label className="grid gap-2 text-xs">
@@ -575,11 +575,11 @@ export function ProductionPage({
               {usesImage
                 ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
                 : usesVoice
-                  ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
+                  ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，并直接加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
                   : usesPublication && modelReady
-                    ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
+                    ? "依据提供的文字生成发布文案，校验通过后可下载文案。"
                     : modelReady
-                      ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
+                      ? "脚本和分镜依次生成。Auto 模式通过校验后直接保存策划报告。"
                       : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
             </p>
           </div>
@@ -920,7 +920,7 @@ export function ProductionPage({
                               : "起始节点"}{" "}
                             ·{" "}
                             {n.kind === "approval"
-                              ? "人工确认，不自动过期"
+                              ? (task.input.agent?.mode === "auto" ? "自动校验" : "人工审核")
                               : `${n.timeoutMs / 1000} 秒执行超时`}
                           </p>
                         </div>
@@ -1074,11 +1074,11 @@ export function ProductionPage({
                           <div className="mt-4 rounded-lg border border-[var(--mint)]/25 bg-[var(--mint)]/5 p-4">
                             <p className="mb-3 text-sm">
                               {task.input.agent?.voice
-                                ? "请试听完整配音并核对正文。批准后保存报告；加入音频轨仍会显示编辑预览，不会自动修改工程。"
+                                ? "请试听完整配音并核对正文。批准后保存报告，可直接将配音加入音频轨。"
                                 : transcribesVoice
-                                  ? "请对照配音核对逐句正文和源时间戳。批准后保存字幕报告；加入字幕轨仍需操作预览确认，可在字幕页继续校对。"
+                                  ? "请对照配音核对逐句正文和源时间戳。批准后保存字幕报告，可直接将字幕加入时间线。"
                                   : imageTask
-                                    ? "请核对已生成图像。批准后保存图像报告；加入视频轨仍会显示编辑预览，不会自动修改工程。"
+                                    ? "请核对已生成图像。批准后保存图像报告，可直接将图像加入视频轨。"
                                     : publication
                                       ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
                                       : task.input.agent

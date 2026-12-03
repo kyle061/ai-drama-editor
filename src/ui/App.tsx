@@ -221,8 +221,24 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
-  const [requestedEditorTask, setRequestedEditorTask] = useState("");
+  const [requestedEditorTasks, setRequestedEditorTasks] = useState<Record<string, string>>({});
+  const requestedEditorTask = project ? requestedEditorTasks[project.id] || "" : "";
+  function setRequestedEditorTask(taskId: string, projectId = project?.id) {
+    if (!projectId) return;
+    setRequestedEditorTasks((all) => ({ ...all, [projectId]: taskId }));
+    try {
+      const key = "auto-studio-editor-task:" + projectId;
+      if (taskId) sessionStorage.setItem(key, taskId);
+      else sessionStorage.removeItem(key);
+    } catch { /* The current window can still execute the task. */ }
+  }
   const [savedTaskBusy, setSavedTaskBusy] = useState(false);
+  const requestedTask = useQuery({
+    queryKey: ["auto-apply-editor-task", project?.id, requestedEditorTask],
+    queryFn: () => api<ProductionTask>("/production/tasks/" + requestedEditorTask),
+    enabled: !!project && !!requestedEditorTask,
+    refetchInterval: 1000,
+  });
   const editorTaskCapability = useQuery({
     queryKey: ["editor-planning-availability"],
     queryFn: () =>
@@ -317,7 +333,12 @@ export default function App() {
   const [aiSourceLanguage, setAiSourceLanguage] = useState("");
   useEffect(() => {
     assistantAbort.current?.abort();
-    setRequestedEditorTask("");
+    if (project) {
+      try {
+        const taskId = sessionStorage.getItem("auto-studio-editor-task:" + project.id);
+        if (taskId) setRequestedEditorTasks((all) => ({ ...all, [project.id]: taskId }));
+      } catch { /* The current window can still execute new tasks. */ }
+    }
     setSavedTaskBusy(false);
     setAssistantProgress([]);
     setAssistantError("");
@@ -859,6 +880,10 @@ export default function App() {
           setSavingEdit(false);
         }
       },
+      discard: async (preview) => {
+        await api("/projects/" + preview.projectId + "/discard-operation", { previewId: preview.id });
+        setNotice(preview.assistantReport?.summary || "当前时间线无需调整。");
+      },
       review: review
         ? (preview) => {
             setPlaying(false);
@@ -894,7 +919,17 @@ export default function App() {
           }
         : undefined,
     });
-    if (next) setProject(next);
+    if (next) {
+      setProject(next);
+      if (result && "kind" in result && result.kind === "operation-preview" && !review) {
+        const changes = next.history.find((entry) => entry.id === result.id)?.operations;
+        const last = changes?.at(-1);
+        if (last && changes && result.executionAvailable) {
+          setCompletedCanvas({ projectId: next.id, generation: next.mutationGeneration, last, total: changes.length });
+          replayOperation(last);
+        }
+      }
+    }
     return next;
   }
   async function selectRoughCut(excludedIds: string[]) {
@@ -1198,7 +1233,7 @@ export default function App() {
         action: "start",
         revision: task.revision,
       });
-      setNotice("正在生成修订方案；返回后在画布重新审阅，原工程尚未修改。");
+      setNotice("正在生成修订方案，校验成功后将自动保存。");
     } catch (cause) {
       setRevisionTask(null);
       setError(
@@ -1226,7 +1261,7 @@ export default function App() {
           return;
         active = false;
         setRevisionTask(null);
-        if (task.state === "succeeded") previewSavedEditorTask(task.id);
+        if (task.state === "succeeded") setRequestedEditorTask(task.id);
         else setNotice("修订任务已停止，请在对话中查看原因并选择下一步。");
       } catch {
         /* Read-only polling may resume; it never starts or retries work. */
@@ -1278,7 +1313,7 @@ export default function App() {
       label,
       () =>
         api<Project | OperationPreview>("/projects/" + id + "/" + route, body),
-      needsOperationReview(route, body),
+      needsOperationReview(route),
     );
   };
   async function prepareRoughCut(options: RoughCutOptions) {
@@ -1312,7 +1347,7 @@ export default function App() {
     void action("scene-split", { clipId: clip.id }, sceneDetectionLabel);
   }
   async function generateAssistant() {
-    if (!project || blocked || savedTaskBusy) return;
+    if (!project || blocked || savedTaskBusy || requestedEditorTask) return;
     setAssistantError("");
     setAssistantProgress([]);
     setAssistantProposal(null);
@@ -1331,12 +1366,11 @@ export default function App() {
             language: aiSourceLanguage,
           },
         });
-        setRequestedEditorTask(task.id);
-        setSavedTaskBusy(true);
         await api("/production/tasks/" + task.id + "/control", {
           action: "start",
           revision: task.revision,
         });
+        setRequestedEditorTask(task.id);
       });
       return;
     }
@@ -1373,7 +1407,7 @@ export default function App() {
             throw new Error(message);
           }
         },
-        true,
+        false,
       );
       if (prepared)
         setAssistantProgress((old) => [
@@ -1381,10 +1415,10 @@ export default function App() {
           {
             stage: "ready",
             detail: next
-              ? "方案已确认并应用到当前时间线"
+              ? "已执行并保存到当前时间线"
               : prepared!.readOnly
                 ? "完整方案已查看，时间线无需调整"
-                : "预览已取消，工程未修改，方案保留供查看",
+                : "剪辑未保存，请查看错误和工程状态",
           },
         ]);
       if (next && aiSubtitles) setEditorTool("captions");
@@ -1398,10 +1432,34 @@ export default function App() {
       setEditorTool(tool);
     } else setPage(tool);
   }
-  function previewSavedEditorTask(taskId: string) {
-    setRequestedEditorTask("");
-    void action("saved-ai-edit", { taskId }, "预览已保存的AI剪辑方案");
+  async function executeSavedEditorTask(taskId: string) {
+    if (!project) return;
+    const next = await action("saved-ai-edit", { taskId, execute: true }, "执行 AI 剪辑方案");
+    if (!next) return;
+    const receipt = next.history.find((entry) => entry.assistantTaskId === taskId);
+    const last = receipt?.operations?.at(-1);
+    if (last) {
+      setCompletedCanvas({ projectId: next.id, generation: next.mutationGeneration, last, total: receipt!.operations!.length });
+      replayOperation(last);
+      setNotice("已自动保存，可在编辑记录查看或撤销改动。");
+    } else {
+      setNotice(receipt ? "该方案已有保存记录。" : "当前时间线无需调整。");
+    }
   }
+  useEffect(() => {
+    const task = requestedTask.data;
+    if (!task || task.id !== requestedEditorTask || task.projectId !== project?.id) return;
+    if (task.state === "succeeded") {
+      if (blocked || requesting.current || pending.current) return;
+      if (project.history.some((entry) => entry.assistantTaskId === task.id)) {
+        setRequestedEditorTask("");
+        return;
+      }
+      void executeSavedEditorTask(task.id).finally(() => setRequestedEditorTask("", task.projectId));
+    } else if (["paused", "failed", "cancelled"].includes(task.state)) {
+      setRequestedEditorTask("");
+    }
+  }, [requestedTask.data, requestedEditorTask, project?.id, blocked]);
   const edit = (commands: Command[], label: string) =>
     action("edit", { commands, label }, label);
   useEffect(() => {
@@ -1632,7 +1690,7 @@ export default function App() {
     <div className="row">
       <Button
         className="grow"
-        disabled={blocked || savedTaskBusy}
+        disabled={blocked || savedTaskBusy || !!requestedEditorTask}
         onClick={() => {
           if (project.mode === "edit" && !project.clips.length) {
             setNotice("请先导入视频、图片或音频，再生成当前时间线的方案。");
@@ -1776,31 +1834,29 @@ export default function App() {
             onAssemble={async (input) => {
               if (!project) return;
               await performProjectAction(
-                "预览分镜组合方案",
+                "组合分镜",
                 () =>
                   api<Project | OperationPreview>(
                     "/projects/" + project.id + "/production-assembly",
                     input,
                   ),
-                true,
               );
             }}
             onImportCaptions={async (taskId, nodeId) => {
               if (!project) return;
               await performProjectAction(
-                "预览加入配音字幕",
+                "加入配音字幕",
                 () =>
                   api<Project | OperationPreview>(
                     "/projects/" + project.id + "/production-captions",
                     { taskId, nodeId },
                   ),
-                true,
               );
             }}
             onImportVoice={async (audio, name) => {
               if (!project) return;
               await performProjectAction(
-                "预览加入配音",
+                "加入配音",
                 () =>
                   api<Project | OperationPreview>(
                     "/projects/" +
@@ -1810,13 +1866,12 @@ export default function App() {
                     undefined,
                     audio,
                   ),
-                true,
               );
             }}
             onImportImage={async (image, name) => {
               if (!project) return;
               await performProjectAction(
-                "预览加入生成图像",
+                "加入生成图像",
                 () =>
                   api<Project | OperationPreview>(
                     "/projects/" +
@@ -1826,7 +1881,6 @@ export default function App() {
                     undefined,
                     image,
                   ),
-                true,
               );
             }}
           />
@@ -3109,9 +3163,10 @@ export default function App() {
                                   boot.aiTextTasks.plan.providerId,
                                 ).frames
                               }
-                              onPreview={previewSavedEditorTask}
+                              onExecute={executeSavedEditorTask}
+                              onStarted={(taskId) => setRequestedEditorTask(taskId)}
                               onBatch={(request) =>
-                                action("batch-edit", request, "预览批量指令")
+                                action("batch-edit", request, "执行批量指令")
                               }
                               onLocate={(clipId, atMs) => {
                                 setSelected(clipId);
@@ -3193,8 +3248,8 @@ export default function App() {
                                 busy={blocked}
                                 providers={boot?.settings.providers || []}
                                 onWorkingChange={setSavedTaskBusy}
-                                onPreview={previewSavedEditorTask}
-                                onReady={previewSavedEditorTask}
+                                onExecute={executeSavedEditorTask}
+                                onStarted={(taskId) => setRequestedEditorTask(taskId)}
                                 onRestore={(input) => {
                                   setGoal(input.goal);
                                   setDuration(input.durationMs / 1000);
@@ -3375,7 +3430,7 @@ export default function App() {
                             {project.mode === "generate"
                               ? "确认分镜、模型与预算后，连续生成视频。"
                               : useAI
-                                ? "使用当前时间线的素材。所选内容经授权服务处理，结果一起预览，确认后才应用。未启用字幕时仅依据已有字幕与素材信息，不分析画面。"
+                                ? "使用当前时间线的素材。授权服务处理后直接保存剪辑结果。未启用字幕时依据已有字幕与素材信息。"
                                 : "本地规则按时长与静音粗剪，不理解剧情。"}
                           </p>
                           {useAI &&
@@ -4179,7 +4234,7 @@ function CaptionsPage({
     <section className="tool-form-section">
       {!embedded && <h2>从声音生成字幕</h2>}
       <p className="tool-hint">
-        使用 AI 设置中已授权的语音识别模型。确认识别结果后加入字幕轨。
+        使用 AI 设置中已授权的语音识别模型。识别成功后自动加入字幕轨。
       </p>
       <div className="tool-field-grid">
         <label>

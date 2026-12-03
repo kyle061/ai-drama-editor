@@ -155,7 +155,13 @@ func TestInterruptedModelCallRequiresExplicitRetryAfterReopen(t *testing.T) {
 		t.Fatal("resume replayed an interrupted paid request")
 	}
 	task = control(t, reopened, task, "retry")
-	task = await(t, reopened, task.ID, Waiting)
+	task = await(t, reopened, task.ID, Succeeded)
+	if len(task.Approvals) != 1 || task.Approvals[0].OperatorID != automaticWorkflowOperator {
+		t.Fatal("automatic validation missing or reported as human approval")
+	}
+	if raw, err := reopened.reviewedReceipt(task, "script", "generate_script"); err != nil || !sameReceipt(raw, []byte(scriptReceipt)) {
+		t.Fatalf("validated script is not usable by downstream production: %v", err)
+	}
 	if calls.Load() != 3 || len(task.Steps[1].Attempts) != 1 || len(task.Steps[2].Attempts) != 2 {
 		t.Fatal("manual retry repeated completed script or lost call history")
 	}

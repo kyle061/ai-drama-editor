@@ -78,12 +78,13 @@ func (e *Engine) reviewedReceipt(task Task, nodeID, toolID string) (json.RawMess
 			continue
 		}
 		for _, record := range task.Approvals {
-			if record.NodeID == node.ID && record.Decision == "approve" && record.OperatorID == task.OperatorID {
+			fromAuto := task.Input.Agent != nil && task.Input.Agent.Mode == "auto" && record.OperatorID == automaticWorkflowOperator
+			if record.NodeID == node.ID && record.Decision == "approve" && (record.OperatorID == task.OperatorID || fromAuto) {
 				return raw, nil
 			}
 		}
 	}
-	return nil, problem("workflow_state", "来源结果没有与原回执匹配的人工审批")
+	return nil, problem("workflow_state", "来源结果缺少与原回执匹配的校验记录")
 }
 
 func transcriptionDefinition() Definition {
@@ -178,7 +179,11 @@ func (e *Engine) CreateTranscription(ctx context.Context, sourceID string, req T
 	}
 	file.Close()
 	v := &VoiceSource{source.ID, source.Revision, req.NodeID, digest(raw), voice.Result.SHA256, req.AssetID, req.Language}
-	session := &AgentSession{Mode: "copilot", Goal: "识别已审核配音的真实时间戳字幕，核对后预览加入字幕轨", Article: "转写已审核配音", ProviderID: req.ProviderID, TargetSeconds: 10, VoiceSource: v}
+	mode := "copilot"
+	if source.Input.Agent != nil && source.Input.Agent.Mode == "auto" {
+		mode = "auto"
+	}
+	session := &AgentSession{Mode: mode, Goal: "识别配音的真实时间戳字幕", Article: "转写配音", ProviderID: req.ProviderID, TargetSeconds: 10, VoiceSource: v}
 	if !validVoiceSource(session) || !identifier.MatchString(req.ProviderID) {
 		return Task{}, problem("workflow_input", "无效的转写来源、语言或服务")
 	}

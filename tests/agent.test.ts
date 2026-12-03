@@ -368,7 +368,10 @@ describe("App Agent and hosted encrypted credential integration", () => {
           revision: task.revision,
         },
       );
-      task = await wait(task, "waiting_approval");
+      task = await wait(task, "succeeded");
+      expect(task.approvals).toEqual([
+        expect.objectContaining({ decision: "approve", operatorId: "auto-workflow" }),
+      ]);
       expect(calls).toBe(initialCalls + 2);
       expect(task.steps[1].attempts).toHaveLength(2);
       expect(
@@ -378,10 +381,6 @@ describe("App Agent and hosted encrypted credential integration", () => {
         (await call<{ settings: AppSettings }>("/bootstrap")).settings
           .budgetSpent,
       ).toBe(settings.budgetSpent);
-      await call("/production/tasks/" + task.id + "/control", {
-        action: "cancel",
-        revision: task.revision,
-      });
     } finally {
       beforeReply = undefined;
       await setBudget(null);

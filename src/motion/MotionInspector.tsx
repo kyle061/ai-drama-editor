@@ -50,7 +50,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   mepReceipts = [],
   onSelectClip,
   onSeek,
-  onApproveMepBatch,
+  onApplyMepBatch,
   onAutoFixQc,
   onRunDeepMediaQc,
   deepQcBusy = false,
@@ -72,7 +72,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   mepReceipts?: MepAuditReceipt[];
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
-  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, reviewedTimeline: MotionTimeline) => Promise<void>;
+  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
@@ -85,7 +85,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onRestoreSnapshot: (id: string) => void;
 }) {
   const [tab, setTab] = useState<InspectorTab>(
-    onApproveMepBatch ? "chat" : "props",
+    onApplyMepBatch ? "chat" : "props",
   );
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonError, setJsonError] = useState("");
@@ -163,7 +163,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   return (
     <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
       <div className="panel-tabs apple-right-tabs" role="tablist">
-        {onApproveMepBatch && (
+        {onApplyMepBatch && (
           <button
             type="button"
             role="tab"
@@ -208,14 +208,14 @@ export const MotionInspector = React.memo(function MotionInspector({
       </div>
 
       <div className="inspector-content motion-inspector-body">
-        {tab === "chat" && onApproveMepBatch && onSelectClip && onSeek && (
+        {tab === "chat" && onApplyMepBatch && onSelectClip && onSeek && (
           <DirectorAgentPanel
             timeline={timeline}
             revision={revision}
             selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
-            onApproveMepBatch={onApproveMepBatch}
+            onApplyMepBatch={onApplyMepBatch}
           />
         )}
         {tab === "props" &&

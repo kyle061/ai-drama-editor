@@ -1,39 +1,26 @@
 import type { OperationPreview } from "../core/edl";
 import type { Project } from "../core/types";
 
-export function needsOperationReview(route: string, body: unknown): boolean {
-  return (
-    route === "batch-edit" ||
-    route === "rough-cut" ||
-    route === "scene-split" ||
-    route === "fit-music" ||
-    route === "opening-title" ||
-    route === "restore-edl" ||
-    route === "translate" ||
-    route === "transcribe" ||
-    route === "production-captions" ||
-    route === "production-assembly" ||
-    route === "ai-edit" ||
-    route === "saved-ai-edit" ||
-    (route === "storyboard" &&
-      typeof body === "object" &&
-      body !== null &&
-      "useAI" in body &&
-      body.useAI === true)
-  );
+export function needsOperationReview(route: string): boolean {
+  return ["rough-cut", "scene-split", "fit-music", "opening-title", "restore-edl"].includes(route);
 }
 
-// A manual gesture authorizes this exact staged edit. Keep the server's atomic
-// commit and history without interrupting the editor or rendering preview frames.
+// User-initiated edits still use the same server-side validation and atomic save.
 export async function resolveOperationResult(
   result: Project | OperationPreview | undefined,
   handlers: {
     confirm: (preview: OperationPreview) => Promise<Project>;
+    discard?: (preview: OperationPreview) => Promise<void>;
     review?: (preview: OperationPreview) => Promise<Project | undefined>;
   },
 ): Promise<Project | undefined> {
   if (!result) return;
   if (!("kind" in result) || result.kind !== "operation-preview")
     return result as Project;
-  return handlers.review ? handlers.review(result) : handlers.confirm(result);
+  if (handlers.review) return handlers.review(result);
+  if (result.readOnly) {
+    await handlers.discard?.(result);
+    return;
+  }
+  return handlers.confirm(result);
 }

@@ -647,6 +647,24 @@ export async function startServer(
           }
           return;
         }
+        if (action === "saved-ai-edit" && body?.execute === true) {
+          const { taskId } = z.object({ taskId: z.string(), execute: z.literal(true) }).strict().parse(body);
+          if (p.history.some((entry) => entry.assistantTaskId === taskId))
+            return apiJson(res, p);
+          if (await operations.pendingOperation(p))
+            throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
+          const prepared = await operations.prepare(p, action, { taskId });
+          if (prepared.readOnly) {
+            await operations.discard(p.id, prepared.id);
+            return apiJson(res, p);
+          }
+          try {
+            return apiJson(res, await operations.confirm(p, prepared.id));
+          } catch (error) {
+            await operations.discard(p.id, prepared.id);
+            throw error;
+          }
+        }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
         if (action === "operation-execution") {

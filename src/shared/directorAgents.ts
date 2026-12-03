@@ -492,7 +492,7 @@ function planScopedDirectorEdit(
   const preview = previewMepBatch(timeline, revision, batch);
   return {
     agentRole,
-    reply: preview.ok ? "已生成当前范围的修改方案，请确认时间线差异后应用。" : `方案预演未通过：${preview.error}`,
+    reply: preview.ok ? "已生成当前范围的剪辑方案。" : `方案预演未通过：${preview.error}`,
     focusSec,
     batch,
     preview,
@@ -865,7 +865,7 @@ export function planDirectorPrompt({
 
   return {
     agentRole,
-    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），所有轨道与锁定校验已通过，确认后将原子写入并生成审计回执。`,
+    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），轨道与锁定校验已通过。`,
     focusSec: focusSec ?? targetClip?.start ?? 0,
     batch,
     preview,

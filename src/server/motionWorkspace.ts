@@ -1244,7 +1244,7 @@ export class MotionWorkspaceService {
         this.projectsIndexPath,
         JSON.stringify(nextIndex, null, 2) + "\n",
       );
-      return { ok: true, project: target, timeline, index: nextIndex };
+      return { ok: true, project: target, timeline, index: nextIndex, mtimeMs: (await fsp.stat(this.timelinePath)).mtimeMs };
     });
   }
 
@@ -1580,7 +1580,7 @@ export class MotionWorkspaceService {
           return {
             ok: true,
             source: "model-gateway" as const,
-            summary: parsed.summary || `模型已规划 ${preview.changes.length} 项原子修改，请确认后应用。`,
+            summary: parsed.summary || `模型已规划 ${preview.changes.length} 项剪辑改动。`,
             agentRole,
             batch: candidateBatch,
             preview,

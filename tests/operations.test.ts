@@ -502,17 +502,20 @@ describe("EDL 与原子操作预览", () => {
     decide(undefined);
     expect(await result).toBeUndefined();
     expect(store.get(p.id).history).toHaveLength(0);
-    expect(needsOperationReview("restore-edl", {})).toBe(true);
-    expect(needsOperationReview("scene-split", { clipId: "clip" })).toBe(true);
-    expect(needsOperationReview("fit-music", { clipId: "audio" })).toBe(true);
-    expect(needsOperationReview("translate", {})).toBe(true);
-    expect(needsOperationReview("transcribe", {})).toBe(true);
-    expect(needsOperationReview("production-captions", {})).toBe(true);
-    expect(needsOperationReview("production-assembly", {})).toBe(true);
-    expect(needsOperationReview("caption-style", {})).toBe(false);
-    expect(needsOperationReview("storyboard", { useAI: true })).toBe(true);
-    expect(needsOperationReview("storyboard", { useAI: false })).toBe(false);
-    expect(needsOperationReview("edit", split)).toBe(false);
+    for (const route of ["restore-edl", "scene-split", "fit-music", "rough-cut"])
+      expect(needsOperationReview(route)).toBe(true);
+    for (const route of ["ai-edit", "saved-ai-edit", "translate", "transcribe", "production-captions", "production-assembly", "storyboard", "batch-edit", "edit"])
+      expect(needsOperationReview(route)).toBe(false);
+  });
+  it("自动执行关闭只读预览且不写入工程", async () => {
+    const preview = await operations.prepare(p, "edit", split);
+    const discard = vi.fn(() => operations.discard(p.id, preview.id));
+    const confirm = vi.fn();
+    expect(await resolveOperationResult({ ...preview, readOnly: true }, { confirm, discard })).toBeUndefined();
+    expect(discard).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
+    expect((await operations.pendingOperation(p))).toBeNull();
+    expect(store.get(p.id).history).toHaveLength(0);
   });
   it("非编辑响应直接返回，不重复提交确认", async () => {
     const confirm = vi.fn();

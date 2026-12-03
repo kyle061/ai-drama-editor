@@ -2230,21 +2230,21 @@
 
 /* Motion workbench: use the same thin divider on the monitor and timeline. */
 .studio-workspace.motion-studio-app {
-  --bg: #101118;
-  --panel: #171822;
-  --surface: #212331;
-  --studio-stage: #0c0d14;
-  --line: #2a2d3f;
-  --line-strong: #424662;
-  --muted: #a1a5b9;
-  --accent: #a689ff;
-  --mint: #c7b5ff;
-  --apple-blue-fill: #6447cc;
-  --apple-blue-fill-hover: #7658df;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --bg: #171719;
+  --panel: #232325;
+  --surface: #2a2a2c;
+  --studio-stage: #0b0b0c;
+  --line: #38383b;
+  --line-strong: #525257;
+  --muted: #aaaab0;
+  --accent: #2997ff;
+  --mint: #c7def7;
+  --apple-blue-fill: #0066cc;
+  --apple-blue-fill-hover: #0071e3;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 .motion-studio-app .titlebar {
-  background: #171822;
+  background: #232325;
   border-color: var(--line);
   box-shadow: none;
   min-height: 52px;
@@ -2290,7 +2290,7 @@
   border: 1px solid var(--line-strong);
   border-radius: 7px;
   background: var(--panel);
-  box-shadow: 0 12px 25px #0008;
+  box-shadow: 0 8px 20px #0005;
 }
 .motion-project-actions .button { justify-content: flex-start; text-decoration: none; }
 .motion-studio-app :is(.motion-library, .motion-inspector) {
@@ -2301,15 +2301,15 @@
 .motion-studio-app .preview-column { background: var(--studio-stage); }
 .motion-studio-app .player-stage {
   background-color: var(--studio-stage);
-  background-image: linear-gradient(#939ace12 1px, transparent 1px), linear-gradient(90deg, #939ace12 1px, transparent 1px);
+  background-image: linear-gradient(#a0a0a00c 1px, transparent 1px), linear-gradient(90deg, #a0a0a00c 1px, transparent 1px);
   background-size: 28px 28px;
 }
 .motion-studio-app .motion-stage-frame {
   position: relative;
-  border: 1px solid #57557a;
+  border: 1px solid #515156;
   border-radius: 3px;
   overflow: visible;
-  box-shadow: 0 9px 30px #0009;
+  box-shadow: 0 8px 24px #0007;
 }
 .motion-studio-app .motion-stage-frame::after {
   position: absolute;
@@ -2321,18 +2321,18 @@
   pointer-events: none;
 }
 .motion-studio-app :is(.preview-meta, .player-controls, .timeline-toolbar, .track-label-ruler, .pro-ruler) {
-  background-color: #191b27;
+  background-color: #202023;
   border-color: var(--line);
 }
 .motion-studio-app .global-playhead,
-.motion-studio-app .global-playhead > span { background: #bdabff; }
-.motion-studio-app .timeline-clip.selected { outline: 1px solid #c7b5ff; outline-offset: -1px; }
+.motion-studio-app .global-playhead > span { background: #2997ff; }
+.motion-studio-app .timeline-clip.selected { outline: 1px solid #c7def7; outline-offset: -1px; }
 .motion-studio-app .timeline-timecode,
 .motion-studio-app .monitor-current { color: var(--mint); }
 .motion-studio-app .director-mep-card {
   border-color: var(--line-strong);
   border-left: 2px solid var(--accent);
-  border-radius: 5px;
+  border-radius: 8px;
 }
 .motion-studio-app .motion-left-tabs {
   display: grid;
@@ -2358,3 +2358,28 @@
   .motion-studio-app .titlebar { height: auto; flex-wrap: wrap; padding-block: 6px; }
   .motion-studio-app .motion-topbar-controls { order: 3; width: 100%; justify-content: flex-start; }
 }
+
+.motion-studio-app :focus-visible,
+.studio-export-dialog :focus-visible {
+  outline: 2px solid #2997ff;
+  outline-offset: 2px;
+}
+
+.motion-studio-app .director-composer input {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.motion-studio-app .director-send {
+  width: 36px;
+  min-height: 36px;
+}
+
+.motion-auto-video h3,
+.motion-auto-video p {
+  margin: 0;
+}
+
+.motion-auto-video h3 { font-size: 16px; font-weight: 600; }
+.motion-auto-video .button { justify-self: start; cursor: pointer; }
+.motion-auto-video .button:has(input:disabled) { opacity: .55; cursor: progress; }

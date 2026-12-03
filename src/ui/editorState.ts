@@ -25,7 +25,7 @@ export interface ProductionDraft {
 export const emptyProductionDraft: ProductionDraft = {
   article: "",
   goal: "准确保留核心信息，开头清晰有吸引力，表达自然",
-  mode: "copilot",
+  mode: "auto",
   provider: "",
   seconds: 60,
   voice: "",

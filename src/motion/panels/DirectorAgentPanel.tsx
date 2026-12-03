@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
   ClipboardCopy,
   Code2,
   Crosshair,
-  Play,
+  Loader2,
   RotateCcw,
   Search,
   Send,
@@ -20,7 +20,6 @@ import {
   directorBatchScopeError,
   directorSelectionError,
   locateTimelineTargets,
-  planDirectorPrompt,
   resolveDirectorClipTarget,
   type AgentPersona,
   type ChatEditScope,
@@ -40,8 +39,7 @@ interface ChatMessage {
   text: string;
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
-  applied?: boolean;
-  sourceTimeline?: MotionTimeline;
+  source?: "本地规则" | "在线模型";
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -50,14 +48,14 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   selectedClipId,
   onSelectClip,
   onSeek,
-  onApproveMepBatch,
+  onApplyMepBatch,
 }: {
   timeline: MotionTimeline;
   revision: number;
   selectedClipId: string;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
-  onApproveMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, reviewedTimeline: MotionTimeline) => Promise<void>;
+  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
@@ -71,22 +69,15 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       id: "welcome",
       sender: "agent",
       agentRole: "director",
-      text: "选择作用范围（整条视频 / 选中片段 / 时间区间），用一句话描述修改；方案将先预演差异并定位到时间线，确认后才写入并可随时撤销。",
+      text: "选择整条视频、选中片段或时间区间，然后下达指令。校验通过后直接执行，已保存的改动可以定位和撤销。",
     },
   ]);
   const [showExternalMep, setShowExternalMep] = useState(false);
   const [externalMepDraft, setExternalMepDraft] = useState("");
-  const [externalReview, setExternalReview] = useState<{
-    preview: MepPreviewResult;
-    batch: MepBatchRequest | null;
-    sourceTimeline: MotionTimeline;
-  } | null>(null);
-  const externalPreview = externalReview?.preview;
-  const externalBatch = externalReview?.batch;
+  const [externalResult, setExternalResult] = useState("");
   const [copiedContext, setCopiedContext] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [approvalError, setApprovalError] = useState("");
+  const activeRequest = useRef(false);
+  const [stage, setStage] = useState<"planning" | "saving" | null>(null);
   const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
@@ -229,134 +220,55 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
   const handleSend = async () => {
     const text = promptInput.trim();
-    if (!text || sending || selectionError) return;
-    setSending(true);
+    if (!text || activeRequest.current || selectionError) return;
+    activeRequest.current = true;
+    setStage("planning");
     setSendError("");
-    const userMsg: ChatMessage = {
-      id: `u_${Date.now()}`,
-      sender: "user",
-      text,
-    };
-
+    const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
-      let plannedReply = "";
-      let plannedRole: DirectorAgentRole = activeAgent;
-      let plannedBatch: MepBatchRequest | null = null;
-      let plannedPreview: MepPreviewResult | null = null;
-      let focusSec: number | undefined;
-
-      let handledByServer = false;
-      try {
-        const res = await fetch("/__motion/director-chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: text,
-            scope,
-            targetClipId: selectedClipId,
-            rangeStart,
-            rangeEnd,
-            agentRole: activeAgent,
-            timeline,
-          }),
-        });
-        const data = res.headers.get("content-type")?.includes("application/json")
-          ? await res.json().catch(() => null)
-          : null;
-        if (res.status >= 500 || [401, 403, 429].includes(res.status)) {
-          const message = data?.error || data?.summary || `服务返回 ${res.status}`;
-          setPromptInput(text);
-          setSendError(`生成编辑方案失败（${message}），可修改指令后重试。`);
-          return;
-        }
-        if (typeof data?.summary === "string") {
-          plannedReply = data.summary;
-          plannedRole = data.agentRole || activeAgent;
-          plannedBatch = data.batch || null;
-          plannedPreview = data.preview || null;
-          if (plannedBatch) {
-            const scopeError = directorBatchScopeError(timeline, selection, plannedBatch);
-            if (scopeError) {
-              plannedReply = scopeError;
-              plannedBatch = null;
-              plannedPreview = null;
-            }
-          }
-          const targetId = plannedPreview?.changes[0]?.targetId;
-          const target = resolveDirectorClipTarget(timeline, targetId)?.clip
-            ?? timeline.subtitleTrack.find((cue) => cue.id === targetId);
-          focusSec = target?.start;
-          handledByServer = true;
-        }
-      } catch {
-        // A static or offline editor can use the local planner.
-      }
-
-      if (!handledByServer) {
-        const planned = planDirectorPrompt({
-          timeline,
-          revision,
-          agentRole: activeAgent,
+      const res = await fetch("/__motion/director-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           prompt: text,
-          selectedClipId,
           scope,
-          rangeStartSec: rangeStart,
-          rangeEndSec: rangeEnd,
-        });
-        plannedReply = planned.reply;
-        plannedRole = planned.agentRole;
-        plannedBatch = planned.batch;
-        plannedPreview = planned.preview;
-        focusSec = planned.focusSec;
+          targetClipId: selectedClipId,
+          rangeStart,
+          rangeEnd,
+          agentRole: activeAgent,
+          timeline,
+        }),
+      });
+      const data = res.headers.get("content-type")?.includes("application/json")
+        ? await res.json()
+        : null;
+      if (!res.ok) {
+        throw new Error(data?.error || data?.summary || `剪辑服务返回 ${res.status}`);
       }
+      if (!data?.ok || !data.batch || !data.preview?.ok || !data.preview.changes.length) {
+        throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
+      }
+      const scopeError = directorBatchScopeError(timeline, selection, data.batch);
+      if (scopeError) throw new Error(scopeError);
 
+      setStage("saving");
+      await onApplyMepBatch(data.batch, data.preview, timeline);
       setPromptInput("");
-      if (typeof focusSec === "number") {
-        onSeek(focusSec);
-      }
       const agentMsg: ChatMessage = {
-        id: `a_${Date.now() + 1}`,
+        id: crypto.randomUUID(),
         sender: "agent",
-        agentRole: plannedRole,
-        text: plannedReply,
-        batch: plannedBatch,
-        preview: plannedPreview,
-        applied: false,
-        sourceTimeline: timeline,
+        agentRole: data.agentRole || activeAgent,
+        text: data.summary,
+        batch: data.batch,
+        preview: data.preview,
+        source: data.source === "local-planner" ? "本地规则" : "在线模型",
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleCancelProposal = (msgId: string) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? { ...m, batch: null, preview: null, text: `${m.text}（已取消，工程版本保持不变）` }
-          : m,
-      ),
-    );
-  };
-
-  const handleApproveMessage = async (msg: ChatMessage) => {
-    if (!msg.batch || !msg.preview || applying) return;
-    if (msg.sourceTimeline !== timeline || msg.batch.baseRevision !== revision) {
-      setApprovalError("工程已变化，请重新生成方案。");
-      return;
-    }
-    setApprovalError("");
-    setApplying(true);
-    try {
-      await onApproveMepBatch(msg.batch, msg.preview, msg.sourceTimeline);
-      setMessages((previous) =>
-        previous.map((item) => item.id === msg.id ? { ...item, applied: true } : item),
-      );
     } catch (error) {
-      setApprovalError(error instanceof Error ? error.message : "修改未确认，请检查工程。");
+      setSendError(error instanceof Error ? error.message : "剪辑执行失败，请查看时间线和版本记录。");
     } finally {
-      setApplying(false);
+      activeRequest.current = false;
+      setStage(null);
     }
   };
 
@@ -369,36 +281,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     }
   };
 
-  const handlePreviewExternalMep = () => {
+  const handleExecuteExternalMep = async () => {
+    const text = externalMepDraft.trim();
+    if (!text || activeRequest.current) return;
+    activeRequest.current = true;
+    setStage("saving");
+    setSendError("");
+    setExternalResult("");
     try {
-      const cleaned = externalMepDraft
-        .trim()
-        .replace(/^```(?:json)?\s*/i, "")
-        .replace(/\s*```$/, "");
-      const parsed = JSON.parse(cleaned);
-      const preview = previewMepBatch(timeline, revision, parsed);
-      setExternalReview({
-        preview,
-        batch: preview.ok ? (parsed as MepBatchRequest) : null,
-        sourceTimeline: timeline,
-      });
-    } catch (err) {
-      setExternalReview({
-        batch: null,
-        sourceTimeline: timeline,
-        preview: {
-          ok: false,
-          error: err instanceof Error ? err.message : "JSON 解析失败",
-          baseRevision: -1,
-          currentRevision: revision,
-          nextRevision: revision,
-          durationBeforeSec: timeline.durationSec,
-          durationAfterSec: timeline.durationSec,
-          durationDeltaSec: 0,
-          changes: [],
-          issues: [],
-        },
-      });
+      const batch = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+      const preview = previewMepBatch(timeline, revision, batch);
+      if (!preview.ok || !preview.changes.length) {
+        throw new Error(preview.error || "批次中没有可执行的改动。");
+      }
+      await onApplyMepBatch(batch, preview, timeline);
+      setExternalMepDraft("");
+      setExternalResult(`已保存 ${preview.changes.length} 项改动，可通过撤销恢复。`);
+    } catch (error) {
+      setSendError(error instanceof Error ? error.message : "外部批次执行失败。");
+    } finally {
+      activeRequest.current = false;
+      setStage(null);
     }
   };
 
@@ -544,6 +447,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             type="button"
             className="director-prefill-pill"
             title="预填指令到输入框，可修改后再发送"
+            disabled={Boolean(stage)}
             onClick={() => setPromptInput(act.prompt)}
           >
             <Sparkles size={11} />
@@ -552,7 +456,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         ))}
       </div>
 
-      {/* Chat Thread + Reviewable MEP Proposal Cards */}
+      {/* Chat thread and saved changes */}
       <div className="director-chat-log" aria-live="polite">
         {messages.map((msg) => (
           <div key={msg.id} className={`director-msg ${msg.sender}`}>
@@ -602,58 +506,23 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                     })}
                   </ul>
                 )}
-                {msg.preview.ok && (
-                  <div className="director-mep-actions">
-                    {msg.applied ? (
-                      <span className="director-mep-applied">
-                        <CheckCircle2 size={13} /> 已原子执行并记录审计回执
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="button subtle small"
-                          disabled={applying}
-                          onClick={() => handleCancelProposal(msg.id)}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="button primary small"
-                          disabled={applying}
-                          onClick={() => void handleApproveMessage(msg)}
-                        >
-                          <Play size={12} /> {applying ? "正在保存…" : `确认应用（${msg.batch.ops.length} 项）`}
-                        </button>
-                      </>
-                    )}
-                  </div>
-                )}
+                <div className="director-mep-actions">
+                  <span className="director-mep-applied">
+                    <CheckCircle2 size={13} /> {msg.source} · 已执行并保存
+                  </span>
+                </div>
               </div>
             )}
           </div>
         ))}
       </div>
 
-      {/* Retryable Error Banner (preserves user input without auto-retrying) */}
-      {sendError && (
-        <div className="media-error-box" role="alert">
-          <div className="row between" style={{ gap: 6 }}>
-            <span style={{ fontSize: 11 }}>{sendError}</span>
-            <button
-              type="button"
-              className="button small"
-              onClick={() => void handleSend()}
-              disabled={Boolean(selectionError) || !promptInput.trim() || sending}
-            >
-              <RotateCcw size={11} /> 重试
-            </button>
-          </div>
-        </div>
+      {stage && (
+        <p className="motion-empty-tip" role="status">
+          {stage === "planning" ? "正在生成剪辑指令…" : "正在校验并保存改动…"}
+        </p>
       )}
-
-      {approvalError && <p className="warning" role="alert">{approvalError}</p>}
+      {sendError && <p className="warning" role="alert">{sendError}</p>}
 
       {/* Prompt Composer */}
       <form
@@ -666,16 +535,18 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <input
           type="text"
           value={promptInput}
+          disabled={Boolean(stage)}
           onChange={(e) => setPromptInput(e.target.value)}
           placeholder={`向${persona.name}下达剪辑指令…`}
         />
         <button
           type="submit"
-          className="button primary small"
-          disabled={!promptInput.trim() || sending || Boolean(selectionError)}
-          aria-label="发送导演指令"
+          className="button primary small director-send"
+          title="执行导演指令"
+          disabled={!promptInput.trim() || Boolean(stage) || Boolean(selectionError)}
+          aria-label="执行导演指令"
         >
-          <Send size={13} />
+          {stage ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
         </button>
       </form>
 
@@ -745,59 +616,23 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             </button>
             <textarea
               rows={4}
-              disabled={applying}
+              disabled={Boolean(stage)}
               value={externalMepDraft}
               onChange={(e) => {
                 setExternalMepDraft(e.target.value);
-                setExternalReview(null);
+                setExternalResult("");
               }}
               placeholder='粘贴外部 AI 返回的 {"protocolVersion":"mep/1.0","baseRevision":...,"ops":[...]}'
             />
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="button small"
-                disabled={!externalMepDraft.trim()}
-                onClick={handlePreviewExternalMep}
-              >
-                干跑校验
-              </button>
-              {externalReview && externalPreview?.ok && externalBatch && (
-                <button
-                  type="button"
-                  className="button primary small"
-                  disabled={applying}
-                  onClick={async () => {
-                    if (externalReview.sourceTimeline !== timeline || externalBatch.baseRevision !== revision) {
-                      setApprovalError("工程已变化，请重新干跑校验。");
-                      return;
-                    }
-                    setApprovalError("");
-                    setApplying(true);
-                    try {
-                      await onApproveMepBatch(externalBatch, externalPreview, externalReview.sourceTimeline);
-                      setExternalMepDraft("");
-                      setExternalReview(null);
-                    } catch (error) {
-                      setApprovalError(error instanceof Error ? error.message : "修改未确认，请检查工程。");
-                    } finally {
-                      setApplying(false);
-                    }
-                  }}
-                >
-                  确认应用 ({externalBatch.ops.length} 步)
-                </button>
-              )}
-            </div>
-            {externalPreview && (
-              <div
-                className={`director-mep-status ${externalPreview.ok ? "ok" : "err"}`}
-              >
-                {externalPreview.ok
-                  ? `校验通过：${externalPreview.changes.length} 项原子操作准备就绪`
-                  : externalPreview.error}
-              </div>
-            )}
+            <button
+              type="button"
+              className="button primary small"
+              disabled={Boolean(stage) || !externalMepDraft.trim()}
+              onClick={() => void handleExecuteExternalMep()}
+            >
+              执行外部剪辑指令
+            </button>
+            {externalResult && <div className="director-mep-status ok" role="status">{externalResult}</div>}
           </div>
         )}
       </div>

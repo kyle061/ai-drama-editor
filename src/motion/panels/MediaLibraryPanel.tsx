@@ -11,6 +11,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { MotionTimeline } from "../schema";
+import type { MotionAssetRecord } from "../../server/motionWorkspace";
 
 export interface WorkspaceMediaAsset {
   id: string;
@@ -30,6 +31,25 @@ export interface WorkspaceMediaAsset {
   srtText?: string;
 }
 
+export function workspaceMediaAsset(record: MotionAssetRecord): WorkspaceMediaAsset {
+  const { probe } = record;
+  return {
+    id: record.id,
+    name: record.name,
+    kind: record.kind,
+    src: record.url,
+    sizeBytes: probe.sizeBytes,
+    durationSec: record.kind === "image" ? 4 : probe.durationSec || undefined,
+    width: probe.width || undefined,
+    height: probe.height || undefined,
+    fps: probe.fps || undefined,
+    codec: [probe.videoCodec, probe.audioCodec].filter(Boolean).join("/") || undefined,
+    mode: record.mode,
+    missing: record.missing,
+    ext: /\.[^.]+$/.exec(record.name.toLowerCase())?.[0] || "",
+  };
+}
+
 export interface BatchImportError {
   fileName: string;
   reason: string;
@@ -46,7 +66,7 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function fileToBase64(file: File): Promise<string> {
+export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
@@ -55,10 +75,7 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
-async function tryUploadToDisk(
-  file: File,
-  ext: string,
-): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
+async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
   if (file.size > 48 * 1024 * 1024) return null;
   try {
     const dataBase64 = await fileToBase64(file);
@@ -77,36 +94,8 @@ async function tryUploadToDisk(
         },
       };
     }
-    const probe = data.probe || {};
-    const kind: WorkspaceMediaAsset["kind"] =
-      IMAGE_EXTS.has(ext)
-        ? "image"
-        : AUDIO_EXTS.has(ext)
-          ? "audio"
-          : "video";
-    const codec = [probe.videoCodec, probe.audioCodec]
-      .filter(Boolean)
-      .join("/");
     return {
-      asset: {
-        id: data.asset?.id || `ast_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name: data.name || file.name,
-        kind,
-        src: data.url,
-        sizeBytes: probe.sizeBytes || file.size,
-        durationSec:
-          kind === "image"
-            ? 4
-            : Number(probe.durationSec || 0) || undefined,
-        width: probe.width || undefined,
-        height: probe.height || undefined,
-        fps: probe.fps || undefined,
-        codec: codec || undefined,
-        mode: "copy",
-        deduplicated: Boolean(data.deduplicated),
-        missing: false,
-        ext,
-      },
+      asset: { ...workspaceMediaAsset(data.asset), deduplicated: Boolean(data.deduplicated) },
     };
   } catch {
     return null;
@@ -300,7 +289,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
       const dotIdx = file.name.lastIndexOf(".");
       const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
       if (!SUB_EXTS.has(ext) && (VIDEO_EXTS.has(ext) || IMAGE_EXTS.has(ext) || AUDIO_EXTS.has(ext))) {
-        const diskRes = await tryUploadToDisk(file, ext);
+        const diskRes = await tryUploadToDisk(file);
         if (diskRes) {
           if (diskRes.asset) valid.push(diskRes.asset);
           if (diskRes.error) errors.push(diskRes.error);
@@ -328,21 +317,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
       if (!res.ok) {
         onAssetsAdded([], [{ fileName: trimmed, reason: data.error || "文件夹链接失败" }]);
       } else {
-        const linked: WorkspaceMediaAsset[] = (data.linked || []).map((rec: any) => ({
-          id: rec.id,
-          name: rec.name,
-          kind: rec.kind,
-          src: rec.url,
-          sizeBytes: rec.probe?.sizeBytes || 0,
-          durationSec: rec.probe?.durationSec || undefined,
-          width: rec.probe?.width || undefined,
-          height: rec.probe?.height || undefined,
-          fps: rec.probe?.fps || undefined,
-          codec: [rec.probe?.videoCodec, rec.probe?.audioCodec].filter(Boolean).join("/"),
-          mode: "linked",
-          missing: false,
-          ext: rec.name.includes(".") ? rec.name.slice(rec.name.lastIndexOf(".")) : "",
-        }));
+        const linked: WorkspaceMediaAsset[] = (data.linked || []).map(workspaceMediaAsset);
         const errs: BatchImportError[] = (data.errors || []).map((e: any) => ({
           fileName: e.file,
           reason: e.error,
@@ -367,29 +342,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
       });
       const data = await res.json();
       if (res.ok && data.asset) {
-        onAssetsAdded(
-          [
-            {
-              id: data.asset.id,
-              name: data.asset.name,
-              kind: data.asset.kind,
-              src: data.asset.url,
-              sizeBytes: data.asset.probe?.sizeBytes || 0,
-              durationSec: data.asset.probe?.durationSec,
-              width: data.asset.probe?.width,
-              height: data.asset.probe?.height,
-              codec: [data.asset.probe?.videoCodec, data.asset.probe?.audioCodec]
-                .filter(Boolean)
-                .join("/"),
-              mode: data.asset.mode,
-              missing: false,
-              ext: data.asset.name.includes(".")
-                ? data.asset.name.slice(data.asset.name.lastIndexOf("."))
-                : "",
-            },
-          ],
-          [],
-        );
+        onAssetsAdded([workspaceMediaAsset(data.asset)], []);
         setRelinkId(null);
         setRelinkPath("");
       } else {
