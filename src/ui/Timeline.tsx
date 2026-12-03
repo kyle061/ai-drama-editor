@@ -13,6 +13,7 @@ import {
   Music2,
   Captions,
   Scissors,
+  MousePointer2,
   Trash2,
   Undo2,
   Redo2,
@@ -26,6 +27,7 @@ import {
   LockKeyholeOpen,
   Volume2,
   VolumeX,
+  Check,
 } from "lucide-react";
 import type {
   Project,
@@ -80,7 +82,7 @@ function animateTimelineChange(
   reduceMotion: boolean,
   deltaY: number,
 ) {
-  const outline = { outlineColor: "#9ee5c7", outlineWidth: "2px" };
+  const outline = { outlineColor: "#64d2ff", outlineWidth: "2px" };
   let from: Keyframe = outline;
   let to: Keyframe = { outlineColor: "transparent", outlineWidth: "2px" };
   if (!reduceMotion && item.before && item.after) {
@@ -124,6 +126,18 @@ export function Timeline(p: Props) {
   const [zoom, setZoom] = useState(1),
     [width, setWidth] = useState(760),
     [snap, setSnap] = useState(true),
+    [tool, setTool] = useState<"select" | "blade">("select"),
+    [intent, setIntent] = useState<"split" | "delete" | "duplicate" | null>(
+      null,
+    ),
+    [hover, setHover] = useState<{
+      x: number;
+      ms: number;
+      track: string;
+      layer: number;
+    } | null>(null),
+    [hoveredClipId, setHoveredClipId] = useState(""),
+    [toast, setToast] = useState<{ id: number; text: string } | null>(null),
     [drop, setDrop] = useState<{
       track: string;
       layer: number;
@@ -134,6 +148,35 @@ export function Timeline(p: Props) {
       start: number;
       end: number;
     } | null>(null);
+  const toastTimer = useRef<number>();
+  const notifyEdit = (text: string) => {
+    window.clearTimeout(toastTimer.current);
+    const id = Date.now();
+    setToast({ id, text });
+    toastTimer.current = window.setTimeout(() => setToast(null), 1800);
+  };
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        p.disabled ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        /INPUT|TEXTAREA|SELECT|BUTTON/.test(
+          (e.target as HTMLElement)?.tagName || "",
+        ) ||
+        (e.target as HTMLElement)?.isContentEditable ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      const k = e.key.toLowerCase();
+      if (k === "v") setTool("select");
+      else if (k === "b") setTool("blade");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [p.disabled]);
   const [scrollY, setScrollY] = useState(0);
   const [scrollX, setScrollX] = useState(0);
   const [settledReceipt, setSettledReceipt] = useState("");
@@ -344,7 +387,8 @@ export function Timeline(p: Props) {
     p.playhead > selected.timelineInMs + 40 &&
     p.playhead < selected.timelineInMs + clipDurationMs(selected) - 40;
   const split = () => {
-    if (selected)
+    if (selected) {
+      notifyEdit("已在播放位置分割");
       void p.onEdit(
         [
           {
@@ -356,6 +400,30 @@ export function Timeline(p: Props) {
         ],
         "分割片段",
       );
+    }
+  };
+  const splitAt = (clip: Clip, atMs: number) => {
+    if (
+      p.disabled ||
+      clip.locked ||
+      atMs <= clip.timelineInMs + 40 ||
+      atMs >= clip.timelineInMs + clipDurationMs(clip) - 40
+    )
+      return;
+    notifyEdit(`已剪开 · ${short(atMs)}`);
+    p.onSelect(clip.id);
+    p.onSeek(atMs);
+    void p.onEdit(
+      [
+        {
+          type: "split",
+          clipId: clip.id,
+          atMs: Math.round(atMs),
+          rightId: "clip_" + crypto.randomUUID(),
+        },
+      ],
+      "分割片段",
+    );
   };
   const lanes = [
     ...Array.from({ length: maxLayer + 1 }, (_, i) => ({
@@ -521,7 +589,8 @@ export function Timeline(p: Props) {
     const d = dragRef.current;
     dragRef.current = null;
     e.currentTarget.releasePointerCapture(e.pointerId);
-    if (trim.start !== d.source || trim.end !== d.out)
+    if (trim.start !== d.source || trim.end !== d.out) {
+      notifyEdit(`已裁切 · ${short(trim.end - trim.start)}`);
       void p.onEdit(
         [
           {
@@ -533,8 +602,19 @@ export function Timeline(p: Props) {
         ],
         "拖动裁切片段",
       );
+    }
     setTrim(null);
   }
+  const hoverClip =
+    hover &&
+    p.project.clips.find(
+      (c) =>
+        matches(c, hover.track, hover.layer) &&
+        !c.locked &&
+        hover.ms > c.timelineInMs + 40 &&
+        hover.ms < c.timelineInMs + clipDurationMs(c) - 40,
+    );
+  const razorActive = tool === "blade" && !!hoverClip && !p.disabled;
   return (
     <section
       className="timeline pro-timeline timeline-workspace"
@@ -551,6 +631,35 @@ export function Timeline(p: Props) {
           </div>
         </div>
         <div className="timeline-tools" role="group" aria-label="编辑工具">
+          <div
+            className="timeline-tool-group timeline-mode-switch"
+            role="group"
+            aria-label="操作模式"
+          >
+            <button
+              className={"icon-button " + (tool === "select" ? "active" : "")}
+              title="选择与拖动（V）"
+              aria-label="选择工具"
+              aria-pressed={tool === "select"}
+              onClick={() => setTool("select")}
+            >
+              <MousePointer2 />
+            </button>
+            <button
+              className={
+                "timeline-tool timeline-blade-toggle " +
+                (tool === "blade" ? "active" : "")
+              }
+              title="剃刀剪辑模式：悬停预览切口，点击直接剪开（B）"
+              aria-label="剃刀剪辑工具"
+              aria-pressed={tool === "blade"}
+              disabled={p.disabled}
+              onClick={() => setTool(tool === "blade" ? "select" : "blade")}
+            >
+              <Scissors />
+              <span>剃刀</span>
+            </button>
+          </div>
           <div
             className="timeline-tool-group"
             role="group"
@@ -584,7 +693,11 @@ export function Timeline(p: Props) {
               className="timeline-tool"
               disabled={p.disabled || !canSplit}
               onClick={split}
-              title="分割（S）"
+              onMouseEnter={() => canSplit && setIntent("split")}
+              onMouseLeave={() => setIntent(null)}
+              onFocus={() => canSplit && setIntent("split")}
+              onBlur={() => setIntent(null)}
+              title="在播放位置分割（S）"
               aria-label="分割片段"
             >
               <Scissors />
@@ -595,9 +708,19 @@ export function Timeline(p: Props) {
               title="复制片段"
               aria-label="复制片段"
               disabled={p.disabled || !selected || selected.locked}
+              onMouseEnter={() =>
+                selected && !selected.locked && setIntent("duplicate")
+              }
+              onMouseLeave={() => setIntent(null)}
+              onFocus={() =>
+                selected && !selected.locked && setIntent("duplicate")
+              }
+              onBlur={() => setIntent(null)}
               onClick={() => {
-                if (selected)
+                if (selected) {
+                  notifyEdit("已复制片段");
                   void p.onAction("duplicate", { clipId: selected.id });
+                }
               }}
             >
               <Copy />
@@ -609,12 +732,28 @@ export function Timeline(p: Props) {
               disabled={
                 p.disabled || !selected || selected.locked || selected.mustKeep
               }
+              onMouseEnter={() =>
+                selected &&
+                !selected.locked &&
+                !selected.mustKeep &&
+                setIntent("delete")
+              }
+              onMouseLeave={() => setIntent(null)}
+              onFocus={() =>
+                selected &&
+                !selected.locked &&
+                !selected.mustKeep &&
+                setIntent("delete")
+              }
+              onBlur={() => setIntent(null)}
               onClick={() => {
-                if (selected)
+                if (selected) {
+                  notifyEdit("已删除片段");
                   void p.onEdit(
                     [{ type: "delete", clipId: selected.id, ripple: true }],
                     "删除片段",
                   );
+                }
               }}
             >
               <Trash2 />
@@ -773,7 +912,12 @@ export function Timeline(p: Props) {
           <div
             className="timeline-canvas"
             style={{ width: canvas }}
+            data-tool={tool}
             data-action-moving={moving || undefined}
+            onPointerLeave={() => {
+              setHover(null);
+              setHoveredClipId("");
+            }}
           >
             {(!targetTrack ||
               !lanes.some(({ track, layer }) => actionOnLane(track, layer))) &&
@@ -818,14 +962,34 @@ export function Timeline(p: Props) {
                 data-layer={layer}
                 data-timeline-lane={`${track}-${layer}`}
                 style={{ backgroundSize: `${tick * pps}px 100%` }}
-                onClick={(e) =>
-                  p.onSeek(
+                onPointerMove={(e) => {
+                  if (e.pointerType === "touch" || dragRef.current) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const x = Math.max(0, e.clientX - rect.left);
+                  const ms = Math.round((x / pps) * 1000);
+                  setHover({ x, ms, track, layer });
+                }}
+                onClick={(e) => {
+                  const ms =
                     ((e.clientX -
                       e.currentTarget.getBoundingClientRect().left) /
                       pps) *
-                      1000,
-                  )
-                }
+                    1000;
+                  if (tool === "blade" && !p.disabled) {
+                    const targetBladeClip = p.project.clips.find(
+                      (c) =>
+                        matches(c, track, layer) &&
+                        !c.locked &&
+                        ms > c.timelineInMs + 40 &&
+                        ms < c.timelineInMs + clipDurationMs(c) - 40,
+                    );
+                    if (targetBladeClip) {
+                      splitAt(targetBladeClip, ms);
+                      return;
+                    }
+                  }
+                  p.onSeek(ms);
+                }}
                 onDragOver={(e) => {
                   if (track === "subtitle" || p.disabled) return;
                   e.preventDefault();
@@ -924,18 +1088,46 @@ export function Timeline(p: Props) {
                         const a = p.project.assets.find(
                             (a) => a.id === c.assetId,
                           ),
-                          currentTrim = trim?.id === c.id ? trim : null;
+                          currentTrim = trim?.id === c.id ? trim : null,
+                          clipLeft = (c.timelineInMs / 1000) * pps,
+                          clipWidth = Math.max(
+                            6,
+                            ((currentTrim
+                              ? currentTrim.end - currentTrim.start
+                              : clipDurationMs(c)) /
+                              1000) *
+                              pps,
+                          ),
+                          isSelected = p.selected === c.id,
+                          clipCanSplit =
+                            !p.disabled &&
+                            !c.locked &&
+                            p.playhead > c.timelineInMs + 40 &&
+                            p.playhead <
+                              c.timelineInMs + clipDurationMs(c) - 40,
+                          showSplitGuide = isSelected && clipCanSplit,
+                          splitLeft =
+                            ((p.playhead - c.timelineInMs) / 1000) * pps,
+                          clipIntentClass =
+                            isSelected && intent === "delete"
+                              ? " clip-intent-delete"
+                              : isSelected && intent === "duplicate"
+                                ? " clip-intent-duplicate"
+                                : isSelected && intent === "split"
+                                  ? " clip-intent-split"
+                                  : "";
                         return (
                           <div
                             role="button"
                             tabIndex={0}
                             data-clip-id={c.id}
                             aria-label={"片段 " + (a?.name || c.id)}
-                            aria-pressed={p.selected === c.id}
+                            aria-pressed={isSelected}
                             className={
                               "timeline-clip " +
-                              (p.selected === c.id ? "selected " : "") +
-                              (c.locked ? "locked" : "")
+                              (isSelected ? "selected " : "") +
+                              (c.locked ? "locked" : "") +
+                              clipIntentClass
                             }
                             key={c.id}
                             title={
@@ -943,8 +1135,20 @@ export function Timeline(p: Props) {
                                 ? `${a.name} · ${short(clipDurationMs(c))}`
                                 : "素材缺失"
                             }
-                            draggable={!p.disabled && !c.locked}
+                            draggable={
+                              !p.disabled && !c.locked && tool === "select"
+                            }
+                            onMouseEnter={() => setHoveredClipId(c.id)}
+                            onMouseLeave={() =>
+                              setHoveredClipId((prev) =>
+                                prev === c.id ? "" : prev,
+                              )
+                            }
                             onDragStart={(e) => {
+                              if (tool === "blade") {
+                                e.preventDefault();
+                                return;
+                              }
                               dragId.current = c.id;
                               e.dataTransfer.setData("text/jingxu-clip", c.id);
                               e.dataTransfer.effectAllowed = "move";
@@ -955,18 +1159,27 @@ export function Timeline(p: Props) {
                               setDrop(null);
                             }}
                             style={{
-                              left: (c.timelineInMs / 1000) * pps,
-                              width: Math.max(
-                                6,
-                                ((currentTrim
-                                  ? currentTrim.end - currentTrim.start
-                                  : clipDurationMs(c)) /
-                                  1000) *
-                                  pps,
-                              ),
+                              left: clipLeft,
+                              width: clipWidth,
                             }}
                             onClick={(e) => {
                               e.stopPropagation();
+                              if (tool === "blade" && !p.disabled) {
+                                const rect =
+                                  e.currentTarget.getBoundingClientRect();
+                                const clickMs =
+                                  c.timelineInMs +
+                                  ((e.clientX - rect.left) / pps) * 1000;
+                                if (
+                                  !c.locked &&
+                                  clickMs > c.timelineInMs + 40 &&
+                                  clickMs <
+                                    c.timelineInMs + clipDurationMs(c) - 40
+                                ) {
+                                  splitAt(c, clickMs);
+                                  return;
+                                }
+                              }
                               p.onSelect(c.id);
                             }}
                             onKeyDown={(e) => {
@@ -1005,7 +1218,40 @@ export function Timeline(p: Props) {
                               )}
                               <span>{a?.name || "素材缺失"}</span>
                             </div>
-                            {!c.locked && (
+                            {showSplitGuide && (
+                              <div
+                                className="clip-split-intent"
+                                data-active={
+                                  intent === "split" ? "true" : undefined
+                                }
+                                style={{ left: splitLeft }}
+                                aria-hidden="true"
+                              >
+                                <span className="clip-split-pill">
+                                  <Scissors size={11} />
+                                  {intent === "split"
+                                    ? "准备在此分割 · S"
+                                    : "可分割"}
+                                </span>
+                              </div>
+                            )}
+                            {isSelected && intent === "delete" && (
+                              <span
+                                className="clip-intent-badge delete"
+                                aria-hidden="true"
+                              >
+                                将波纹删除
+                              </span>
+                            )}
+                            {isSelected && intent === "duplicate" && (
+                              <span
+                                className="clip-intent-badge duplicate"
+                                aria-hidden="true"
+                              >
+                                +1 将复制
+                              </span>
+                            )}
+                            {!c.locked && tool === "select" && (
                               <>
                                 <span
                                   className="trim-handle start"
@@ -1057,6 +1303,92 @@ export function Timeline(p: Props) {
                           </div>
                         );
                       })}
+                {p.project.clips
+                  .filter(
+                    (c) =>
+                      matches(c, track, layer) &&
+                      !c.locked &&
+                      !p.disabled &&
+                      tool === "select" &&
+                      !trim &&
+                      (hoveredClipId === c.id || p.selected === c.id) &&
+                      clipDurationMs(c) * (pps / 1000) >= 120,
+                  )
+                  .map((c) => {
+                    const clipLeft = (c.timelineInMs / 1000) * pps;
+                    const clipWidth = (clipDurationMs(c) / 1000) * pps;
+                    const clipCanSplit =
+                      p.playhead > c.timelineInMs + 40 &&
+                      p.playhead < c.timelineInMs + clipDurationMs(c) - 40;
+                    return (
+                      <div
+                        key={"hud-" + c.id}
+                        className="clip-floating-hud"
+                        style={{
+                          left: clipLeft + clipWidth - 8,
+                        }}
+                        onMouseEnter={() => setHoveredClipId(c.id)}
+                        onMouseLeave={() => {
+                          setHoveredClipId((prev) =>
+                            prev === c.id ? "" : prev,
+                          );
+                          setIntent(null);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {clipCanSplit && (
+                          <button
+                            type="button"
+                            title="在播放位置分割（S）"
+                            aria-label="快捷分割此片段"
+                            onMouseEnter={() => setIntent("split")}
+                            onMouseLeave={() => setIntent(null)}
+                            onClick={() => splitAt(c, p.playhead)}
+                          >
+                            <Scissors size={12} />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="复制此片段"
+                          aria-label="快捷复制此片段"
+                          onMouseEnter={() => setIntent("duplicate")}
+                          onMouseLeave={() => setIntent(null)}
+                          onClick={() => {
+                            notifyEdit("已复制片段");
+                            void p.onAction("duplicate", { clipId: c.id });
+                          }}
+                        >
+                          <Copy size={12} />
+                        </button>
+                        {!c.mustKeep && (
+                          <button
+                            type="button"
+                            className="danger"
+                            title="波纹删除此片段"
+                            aria-label="快捷删除此片段"
+                            onMouseEnter={() => setIntent("delete")}
+                            onMouseLeave={() => setIntent(null)}
+                            onClick={() => {
+                              notifyEdit("已删除片段");
+                              void p.onEdit(
+                                [
+                                  {
+                                    type: "delete",
+                                    clipId: c.id,
+                                    ripple: true,
+                                  },
+                                ],
+                                "删除片段",
+                              );
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 {track === "subtitle"
                   ? leavingCues.map(({ item, ...range }) => (
                       <div
@@ -1098,14 +1430,54 @@ export function Timeline(p: Props) {
                     style={{ left: (drop.time / 1000) * pps }}
                   />
                 )}
+                {razorActive &&
+                  hover?.track === track &&
+                  hover.layer === layer && (
+                    <div
+                      className="timeline-razor-guide"
+                      style={{ left: hover.x }}
+                      aria-hidden="true"
+                    >
+                      <span className="timeline-razor-pill">
+                        <Scissors size={12} />
+                        点击剪开 · {short(hover.ms)}
+                      </span>
+                    </div>
+                  )}
               </div>
             ))}
+            {hover && !trim && (
+              <div
+                className={
+                  "timeline-skimmer" + (razorActive ? " is-razor" : "")
+                }
+                style={{ left: hover.x }}
+                aria-hidden="true"
+              >
+                {!razorActive && (
+                  <span className="timeline-skimmer-badge mono">
+                    {short(hover.ms)}
+                  </span>
+                )}
+              </div>
+            )}
             <div
               className="global-playhead"
               style={{ left: (p.playhead / 1000) * pps }}
             >
               <span />
             </div>
+            {toast && (
+              <div
+                key={toast.id}
+                className="timeline-edit-toast"
+                role="status"
+                aria-live="polite"
+              >
+                <Check size={13} aria-hidden="true" />
+                <span>{toast.text}</span>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1119,13 +1491,18 @@ export function Timeline(p: Props) {
         {p.temporary && (
           <span className="timeline-temporary">暂存 · 未保存</span>
         )}
-        {(trim || selected) && (
+        {(trim || selected || tool === "blade") && (
           <span className="timeline-tip">
-            {trim ? "松开以应用裁切" : "拖动片段调整位置，拖动边缘裁切"}
+            {trim
+              ? "松开以应用裁切"
+              : tool === "blade"
+                ? "剃刀模式：在片段上移动悬停预览切口，点击直接剪开（按 V 返回选择）"
+                : "拖动片段调整位置，拖动边缘裁切，悬停工具按钮预览剪辑位置"}
           </span>
         )}
         <span className="timeline-footer-help">
-          <kbd>空格</kbd> 播放 <kbd>← →</kbd> 逐帧 <kbd>S</kbd> 分割
+          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割 <kbd>空格</kbd>{" "}
+          播放
         </span>
       </div>
     </section>

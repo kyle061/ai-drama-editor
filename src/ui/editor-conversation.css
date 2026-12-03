@@ -81,16 +81,18 @@
   justify-content: flex-start;
   gap: 9px;
   min-height: 34px;
-  padding: 4px 5px;
+  padding: 6px 8px;
   border-color: transparent;
-  border-radius: 5px;
+  border-radius: 8px;
   color: var(--text);
   text-align: left;
   background: transparent;
+  box-shadow: none;
 }
 
 .conversation-starters .button:hover:enabled {
-  background: var(--surface);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
 }
 
 .conversation-starters .button > svg {
@@ -136,12 +138,13 @@
 }
 
 .conversation-request {
-  margin-inline-start: 12px;
-  padding: 8px 10px;
-  border-radius: var(--studio-radius) var(--studio-radius) 3px
-    var(--studio-radius);
-  background: var(--surface);
+  margin-inline-start: 16px;
+  padding: 9px 12px;
+  border: 1px solid rgba(10, 132, 255, 0.32);
+  border-radius: 14px 14px 4px 14px;
+  background: rgba(10, 132, 255, 0.2);
   color: var(--text);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.14);
 }
 
 .conversation-message-state {
@@ -158,7 +161,7 @@
 
 .conversation-message[data-state="paused"] .conversation-message-state,
 .conversation-message[data-state="failed"] .conversation-message-state {
-  color: #edc68e;
+  color: var(--studio-warning, #ff9f0a);
 }
 
 .conversation-message .conversation-task-steps {
@@ -202,15 +205,17 @@
   min-height: 46px;
   justify-content: flex-start;
   gap: 8px;
-  padding: 6px 9px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
-  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  padding: 7px 11px;
+  border: 1px solid rgba(10, 132, 255, 0.42);
+  background: rgba(10, 132, 255, 0.16);
   color: var(--mint);
   text-align: start;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
 }
 
 .conversation-preview-action > .button.primary:hover:enabled {
-  background: color-mix(in srgb, var(--accent) 19%, var(--panel));
+  background: rgba(10, 132, 255, 0.24);
+  border-color: rgba(10, 132, 255, 0.6);
 }
 
 .conversation-preview-action > .button > svg {
@@ -264,14 +269,20 @@
 }
 
 .conversation-draft {
-  border: 1px solid var(--line);
-  border-radius: var(--studio-radius, 8px);
-  background: var(--bg);
-  transition: border-color 130ms;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 12px;
+  background: rgba(11, 11, 13, 0.72);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
 }
 
 .conversation-draft:focus-within {
   border-color: var(--accent);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.28),
+    0 0 0 3px rgba(10, 132, 255, 0.2);
 }
 
 .editor-conversation .conversation-composer textarea {

@@ -70,7 +70,7 @@ async function openWindow() {
     minWidth: 900,
     minHeight: 680,
     title: "AI Auto Studio · 视频剪辑工作台",
-    backgroundColor: "#111214",
+    backgroundColor: "#141416",
     autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true,

@@ -93,8 +93,9 @@
 .production-page .production-history {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--studio-radius);
+  border-radius: var(--studio-radius-lg, 12px);
   background: var(--panel);
+  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
 }
 
 .production-page [hidden].production-layout,
@@ -275,8 +276,9 @@
 .admin-workspace .admin-navigation {
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: var(--studio-radius);
+  border-radius: var(--studio-radius-lg, 12px);
   background: var(--panel);
+  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
 }
 
 .admin-workspace .admin-nav {
@@ -310,8 +312,9 @@
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: var(--studio-radius);
+  border-radius: var(--studio-radius-lg, 12px);
   background: var(--panel);
+  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
 }
 
 .admin-workspace .admin-section-heading {

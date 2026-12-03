@@ -12,24 +12,24 @@
 
 .edit-action-item,
 .edit-action-receipt {
-  --step-ink: #a8bce8;
-  --step-tint: #252d3d;
-  padding: 5px 8px;
+  --step-ink: #8ab4ff;
+  --step-tint: rgba(10, 132, 255, 0.14);
+  padding: 6px 9px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: 9px;
   background: var(--studio-stage);
 }
 
 .edit-action-item[data-current="true"] {
-  --step-ink: #f2d198;
-  --step-tint: #3e3225;
-  border-color: #716044;
+  --step-ink: #ffd60a;
+  --step-tint: rgba(255, 159, 10, 0.16);
+  border-color: rgba(255, 159, 10, 0.42);
 }
 
 .edit-action-receipt {
-  --step-ink: var(--mint);
-  --step-tint: #233e34;
-  border-color: #36594d;
+  --step-ink: #30d158;
+  --step-tint: rgba(48, 209, 88, 0.14);
+  border-color: rgba(48, 209, 88, 0.36);
 }
 
 .edit-action-row {
@@ -97,8 +97,8 @@ button.edit-action-time:hover:enabled {
 }
 
 .canvas-execution.execution-director {
-  --action-pending: #f2d198;
-  --action-confirmed: var(--mint, #b8efda);
+  --action-pending: #ffd60a;
+  --action-confirmed: var(--studio-success, #30d158);
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 7px 12px;
   padding: 8px 12px 10px;

@@ -223,30 +223,39 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  padding: 2px;
-  border-radius: var(--studio-radius);
-  background: var(--tool-ground);
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.3);
   border: 1px solid var(--tool-line);
 }
 
 .tool-switch > button {
-  min-height: 32px;
-  padding: 4px 8px;
+  min-height: 28px;
+  padding: 4px 10px;
   border: 0;
-  border-radius: calc(var(--studio-radius) - 2px);
+  border-radius: 6px;
   background: transparent;
   color: var(--tool-muted);
   font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms ease,
+    box-shadow 150ms ease;
 }
 
-.tool-switch > button:hover:enabled,
+.tool-switch > button:hover:enabled {
+  color: var(--tool-text);
+  background: rgba(255, 255, 255, 0.05);
+}
+
 .tool-switch > button[aria-pressed="true"] {
   color: var(--tool-text);
-  background: var(--surface);
-}
-
-.tool-switch > button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.28);
   font-weight: 600;
 }
 
@@ -471,9 +480,14 @@
   max-width: 820px;
   max-height: calc(100dvh - 24px);
   overflow: hidden;
-  border-color: var(--tool-line);
-  border-radius: var(--studio-radius);
-  background: var(--tool-panel);
+  border: 1px solid var(--line-strong, var(--tool-line));
+  border-radius: 14px;
+  background: var(--glass-bg-elevated, var(--tool-panel));
+  backdrop-filter: blur(36px) saturate(180%);
+  -webkit-backdrop-filter: blur(36px) saturate(180%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.65),
+    var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.14));
 }
 
 .studio-export-dialog > .modal-body {

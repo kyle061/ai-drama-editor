@@ -26,6 +26,7 @@ import {
   VolumeX,
   Captions,
   ChevronUp,
+  Scissors,
 } from "lucide-react";
 import type {
   Project,
@@ -68,6 +69,8 @@ type Props = {
   onEnded: () => void;
   onError: () => void;
   onImport: () => void;
+  canSplit?: boolean;
+  onSplit?: () => void;
   disabled: boolean;
 };
 export function Player(p: Props) {
@@ -294,6 +297,56 @@ export function Player(p: Props) {
             >
               <Plus size={15} aria-hidden="true" /> 导入素材
             </button>
+          </div>
+        )}
+        {hasPicture && !p.disabled && (
+          <div
+            className="player-floating-hud"
+            role="toolbar"
+            aria-label="画布悬浮控制"
+          >
+            <button
+              type="button"
+              className="icon-button"
+              title="上一帧（←）"
+              aria-label="上一帧"
+              disabled={!p.duration}
+              onClick={() => p.onFrame(-1)}
+            >
+              <SkipBack size={14} />
+            </button>
+            <button
+              type="button"
+              className="player-hud-play"
+              title={p.playing ? "暂停（空格）" : "播放（空格）"}
+              aria-label={p.playing ? "暂停" : "播放"}
+              disabled={!p.duration}
+              onClick={p.onPlay}
+            >
+              {p.playing ? <Pause size={14} /> : <Play size={14} />}
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              title="下一帧（→）"
+              aria-label="下一帧"
+              disabled={!p.duration}
+              onClick={() => p.onFrame(1)}
+            >
+              <SkipForward size={14} />
+            </button>
+            {p.canSplit && p.onSplit && (
+              <button
+                type="button"
+                className="player-hud-split"
+                title="在此帧剪开（S）"
+                aria-label="在当前帧分割片段"
+                onClick={p.onSplit}
+              >
+                <Scissors size={13} />
+                <span>分割</span>
+              </button>
+            )}
           </div>
         )}
       </div>

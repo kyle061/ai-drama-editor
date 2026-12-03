@@ -2838,6 +2838,16 @@ export default function App() {
                           muted={monitorMuted}
                           volume={monitorVolume}
                           disabled={blocked}
+                          canSplit={
+                            !!selectedClip &&
+                            !selectedClip.locked &&
+                            playhead > selectedClip.timelineInMs + 40 &&
+                            playhead <
+                              selectedClip.timelineInMs +
+                                clipDurationMs(selectedClip) -
+                                40
+                          }
+                          onSplit={split}
                           onImport={pickMedia}
                           onSeek={seek}
                           onPlay={() => {

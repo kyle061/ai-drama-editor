@@ -1,25 +1,57 @@
 :root {
   color-scheme: dark;
   font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  color: #e5e9e8;
-  background: #141817;
+    "SF Pro Text",
+    "SF Pro Display",
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    sans-serif;
+  color: #f5f5f7;
+  background: #141416;
   font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-size: 13px;
-  --bg: #141817;
-  --panel: #1b201f;
-  --line: #303735;
-  --muted: #9da9a4;
-  --mint: #a3e6c7;
-  --accent: #71cda6;
+  --bg: #141416;
+  --panel: #1c1c1e;
+  --line: rgba(255, 255, 255, 0.085);
+  --muted: #98989d;
+  --mint: #64d2ff;
+  --accent: #0a84ff;
+}
+::selection {
+  background: rgba(10, 132, 255, 0.34);
+  color: #ffffff;
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  background-clip: padding-box;
 }
 body {
   margin: 0;
   min-width: 360px;
+  caret-color: var(--accent);
 }
 button,
 input,
