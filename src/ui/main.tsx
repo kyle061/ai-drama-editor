@@ -9,10 +9,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
+const path = window.location.pathname.replace(/\/$/, "");
+const params = new URLSearchParams(window.location.search);
 const Surface = React.lazy(() =>
-  window.location.pathname.replace(/\/$/, "") === "/admin"
+  path === "/admin"
     ? import("./AdminPage")
-    : import("./App"),
+    : params.get("legacy") === "1"
+      ? import("./App")
+      : import("../motion/MotionStudio").then((m) => ({
+          default: m.MotionStudio,
+        })),
 );
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

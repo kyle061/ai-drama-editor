@@ -1,0 +1,326 @@
+.motion-loading {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--bg, #141416);
+  color: var(--muted, #98989d);
+}
+
+.motion-headless-root {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #000000;
+}
+
+.motion-studio-app .motion-topbar-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.motion-studio-app .motion-topbar-controls select {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.motion-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 550;
+}
+
+.motion-status-pill.ok {
+  background: rgba(48, 209, 88, 0.14);
+  border: 1px solid rgba(48, 209, 88, 0.35);
+  color: #30d158;
+}
+
+.motion-status-pill.warn {
+  background: rgba(255, 159, 10, 0.16);
+  border: 1px solid rgba(255, 159, 10, 0.42);
+  color: #ffd60a;
+}
+
+.motion-sync-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-inline: 4px;
+}
+
+.motion-library {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.motion-component-list {
+  display: grid;
+  gap: 7px;
+}
+
+.motion-component-card {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  text-align: start;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms ease,
+    transform 120ms ease;
+}
+
+.motion-component-card:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--line-strong);
+}
+
+.motion-component-card:active {
+  transform: scale(0.985);
+}
+
+.motion-component-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(10, 132, 255, 0.16);
+  color: var(--mint);
+}
+
+.motion-component-card strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.motion-component-card span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.motion-add-glyph {
+  color: var(--muted);
+}
+
+.motion-global-card {
+  margin-top: auto;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.motion-global-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.motion-stage-frame {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.65);
+}
+
+.motion-inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.motion-inspector-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.motion-field {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.motion-field input,
+.motion-field textarea,
+.motion-field select {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--studio-stage);
+  color: var(--text);
+}
+
+.motion-metric-edit {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.motion-copy-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.motion-json-editor {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--studio-stage);
+  color: var(--mint);
+  font-size: 11.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.motion-validate-ok,
+.motion-validate-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  margin-bottom: 12px;
+}
+
+.motion-validate-ok {
+  background: rgba(48, 209, 88, 0.12);
+  border: 1px solid rgba(48, 209, 88, 0.3);
+  color: #30d158;
+}
+
+.motion-validate-warn {
+  background: rgba(255, 159, 10, 0.14);
+  border: 1px solid rgba(255, 159, 10, 0.36);
+  color: #ffd60a;
+}
+
+.motion-validate-ok p,
+.motion-validate-warn p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.motion-issue-list,
+.motion-snapshot-list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.motion-issue-list li,
+.motion-snapshot-list li {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.2);
+  font-size: 12px;
+}
+
+.motion-issue-list p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.motion-snapshot-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.motion-snapshot-list li span {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.motion-clip-sub {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 8px 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.motion-clip-sub b {
+  color: #6ee7b7;
+  font-weight: 500;
+}
+
+.motion-clip-conflict {
+  border-color: #ff453a !important;
+  box-shadow: 0 0 0 1px rgba(255, 69, 58, 0.5) !important;
+}
+
+.motion-sfx-marker {
+  position: absolute;
+  top: 7px;
+  padding: 3px 8px;
+  border: 1px solid rgba(110, 231, 183, 0.45);
+  border-radius: 9999px;
+  background: rgba(23, 51, 44, 0.88);
+  color: #6ee7b7;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.motion-render-box {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--studio-stage);
+}
+
+.motion-render-box pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--mint);
+  font-size: 12px;
+}
+
+@media (min-width: 900px) {
+  .motion-editor-main {
+    --studio-library-width: clamp(238px, 21vw, 290px);
+    --studio-inspector-width: clamp(280px, 25vw, 360px);
+  }
+}

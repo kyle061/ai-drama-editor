@@ -1,0 +1,188 @@
+{
+  "version": "1.0",
+  "title": "AI 代码式视频工作台 · Apple Pro 演示工程",
+  "width": 1080,
+  "height": 1920,
+  "fps": 30,
+  "durationSec": 22,
+  "theme": "apple-pro-dark",
+  "audioTracks": [],
+  "mediaTrack": [],
+  "subtitleTrack": [
+    {
+      "id": "sub_1",
+      "start": 0.15,
+      "end": 3.4,
+      "text": "还在手动拖时间线，一帧一帧对字幕和动效吗？",
+      "highlightWords": ["手动拖时间线", "字幕和动效"]
+    },
+    {
+      "id": "sub_2",
+      "start": 3.6,
+      "end": 7.1,
+      "text": "用 AI 代码式工作台，每个镜头都是可精确调参的组件。",
+      "highlightWords": ["代码式工作台", "可精确调参"]
+    },
+    {
+      "id": "sub_3",
+      "start": 7.3,
+      "end": 10.9,
+      "text": "粗剪与分镜耗时直降 88%，样式参数 100% 结构化复用。",
+      "highlightWords": ["88%", "100%"]
+    },
+    {
+      "id": "sub_4",
+      "start": 11.1,
+      "end": 14.8,
+      "text": "对比传统手拖关键帧，局部修改不会打乱前后任何轨道对齐。",
+      "highlightWords": ["局部修改", "轨道对齐"]
+    },
+    {
+      "id": "sub_5",
+      "start": 15.0,
+      "end": 18.4,
+      "text": "让 AI 精确执行结构，让创作者把时间留给真正的表达。",
+      "highlightWords": ["精确执行结构", "真正的表达"]
+    },
+    {
+      "id": "sub_6",
+      "start": 18.6,
+      "end": 21.8,
+      "text": "选中任意镜头即可一键复制 JSON，立刻复刻爆款成片。",
+      "highlightWords": ["一键复制 JSON", "爆款成片"]
+    }
+  ],
+  "motionTrack": [
+    {
+      "id": "shot_hook_01",
+      "label": "爆款开场 · 冲击标题",
+      "start": 0,
+      "end": 3.5,
+      "component": "TitleHook",
+      "sfx": { "name": "whoosh", "offsetMs": 0, "volume": 0.9 },
+      "props": {
+        "title": "别再手拖时间线了",
+        "subtitle": "AI 代码式剪辑 · 一行参数生成电影级动效",
+        "highlight": "手拖时间线",
+        "badge": "AI CODE STUDIO",
+        "fontSize": 66,
+        "accentColor": "#0a84ff",
+        "highlightColor": "#ffd60a",
+        "shake": true
+      }
+    },
+    {
+      "id": "shot_card_02",
+      "label": "核心概念 · 结构化组件",
+      "start": 3.5,
+      "end": 7.2,
+      "component": "KeyPointCard",
+      "sfx": { "name": "pop", "offsetMs": 40, "volume": 0.8 },
+      "props": {
+        "index": "01",
+        "title": "参数化动效镜头轨",
+        "description": "每个镜头由确定性时间与 JSON 参数驱动，支持 ?t= 精确到单帧的渲染与即时热更新。",
+        "icon": "layers",
+        "accentColor": "#64d2ff",
+        "glassOpacity": 0.76
+      }
+    },
+    {
+      "id": "shot_data_03",
+      "label": "效率提升 · 数据动态增长",
+      "start": 7.2,
+      "end": 11.0,
+      "component": "DataCounter",
+      "sfx": { "name": "ding", "offsetMs": 80, "volume": 0.85 },
+      "props": {
+        "headline": "AI 工作流实测提效",
+        "caption": "从口播转写到动效分镜自动化生成",
+        "accentColor": "#30d158",
+        "layout": "bars",
+        "metrics": [
+          {
+            "label": "分镜与动效制作提速",
+            "from": 1.0,
+            "to": 8.5,
+            "unit": "x",
+            "prefix": "",
+            "decimals": 1,
+            "progress": 88
+          },
+          {
+            "label": "跨工程样式参数复用率",
+            "from": 0,
+            "to": 100,
+            "unit": "%",
+            "prefix": "",
+            "decimals": 0,
+            "progress": 100
+          }
+        ]
+      }
+    },
+    {
+      "id": "shot_split_04",
+      "label": "工作流对比 · 分屏切换",
+      "start": 11.0,
+      "end": 14.9,
+      "component": "SplitCompare",
+      "sfx": { "name": "swoosh", "offsetMs": 0, "volume": 0.8 },
+      "props": {
+        "headline": "传统剪辑 vs AI 代码工作台",
+        "direction": "vertical",
+        "before": {
+          "badge": "传统时间线",
+          "title": "牵一发而动全身",
+          "points": ["手调关键帧耗时且难复用", "改文案常导致音画错位"],
+          "accentColor": "#ff453a"
+        },
+        "after": {
+          "badge": "Apple Pro 代码流",
+          "title": "局部增量安全修改",
+          "points": ["Agent 只改目标片段参数", "校验器自动守卫零轨道冲突"],
+          "accentColor": "#30d158"
+        }
+      }
+    },
+    {
+      "id": "shot_quote_05",
+      "label": "金句强调 · 逐词高亮",
+      "start": 14.9,
+      "end": 18.5,
+      "component": "HighlightQuote",
+      "sfx": { "name": "tap", "offsetMs": 50, "volume": 0.7 },
+      "props": {
+        "quote": "让 AI 精确执行结构，让创作者把时间留给真正的表达。",
+        "speaker": "AI Auto Studio · Motion Design",
+        "keywords": ["精确执行结构", "真正的表达"],
+        "accentColor": "#ffd60a",
+        "fontSize": 46
+      }
+    },
+    {
+      "id": "shot_pip_06",
+      "label": "画中画聚焦 · 一键复制",
+      "start": 18.5,
+      "end": 22.0,
+      "component": "PipOverlay",
+      "sfx": { "name": "pop", "offsetMs": 0, "volume": 0.85 },
+      "props": {
+        "title": "局部缩放聚焦 + 一键复制",
+        "caption": "点击任意镜头即可复制参数或生成 Agent 局部修改指令",
+        "mediaSrc": "",
+        "mediaType": "demo",
+        "cornerRadius": 20,
+        "zoomFocus": { "x": 0.5, "y": 0.46, "scale": 1.32 },
+        "calloutBox": {
+          "x": 14,
+          "y": 28,
+          "width": 72,
+          "height": 34,
+          "label": "已复制 JSON 参数 ✓"
+        },
+        "accentColor": "#0a84ff"
+      }
+    }
+  ]
+}
