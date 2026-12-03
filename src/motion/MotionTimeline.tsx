@@ -24,7 +24,7 @@ import {
   ZoomOut,
   Captions,
 } from "lucide-react";
-import type { MotionClip, MotionTimeline } from "./schema";
+import type { MediaClip, MotionClip, MotionTimeline } from "./schema";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
@@ -50,6 +50,10 @@ export function MotionTimelineBar({
   onTrimClip,
   onDuplicate,
   onDelete,
+  onMoveMedia,
+  onTrimMedia,
+  onSplitMediaAt,
+  onDeleteMedia,
   onPackClips,
   onOpenAiEdit,
   onUndo,
@@ -73,6 +77,15 @@ export function MotionTimelineBar({
   ) => void;
   onDuplicate: (clip: MotionClip) => void;
   onDelete: (clipId: string, magnetic: boolean) => void;
+  onMoveMedia?: (mediaId: string, newStart: number, magnetic: boolean) => void;
+  onTrimMedia?: (
+    mediaId: string,
+    start: number,
+    end: number,
+    magnetic: boolean,
+  ) => void;
+  onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
+  onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onPackClips?: () => void;
   onOpenAiEdit?: () => void;
   onUndo: () => void;
@@ -95,6 +108,7 @@ export function MotionTimelineBar({
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
+    track: "motion" | "media";
     start: number;
     end: number;
   } | null>(null);
@@ -102,10 +116,12 @@ export function MotionTimelineBar({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const dragIdRef = useRef("");
+  const dragTrackRef = useRef<"motion" | "media">("motion");
   const dragOffsetSecRef = useRef(0);
   const dragDurRef = useRef(3);
   const trimRef = useRef<{
     id: string;
+    track: "motion" | "media";
     side: "start" | "end";
     x: number;
     origStart: number;
@@ -234,20 +250,22 @@ export function MotionTimelineBar({
 
   const startTrim = (
     e: PointerEvent,
-    clip: MotionClip,
+    clip: { id: string; start: number; end: number },
     side: "start" | "end",
+    track: "motion" | "media" = "motion",
   ) => {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     trimRef.current = {
       id: clip.id,
+      track,
       side,
       x: e.clientX,
       origStart: clip.start,
       origEnd: clip.end,
     };
-    setTrim({ id: clip.id, start: clip.start, end: clip.end });
+    setTrim({ id: clip.id, track, start: clip.start, end: clip.end });
   };
 
   const moveTrim = (e: PointerEvent) => {
@@ -259,13 +277,13 @@ export function MotionTimelineBar({
         0,
         Math.min(d.origEnd - 0.3, snapTime(d.origStart + delta, d.id)),
       );
-      setTrim({ id: d.id, start: nextStart, end: d.origEnd });
+      setTrim({ id: d.id, track: d.track, start: nextStart, end: d.origEnd });
     } else {
       const nextEnd = Math.max(
         d.origStart + 0.3,
         snapTime(d.origEnd + delta, d.id),
       );
-      setTrim({ id: d.id, start: d.origStart, end: nextEnd });
+      setTrim({ id: d.id, track: d.track, start: d.origStart, end: nextEnd });
     }
   };
 
@@ -276,7 +294,11 @@ export function MotionTimelineBar({
     e.currentTarget.releasePointerCapture(e.pointerId);
     if (trim.start !== d.origStart || trim.end !== d.origEnd) {
       notify(`已裁切 · ${formatSec(trim.end - trim.start)}`);
-      onTrimClip(d.id, trim.start, trim.end, snap);
+      if (d.track === "media") {
+        onTrimMedia?.(d.id, trim.start, trim.end, snap);
+      } else {
+        onTrimClip(d.id, trim.start, trim.end, snap);
+      }
     }
     setTrim(null);
   };
@@ -497,6 +519,12 @@ export function MotionTimelineBar({
             <div className="row">
               <Layers />
               <span>动效镜头</span>
+            </div>
+          </div>
+          <div className="pro-track-label video">
+            <div className="row">
+              <Film />
+              <span>视频素材轨</span>
             </div>
           </div>
           <div className="pro-track-label subtitle">
@@ -822,6 +850,145 @@ export function MotionTimelineBar({
                     点击剪开 · {formatSec(hover.sec)}
                   </span>
                 </div>
+              )}
+            </div>
+
+            {/* Real Video / Media Track (Drag, Trim, Blade Split, Magnetic Snap) */}
+            <div
+              className="pro-lane video motion-media-lane"
+              data-ai-target="timeline-media-lane"
+              style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+              onDragOver={(e) => {
+                if (tool !== "select" || dragTrackRef.current !== "media") return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                const rect = e.currentTarget.getBoundingClientRect();
+                const raw = Math.max(
+                  0,
+                  (e.clientX - rect.left) / pps - dragOffsetSecRef.current,
+                );
+                setDropSec(snapTime(raw, dragIdRef.current));
+              }}
+              onDrop={(e) => {
+                if (dragTrackRef.current !== "media") return;
+                e.preventDefault();
+                const id = dragIdRef.current || e.dataTransfer.getData("text/media-clip");
+                if (id && dropSec !== null) {
+                  notify(snap ? "视频片段已磁吸衔接" : `视频移动至 ${formatSec(dropSec)}`);
+                  onMoveMedia?.(id, dropSec, snap);
+                }
+                dragIdRef.current = "";
+                dragTrackRef.current = "motion";
+                setDropSec(null);
+              }}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                onSeek(Math.max(0, (e.clientX - rect.left) / pps));
+              }}
+            >
+              {timeline.mediaTrack.length === 0 ? (
+                <span className="motion-empty-media-hint">
+                  点击右上角「AI 智能剪辑」导入实拍视频，支持拖拽排序、边缘裁剪与剃刀剪开
+                </span>
+              ) : (
+                timeline.mediaTrack.map((media) => {
+                  const activeTrim =
+                    trim?.track === "media" && trim.id === media.id ? trim : null;
+                  const renderStart = activeTrim ? activeTrim.start : media.start;
+                  const renderEnd = activeTrim ? activeTrim.end : media.end;
+                  const left = renderStart * pps;
+                  const clipWidth = Math.max(28, (renderEnd - renderStart) * pps);
+                  return (
+                    <div
+                      key={media.id}
+                      role="button"
+                      tabIndex={0}
+                      draggable={tool === "select"}
+                      onDragStart={(e) => {
+                        if (tool !== "select") {
+                          e.preventDefault();
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        dragIdRef.current = media.id;
+                        dragTrackRef.current = "media";
+                        dragOffsetSecRef.current = Math.max(
+                          0,
+                          (e.clientX - rect.left) / pps,
+                        );
+                        dragDurRef.current = Math.max(0.3, media.end - media.start);
+                        e.dataTransfer.setData("text/media-clip", media.id);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onDragEnd={() => {
+                        dragIdRef.current = "";
+                        dragTrackRef.current = "motion";
+                        setDropSec(null);
+                      }}
+                      className="timeline-clip motion-media-clip"
+                      style={{ left, width: clipWidth }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (tool === "blade" && onSplitMediaAt) {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const sec = media.start + (e.clientX - rect.left) / pps;
+                          if (sec > media.start + 0.2 && sec < media.end - 0.2) {
+                            notify(`已剪开视频 · ${formatSec(sec)}`);
+                            onSplitMediaAt(media, sec);
+                            return;
+                          }
+                        }
+                        onSeek(media.start);
+                      }}
+                    >
+                      <div className="clip-label">
+                        <Film />
+                        <span>{media.label || media.src}</span>
+                      </div>
+                      <div className="motion-clip-sub mono">
+                        <span>{formatSec(renderEnd - renderStart)}</span>
+                        {onDeleteMedia && (
+                          <button
+                            type="button"
+                            className="motion-media-del"
+                            title="删除视频片段"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              notify(snap ? "已删除视频并自动衔接" : "已删除视频片段");
+                              onDeleteMedia(media.id, snap);
+                            }}
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
+                      {tool === "select" && (
+                        <>
+                          <span
+                            className="trim-handle start"
+                            onPointerDown={(e) => startTrim(e, media, "start", "media")}
+                            onPointerMove={moveTrim}
+                            onPointerUp={endTrim}
+                            onPointerCancel={() => {
+                              trimRef.current = null;
+                              setTrim(null);
+                            }}
+                          />
+                          <span
+                            className="trim-handle end"
+                            onPointerDown={(e) => startTrim(e, media, "end", "media")}
+                            onPointerMove={moveTrim}
+                            onPointerUp={endTrim}
+                            onPointerCancel={() => {
+                              trimRef.current = null;
+                              setTrim(null);
+                            }}
+                          />
+                        </>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
 

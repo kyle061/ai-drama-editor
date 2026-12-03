@@ -38,11 +38,19 @@ import {
   defaultPropsFor,
   TimelineSchema,
   validateTimeline,
+  type MediaClip,
   type MotionClip,
   type MotionComponentType,
   type MotionTheme,
   type MotionTimeline,
 } from "./schema";
+import {
+  applyAiVideoPlan,
+  buildAiVideoPlan,
+  buildVideoAnalysisFromMeta,
+  type AiEditPlan,
+  type VideoAnalysisSummary,
+} from "../shared/aiVideoPlanner";
 import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
@@ -147,6 +155,11 @@ export function MotionStudio() {
   const [aiClipPrompt, setAiClipPrompt] = useState("");
   const [aiFeedback, setAiFeedback] = useState("");
   const [aiVisualRun, setAiVisualRun] = useState<AiVisualRun | null>(null);
+  const [videoGoal, setVideoGoal] = useState("快节奏科技口播成片");
+  const [videoAnalysis, setVideoAnalysis] =
+    useState<VideoAnalysisSummary | null>(null);
+  const [videoPlan, setVideoPlan] = useState<AiEditPlan | null>(null);
+  const [analyzingVideo, setAnalyzingVideo] = useState(false);
   const aiTimersRef = useRef<number[]>([]);
 
   useEffect(
@@ -588,14 +601,209 @@ export function MotionStudio() {
     if (!timeline) return;
     const sorted = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
     const packed = packClipsSeamlessly(sorted);
-    const maxEnd = Math.max(2, ...packed.map((c) => c.end));
+    let mediaCursor = 0;
+    const packedMedia = [...timeline.mediaTrack]
+      .sort((a, b) => a.start - b.start)
+      .map((m) => {
+        const dur = Math.max(0.3, Number((m.end - m.start).toFixed(3)));
+        const start = Number(mediaCursor.toFixed(3));
+        const end = Number((start + dur).toFixed(3));
+        mediaCursor = end;
+        return { ...m, start, end };
+      });
+    const maxEnd = Math.max(
+      2,
+      ...packed.map((c) => c.end),
+      ...packedMedia.map((m) => m.end),
+    );
     commitTimeline(
       {
         ...timeline,
         durationSec: Number(maxEnd.toFixed(3)),
         motionTrack: packed,
+        mediaTrack: packedMedia,
       },
       "一键无缝衔接全部短片",
+    );
+  };
+
+  const packMediaTrack = (items: MediaClip[]): MediaClip[] => {
+    let cursor = 0;
+    return items.map((m) => {
+      const dur = Math.max(0.3, Number((m.end - m.start).toFixed(3)));
+      const start = Number(cursor.toFixed(3));
+      const end = Number((start + dur).toFixed(3));
+      cursor = end;
+      return { ...m, start, end };
+    });
+  };
+
+  const handleMoveMedia = (
+    mediaId: string,
+    newStart: number,
+    magnetic = true,
+  ) => {
+    if (!timeline) return;
+    const moving = timeline.mediaTrack.find((m) => m.id === mediaId);
+    if (!moving) return;
+    let nextMedia: MediaClip[];
+    if (magnetic) {
+      const others = timeline.mediaTrack
+        .filter((m) => m.id !== mediaId)
+        .sort((a, b) => a.start - b.start);
+      let idx = others.length;
+      for (let i = 0; i < others.length; i++) {
+        if (Math.max(0, newStart) < (others[i].start + others[i].end) / 2) {
+          idx = i;
+          break;
+        }
+      }
+      nextMedia = packMediaTrack([
+        ...others.slice(0, idx),
+        moving,
+        ...others.slice(idx),
+      ]);
+    } else {
+      const dur = moving.end - moving.start;
+      const start = Number(Math.max(0, newStart).toFixed(3));
+      nextMedia = timeline.mediaTrack.map((m) =>
+        m.id === mediaId
+          ? { ...m, start, end: Number((start + dur).toFixed(3)) }
+          : m,
+      );
+    }
+    const maxEnd = Math.max(
+      timeline.durationSec,
+      ...nextMedia.map((m) => m.end),
+    );
+    commitTimeline(
+      { ...timeline, durationSec: Number(maxEnd.toFixed(3)), mediaTrack: nextMedia },
+      "拖动调整视频片段位置",
+    );
+  };
+
+  const handleTrimMedia = (
+    mediaId: string,
+    start: number,
+    end: number,
+    magnetic = true,
+  ) => {
+    if (!timeline || end <= start) return;
+    const updated = timeline.mediaTrack.map((m) =>
+      m.id === mediaId
+        ? { ...m, start: Number(start.toFixed(3)), end: Number(end.toFixed(3)) }
+        : m,
+    );
+    const nextMedia = magnetic
+      ? packMediaTrack([...updated].sort((a, b) => a.start - b.start))
+      : updated;
+    const maxEnd = Math.max(
+      2,
+      ...timeline.motionTrack.map((c) => c.end),
+      ...nextMedia.map((m) => m.end),
+    );
+    commitTimeline(
+      { ...timeline, durationSec: Number(maxEnd.toFixed(3)), mediaTrack: nextMedia },
+      "裁剪视频片段时长",
+    );
+  };
+
+  const handleSplitMediaAt = (media: MediaClip, atSec: number) => {
+    if (!timeline || atSec <= media.start + 0.2 || atSec >= media.end - 0.2)
+      return;
+    const cut = Number(atSec.toFixed(3));
+    const left: MediaClip = { ...media, end: cut };
+    const right: MediaClip = {
+      ...media,
+      id: `${media.id}_r_${Math.random().toString(36).slice(2, 5)}`,
+      label: media.label ? `${media.label} (后段)` : "视频后段",
+      start: cut,
+    };
+    const nextMedia = timeline.mediaTrack.flatMap((m) =>
+      m.id === media.id ? [left, right] : [m],
+    );
+    commitTimeline({ ...timeline, mediaTrack: nextMedia }, "剃刀剪开视频片段");
+  };
+
+  const handleDeleteMedia = (mediaId: string, magnetic = true) => {
+    if (!timeline) return;
+    const filtered = timeline.mediaTrack.filter((m) => m.id !== mediaId);
+    const nextMedia = magnetic ? packMediaTrack(filtered) : filtered;
+    commitTimeline(
+      { ...timeline, mediaTrack: nextMedia },
+      magnetic ? "删除视频片段并磁吸衔接" : "删除视频片段",
+    );
+  };
+
+  const handleAnalyzeLocalVideoFile = async (file: File) => {
+    setAnalyzingVideo(true);
+    setAiFeedback("");
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const meta = await new Promise<{
+        duration: number;
+        width: number;
+        height: number;
+      }>((resolve) => {
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.onloadedmetadata = () => {
+          resolve({
+            duration: Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 14,
+            width: video.videoWidth || 1080,
+            height: video.videoHeight || 1920,
+          });
+        };
+        video.onerror = () => resolve({ duration: 14, width: 1080, height: 1920 });
+        video.src = objectUrl;
+      });
+      const analysis = buildVideoAnalysisFromMeta({
+        name: file.name,
+        src: objectUrl,
+        durationSec: meta.duration,
+        width: meta.width,
+        height: meta.height,
+      });
+      setVideoAnalysis(analysis);
+      setVideoPlan(buildAiVideoPlan(analysis, videoGoal));
+    } finally {
+      setAnalyzingVideo(false);
+    }
+  };
+
+  const handleAnalyzeDemoVideo = () => {
+    const analysis = buildVideoAnalysisFromMeta({
+      name: "AI_14条视频工作流实拍样片.mp4",
+      src: "",
+      durationSec: 15.6,
+      width: 1080,
+      height: 1920,
+    });
+    setVideoAnalysis(analysis);
+    setVideoPlan(buildAiVideoPlan(analysis, videoGoal));
+  };
+
+  const handleExecuteVideoPlan = () => {
+    if (!timeline || !videoAnalysis || !videoPlan) return;
+    const enabledSteps = videoPlan.steps.filter((s) => s.enabled);
+    if (enabledSteps.length === 0) return;
+    const nextTimeline = applyAiVideoPlan(timeline, videoAnalysis, videoPlan);
+    runAiVisualSequence(
+      `执行 AI 剪辑方案 · ${videoAnalysis.name}`,
+      enabledSteps.map((s, idx) => ({
+        targetSelector: s.targetSelector,
+        badge: `${idx + 1}/${enabledSteps.length} ${s.title.slice(0, 12)}`,
+        detail: s.detail,
+        color: s.color,
+      })),
+      () => {
+        commitTimeline(
+          nextTimeline,
+          `执行 AI 视频剪辑方案（${enabledSteps.length} 项）`,
+        );
+        setSelectedId(nextTimeline.motionTrack[0]?.id || "");
+        setCurrentTime(0);
+      },
     );
   };
 
@@ -1293,6 +1501,18 @@ export function MotionStudio() {
 
           <button
             type="button"
+            className="button subtle"
+            title="切换至 Go/FFmpeg 实拍工程 NLE 模式"
+            onClick={() => {
+              window.location.search = "?legacy=1";
+            }}
+          >
+            <Film size={14} />
+            实拍 NLE
+          </button>
+
+          <button
+            type="button"
             data-ai-target="ai-trigger"
             className="button motion-ai-primary-btn"
             onClick={() => {
@@ -1774,6 +1994,10 @@ export function MotionStudio() {
             onTrimClip={handleTrimClip}
             onDuplicate={handleDuplicate}
             onDelete={handleDelete}
+            onMoveMedia={handleMoveMedia}
+            onTrimMedia={handleTrimMedia}
+            onSplitMediaAt={handleSplitMediaAt}
+            onDeleteMedia={handleDeleteMedia}
             onPackClips={handlePackClips}
             onOpenAiEdit={() => {
               setAiFeedback("");
@@ -1794,9 +2018,100 @@ export function MotionStudio() {
           <div className="motion-ai-modal-body">
             {aiFeedback && <div className="motion-ai-feedback">{aiFeedback}</div>}
 
+            {/* Core 3-Step Workflow: Analyze Video -> Review Editing Plan -> Execute */}
+            <div className="motion-ai-section motion-ai-plan-section">
+              <div className="row between wrap" style={{ gap: 8 }}>
+                <strong>1. AI 先分析视频 → 生成剪辑方案 → 确认执行</strong>
+                <div className="row" style={{ gap: 6 }}>
+                  <label className="button subtle" style={{ cursor: "pointer" }}>
+                    <Upload size={13} />
+                    {analyzingVideo ? "正在分析视频…" : "导入本地视频分析"}
+                    <input
+                      type="file"
+                      accept="video/*"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void handleAnalyzeLocalVideoFile(file);
+                        e.currentTarget.value = "";
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="button subtle"
+                    onClick={handleAnalyzeDemoVideo}
+                  >
+                    分析样片预览方案
+                  </button>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                placeholder="输入剪辑目标（如：快节奏科技口播成片、干货教程精剪）"
+                value={videoGoal}
+                onChange={(e) => {
+                  const nextGoal = e.target.value;
+                  setVideoGoal(nextGoal);
+                  if (videoAnalysis) {
+                    setVideoPlan(buildAiVideoPlan(videoAnalysis, nextGoal));
+                  }
+                }}
+              />
+
+              {videoPlan && videoAnalysis && (
+                <div className="motion-plan-card">
+                  <div className="motion-plan-summary">
+                    <span>{videoPlan.summary}</span>
+                    <strong className="mono">
+                      {videoPlan.originalDurationSec}s →{" "}
+                      {videoPlan.estimatedDurationSec}s
+                    </strong>
+                  </div>
+                  <div className="motion-plan-steps">
+                    {videoPlan.steps.map((step) => (
+                      <label key={step.id} className="motion-plan-step">
+                        <input
+                          type="checkbox"
+                          checked={step.enabled}
+                          onChange={(e) =>
+                            setVideoPlan((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    steps: prev.steps.map((s) =>
+                                      s.id === step.id
+                                        ? { ...s, enabled: e.target.checked }
+                                        : s,
+                                    ),
+                                  }
+                                : prev,
+                            )
+                          }
+                        />
+                        <div>
+                          <strong>{step.title}</strong>
+                          <span>{step.detail}</span>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="button motion-ai-primary-btn"
+                    onClick={handleExecuteVideoPlan}
+                  >
+                    <Sparkles size={14} />
+                    确认并执行 AI 剪辑方案（可视化流光演示）
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="motion-ai-section">
               <div className="row between">
-                <strong>1. AI 一键文案 / SRT 自动剪辑成片</strong>
+                <strong>2. AI 一键文案 / SRT 自动剪辑成片</strong>
                 <button
                   type="button"
                   className="button subtle"

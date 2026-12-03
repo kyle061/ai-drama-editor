@@ -11,6 +11,11 @@ import {
   magneticMoveAndJoin,
   packClipsSeamlessly,
 } from "../src/shared/motionMagnetic";
+import {
+  applyAiVideoPlan,
+  buildAiVideoPlan,
+  buildVideoAnalysisFromMeta,
+} from "../src/shared/aiVideoPlanner";
 import type { MotionTimeline } from "../src/motion/schema";
 
 // @ts-expect-error untyped ESM script
@@ -277,5 +282,33 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(packed[0].end).toBe(3);
     expect(packed[1].start).toBe(3);
     expect(packed[1].end).toBe(6);
+  });
+
+  it("AI video planner analyzes video, builds reviewable plan, and executes atomic cuts + tech overlays", () => {
+    const analysis = buildVideoAnalysisFromMeta({
+      name: "demo_tech.mp4",
+      src: "/media/demo_tech.mp4",
+      durationSec: 15.0,
+      width: 1080,
+      height: 1920,
+    });
+    expect(analysis.silentRanges.length).toBeGreaterThanOrEqual(2);
+    expect(analysis.sceneCuts.length).toBeGreaterThanOrEqual(2);
+
+    const plan = buildAiVideoPlan(analysis, "快节奏科技口播");
+    expect(plan.steps).toHaveLength(4);
+    expect(plan.estimatedDurationSec).toBeLessThan(plan.originalDurationSec);
+
+    const executed = applyAiVideoPlan(sampleTimeline(), analysis, plan);
+    expect(executed.mediaTrack.length).toBeGreaterThanOrEqual(2);
+    // Verify mediaTrack clips are magnetically packed with 0 gaps
+    expect(executed.mediaTrack[0].start).toBe(0);
+    for (let i = 1; i < executed.mediaTrack.length; i++) {
+      expect(executed.mediaTrack[i].start).toBeCloseTo(
+        executed.mediaTrack[i - 1].end,
+        2,
+      );
+    }
+    expect(executed.motionTrack.some((c) => c.component === "TechFlowDiagram")).toBe(true);
   });
 });
