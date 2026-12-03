@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent,
+} from "react";
 import {
   Check,
   Copy,
   Film,
   Layers,
+  Magnet,
   MousePointer2,
   Redo2,
   Scan,
@@ -36,6 +43,8 @@ export function MotionTimelineBar({
   onSeek,
   onSelect,
   onSplitAt,
+  onMoveClip,
+  onTrimClip,
   onDuplicate,
   onDelete,
   onUndo,
@@ -50,6 +59,8 @@ export function MotionTimelineBar({
   onSeek: (sec: number) => void;
   onSelect: (id: string) => void;
   onSplitAt: (clip: MotionClip, atSec: number) => void;
+  onMoveClip: (clipId: string, newStart: number) => void;
+  onTrimClip: (clipId: string, start: number, end: number) => void;
   onDuplicate: (clip: MotionClip) => void;
   onDelete: (clipId: string) => void;
   onUndo: () => void;
@@ -57,6 +68,7 @@ export function MotionTimelineBar({
 }) {
   const [zoom, setZoom] = useState(1);
   const [width, setWidth] = useState(760);
+  const [snap, setSnap] = useState(true);
   const [tool, setTool] = useState<"select" | "blade">("select");
   const [intent, setIntent] = useState<"split" | "duplicate" | "delete" | null>(
     null,
@@ -67,9 +79,23 @@ export function MotionTimelineBar({
     lane: string;
   } | null>(null);
   const [hoveredClipId, setHoveredClipId] = useState("");
+  const [dropSec, setDropSec] = useState<number | null>(null);
+  const [trim, setTrim] = useState<{
+    id: string;
+    start: number;
+    end: number;
+  } | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const dragIdRef = useRef("");
+  const trimRef = useRef<{
+    id: string;
+    side: "start" | "end";
+    x: number;
+    origStart: number;
+    origEnd: number;
+  } | null>(null);
   const toastTimer = useRef<number>();
 
   const notify = (text: string) => {
@@ -126,6 +152,97 @@ export function MotionTimelineBar({
   const razorActive = tool === "blade" && !!hoverClip;
 
   const rulerStep = pps > 90 ? 1 : pps > 42 ? 2 : 5;
+
+  const snapTime = (rawSec: number, excludeId?: string) => {
+    const clamped = Math.max(0, rawSec);
+    if (!snap) return Number(clamped.toFixed(3));
+    const points = [
+      0,
+      currentTimeSec,
+      ...timeline.motionTrack
+        .filter((c) => c.id !== excludeId)
+        .flatMap((c) => [c.start, c.end]),
+    ];
+    let best = clamped;
+    let bestDist = 0.25;
+    for (const pt of points) {
+      const dist = Math.abs(pt - clamped);
+      if (dist < bestDist) {
+        best = pt;
+        bestDist = dist;
+      }
+    }
+    return Number(best.toFixed(3));
+  };
+
+  const handleDragOverMotion = (e: DragEvent) => {
+    if (tool !== "select") return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const raw = (e.clientX - rect.left) / pps;
+    setDropSec(snapTime(raw, dragIdRef.current));
+  };
+
+  const handleDropMotion = (e: DragEvent) => {
+    e.preventDefault();
+    const id = dragIdRef.current || e.dataTransfer.getData("text/motion-clip");
+    if (id && dropSec !== null) {
+      notify(`已移动至 ${formatSec(dropSec)}`);
+      onMoveClip(id, dropSec);
+    }
+    dragIdRef.current = "";
+    setDropSec(null);
+  };
+
+  const startTrim = (
+    e: PointerEvent,
+    clip: MotionClip,
+    side: "start" | "end",
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    trimRef.current = {
+      id: clip.id,
+      side,
+      x: e.clientX,
+      origStart: clip.start,
+      origEnd: clip.end,
+    };
+    setTrim({ id: clip.id, start: clip.start, end: clip.end });
+  };
+
+  const moveTrim = (e: PointerEvent) => {
+    const d = trimRef.current;
+    if (!d) return;
+    const delta = (e.clientX - d.x) / pps;
+    if (d.side === "start") {
+      const nextStart = Math.max(
+        0,
+        Math.min(d.origEnd - 0.3, snapTime(d.origStart + delta, d.id)),
+      );
+      setTrim({ id: d.id, start: nextStart, end: d.origEnd });
+    } else {
+      const nextEnd = Math.max(
+        d.origStart + 0.3,
+        snapTime(d.origEnd + delta, d.id),
+      );
+      setTrim({ id: d.id, start: d.origStart, end: nextEnd });
+    }
+  };
+
+  const endTrim = (e: PointerEvent) => {
+    const d = trimRef.current;
+    if (!d || !trim) return;
+    trimRef.current = null;
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    if (trim.start !== d.origStart || trim.end !== d.origEnd) {
+      notify(`已裁切 · ${formatSec(trim.end - trim.start)}`);
+      onTrimClip(d.id, trim.start, trim.end);
+    }
+    setTrim(null);
+  };
 
   return (
     <section
@@ -247,6 +364,18 @@ export function MotionTimelineBar({
               <Trash2 />
             </button>
           </div>
+          <div className="timeline-tool-group">
+            <button
+              type="button"
+              className={"icon-button " + (snap ? "active" : "")}
+              aria-label="切换磁吸对齐"
+              aria-pressed={snap}
+              title="拖动与裁切磁吸对齐"
+              onClick={() => setSnap((s) => !s)}
+            >
+              <Magnet />
+            </button>
+          </div>
         </div>
 
         <div className="timeline-zoom">
@@ -344,7 +473,11 @@ export function MotionTimelineBar({
             <div
               className="pro-lane video"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+              onDragOver={handleDragOverMotion}
+              onDragLeave={() => setDropSec(null)}
+              onDrop={handleDropMotion}
               onPointerMove={(e) => {
+                if (trimRef.current) return;
                 const rect = e.currentTarget.getBoundingClientRect();
                 const x = Math.max(0, e.clientX - rect.left);
                 setHover({ x, sec: x / pps, lane: "motion" });
@@ -361,12 +494,16 @@ export function MotionTimelineBar({
               }}
             >
               {timeline.motionTrack.map((clip) => {
-                const left = clip.start * pps;
-                const clipWidth = Math.max(24, (clip.end - clip.start) * pps);
+                const activeTrim = trim?.id === clip.id ? trim : null;
+                const renderStart = activeTrim ? activeTrim.start : clip.start;
+                const renderEnd = activeTrim ? activeTrim.end : clip.end;
+                const left = renderStart * pps;
+                const clipWidth = Math.max(24, (renderEnd - renderStart) * pps);
                 const isSelected = clip.id === selectedId;
                 const hasConflict = conflictIds.has(clip.id);
                 const showSplitGuide =
                   isSelected &&
+                  !activeTrim &&
                   currentTimeSec > clip.start + 0.15 &&
                   currentTimeSec < clip.end - 0.15;
                 const splitLeft = (currentTimeSec - clip.start) * pps;
@@ -376,6 +513,21 @@ export function MotionTimelineBar({
                     key={clip.id}
                     role="button"
                     tabIndex={0}
+                    draggable={tool === "select"}
+                    onDragStart={(e) => {
+                      if (tool !== "select") {
+                        e.preventDefault();
+                        return;
+                      }
+                      dragIdRef.current = clip.id;
+                      e.dataTransfer.setData("text/motion-clip", clip.id);
+                      e.dataTransfer.effectAllowed = "move";
+                      onSelect(clip.id);
+                    }}
+                    onDragEnd={() => {
+                      dragIdRef.current = "";
+                      setDropSec(null);
+                    }}
                     className={
                       "timeline-clip " +
                       (isSelected ? "selected " : "") +
@@ -435,9 +587,54 @@ export function MotionTimelineBar({
                         +1 复制
                       </span>
                     )}
+                    {tool === "select" && (
+                      <>
+                        <span
+                          className="trim-handle start"
+                          role="slider"
+                          aria-label="拖动镜头开始时间"
+                          aria-valuemin={0}
+                          aria-valuemax={clip.end}
+                          aria-valuenow={renderStart}
+                          tabIndex={-1}
+                          onPointerDown={(e) => startTrim(e, clip, "start")}
+                          onPointerMove={moveTrim}
+                          onPointerUp={endTrim}
+                          onPointerCancel={() => {
+                            trimRef.current = null;
+                            setTrim(null);
+                          }}
+                        />
+                        <span
+                          className="trim-handle end"
+                          role="slider"
+                          aria-label="拖动镜头结束时间"
+                          aria-valuemin={clip.start}
+                          aria-valuemax={timeline.durationSec + 60}
+                          aria-valuenow={renderEnd}
+                          tabIndex={-1}
+                          onPointerDown={(e) => startTrim(e, clip, "end")}
+                          onPointerMove={moveTrim}
+                          onPointerUp={endTrim}
+                          onPointerCancel={() => {
+                            trimRef.current = null;
+                            setTrim(null);
+                          }}
+                        />
+                      </>
+                    )}
+                    {activeTrim && (
+                      <span className="trim-time">
+                        {formatSec(activeTrim.end - activeTrim.start)}
+                      </span>
+                    )}
                   </div>
                 );
               })}
+
+              {dropSec !== null && (
+                <div className="drop-line" style={{ left: dropSec * pps }} />
+              )}
 
               {timeline.motionTrack
                 .filter(

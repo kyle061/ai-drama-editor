@@ -19,6 +19,7 @@ import { timelineDurationMs } from "../core/subtitles.js";
 import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
+import { MotionWorkspaceService } from "./motionWorkspace.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -106,6 +107,15 @@ export async function startServer(
     (fs.existsSync(path.join(root, "ui"))
       ? path.join(root, "ui")
       : path.join(root, "dist", "ui"));
+  const seedTimelinePath = fs.existsSync(
+    path.join(uiDir, "workspace", "timeline.json"),
+  )
+    ? path.join(uiDir, "workspace", "timeline.json")
+    : path.join(root, "public", "workspace", "timeline.json");
+  const motionWorkspace = new MotionWorkspaceService(
+    store.directory,
+    seedTimelinePath,
+  );
   const mutations = new Set<string>();
   const apiJson = (res: ServerResponse, data: unknown, status = 200) => {
     res.writeHead(status, {
@@ -708,6 +718,9 @@ export async function startServer(
         }
         return apiJson(res, p);
       }
+      if (await motionWorkspace.handleHttp(req, res, url, jsonBody, sendFile)) {
+        return;
+      }
       const decoded = decodeURIComponent(url.pathname);
       const file = path.resolve(
         uiDir,
@@ -781,7 +794,14 @@ export async function startServer(
   } catch {
     console.warn("Agent 传输配置不可用，专业编辑器继续运行");
   }
-  return { server, url: "http://127.0.0.1:" + port, store, engine, operations };
+  return {
+    server,
+    url: "http://127.0.0.1:" + port,
+    store,
+    engine,
+    operations,
+    motionWorkspace,
+  };
 }
 
 async function sendFile(

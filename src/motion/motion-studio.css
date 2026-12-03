@@ -1,3 +1,46 @@
+.motion-studio-app[data-desktop-platform="darwin"] .titlebar {
+  padding-inline-start: 84px;
+  -webkit-app-region: drag;
+}
+
+.motion-studio-app[data-desktop-platform="darwin"]
+  .titlebar
+  :is(button, select, input, a) {
+  -webkit-app-region: no-drag;
+}
+
+.motion-render-progress {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(10, 132, 255, 0.32);
+  border-radius: 10px;
+  background: rgba(10, 132, 255, 0.1);
+}
+
+.motion-render-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.motion-render-progress span {
+  font-size: 12px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-desktop-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.motion-desktop-actions .button {
+  padding-inline: 8px;
+  font-size: 11.5px;
+}
+
 .motion-loading {
   min-height: 100vh;
   display: grid;

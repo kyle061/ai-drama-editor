@@ -25,7 +25,14 @@ import {
   Sparkles,
   TrendingUp,
   Type,
+  Upload,
+  FileText,
+  Volume2,
+  VolumeX,
+  FolderOpen,
 } from "lucide-react";
+import { MotionAudioEngine } from "./audioEngine";
+import { getDesktopBridge, type RenderProgressPayload } from "./desktopBridge";
 import {
   autoAlignTimeline,
   defaultPropsFor,
@@ -110,6 +117,7 @@ export function MotionStudio() {
   );
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
+  const [muted, setMuted] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [syncStatus, setSyncStatus] = useState<
@@ -117,10 +125,77 @@ export function MotionStudio() {
   >("synced");
   const [showRenderModal, setShowRenderModal] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [rendering, setRendering] = useState(false);
+  const [renderProgress, setRenderProgress] =
+    useState<RenderProgressPayload | null>(null);
+  const [renderOutputPath, setRenderOutputPath] = useState("");
+  const [renderError, setRenderError] = useState("");
 
+  const desktop = useMemo(() => getDesktopBridge(), []);
+  const audioRef = useRef<MotionAudioEngine | null>(null);
+  const prevTimeRef = useRef<number>(currentTime);
   const stageHostRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ w: 320, h: 568 });
   const lastMtimeRef = useRef<number>(0);
+
+  // Expose deterministic single-frame setter for Electron Offscreen Renderer
+  useEffect(() => {
+    window.__setMotionTime = (sec: number) => {
+      setPlaying(false);
+      setCurrentTime(Math.max(0, sec));
+    };
+    return () => {
+      delete window.__setMotionTime;
+    };
+  }, []);
+
+  // Initialize Web Audio SFX & Track sync engine
+  useEffect(() => {
+    if (headlessRender) return;
+    const engine = new MotionAudioEngine();
+    audioRef.current = engine;
+    void engine.preloadSfx(["whoosh", "pop", "ding", "tap", "swoosh"]);
+    return () => {
+      engine.dispose();
+      audioRef.current = null;
+    };
+  }, [headlessRender]);
+
+  // Trigger SFX & sync audio tracks during playback
+  useEffect(() => {
+    if (headlessRender || !timeline || !audioRef.current) return;
+    const prev = prevTimeRef.current;
+    prevTimeRef.current = currentTime;
+    audioRef.current.syncTracks(
+      timeline.audioTracks,
+      currentTime,
+      playing,
+      rate,
+      muted,
+    );
+    if (playing && currentTime > prev && currentTime - prev < 0.3) {
+      for (const clip of timeline.motionTrack) {
+        if (!clip.sfx?.name) continue;
+        const triggerAt = clip.start + (clip.sfx.offsetMs || 0) / 1000;
+        if (triggerAt >= prev && triggerAt < currentTime) {
+          audioRef.current.playSfx(
+            clip.sfx.name,
+            clip.sfx.volume ?? 0.85,
+            muted,
+          );
+        }
+      }
+    }
+  }, [currentTime, playing, rate, muted, timeline, headlessRender]);
+
+  // Listen to Electron render progress & native menu commands
+  useEffect(() => {
+    if (!desktop || headlessRender) return;
+    const offProgress = desktop.onRenderProgress((p) => setRenderProgress(p));
+    return () => {
+      offProgress();
+    };
+  }, [desktop, headlessRender]);
 
   // Load timeline.json + snapshots
   useEffect(() => {
@@ -362,6 +437,164 @@ export function MotionStudio() {
     commitTimeline({ ...timeline, motionTrack: nextTrack }, "删除动效镜头");
   };
 
+  const handleMoveClip = (clipId: string, newStart: number) => {
+    if (!timeline) return;
+    const nextTrack = timeline.motionTrack.map((c) => {
+      if (c.id !== clipId) return c;
+      const dur = c.end - c.start;
+      const start = Number(Math.max(0, newStart).toFixed(3));
+      const end = Number((start + dur).toFixed(3));
+      return { ...c, start, end };
+    });
+    const maxEnd = Math.max(
+      timeline.durationSec,
+      ...nextTrack.map((c) => c.end),
+    );
+    commitTimeline(
+      {
+        ...timeline,
+        durationSec: Number(maxEnd.toFixed(3)),
+        motionTrack: nextTrack,
+      },
+      "拖动调整镜头位置",
+    );
+  };
+
+  const handleTrimClip = (clipId: string, start: number, end: number) => {
+    if (!timeline || end <= start) return;
+    const nextTrack = timeline.motionTrack.map((c) =>
+      c.id === clipId
+        ? { ...c, start: Number(start.toFixed(3)), end: Number(end.toFixed(3)) }
+        : c,
+    );
+    const maxEnd = Math.max(
+      timeline.durationSec,
+      ...nextTrack.map((c) => c.end),
+    );
+    commitTimeline(
+      {
+        ...timeline,
+        durationSec: Number(maxEnd.toFixed(3)),
+        motionTrack: nextTrack,
+      },
+      "边缘裁切镜头时长",
+    );
+  };
+
+  const handleImportMediaDesktop = async () => {
+    if (!desktop || !timeline) return;
+    const picked = await desktop.openMediaFile();
+    if (picked.canceled || !picked.filePath) return;
+    const res = await fetch("/__motion/import-media", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filePath: picked.filePath }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const isAudio = /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(data.name);
+    if (isAudio) {
+      const nextAudio = [
+        ...timeline.audioTracks,
+        {
+          id: `aud_${Date.now()}`,
+          src: data.url,
+          label: data.name,
+          role: "voice" as const,
+          start: 0,
+          end: timeline.durationSec,
+          volume: 1,
+          lufsTarget: -16,
+        },
+      ];
+      commitTimeline(
+        { ...timeline, audioTracks: nextAudio },
+        `导入音轨 ${data.name}`,
+      );
+    } else {
+      const isImg = /\.(png|jpg|jpeg|webp)$/i.test(data.name);
+      const nextMedia = [
+        ...timeline.mediaTrack,
+        {
+          id: `med_${Date.now()}`,
+          type: (isImg ? "image" : "video") as "image" | "video",
+          src: data.url,
+          label: data.name,
+          start: currentTime,
+          end: Math.min(timeline.durationSec, currentTime + 4),
+          opacity: 1,
+        },
+      ];
+      commitTimeline(
+        { ...timeline, mediaTrack: nextMedia },
+        `导入素材 ${data.name}`,
+      );
+    }
+  };
+
+  const handleImportSubtitleDesktop = async () => {
+    if (!desktop || !timeline) return;
+    const picked = await desktop.openSubtitleFile();
+    if (picked.canceled || !picked.content) return;
+    const res = await fetch("/__motion/storyboard", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ srt: picked.content, title: timeline.title }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const parsed = TimelineSchema.safeParse(data.timeline);
+    if (parsed.success) {
+      setHistory((h) => [...h.slice(-29), timeline]);
+      setTimeline(parsed.data);
+      setSelectedId(parsed.data.motionTrack[0]?.id || "");
+      setCurrentTime(0);
+      lastMtimeRef.current = data.mtimeMs || Date.now();
+      void refreshSnapshots();
+    }
+  };
+
+  const handleNativeExportMp4 = async () => {
+    if (!desktop || !timeline || rendering) return;
+    setRenderError("");
+    setRenderOutputPath("");
+    const picked = await desktop.saveExportPath(
+      `${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}.mp4`,
+    );
+    if (picked.canceled || !picked.filePath) return;
+    setRendering(true);
+    setRenderProgress({
+      frame: 0,
+      totalFrames: Math.ceil(timeline.durationSec * timeline.fps),
+      percent: 0,
+      stage: "准备离屏渲染管线…",
+    });
+    try {
+      await persistTimeline(timeline, "导出前自动保存");
+      const result = await desktop.renderMp4({ outputPath: picked.filePath });
+      if (result.ok) setRenderOutputPath(result.outputPath);
+    } catch (err) {
+      setRenderError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRendering(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!desktop || headlessRender || !timeline) return;
+    return desktop.onMenuAction((action) => {
+      if (action === "import-media") void handleImportMediaDesktop();
+      else if (action === "import-subtitle") void handleImportSubtitleDesktop();
+      else if (action === "save-snapshot")
+        void persistTimeline(timeline, "菜单快捷键保存快照");
+      else if (action === "export-mp4") setShowRenderModal(true);
+      else if (action === "aspect-9-16")
+        commitTimeline({ ...timeline, width: 1080, height: 1920 }, "切换 9:16");
+      else if (action === "aspect-16-9")
+        commitTimeline({ ...timeline, width: 1920, height: 1080 }, "切换 16:9");
+    });
+  }, [desktop, headlessRender, timeline, currentTime]);
+
   const handleAddComponent = (type: MotionComponentType) => {
     if (!timeline) return;
     const lastEnd = timeline.motionTrack.length
@@ -471,7 +704,10 @@ export function MotionStudio() {
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
   return (
-    <div className="app studio-workspace motion-studio-app">
+    <div
+      className="app studio-workspace motion-studio-app"
+      data-desktop-platform={desktop?.platform}
+    >
       <header className="titlebar">
         <div className="brand">
           <span className="brand-mark">
@@ -580,6 +816,26 @@ export function MotionStudio() {
                 <h2>6 类动效组件库</h2>
                 <span className="library-count">6 个</span>
               </div>
+              {desktop && (
+                <div className="motion-desktop-actions">
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => void handleImportMediaDesktop()}
+                  >
+                    <Upload size={13} />
+                    导入音视频
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => void handleImportSubtitleDesktop()}
+                  >
+                    <FileText size={13} />
+                    SRT 自动分镜
+                  </button>
+                </div>
+              )}
               <p className="library-subhead">
                 点击组件卡片，立即追加到时间轴并定位调试。
               </p>
@@ -815,6 +1071,15 @@ export function MotionStudio() {
                       </button>
                     </div>
                     <div className="monitor-controls">
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label={muted ? "取消静音" : "静音预览"}
+                        title={muted ? "取消静音" : "静音预览"}
+                        onClick={() => setMuted((m) => !m)}
+                      >
+                        {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                      </button>
                       <select
                         aria-label="倍速播放"
                         value={rate}
@@ -888,6 +1153,8 @@ export function MotionStudio() {
             }}
             onSelect={setSelectedId}
             onSplitAt={handleSplitAt}
+            onMoveClip={handleMoveClip}
+            onTrimClip={handleTrimClip}
             onDuplicate={handleDuplicate}
             onDelete={handleDelete}
             onUndo={handleUndo}
@@ -898,33 +1165,73 @@ export function MotionStudio() {
 
       {showRenderModal && (
         <Modal
-          title="导出 1080P MP4 · 无头逐帧渲染管线"
-          onClose={() => setShowRenderModal(false)}
+          title="导出 1080P MP4 · 桌面离屏渲染与 -16 LUFS 混音"
+          onClose={() => !rendering && setShowRenderModal(false)}
           className="studio-export-dialog"
         >
           <div className="modal-description">
-            已配置单帧地址（<code>?t=秒数&amp;render=1</code>）与 `-16 LUFS`
-            响度标准化合成命令。
+            桌面端内置 Electron 离屏帧管道直连
+            FFmpeg（无需安装外部浏览器），同步混入多轨音轨、转场 SFX 并执行 `-16
+            LUFS` 响度标准化。
           </div>
-          <div className="motion-render-box">
-            <pre className="mono">{renderCommand}</pre>
-            <button
-              type="button"
-              className="button primary"
-              onClick={async () => {
-                const ok = await copyText(renderCommand);
-                if (ok) {
-                  setCopiedCmd(true);
-                  window.setTimeout(() => setCopiedCmd(false), 1800);
-                }
-              }}
-            >
-              {copiedCmd ? "已复制命令 ✓" : "复制渲染命令"}
-            </button>
-          </div>
-          <p className="hint">
-            也可直接执行 `npm run motion:render` 一键生成 `output/final.mp4`。
-          </p>
+          {desktop ? (
+            <div className="motion-render-box">
+              {renderProgress && (
+                <div className="motion-render-progress">
+                  <span>
+                    {renderProgress.stage} ({renderProgress.percent}%)
+                  </span>
+                  <progress value={renderProgress.percent} max={100} />
+                </div>
+              )}
+              {renderError && <p className="warning">{renderError}</p>}
+              {renderOutputPath && (
+                <div className="row between wrap">
+                  <span className="success-text mono small">
+                    已导出：{renderOutputPath}
+                  </span>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() =>
+                      void desktop.revealInFolder(renderOutputPath)
+                    }
+                  >
+                    <FolderOpen size={14} />
+                    在文件夹中显示
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className="button primary"
+                disabled={rendering}
+                onClick={() => void handleNativeExportMp4()}
+              >
+                <Download size={14} />
+                {rendering
+                  ? "正在离屏渲染与编码…"
+                  : "选择保存位置并直接导出 MP4"}
+              </button>
+            </div>
+          ) : (
+            <div className="motion-render-box">
+              <pre className="mono">{renderCommand}</pre>
+              <button
+                type="button"
+                className="button primary"
+                onClick={async () => {
+                  const ok = await copyText(renderCommand);
+                  if (ok) {
+                    setCopiedCmd(true);
+                    window.setTimeout(() => setCopiedCmd(false), 1800);
+                  }
+                }}
+              >
+                {copiedCmd ? "已复制命令 ✓" : "复制 CLI 渲染命令"}
+              </button>
+            </div>
+          )}
         </Modal>
       )}
     </div>
