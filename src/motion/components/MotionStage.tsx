@@ -16,6 +16,7 @@ export const MotionStage = React.memo(function MotionStage({
   displayHeight,
   playing = false,
   playbackRate = 1,
+  showSafeArea = false,
 }: {
   timeline: MotionTimeline;
   currentTimeSec: number;
@@ -23,6 +24,7 @@ export const MotionStage = React.memo(function MotionStage({
   displayHeight: number;
   playing?: boolean;
   playbackRate?: number;
+  showSafeArea?: boolean;
 }) {
   const palette = getThemePalette(timeline.theme);
   const scaleFactor = displayWidth / timeline.width;
@@ -274,13 +276,18 @@ export const MotionStage = React.memo(function MotionStage({
             position: "absolute",
             inset: 0,
             opacity: activeMedia.opacity ?? 1,
+            background: "#000000",
           }}
         >
           {activeMedia.type === "image" ? (
             <img
               src={activeMedia.src}
               alt={activeMedia.label || ""}
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: timeline.aspectFitMode === "contain" ? "contain" : "cover",
+              }}
             />
           ) : (
             <video
@@ -290,14 +297,46 @@ export const MotionStage = React.memo(function MotionStage({
               muted
               playsInline
               preload="auto"
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: timeline.aspectFitMode === "contain" ? "contain" : "cover",
+              }}
             />
           )}
         </div>
       )}
 
-      {renderMotionComponent()}
+      {!timeline.hideMotionLayer && renderMotionComponent()}
       {renderSubtitle()}
+
+      {showSafeArea && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: "8% 7%",
+            border: "1px dashed rgba(255, 214, 10, 0.55)",
+            borderRadius: 10 * scaleFactor,
+            pointerEvents: "none",
+            zIndex: 8,
+          }}
+        >
+          <span
+            style={{
+              position: "absolute",
+              top: 4,
+              left: 6,
+              fontSize: Math.max(10, 18 * scaleFactor),
+              color: "rgba(255, 214, 10, 0.8)",
+              fontWeight: 600,
+              letterSpacing: "0.04em",
+            }}
+          >
+            SAFE AREA
+          </span>
+        </div>
+      )}
     </div>
   );
 });

@@ -88,7 +88,11 @@ import {
   type AiVisualRun,
   type AiVisualStep,
 } from "./AiActionOverlay";
-import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
+import {
+  MediaLibraryPanel,
+  type BatchImportError,
+  type WorkspaceMediaAsset,
+} from "./panels/MediaLibraryPanel";
 import { TemplateGalleryPanel } from "./panels/TemplateGalleryPanel";
 import {
   applyMepBatch,
@@ -97,7 +101,11 @@ import {
   type MepPreviewResult,
 } from "../shared/mepProtocol";
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../shared/motionQc";
-import type { MotionTemplatePreset } from "../shared/motionTemplates";
+import {
+  exportEdlFromTimeline,
+  exportSrtFromTimeline,
+  type MotionTemplatePreset,
+} from "../shared/motionTemplates";
 import "./motion-studio.css";
 
 const COMPONENT_CATALOG: Array<{
@@ -175,8 +183,11 @@ export function MotionStudio() {
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
   const [leftTab, setLeftTab] = useState<
-    "director" | "templates" | "components" | "transcript" | "music"
-  >("director");
+    "media" | "templates" | "components" | "transcript" | "music"
+  >("media");
+  const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
+  const [mediaImportErrors, setMediaImportErrors] = useState<BatchImportError[]>([]);
+  const [showSafeArea, setShowSafeArea] = useState(false);
   const [revision, setRevision] = useState(1);
   const [mepReceipts, setMepReceipts] = useState<MepAuditReceipt[]>([]);
   const [previewBgmId, setPreviewBgmId] = useState("");
@@ -1548,6 +1559,173 @@ export function MotionStudio() {
     [commitTimeline],
   );
 
+  const handleToggleTrackLock = useCallback(
+    (track: "motion" | "media" | "subtitle" | "audio") => {
+      commitTimelineUpdater((latest) => {
+        const cur = latest.lockedTracks || {
+          motion: false,
+          media: false,
+          subtitle: false,
+          audio: false,
+        };
+        return {
+          ...latest,
+          lockedTracks: { ...cur, [track]: !cur[track] },
+        };
+      }, `切换${track}轨道锁定状态`);
+    },
+    [commitTimelineUpdater],
+  );
+
+  const handleMarkIntentionalGap = useCallback(
+    (gapId: string) => {
+      commitTimelineUpdater((latest) => {
+        const nextIds = Array.from(
+          new Set([...(latest.ignoredQcGapIds || []), gapId]),
+        );
+        return { ...latest, ignoredQcGapIds: nextIds };
+      }, `标记有意黑场 ${gapId}`);
+    },
+    [commitTimelineUpdater],
+  );
+
+  const handleNewBlankProject = useCallback(() => {
+    const blank: MotionTimeline = {
+      version: "1.0",
+      title: `未命名工程 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`,
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      durationSec: 10,
+      theme: "apple-pro-dark",
+      audioTracks: [],
+      mediaTrack: [],
+      subtitleTrack: [],
+      motionTrack: [
+        {
+          id: `shot_blank_${Date.now().toString(36)}`,
+          label: "开场标题",
+          start: 0,
+          end: 3.5,
+          component: "TitleHook",
+          sfx: { name: "whoosh", offsetMs: 0, volume: 0.85 },
+          props: defaultPropsFor("TitleHook"),
+        } as MotionClip,
+      ],
+    };
+    commitTimeline(blank, "新建空白工程", true);
+    setRevision((r) => r + 1);
+    setSelectedId(blank.motionTrack[0].id);
+    setCurrentTime(0);
+  }, [commitTimeline]);
+
+  const handleAddMediaAssetToTimeline = useCallback(
+    (asset: WorkspaceMediaAsset) => {
+      commitTimelineUpdater((latest) => {
+        if (asset.kind === "audio") {
+          const end = Number(
+            Math.max(1, asset.durationSec ?? latest.durationSec).toFixed(2),
+          );
+          const nextAudio = [
+            ...latest.audioTracks,
+            {
+              id: `aud_${Date.now().toString(36)}`,
+              src: asset.src,
+              label: asset.name.slice(0, 60),
+              role: "voice" as const,
+              start: 0,
+              end,
+              sourceStart: 0,
+              volume: 1,
+              lufsTarget: -16,
+            },
+          ];
+          return {
+            ...latest,
+            audioTracks: nextAudio,
+            durationSec: computeTimelineDurationSec(
+              { ...latest, audioTracks: nextAudio },
+              latest.durationSec,
+            ),
+          };
+        }
+        const lastEnd = latest.mediaTrack.length
+          ? Math.max(...latest.mediaTrack.map((m) => m.end))
+          : 0;
+        const dur = Math.max(1, asset.durationSec ?? 4);
+        const start = Number(lastEnd.toFixed(3));
+        const end = Number((start + dur).toFixed(3));
+        const nextMedia: MediaClip[] = [
+          ...latest.mediaTrack,
+          {
+            id: `med_${Date.now().toString(36)}`,
+            type: asset.kind === "image" ? "image" : "video",
+            src: asset.src,
+            label: asset.name.slice(0, 60),
+            start,
+            end,
+            sourceStart: 0,
+            opacity: 1,
+          },
+        ];
+        return {
+          ...latest,
+          mediaTrack: nextMedia,
+          durationSec: computeTimelineDurationSec(
+            { ...latest, mediaTrack: nextMedia },
+            latest.durationSec,
+          ),
+        };
+      }, `添加素材「${asset.name}」至时间线`, true);
+    },
+    [commitTimelineUpdater],
+  );
+
+  const handleImportSrtAsset = useCallback(
+    async (asset: WorkspaceMediaAsset) => {
+      if (!asset.srtText) return;
+      try {
+        const res = await fetch("/__motion/storyboard", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            srt: asset.srtText,
+            title: timelineRef.current?.title || asset.name,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const parsed = TimelineSchema.safeParse(data.timeline);
+          if (parsed.success) {
+            commitTimeline(parsed.data, `从 ${asset.name} 生成字幕分镜`, true);
+            setSelectedId(parsed.data.motionTrack[0]?.id || "");
+            setCurrentTime(0);
+            return;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+      setAiScriptInput(asset.srtText);
+      setShowAiEditModal(true);
+    },
+    [commitTimeline],
+  );
+
+  const downloadTextArtifact = (
+    content: string,
+    fileName: string,
+    mime = "text/plain;charset=utf-8",
+  ) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (!timeline || !bgmRec || !roughCutPreview || !qcReport) {
     return (
       <div className="motion-loading" role="status">
@@ -2061,6 +2239,16 @@ export function MotionStudio() {
           <button
             type="button"
             className="button subtle"
+            title="新建空白工程"
+            onClick={handleNewBlankProject}
+          >
+            <Plus size={14} />
+            新建空白
+          </button>
+
+          <button
+            type="button"
+            className="button subtle"
             title="切换至 Go/FFmpeg 实拍工程 NLE 模式"
             onClick={() => {
               window.location.search = "?legacy=1";
@@ -2108,15 +2296,15 @@ export function MotionStudio() {
           <div className="editor-grid">
             {/* Left Sidebar: 6 Motion Components + Transcript Rough Cut + Global Config */}
             <aside className="library motion-library" aria-label="动效组件与文稿粗剪">
-              <div className="segments motion-left-tabs" role="tablist">
+              <div className="segments motion-left-tabs apple-segmented" role="tablist">
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={leftTab === "director"}
-                  className={leftTab === "director" ? "active" : ""}
-                  onClick={() => setLeftTab("director")}
+                  aria-selected={leftTab === "media"}
+                  className={leftTab === "media" ? "active" : ""}
+                  onClick={() => setLeftTab("media")}
                 >
-                  AI 导演
+                  素材
                 </button>
                 <button
                   type="button"
@@ -2125,7 +2313,7 @@ export function MotionStudio() {
                   className={leftTab === "templates" ? "active" : ""}
                   onClick={() => setLeftTab("templates")}
                 >
-                  模板库
+                  模板
                 </button>
                 <button
                   type="button"
@@ -2134,7 +2322,7 @@ export function MotionStudio() {
                   className={leftTab === "components" ? "active" : ""}
                   onClick={() => setLeftTab("components")}
                 >
-                  组件
+                  动效
                 </button>
                 <button
                   type="button"
@@ -2143,7 +2331,7 @@ export function MotionStudio() {
                   className={leftTab === "transcript" ? "active" : ""}
                   onClick={() => setLeftTab("transcript")}
                 >
-                  粗剪
+                  字幕
                 </button>
                 <button
                   type="button"
@@ -2152,7 +2340,7 @@ export function MotionStudio() {
                   className={leftTab === "music" ? "active" : ""}
                   onClick={() => setLeftTab("music")}
                 >
-                  音乐
+                  音频
                 </button>
               </div>
               {desktop && (
@@ -2176,17 +2364,23 @@ export function MotionStudio() {
                 </div>
               )}
 
-              {leftTab === "director" ? (
-                <DirectorAgentPanel
+              {leftTab === "media" ? (
+                <MediaLibraryPanel
                   timeline={timeline}
-                  revision={revision}
-                  selectedClipId={selectedId}
-                  onSelectClip={setSelectedId}
-                  onSeek={(sec) => {
-                    setPlaying(false);
-                    setCurrentTime(sec);
+                  assets={mediaAssets}
+                  importErrors={mediaImportErrors}
+                  onAssetsAdded={(valid, errors) => {
+                    if (valid.length) {
+                      setMediaAssets((prev) => [...valid, ...prev]);
+                    }
+                    setMediaImportErrors(errors);
                   }}
-                  onApproveMepBatch={handleApproveMepBatch}
+                  onAddAssetToTimeline={handleAddMediaAssetToTimeline}
+                  onImportSrtAsset={(asset) => void handleImportSrtAsset(asset)}
+                  onTrackObjectUrl={(url) => objectUrlsRef.current.push(url)}
+                  onOpenDesktopImport={
+                    desktop ? () => void handleImportMediaDesktop() : undefined
+                  }
                 />
               ) : leftTab === "templates" ? (
                 <TemplateGalleryPanel
@@ -2584,6 +2778,49 @@ export function MotionStudio() {
                     <span className="preview-source">{timeline.title}</span>
                   </div>
                   <div className="preview-tools">
+                    <button
+                      type="button"
+                      className={`apple-pill-toggle ${showSafeArea ? "active" : ""}`}
+                      title="显示标题与字幕安全区参考框"
+                      onClick={() => setShowSafeArea((v) => !v)}
+                    >
+                      安全区
+                    </button>
+                    <button
+                      type="button"
+                      className={`apple-pill-toggle ${timeline.hideMotionLayer ? "active" : ""}`}
+                      title="隐藏动效层（导出也将不包含动效）"
+                      onClick={() =>
+                        commitTimeline(
+                          {
+                            ...timeline,
+                            hideMotionLayer: !timeline.hideMotionLayer,
+                          },
+                          timeline.hideMotionLayer ? "显示动效层" : "隐藏动效层",
+                        )
+                      }
+                    >
+                      {timeline.hideMotionLayer ? "已隐藏动效" : "动效可见"}
+                    </button>
+                    <button
+                      type="button"
+                      className="apple-pill-toggle"
+                      title="切换画幅裁切铺满或黑边留白预览"
+                      onClick={() =>
+                        commitTimeline(
+                          {
+                            ...timeline,
+                            aspectFitMode:
+                              timeline.aspectFitMode === "contain"
+                                ? "cover"
+                                : "contain",
+                          },
+                          "切换画幅适配模式",
+                        )
+                      }
+                    >
+                      {timeline.aspectFitMode === "contain" ? "黑边留白" : "裁切铺满"}
+                    </button>
                     <div className="preview-format">
                       <span>
                         {timeline.width}×{timeline.height}
@@ -2602,6 +2839,7 @@ export function MotionStudio() {
                       displayHeight={stageSize.h}
                       playing={playing}
                       playbackRate={rate}
+                      showSafeArea={showSafeArea}
                     />
                   </div>
 
@@ -2759,20 +2997,24 @@ export function MotionStudio() {
               </div>
             </section>
 
-            {/* Right Inspector */}
+            {/* Right Inspector: Docked AI Chat + Properties + QC & Versions (F01) */}
             <MotionInspector
               timeline={timeline}
+              revision={revision}
               selectedClip={selectedClip}
               issues={validation.issues}
               snapshots={snapshots}
               qcReport={qcReport}
               mepReceipts={mepReceipts}
+              onSelectClip={setSelectedId}
               onSeek={(sec) => {
                 setPlaying(false);
                 setCurrentTime(sec);
               }}
+              onApproveMepBatch={handleApproveMepBatch}
               onAutoFixQc={handleAutoFixQc}
               onRollbackReceipt={(id) => void handleRollbackReceipt(id)}
+              onMarkIntentionalGap={handleMarkIntentionalGap}
               onUpdateClip={(updated, originalId) => {
                 commitTimelineUpdater(
                   (latest) => updateMotionClipInTimeline(latest, updated, originalId),
@@ -2852,6 +3094,7 @@ export function MotionStudio() {
             onSplitMediaAt={handleSplitMediaAt}
             onDeleteMedia={handleDeleteMedia}
             onPackClips={handlePackClips}
+            onToggleTrackLock={handleToggleTrackLock}
             onOpenAiEdit={() => {
               setAiFeedback("");
               setShowAiEditModal(true);
@@ -3215,6 +3458,75 @@ export function MotionStudio() {
             桌面端内置 Electron 离屏帧管道直连
             FFmpeg（无需安装外部浏览器），同步混入多轨音轨、转场 SFX 并执行 `-16
             LUFS` 响度标准化。
+          </div>
+
+          {/* Export Format Options: Aspect Ratio, Crop/Padding Preview, SRT & EDL (F10) */}
+          <div className="export-format-bar">
+            <div className="apple-segmented small">
+              <button
+                type="button"
+                className={timeline.width < timeline.height ? "active" : ""}
+                onClick={() =>
+                  commitTimeline({ ...timeline, width: 1080, height: 1920 }, "导出画幅 9:16")
+                }
+              >
+                9:16 竖屏
+              </button>
+              <button
+                type="button"
+                className={timeline.width >= timeline.height ? "active" : ""}
+                onClick={() =>
+                  commitTimeline({ ...timeline, width: 1920, height: 1080 }, "导出画幅 16:9")
+                }
+              >
+                16:9 横屏
+              </button>
+            </div>
+            <div className="apple-segmented small">
+              <button
+                type="button"
+                className={timeline.aspectFitMode !== "contain" ? "active" : ""}
+                onClick={() =>
+                  commitTimeline({ ...timeline, aspectFitMode: "cover" }, "裁切铺满")
+                }
+              >
+                裁切铺满
+              </button>
+              <button
+                type="button"
+                className={timeline.aspectFitMode === "contain" ? "active" : ""}
+                onClick={() =>
+                  commitTimeline({ ...timeline, aspectFitMode: "contain" }, "黑边留白")
+                }
+              >
+                黑边留白
+              </button>
+            </div>
+            <button
+              type="button"
+              className="button small"
+              onClick={() =>
+                downloadTextArtifact(
+                  exportSrtFromTimeline(timeline),
+                  `${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "captions"}.srt`,
+                )
+              }
+            >
+              <FileText size={12} /> 导出 SRT
+            </button>
+            <button
+              type="button"
+              className="button small"
+              onClick={() =>
+                downloadTextArtifact(
+                  exportEdlFromTimeline(timeline),
+                  `${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "project"}.edl.json`,
+                  "application/json;charset=utf-8",
+                )
+              }
+            >
+              <Code2 size={12} /> 导出 EDL 2.0
+            </button>
           </div>
 
           {/* Pre-Export Automated Safety & QC Gate */}

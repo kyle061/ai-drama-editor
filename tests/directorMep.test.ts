@@ -15,8 +15,11 @@ import {
 } from "../src/shared/directorAgents";
 import {
   MOTION_TEMPLATES,
+  exportEdlFromTimeline,
+  exportSrtFromTimeline,
   instantiateTemplate,
   parseMotionBundle,
+  saveTimelineAsTemplate,
   serializeMotionBundle,
 } from "../src/shared/motionTemplates";
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../src/shared/motionQc";
@@ -294,5 +297,84 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     });
     const parsedMcpQc = JSON.parse(mcpQc.result.content[0].text);
     expect(parsedMcpQc.canExportSafely).toBe(true);
+  });
+
+  it("PRD P0 acceptance: track lock rejects conflicting batch (F03), scoped 2–5s caption edit (F04), save-as-template strips footage (F08), SRT/EDL export & intentional black frame (F10)", () => {
+    const tl = baseTimeline();
+
+    // F03/F04: Locked track rejects conflicting MEP batch with clear cause
+    const lockedTl: MotionTimeline = {
+      ...tl,
+      lockedTracks: { motion: true, media: false, subtitle: false, audio: false },
+    };
+    const lockRejected = previewMepBatch(lockedTl, 1, {
+      protocolVersion: "mep/1.0",
+      baseRevision: 1,
+      agentRole: "editor",
+      reason: "尝试修改锁定动效轨",
+      ops: [{ op: "patchClip", id: "shot_01", props: { title: "应被拒绝" } }],
+    });
+    expect(lockRejected.ok).toBe(false);
+    expect(lockRejected.error).toContain("锁定");
+
+    // F04: Scoped caption edit between seconds 2 and 5 targets sub_2 and sets focusSec
+    const scopedPlan = planDirectorPrompt({
+      timeline: tl,
+      revision: 1,
+      agentRole: "script",
+      prompt: "把第 2–5 秒的字幕改为「精准修正后的口播字幕」",
+      scope: "range",
+      rangeStartSec: 2,
+      rangeEndSec: 5,
+    });
+    expect(scopedPlan.preview?.ok).toBe(true);
+    expect(scopedPlan.focusSec).toBeCloseTo(2.6, 1);
+    const updatedSub = scopedPlan.preview?.nextTimeline?.subtitleTrack.find(
+      (s) => s.id === "sub_2",
+    );
+    expect(updatedSub?.text).toBe("精准修正后的口播字幕");
+
+    // F08: Save-as-template excludes source footage & private scripts while preserving style rules
+    const withFootage: MotionTimeline = {
+      ...tl,
+      mediaTrack: [
+        {
+          id: "priv_vid",
+          type: "video",
+          src: "/__motion/media/private_talking_head.mp4",
+          start: 0,
+          end: 12,
+          opacity: 1,
+        },
+      ],
+    };
+    const saved = saveTimelineAsTemplate(withFootage, "科技口播模板", 2);
+    const parsedTpl = parseMotionBundle(saved.bundleJson);
+    expect(parsedTpl.ok).toBe(true);
+    expect(parsedTpl.timeline?.mediaTrack).toHaveLength(0);
+    expect(parsedTpl.timeline?.subtitleTrack).toHaveLength(0);
+    expect(parsedTpl.timeline?.motionTrack).toHaveLength(3);
+    expect(saved.excludedItems.length).toBeGreaterThanOrEqual(2);
+
+    // F10: SRT & EDL 2.0 exports + marking intentional black frame clears gap warning
+    const srt = exportSrtFromTimeline(tl);
+    expect(srt).toContain("00:00:00,000 --> 00:00:02,500");
+    expect(srt).toContain("欢迎体验代码式 AI 导演");
+
+    const edl = JSON.parse(exportEdlFromTimeline({ ...tl, hideMotionLayer: true }));
+    expect(edl.edlVersion).toBe("2.0");
+    expect(edl.tracks.motion).toHaveLength(0); // hidden motion layer excluded from export!
+    expect(edl.tracks.subtitles).toHaveLength(3);
+
+    const gapped = baseTimeline();
+    gapped.motionTrack[2].start = 9.0; // gap 8..9s
+    const qcBefore = runTimelineQc(gapped);
+    const gapFinding = qcBefore.findings.find((f) => f.category === "black_gap");
+    expect(gapFinding).toBeDefined();
+    const qcAfterMark = runTimelineQc({
+      ...gapped,
+      ignoredQcGapIds: [gapFinding!.id],
+    });
+    expect(qcAfterMark.findings.some((f) => f.category === "black_gap")).toBe(false);
   });
 });

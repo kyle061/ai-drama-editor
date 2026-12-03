@@ -21,8 +21,13 @@ import {
   type TimelineIssue,
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
+import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
-import type { MepAuditReceipt } from "../shared/mepProtocol";
+import type {
+  MepAuditReceipt,
+  MepBatchRequest,
+  MepPreviewResult,
+} from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
 
 export interface SnapshotEntry {
@@ -32,38 +37,48 @@ export interface SnapshotEntry {
   clipCount: number;
 }
 
-type InspectorTab = "props" | "json" | "validate" | "snapshots";
+type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
+  revision = 1,
   selectedClip,
   issues,
   snapshots,
   qcReport,
   mepReceipts = [],
+  onSelectClip,
   onSeek,
+  onApproveMepBatch,
   onAutoFixQc,
   onRollbackReceipt,
+  onMarkIntentionalGap,
   onUpdateClip,
   onAutoAlign,
   onCreateSnapshot,
   onRestoreSnapshot,
 }: {
   timeline: MotionTimeline;
+  revision?: number;
   selectedClip?: MotionClip;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
   qcReport?: TimelineQcReport;
   mepReceipts?: MepAuditReceipt[];
+  onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
+  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
   onAutoFixQc?: () => void;
   onRollbackReceipt?: (receiptId: string) => void;
+  onMarkIntentionalGap?: (gapId: string) => void;
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
   onRestoreSnapshot: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<InspectorTab>("props");
+  const [tab, setTab] = useState<InspectorTab>(
+    onApproveMepBatch ? "chat" : "props",
+  );
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonError, setJsonError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string>("");
@@ -138,23 +153,25 @@ export const MotionInspector = React.memo(function MotionInspector({
   const errorCount = issues.filter((i) => i.severity === "error").length;
 
   return (
-    <aside className="inspector-panel motion-inspector" aria-label="片段检查器">
-      <div className="panel-tabs" role="tablist">
+    <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
+      <div className="panel-tabs apple-right-tabs" role="tablist">
+        {onApproveMepBatch && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "chat"}
+            onClick={() => setTab("chat")}
+          >
+            AI 助手
+          </button>
+        )}
         <button
           type="button"
           role="tab"
           aria-selected={tab === "props"}
           onClick={() => setTab("props")}
         >
-          参数调节
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "json"}
-          onClick={() => setTab("json")}
-        >
-          JSON / 复制
+          属性
         </button>
         <button
           type="button"
@@ -170,11 +187,29 @@ export const MotionInspector = React.memo(function MotionInspector({
           aria-selected={tab === "snapshots"}
           onClick={() => setTab("snapshots")}
         >
-          快照
+          版本
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "json"}
+          onClick={() => setTab("json")}
+        >
+          代码
         </button>
       </div>
 
       <div className="inspector-content motion-inspector-body">
+        {tab === "chat" && onApproveMepBatch && onSelectClip && onSeek && (
+          <DirectorAgentPanel
+            timeline={timeline}
+            revision={revision}
+            selectedClipId={selectedClip?.id || ""}
+            onSelectClip={onSelectClip}
+            onSeek={onSeek}
+            onApproveMepBatch={onApproveMepBatch}
+          />
+        )}
         {tab === "props" &&
           (!selectedClip ? (
             <div className="inspector-empty">
@@ -838,6 +873,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                 onSeek={onSeek}
                 onAutoFixQc={onAutoFixQc}
                 onRollbackReceipt={onRollbackReceipt}
+                onMarkIntentionalGap={onMarkIntentionalGap}
+                onCreateNamedCheckpoint={onCreateSnapshot}
               />
             ) : (
               <div className="motion-validate-summary">

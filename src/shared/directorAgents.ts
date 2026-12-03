@@ -219,9 +219,12 @@ export function locateTimelineTargets(
   return hits.slice(0, 12);
 }
 
+export type ChatEditScope = "whole" | "clip" | "range";
+
 export interface DirectorPlanResponse {
   agentRole: DirectorAgentRole;
   reply: string;
+  focusSec?: number;
   batch: MepBatchRequest | null;
   preview: ReturnType<typeof previewMepBatch> | null;
 }
@@ -299,27 +302,104 @@ export function planDirectorPrompt({
   agentRole,
   prompt,
   selectedClipId,
+  scope = "whole",
+  rangeStartSec,
+  rangeEndSec,
 }: {
   timeline: MotionTimeline;
   revision: number;
   agentRole: DirectorAgentRole;
   prompt: string;
   selectedClipId?: string;
+  scope?: ChatEditScope;
+  rangeStartSec?: number;
+  rangeEndSec?: number;
 }): DirectorPlanResponse {
   const text = prompt.trim();
   if (!text) {
     return {
       agentRole,
-      reply: "请输入你想对视频做的调整，例如「去掉语气词」「把开场改成3秒并配科技BGM」。",
+      reply: "请输入你想对视频做的调整，例如「去除停顿」「把 2–5 秒的字幕改为…」「把开场改成 3 秒并配科技 BGM」。",
       batch: null,
       preview: null,
     };
   }
 
   const ops: MepOperation[] = [];
-  const targetClip = resolveTargetClip(timeline, text, selectedClipId);
+  let focusSec: number | undefined;
+
+  // Detect explicit time range in prompt (e.g., "2-5秒", "2到5秒", "seconds 2 to 5") or scope="range"
+  const inlineRange =
+    text.match(/(\d+(?:\.\d+)?)\s*(?:-|–|~|到|至)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)/i) ||
+    text.match(/seconds?\s+(\d+(?:\.\d+)?)\s+(?:to|and|-)\s+(\d+(?:\.\d+)?)/i);
+  const effRangeStart = inlineRange
+    ? Number(inlineRange[1])
+    : scope === "range" && typeof rangeStartSec === "number"
+      ? rangeStartSec
+      : undefined;
+  const effRangeEnd = inlineRange
+    ? Number(inlineRange[2])
+    : scope === "range" && typeof rangeEndSec === "number"
+      ? rangeEndSec
+      : undefined;
+
+  const targetClip =
+    scope === "range" && effRangeStart !== undefined && effRangeEnd !== undefined
+      ? timeline.motionTrack.find(
+          (c) => c.end > effRangeStart && c.start < effRangeEnd,
+        ) || resolveTargetClip(timeline, text, selectedClipId)
+      : scope === "clip" && selectedClipId
+        ? timeline.motionTrack.find((c) => c.id === selectedClipId) ||
+          resolveTargetClip(timeline, text, selectedClipId)
+        : resolveTargetClip(timeline, text, selectedClipId);
+
   const quoted = extractQuotedText(text);
   const accentColor = detectColorInPrompt(text);
+
+  // 0. Scoped Subtitle / Caption Edit (F04: e.g., edit caption in seconds 2–5)
+  if (/字幕|台词|caption|subtitle/i.test(text) && quoted) {
+    const pickBestOverlap = (rStart: number, rEnd: number) => {
+      let best = undefined as (typeof timeline.subtitleTrack)[number] | undefined;
+      let bestOverlap = 0;
+      for (const s of timeline.subtitleTrack) {
+        const overlap = Math.min(s.end, rEnd) - Math.max(s.start, rStart);
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          best = s;
+        }
+      }
+      return best;
+    };
+    const targetSub =
+      effRangeStart !== undefined && effRangeEnd !== undefined
+        ? pickBestOverlap(effRangeStart, effRangeEnd)
+        : targetClip
+          ? pickBestOverlap(targetClip.start, targetClip.end)
+          : timeline.subtitleTrack[0];
+    if (targetSub) {
+      ops.push({
+        op: "patchSubtitle",
+        id: targetSub.id,
+        text: quoted,
+      });
+      focusSec = targetSub.start;
+    } else {
+      const start = Number((effRangeStart ?? targetClip?.start ?? 0).toFixed(2));
+      const end = Number(
+        (effRangeEnd ?? Math.min(timeline.durationSec, start + 3)).toFixed(2),
+      );
+      ops.push({
+        op: "addSubtitle",
+        cue: {
+          id: `sub_ai_${Date.now().toString(36)}`,
+          start,
+          end: Math.max(start + 0.5, end),
+          text: quoted,
+        },
+      });
+      focusSec = start;
+    }
+  }
 
   // 1. Canvas aspect ratio
   if (/9\s*[:：]\s*16|竖屏|抖音|reels|shorts/i.test(text)) {
@@ -465,13 +545,16 @@ export function planDirectorPrompt({
       const dur = secMatch
         ? Math.max(0.5, Math.min(20, Number(secMatch[1])))
         : undefined;
-      ops.push({
-        op: "patchClip",
-        id: targetClip.id,
-        ...(nextComp ? { component: nextComp } : {}),
-        ...(dur !== undefined ? { end: Number((targetClip.start + dur).toFixed(3)) } : {}),
-        ...(hasPropsPatch ? { props: patchProps } : {}),
-      });
+      if (!(ops.some((o) => o.op === "patchSubtitle" || o.op === "addSubtitle") && !nextComp && !accentColor && dur === undefined)) {
+        ops.push({
+          op: "patchClip",
+          id: targetClip.id,
+          ...(nextComp ? { component: nextComp } : {}),
+          ...(dur !== undefined ? { end: Number((targetClip.start + dur).toFixed(3)) } : {}),
+          ...(hasPropsPatch ? { props: patchProps } : {}),
+        });
+        if (focusSec === undefined) focusSec = targetClip.start;
+      }
     }
   }
 
@@ -548,7 +631,8 @@ export function planDirectorPrompt({
 
   return {
     agentRole,
-    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），所有轨道冲突检查已通过，确认后将原子写入并生成审计回执。`,
+    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），所有轨道与锁定校验已通过，确认后将原子写入并生成审计回执。`,
+    focusSec: focusSec ?? targetClip?.start ?? 0,
     batch,
     preview,
   };

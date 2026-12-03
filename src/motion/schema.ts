@@ -218,6 +218,14 @@ export const MediaClipSchema = z.object({
 });
 export type MediaClip = z.infer<typeof MediaClipSchema>;
 
+export const LockedTracksSchema = z.object({
+  motion: z.boolean().default(false),
+  media: z.boolean().default(false),
+  subtitle: z.boolean().default(false),
+  audio: z.boolean().default(false),
+});
+export type LockedTracks = z.infer<typeof LockedTracksSchema>;
+
 export const TimelineSchema = z.object({
   version: z.string().default("1.0"),
   title: z.string().min(1).max(120),
@@ -226,6 +234,10 @@ export const TimelineSchema = z.object({
   fps: z.number().int().min(15).max(120).default(30),
   durationSec: z.number().finite().positive(),
   theme: MotionThemeSchema.default("apple-pro-dark"),
+  hideMotionLayer: z.boolean().default(false).optional(),
+  aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
+  lockedTracks: LockedTracksSchema.optional(),
+  ignoredQcGapIds: z.array(z.string()).optional(),
   audioTracks: z.array(AudioClipSchema).default([]),
   subtitleTrack: z.array(SubtitleCueSchema).default([]),
   motionTrack: z.array(MotionClipSchema).default([]),

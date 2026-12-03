@@ -18,6 +18,7 @@ import {
   locateTimelineTargets,
   planDirectorPrompt,
   type AgentPersona,
+  type ChatEditScope,
 } from "../../shared/directorAgents";
 import {
   buildMepContextForExternalAi,
@@ -54,6 +55,9 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
+  const [scope, setScope] = useState<ChatEditScope>("whole");
+  const [rangeStart, setRangeStart] = useState(2);
+  const [rangeEnd, setRangeEnd] = useState(5);
   const [locatorQuery, setLocatorQuery] = useState("");
   const [promptInput, setPromptInput] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -61,7 +65,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       id: "welcome",
       sender: "agent",
       agentRole: "director",
-      text: "你好，我是 AI 导演团队。直接告诉我剪辑意图（如去语气词、改开场、换配色、配 BGM），我会生成可预演、可撤回的 MEP 原子方案。",
+      text: "选择作用范围（整条视频 / 选中片段 / 时间区间），用一句话描述修改；方案将先预演差异并定位到时间线，确认后才写入并可随时撤销。",
     },
   ]);
   const [showExternalMep, setShowExternalMep] = useState(false);
@@ -83,6 +87,41 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     [timeline, locatorQuery],
   );
 
+  const selectedClip = useMemo(
+    () => timeline.motionTrack.find((c) => c.id === selectedClipId),
+    [timeline.motionTrack, selectedClipId],
+  );
+
+  const prefillActions = useMemo(() => {
+    const scopePrefix =
+      scope === "range"
+        ? `在 ${rangeStart}–${rangeEnd} 秒区间内，`
+        : scope === "clip" && selectedClip
+          ? `针对「${selectedClip.label || selectedClip.id}」，`
+          : "";
+    return [
+      {
+        label: "去除停顿",
+        prompt: `${scopePrefix}去除全部语气词和长停顿，并磁力无缝衔接`,
+      },
+      {
+        label: "修改字幕",
+        prompt:
+          scope === "range"
+            ? `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`
+            : "把第 2–5 秒的字幕改为「修正后的精准口播文案」",
+      },
+      {
+        label: "添加标题",
+        prompt: `${scopePrefix}将开场改为 3 秒爆款标题「AI 代码式视频工作台」`,
+      },
+      {
+        label: "科技线条",
+        prompt: `${scopePrefix}应用科技线条流程图并切换午夜青主题与科技 BGM`,
+      },
+    ];
+  }, [scope, rangeStart, rangeEnd, selectedClip]);
+
   const handleSend = (raw?: string) => {
     const text = (raw ?? promptInput).trim();
     if (!text) return;
@@ -98,7 +137,13 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       agentRole: activeAgent,
       prompt: text,
       selectedClipId,
+      scope,
+      rangeStartSec: rangeStart,
+      rangeEndSec: rangeEnd,
     });
+    if (typeof planned.focusSec === "number") {
+      onSeek(planned.focusSec);
+    }
     const agentMsg: ChatMessage = {
       id: `a_${Date.now() + 1}`,
       sender: "agent",
@@ -109,6 +154,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       applied: false,
     };
     setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
+  };
+
+  const handleCancelProposal = (msgId: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? { ...m, batch: null, preview: null, text: `${m.text}（已取消，工程版本保持不变）` }
+          : m,
+      ),
+    );
   };
 
   const handleApproveMessage = (msg: ChatMessage) => {
@@ -243,17 +298,81 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <span>{persona.title} · rev {revision}</span>
       </div>
 
-      {/* Quick Prompt Chips */}
-      <div className="director-quick-prompts">
-        {persona.quickPrompts.map((qp) => (
+      {/* Explicit Edit Scope Bar (F04: Whole Video / Selected Clip / Time Range) */}
+      <div className="director-scope-box">
+        <div className="apple-segmented small" role="radiogroup" aria-label="编辑作用范围">
           <button
-            key={qp}
             type="button"
-            className="director-quick-chip"
-            onClick={() => handleSend(qp)}
+            className={scope === "whole" ? "active" : ""}
+            onClick={() => setScope("whole")}
+          >
+            整条视频
+          </button>
+          <button
+            type="button"
+            className={scope === "clip" ? "active" : ""}
+            onClick={() => setScope("clip")}
+          >
+            选中片段
+          </button>
+          <button
+            type="button"
+            className={scope === "range" ? "active" : ""}
+            onClick={() => setScope("range")}
+          >
+            时间区间
+          </button>
+        </div>
+        {scope === "clip" && (
+          <div className="director-scope-hint">
+            目标：{selectedClip ? `${selectedClip.label || selectedClip.id} (${selectedClip.start.toFixed(1)}s–${selectedClip.end.toFixed(1)}s)` : "未选中片段"}
+          </div>
+        )}
+        {scope === "range" && (
+          <div className="director-range-inputs mono">
+            <label>
+              起
+              <input
+                type="number"
+                min={0}
+                max={timeline.durationSec}
+                step={0.5}
+                value={rangeStart}
+                onChange={(e) => setRangeStart(Math.max(0, Number(e.target.value) || 0))}
+              />
+              s
+            </label>
+            <span>–</span>
+            <label>
+              止
+              <input
+                type="number"
+                min={0.5}
+                max={timeline.durationSec}
+                step={0.5}
+                value={rangeEnd}
+                onChange={(e) =>
+                  setRangeEnd(Math.max(rangeStart + 0.5, Number(e.target.value) || 5))
+                }
+              />
+              s
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Editable Prefill Action Chips (F04: prefills input so user can edit before sending) */}
+      <div className="director-prefill-row">
+        {prefillActions.map((act) => (
+          <button
+            key={act.label}
+            type="button"
+            className="director-prefill-pill"
+            title="预填指令到输入框，可修改后再发送"
+            onClick={() => setPromptInput(act.prompt)}
           >
             <Sparkles size={11} />
-            <span>{qp}</span>
+            {act.label}
           </button>
         ))}
       </div>
@@ -291,13 +410,22 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         <CheckCircle2 size={13} /> 已原子执行并记录审计回执
                       </span>
                     ) : (
-                      <button
-                        type="button"
-                        className="button primary small"
-                        onClick={() => handleApproveMessage(msg)}
-                      >
-                        <Play size={12} /> 批准执行 ({msg.batch.ops.length} 步)
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="button subtle small"
+                          onClick={() => handleCancelProposal(msg.id)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="button primary small"
+                          onClick={() => handleApproveMessage(msg)}
+                        >
+                          <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
+                        </button>
+                      </>
                     )}
                   </div>
                 )}

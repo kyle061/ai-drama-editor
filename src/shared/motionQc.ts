@@ -85,17 +85,23 @@ export function runTimelineQc(
     }
   }
   if (gaps.length > 0) {
-    gaps.forEach((g, idx) => {
+    const ignoredGaps = new Set(timeline.ignoredQcGapIds || []);
+    gaps.forEach((g) => {
+      const gapId = `qc_gap_${g.start}_${g.end}`;
+      if (ignoredGaps.has(gapId)) return;
       findings.push({
-        id: `qc_gap_${idx}`,
+        id: gapId,
         category: "black_gap",
         severity: "warning",
         title: `检测到黑场 / 空隙 (${g.start}s–${g.end}s)`,
-        detail: `时长 ${(g.end - g.start).toFixed(2)}s 无动效或视频画面覆盖，建议启用磁力无缝衔接。`,
+        detail: `时长 ${(g.end - g.start).toFixed(2)}s 无动效或视频画面覆盖，建议磁力衔接或标记为有意黑场。`,
         atSec: g.start,
         autoFixable: true,
       });
     });
+    if (!findings.some((f) => f.category === "black_gap")) {
+      passedChecks++;
+    }
   } else {
     passedChecks++;
   }
@@ -165,20 +171,24 @@ export function runTimelineQc(
     passedChecks++;
   }
 
-  // 6. Subtitle readability speed check
+  // 6. Subtitle readability speed & safe-area line length check (F10)
   const fastSubs = (timeline.subtitleTrack || []).filter((s) => {
     const dur = Math.max(0.1, s.end - s.start);
-    return s.text.length / dur > 18;
+    return s.text.length / dur > 18 || s.text.length > 42;
   });
   if (fastSubs.length > 0) {
     fastSubs.forEach((s) => {
-      const cps = (s.text.length / Math.max(0.1, s.end - s.start)).toFixed(1);
+      const dur = Math.max(0.1, s.end - s.start);
+      const cps = (s.text.length / dur).toFixed(1);
+      const tooLong = s.text.length > 42;
       findings.push({
         id: `qc_sub_${s.id}`,
         category: "subtitle_pacing",
         severity: "warning",
-        title: `字幕语速过快 (${cps} 字/秒)`,
-        detail: `「${s.text.slice(0, 22)}…」在 ${(s.end - s.start).toFixed(1)}s 内展示可能影响观看阅读。`,
+        title: tooLong
+          ? `字幕超出安全区建议长度 (${s.text.length} 字)`
+          : `字幕语速过快 (${cps} 字/秒)`,
+        detail: `「${s.text.slice(0, 22)}…」在 ${dur.toFixed(1)}s 内展示可能超出安全区或影响阅读。`,
         atSec: s.start,
         clipId: s.id,
         autoFixable: false,

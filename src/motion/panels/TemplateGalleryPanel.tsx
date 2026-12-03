@@ -1,12 +1,14 @@
 import React, { useRef, useState } from "react";
-import { Download, Layers, Sparkles, Upload } from "lucide-react";
+import { BookmarkPlus, Download, Layers, Sparkles, Upload } from "lucide-react";
 import type { MotionTimeline } from "../schema";
 import {
   MOTION_TEMPLATES,
   instantiateTemplate,
   parseMotionBundle,
+  saveTimelineAsTemplate,
   serializeMotionBundle,
   type MotionTemplatePreset,
+  type SavedStyleTemplateSummary,
 } from "../../shared/motionTemplates";
 
 export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
@@ -23,20 +25,35 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   const [topic, setTopic] = useState("");
   const [includeBgm, setIncludeBgm] = useState(true);
   const [importError, setImportError] = useState("");
+  const [savedSummary, setSavedSummary] =
+    useState<SavedStyleTemplateSummary | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleExportMotionFile = () => {
-    const content = serializeMotionBundle(timeline, revision);
+  const downloadJson = (content: string, fileName: string) => {
     const blob = new Blob([content], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportMotionFile = () => {
+    const content = serializeMotionBundle(timeline, revision);
     const safeName = timeline.title
       .replace(/[^\w\u4e00-\u9fa5-]+/g, "_")
       .slice(0, 40);
-    a.href = url;
-    a.download = `${safeName || "project"}.motion.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadJson(content, `${safeName || "project"}.motion.json`);
+  };
+
+  const handleSaveStyleAsTemplate = () => {
+    const summary = saveTimelineAsTemplate(
+      timeline,
+      topic.trim() || `${timeline.title} · 样式模板`,
+      revision,
+    );
+    setSavedSummary(summary);
   };
 
   const handleFileChange = async (file?: File) => {
@@ -78,16 +95,24 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
           <button
             type="button"
             className="button small"
-            onClick={handleExportMotionFile}
+            onClick={handleSaveStyleAsTemplate}
           >
-            <Download size={12} /> 导出 .motion 工程
+            <BookmarkPlus size={12} /> 存为可复用模板
           </button>
           <button
             type="button"
             className="button small"
+            onClick={handleExportMotionFile}
+          >
+            <Download size={12} /> 导出工程
+          </button>
+          <button
+            type="button"
+            className="button small"
+            style={{ gridColumn: "1 / -1" }}
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload size={12} /> 导入 .motion
+            <Upload size={12} /> 导入 .motion 模板或工程
           </button>
           <input
             ref={fileInputRef}
@@ -100,6 +125,43 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
             }}
           />
         </div>
+        {savedSummary && (
+          <div className="template-save-preview">
+            <strong>模板清单：{savedSummary.templateName} (v1.0)</strong>
+            <ul>
+              {savedSummary.includedRules.map((r) => (
+                <li key={r}>✓ {r}</li>
+              ))}
+              {savedSummary.clearedSlots.map((s) => (
+                <li key={s}>○ 待替换槽位：{s}</li>
+              ))}
+              {savedSummary.excludedItems.map((e) => (
+                <li key={e}>🛡 {e}</li>
+              ))}
+            </ul>
+            <div className="row" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="button primary small"
+                onClick={() => {
+                  downloadJson(
+                    savedSummary.bundleJson,
+                    `${savedSummary.templateName.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}.template.motion.json`,
+                  );
+                }}
+              >
+                <Download size={12} /> 下载空白模板文件
+              </button>
+              <button
+                type="button"
+                className="button subtle small"
+                onClick={() => setSavedSummary(null)}
+              >
+                关闭
+              </button>
+            </div>
+          </div>
+        )}
         {importError && <p className="warning small">{importError}</p>}
       </div>
 

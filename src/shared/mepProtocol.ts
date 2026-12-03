@@ -240,11 +240,35 @@ export function previewMepBatch(
 
   let draft = cloneTimeline(timeline);
   const changes: MepChangeEntry[] = [];
+  const locks = timeline.lockedTracks || {
+    motion: false,
+    media: false,
+    subtitle: false,
+    audio: false,
+  };
+
+  const assertUnlocked = (
+    track: "motion" | "media" | "subtitle" | "audio",
+    actionLabel: string,
+  ) => {
+    if (locks[track]) {
+      const names = {
+        motion: "动效轨道",
+        media: "视频素材轨道",
+        subtitle: "字幕轨道",
+        audio: "音频轨道",
+      };
+      throw new Error(
+        `轨道锁定冲突：${names[track]}已锁定，无法执行「${actionLabel}」。请先解锁后再应用。`,
+      );
+    }
+  };
 
   try {
     batch.ops.forEach((op, opIndex) => {
       switch (op.op) {
         case "addClip": {
+          assertUnlocked("motion", "新增动效镜头");
           const lastEnd = draft.motionTrack.length
             ? Math.max(...draft.motionTrack.map((c) => c.end))
             : 0;
@@ -292,6 +316,7 @@ export function previewMepBatch(
           break;
         }
         case "patchClip": {
+          assertUnlocked("motion", `修改镜头 ${op.id}`);
           const idx = draft.motionTrack.findIndex((c) => c.id === op.id);
           if (idx < 0) throw new Error(`未找到目标镜头: ${op.id}`);
           const prev = draft.motionTrack[idx];
@@ -332,6 +357,7 @@ export function previewMepBatch(
           break;
         }
         case "moveClip": {
+          assertUnlocked(op.track, `移动片段 ${op.id}`);
           if (op.track === "media") {
             if (!draft.mediaTrack.some((m) => m.id === op.id)) {
               throw new Error(`未找到媒体片段: ${op.id}`);
@@ -352,6 +378,7 @@ export function previewMepBatch(
           break;
         }
         case "trimClip": {
+          assertUnlocked(op.track, `裁剪片段 ${op.id}`);
           if (op.track === "media") {
             const res = trimMediaClip(draft, op.id, op.start, op.end, op.magnetic);
             if (!res) throw new Error(`裁剪视频片段失败: ${op.id}`);
@@ -370,6 +397,7 @@ export function previewMepBatch(
           break;
         }
         case "splitClip": {
+          assertUnlocked(op.track, `分割片段 ${op.id}`);
           if (op.track === "media") {
             const target = draft.mediaTrack.find((m) => m.id === op.id);
             if (!target) throw new Error(`未找到视频片段: ${op.id}`);
@@ -392,6 +420,7 @@ export function previewMepBatch(
           break;
         }
         case "removeClip": {
+          assertUnlocked(op.track, `删除片段 ${op.id}`);
           if (op.track === "media") {
             if (!draft.mediaTrack.some((m) => m.id === op.id)) {
               throw new Error(`未找到视频片段: ${op.id}`);
@@ -412,6 +441,7 @@ export function previewMepBatch(
           break;
         }
         case "addSubtitle": {
+          assertUnlocked("subtitle", "新增字幕");
           draft.subtitleTrack = [...draft.subtitleTrack, op.cue].sort(
             (a, b) => a.start - b.start,
           );
@@ -425,6 +455,7 @@ export function previewMepBatch(
           break;
         }
         case "patchSubtitle": {
+          assertUnlocked("subtitle", `修改字幕 ${op.id}`);
           const idx = draft.subtitleTrack.findIndex((s) => s.id === op.id);
           if (idx < 0) throw new Error(`未找到字幕: ${op.id}`);
           draft.subtitleTrack[idx] = {
@@ -446,6 +477,7 @@ export function previewMepBatch(
           break;
         }
         case "removeSubtitle": {
+          assertUnlocked("subtitle", `删除字幕 ${op.id}`);
           draft.subtitleTrack = draft.subtitleTrack.filter((s) => s.id !== op.id);
           changes.push({
             opIndex,
@@ -456,6 +488,9 @@ export function previewMepBatch(
           break;
         }
         case "roughCut": {
+          assertUnlocked("motion", "波纹粗剪");
+          assertUnlocked("subtitle", "波纹粗剪");
+          if (draft.mediaTrack.length > 0) assertUnlocked("media", "波纹粗剪");
           const rc = computeRoughCut(draft, new Set(op.excludeIds), {
             trimLongPauses: op.trimLongPauses,
             pauseThresholdSec: op.pauseThresholdSec,
@@ -493,6 +528,7 @@ export function previewMepBatch(
           break;
         }
         case "setBgm": {
+          assertUnlocked("audio", "更换配乐");
           const preset =
             BGM_LIBRARY.find((p) => p.id === op.presetId) || BGM_LIBRARY[0];
           draft = applyBgmToTimeline(draft, preset, {
@@ -509,6 +545,7 @@ export function previewMepBatch(
           break;
         }
         case "setAudioVolume": {
+          assertUnlocked("audio", `调整音轨音量 ${op.id}`);
           const idx = draft.audioTracks.findIndex((a) => a.id === op.id);
           if (idx < 0) throw new Error(`未找到音轨: ${op.id}`);
           draft.audioTracks[idx] = {
@@ -524,6 +561,8 @@ export function previewMepBatch(
           break;
         }
         case "packTracks": {
+          if (draft.motionTrack.length > 0) assertUnlocked("motion", "磁力无缝衔接");
+          if (draft.mediaTrack.length > 0) assertUnlocked("media", "磁力无缝衔接");
           draft = packAllTracks(draft);
           changes.push({
             opIndex,

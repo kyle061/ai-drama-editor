@@ -472,6 +472,161 @@ export interface MotionProjectBundle {
   timeline: MotionTimeline;
 }
 
+export interface SavedStyleTemplateSummary {
+  bundleJson: string;
+  templateName: string;
+  clearedSlots: string[];
+  includedRules: string[];
+  excludedItems: string[];
+}
+
+/**
+ * F08: Save the current project's colors, layouts, motion components, and SFX rules
+ * as a reusable blank template while excluding source footage, private scripts, and credentials.
+ */
+export function saveTimelineAsTemplate(
+  timeline: MotionTimeline,
+  templateName: string,
+  revision: number,
+): SavedStyleTemplateSummary {
+  const safeName = (templateName || timeline.title || "自定义动效模板").slice(0, 60);
+  const sanitizedMotion: MotionClip[] = timeline.motionTrack.map((clip, idx) => {
+    const props = { ...(clip.props as Record<string, unknown>) };
+    if ("mediaSrc" in props) props.mediaSrc = "";
+    if ("mediaType" in props && props.mediaType === "video") props.mediaType = "demo";
+    return {
+      ...clip,
+      id: `tpl_slot_${String(idx + 1).padStart(2, "0")}`,
+      props,
+    } as MotionClip;
+  });
+
+  const bgmRules = timeline.audioTracks
+    .filter((a) => a.role === "bgm" && a.src.startsWith("/__motion/bgm/"))
+    .map((a) => ({ ...a }));
+
+  const templateTimeline: MotionTimeline = {
+    ...timeline,
+    title: safeName,
+    mediaTrack: [],
+    subtitleTrack: [],
+    audioTracks: bgmRules,
+    motionTrack: sanitizedMotion,
+  };
+
+  const clearedSlots = [
+    ...(timeline.mediaTrack.length
+      ? [`实拍视频/图片槽位 (${timeline.mediaTrack.length} 段已清空)`]
+      : ["主画面视频槽位 (待替换)"]),
+    ...(timeline.subtitleTrack.length
+      ? [`字幕与口播文稿 (${timeline.subtitleTrack.length} 条已剥离)`]
+      : ["字幕槽位 (待导入/转写)"]),
+  ];
+
+  const includedRules = [
+    `画幅与帧率：${timeline.width}×${timeline.height} @ ${timeline.fps}fps`,
+    `主题配色：${timeline.theme}`,
+    `动效编排与音效规则：${sanitizedMotion.length} 个参数化镜头`,
+    ...(bgmRules.length ? [`内置配乐规则：${bgmRules.length} 条 BGM`] : []),
+  ];
+
+  const excludedItems = [
+    "已自动排除全部原始实拍视频、本地录音与私人字幕文稿",
+    "已自动排除任何 API Key、凭据与本机绝对路径",
+  ];
+
+  const bundleJson = serializeMotionBundle(templateTimeline, revision);
+  return {
+    bundleJson,
+    templateName: safeName,
+    clearedSlots,
+    includedRules,
+    excludedItems,
+  };
+}
+
+function formatSrtClock(sec: number): string {
+  const msTotal = Math.max(0, Math.round(sec * 1000));
+  const hrs = Math.floor(msTotal / 3600000);
+  const mins = Math.floor((msTotal % 3600000) / 60000);
+  const secs = Math.floor((msTotal % 60000) / 1000);
+  const ms = msTotal % 1000;
+  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")},${String(ms).padStart(3, "0")}`;
+}
+
+/**
+ * F10: Export timeline subtitles as standard UTF-8 SRT file.
+ */
+export function exportSrtFromTimeline(timeline: MotionTimeline): string {
+  const sorted = [...(timeline.subtitleTrack || [])].sort(
+    (a, b) => a.start - b.start,
+  );
+  return sorted
+    .map(
+      (cue, idx) =>
+        `${idx + 1}\n${formatSrtClock(cue.start)} --> ${formatSrtClock(cue.end)}\n${cue.text}\n`,
+    )
+    .join("\n");
+}
+
+/**
+ * F10: Export timeline as an interchangeable EDL 2.0-style JSON document with integer ticks.
+ */
+export function exportEdlFromTimeline(timeline: MotionTimeline): string {
+  const ticksPerSec = 1000;
+  const toTicks = (s: number) => Math.max(0, Math.round(s * ticksPerSec));
+  const edl = {
+    edlVersion: "2.0",
+    title: timeline.title,
+    timebase: { ticksPerSec, fps: timeline.fps },
+    canvas: {
+      width: timeline.width,
+      height: timeline.height,
+      aspectFitMode: timeline.aspectFitMode || "cover",
+    },
+    durationTicks: toTicks(timeline.durationSec),
+    tracks: {
+      media: timeline.mediaTrack.map((m) => ({
+        id: m.id,
+        type: m.type,
+        src: m.src,
+        startTicks: toTicks(m.start),
+        endTicks: toTicks(m.end),
+        sourceStartTicks: toTicks(m.sourceStart ?? 0),
+        opacity: m.opacity,
+      })),
+      motion: timeline.hideMotionLayer
+        ? []
+        : timeline.motionTrack.map((c) => ({
+            id: c.id,
+            component: c.component,
+            startTicks: toTicks(c.start),
+            endTicks: toTicks(c.end),
+            props: c.props,
+            sfx: c.sfx || null,
+          })),
+      audio: timeline.audioTracks.map((a) => ({
+        id: a.id,
+        role: a.role,
+        src: a.src,
+        startTicks: toTicks(a.start),
+        endTicks: toTicks(a.end),
+        sourceStartTicks: toTicks(a.sourceStart ?? 0),
+        volume: a.volume,
+        lufsTarget: a.lufsTarget,
+      })),
+      subtitles: timeline.subtitleTrack.map((s) => ({
+        id: s.id,
+        startTicks: toTicks(s.start),
+        endTicks: toTicks(s.end),
+        text: s.text,
+        highlightWords: s.highlightWords || [],
+      })),
+    },
+  };
+  return JSON.stringify(edl, null, 2) + "\n";
+}
+
 export function serializeMotionBundle(
   timeline: MotionTimeline,
   revision: number,

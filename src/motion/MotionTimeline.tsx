@@ -12,6 +12,7 @@ import {
   Film,
   Layers,
   Link2,
+  Lock,
   Magnet,
   MousePointer2,
   Redo2,
@@ -20,6 +21,7 @@ import {
   Sparkles,
   Trash2,
   Undo2,
+  Unlock,
   Volume2,
   ZoomIn,
   ZoomOut,
@@ -62,6 +64,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDeleteMedia,
   onPackClips,
   onOpenAiEdit,
+  onToggleTrackLock,
   onUndo,
   onRedo,
 }: {
@@ -94,6 +97,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onPackClips?: () => void;
   onOpenAiEdit?: () => void;
+  onToggleTrackLock?: (track: "motion" | "media" | "subtitle" | "audio") => void;
   onUndo: () => void;
   onRedo: () => void;
 }) {
@@ -571,28 +575,76 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
       <div className="timeline-layout">
         <div className="track-labels">
           <div className="track-label-ruler">时间标尺</div>
-          <div className="pro-track-label video">
-            <div className="row">
-              <Layers />
-              <span>动效镜头</span>
+          <div className={`pro-track-label video ${timeline.lockedTracks?.motion ? "locked" : ""}`}>
+            <div className="row between" style={{ width: "100%" }}>
+              <div className="row">
+                <Layers />
+                <span>动效镜头</span>
+              </div>
+              {onToggleTrackLock && (
+                <button
+                  type="button"
+                  className={`track-lock-btn ${timeline.lockedTracks?.motion ? "locked" : ""}`}
+                  title={timeline.lockedTracks?.motion ? "解锁动效轨道" : "锁定动效轨道"}
+                  onClick={() => onToggleTrackLock("motion")}
+                >
+                  {timeline.lockedTracks?.motion ? <Lock size={11} /> : <Unlock size={11} />}
+                </button>
+              )}
             </div>
           </div>
-          <div className="pro-track-label video">
-            <div className="row">
-              <Film />
-              <span>视频素材轨</span>
+          <div className={`pro-track-label video ${timeline.lockedTracks?.media ? "locked" : ""}`}>
+            <div className="row between" style={{ width: "100%" }}>
+              <div className="row">
+                <Film />
+                <span>视频素材轨</span>
+              </div>
+              {onToggleTrackLock && (
+                <button
+                  type="button"
+                  className={`track-lock-btn ${timeline.lockedTracks?.media ? "locked" : ""}`}
+                  title={timeline.lockedTracks?.media ? "解锁视频素材轨" : "锁定视频素材轨"}
+                  onClick={() => onToggleTrackLock("media")}
+                >
+                  {timeline.lockedTracks?.media ? <Lock size={11} /> : <Unlock size={11} />}
+                </button>
+              )}
             </div>
           </div>
-          <div className="pro-track-label subtitle">
-            <div className="row">
-              <Captions />
-              <span>字幕轨</span>
+          <div className={`pro-track-label subtitle ${timeline.lockedTracks?.subtitle ? "locked" : ""}`}>
+            <div className="row between" style={{ width: "100%" }}>
+              <div className="row">
+                <Captions />
+                <span>字幕轨</span>
+              </div>
+              {onToggleTrackLock && (
+                <button
+                  type="button"
+                  className={`track-lock-btn ${timeline.lockedTracks?.subtitle ? "locked" : ""}`}
+                  title={timeline.lockedTracks?.subtitle ? "解锁字幕轨" : "锁定字幕轨"}
+                  onClick={() => onToggleTrackLock("subtitle")}
+                >
+                  {timeline.lockedTracks?.subtitle ? <Lock size={11} /> : <Unlock size={11} />}
+                </button>
+              )}
             </div>
           </div>
-          <div className="pro-track-label audio">
-            <div className="row">
-              <Volume2 />
-              <span>音效 / 音频</span>
+          <div className={`pro-track-label audio ${timeline.lockedTracks?.audio ? "locked" : ""}`}>
+            <div className="row between" style={{ width: "100%" }}>
+              <div className="row">
+                <Volume2 />
+                <span>音效 / 音频</span>
+              </div>
+              {onToggleTrackLock && (
+                <button
+                  type="button"
+                  className={`track-lock-btn ${timeline.lockedTracks?.audio ? "locked" : ""}`}
+                  title={timeline.lockedTracks?.audio ? "解锁音频轨" : "锁定音频轨"}
+                  onClick={() => onToggleTrackLock("audio")}
+                >
+                  {timeline.lockedTracks?.audio ? <Lock size={11} /> : <Unlock size={11} />}
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -1,7 +1,9 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   AlertTriangle,
+  Bookmark,
   CheckCircle2,
+  EyeOff,
   History,
   RotateCcw,
   ShieldAlert,
@@ -17,13 +19,18 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
   onSeek,
   onAutoFixQc,
   onRollbackReceipt,
+  onMarkIntentionalGap,
+  onCreateNamedCheckpoint,
 }: {
   qcReport: TimelineQcReport;
   receipts: MepAuditReceipt[];
   onSeek: (sec: number) => void;
   onAutoFixQc: () => void;
   onRollbackReceipt: (receiptId: string) => void;
+  onMarkIntentionalGap?: (gapId: string) => void;
+  onCreateNamedCheckpoint?: (name: string) => void;
 }) {
+  const [checkpointName, setCheckpointName] = useState("");
   const hasAutoFixable = qcReport.findings.some((f) => f.autoFixable);
 
   return (
@@ -90,9 +97,42 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                 )}
               </div>
               <p>{f.detail}</p>
+              {f.category === "black_gap" && onMarkIntentionalGap && (
+                <button
+                  type="button"
+                  className="button subtle small"
+                  style={{ marginTop: 6 }}
+                  onClick={() => onMarkIntentionalGap(f.id)}
+                >
+                  <EyeOff size={11} /> 标记为有意黑场（忽略此提示）
+                </button>
+              )}
             </li>
           ))}
         </ul>
+      )}
+
+      {/* Named Version Checkpoint (F01) */}
+      {onCreateNamedCheckpoint && (
+        <form
+          className="qc-checkpoint-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const label = checkpointName.trim() || `版本检查点 ${new Date().toLocaleTimeString("zh-CN")}`;
+            onCreateNamedCheckpoint(label);
+            setCheckpointName("");
+          }}
+        >
+          <input
+            type="text"
+            value={checkpointName}
+            onChange={(e) => setCheckpointName(e.target.value)}
+            placeholder="为当前版本命名存档（如：初剪定稿）"
+          />
+          <button type="submit" className="button small">
+            <Bookmark size={12} /> 命名存档
+          </button>
+        </form>
       )}
 
       {/* MEP Audit Receipts & One-Step Rollback */}
