@@ -177,32 +177,35 @@ class DeploymentTests(unittest.TestCase):
         import os
         (self.old / 'node_modules').mkdir()
         (self.old / '.venv').mkdir()
+        # Orphaned failed release without .github-deploy.json is removed immediately.
+        failed = self.releases / 'github-failed-0'
+        failed.mkdir()
+        (failed / 'node_modules').mkdir()
+        # Completed historical releases: only `keep=1` newest is retained beyond protected.
         stale = []
-        for index in range(4):
+        for index in range(3):
             rel = self.releases / f'github-hist-{index}'
             rel.mkdir()
             (rel / 'node_modules').mkdir()
             (rel / '.venv').mkdir()
             (rel / '.npm-cache').mkdir()
-            (rel / 'REVISION').write_text(f'rev-{index}')
+            (rel / '.github-deploy.json').write_text('{}')
             ts = 1_700_000_000 + index * 100
             os.utime(rel, (ts, ts))
             stale.append(rel)
-        deploy.prune_release_caches(self.releases, protected=(self.new,), keep=2)
+        deploy.prune_release_caches(self.releases, protected=(self.new,), keep=1)
         # Current release (self.old) is untouched.
         self.assertTrue((self.old / 'node_modules').is_dir())
         self.assertTrue((self.old / '.venv').is_dir())
-        # Two newest historical releases keep node_modules/.venv but lose .npm-cache.
-        for rel in stale[2:]:
-            self.assertTrue((rel / 'node_modules').is_dir())
-            self.assertTrue((rel / '.venv').is_dir())
-            self.assertFalse((rel / '.npm-cache').exists())
-        # Older historical releases have rebuildable caches/deps pruned, source REVISION kept.
+        # Failed incomplete release is completely removed.
+        self.assertFalse(failed.exists())
+        # Most recent completed historical release keeps node_modules/.venv, loses .npm-cache.
+        self.assertTrue((stale[2] / 'node_modules').is_dir())
+        self.assertTrue((stale[2] / '.venv').is_dir())
+        self.assertFalse((stale[2] / '.npm-cache').exists())
+        # Older historical github-* releases are completely removed so disk never grows unboundedly.
         for rel in stale[:2]:
-            self.assertFalse((rel / 'node_modules').exists())
-            self.assertFalse((rel / '.venv').exists())
-            self.assertFalse((rel / '.npm-cache').exists())
-            self.assertTrue((rel / 'REVISION').is_file())
+            self.assertFalse(rel.exists())
         # User data is never touched.
         self.assertEqual((deploy.DATA / 'settings.json').read_text(), '{"budget":null}')
 

@@ -136,8 +136,10 @@ def execute(args, cwd=None, log=None, timeout=900, step=None):
         raise
 
 
-def prune_release_caches(releases, protected=(), keep=2):
-    """Reclaim rebuildable caches/deps from old releases; never touches user data or active releases."""
+def prune_release_caches(releases, protected=(), keep=1):
+    """Strictly bound release disk usage: keep only active/protected releases + `keep` rollback versions.
+    Never touches user data (/var/lib/ai-auto-studio) or config (/etc/ai-auto-studio).
+    """
     protected_resolved = set()
     for path in protected:
         if path is not None:
@@ -153,7 +155,7 @@ def prune_release_caches(releases, protected=(), keep=2):
             pass
     if not releases.is_dir():
         return
-    candidates = []
+    completed = []
     for entry in releases.iterdir():
         if entry.is_symlink() or not entry.is_dir():
             continue
@@ -164,15 +166,23 @@ def prune_release_caches(releases, protected=(), keep=2):
             continue
         # Always remove .npm-cache from non-active releases.
         shutil.rmtree(entry / '.npm-cache', ignore_errors=True)
+        # Remove orphaned failed/incomplete releases immediately.
+        if entry.name.startswith('github-') and not (entry / '.github-deploy.json').is_file():
+            shutil.rmtree(entry, ignore_errors=True)
+            continue
         try:
             mtime = entry.stat().st_mtime
         except OSError:
             mtime = 0
-        candidates.append((mtime, entry))
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    for _, old_release in candidates[keep:]:
+        completed.append((mtime, entry))
+    completed.sort(key=lambda item: item[0], reverse=True)
+    for _, old_release in completed[keep:]:
         for rebuildable in ('node_modules', '.venv', '.npm-cache'):
             shutil.rmtree(old_release / rebuildable, ignore_errors=True)
+        # Fully remove obsolete github-* release directories beyond the rollback window
+        # so binaries and dist bundles never grow unboundedly.
+        if old_release.name.startswith('github-'):
+            shutil.rmtree(old_release, ignore_errors=True)
 
 
 def prepare(release, log):
@@ -219,7 +229,7 @@ def publish(release, revision, digest, log, health):
         if before != manifest():
             raise ValueError('Critical project or credential data changed during deployment')
         (release / '.github-deploy.json').write_text(json.dumps({'revision': revision, 'sha256': digest, 'health': result}))
-        prune_release_caches(ROOT / 'releases', protected=(release, previous))
+        prune_release_caches(ROOT / 'releases', protected=(release, previous), keep=0)
         return {**result, 'criticalFilesPreserved': len(before)}
     except BaseException:
         if switching:
@@ -261,7 +271,7 @@ def main():
             published = False
             try:
                 extract(archive, release, revision)
-                prune_release_caches(releases, protected=(release,))
+                prune_release_caches(releases, protected=(release,), keep=0)
                 with (LOG / (revision + '.log')).open('a') as log:
                     prepare(release, log)
                     # Only this pinned receiver and pinned healthcheck run as root.
