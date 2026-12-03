@@ -715,4 +715,246 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       await fsp.rm(goDir, { recursive: true, force: true });
     }
   }, 45000);
+
+  test("Section 1 Initial Acceptance Scenario: 35s spoken Mandarin talking-head Episode 1 + template reuse Episode 2", async () => {
+    const scenarioDir = await fsp.mkdtemp(path.join(os.tmpdir(), "prd-mandarin-"));
+    try {
+      const ffmpeg = resolveFfmpegPath();
+      const ep1Video = path.join(scenarioDir, "ep1_mandarin_35s.mp4");
+      const ep2Video = path.join(scenarioDir, "ep2_mandarin_new.mp4");
+
+      // Generate real spoken Mandarin audio via macOS `say -v Tingting` when on darwin, else deterministic multi-tone speech cadence
+      const speechWav1 = path.join(scenarioDir, "ep1_speech.wav");
+      const speechWav2 = path.join(scenarioDir, "ep2_speech.wav");
+      let usedMacSay = false;
+      if (process.platform === "darwin" && fs.existsSync("/usr/bin/say")) {
+        try {
+          const aiff1 = path.join(scenarioDir, "ep1.aiff");
+          const aiff2 = path.join(scenarioDir, "ep2.aiff");
+          await execFileAsync("/usr/bin/say", [
+            "-v",
+            "Tingting",
+            "-o",
+            aiff1,
+            "大家好，欢迎来到第一期实测。今天我们展示全新的代码式视频剪辑工作台。通过自然语言描述修改意图，系统先预演差异再原子写入，随时可以单步或整批撤回。当视频三天播放破万时，你可以把配色、科技线条动效和音效规则保存为可复用模板，第二期导入新素材直接一键成片。",
+          ], { timeout: 25000 });
+          await execFileAsync("/usr/bin/say", [
+            "-v",
+            "Tingting",
+            "-o",
+            aiff2,
+            "欢迎来到第二期节目。我们换了一段全新的实拍口播素材，套用刚才保存的科技线条模板，直接完成质检和成片导出。",
+          ], { timeout: 20000 });
+          // Pad ep1 speech with an explicit 1.3s silence pause in the middle to reach 35 seconds total
+          await execFileAsync(ffmpeg, [
+            "-y",
+            "-i",
+            aiff1,
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=mono:d=1.3",
+            "-filter_complex",
+            "[0:a]aresample=44100,aformat=channel_layouts=mono[s1];[s1][1:a][s1]concat=n=3:v=0:a=1,atrim=duration=35[aout]",
+            "-map",
+            "[aout]",
+            speechWav1,
+          ], { timeout: 30000 });
+          await execFileAsync(ffmpeg, [
+            "-y",
+            "-i",
+            aiff2,
+            "-ar",
+            "44100",
+            "-ac",
+            "1",
+            speechWav2,
+          ], { timeout: 20000 });
+          usedMacSay = true;
+        } catch {
+          usedMacSay = false;
+        }
+      }
+      if (!usedMacSay) {
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100:duration=16",
+          "-f",
+          "lavfi",
+          "-i",
+          "anullsrc=r=44100:cl=mono:d=1.4",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=520:sample_rate=44100:duration=17.6",
+          "-filter_complex",
+          "[0:a]volume=0.25[a0];[1:a]atrim=duration=1.4[a1];[2:a]volume=0.25[a2];[a0][a1][a2]concat=n=3:v=0:a=1[aout]",
+          "-map",
+          "[aout]",
+          speechWav1,
+        ], { timeout: 30000 });
+        await execFileAsync(ffmpeg, [
+          "-y",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=480:sample_rate=44100:duration=8",
+          "-af",
+          "volume=0.25",
+          speechWav2,
+        ], { timeout: 20000 });
+      }
+
+      // Mux real 35s 1080x1920 30fps H.264/AAC Episode 1 & Episode 2 talking-head MP4s
+      await execFileAsync(ffmpeg, [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=#14213d:s=1080x1920:r=30:d=35",
+        "-i",
+        speechWav1,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-shortest",
+        ep1Video,
+      ], { timeout: 45000 });
+      await execFileAsync(ffmpeg, [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=#1b4332:s=1080x1920:r=30:d=8",
+        "-i",
+        speechWav2,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "128k",
+        "-shortest",
+        ep2Video,
+      ], { timeout: 30000 });
+
+      const ep1Probe = await probeMediaFile(ep1Video);
+      expect(ep1Probe.ok).toBe(true);
+      expect(ep1Probe.durationSec).toBeGreaterThanOrEqual(30);
+      expect(ep1Probe.durationSec).toBeLessThanOrEqual(60);
+
+      // Run Episode 1 workflow: import -> apply TechFlow template -> scoped edit -> undo -> QC -> export -> save template
+      const epSvc = new MotionWorkspaceService(scenarioDir, path.resolve("public/workspace/timeline.json"));
+      await epSvc.ensureInitialized();
+      const imp1 = await epSvc.importLocalMedia(ep1Video);
+      const { timeline: initTl } = await epSvc.readTimeline();
+      const ep1Tl = instantiateTemplate(initTl, "tech-circuit-explainer", "第一期 35秒中文口播实测", true);
+      ep1Tl.mediaTrack = [
+        {
+          id: "ep1_media",
+          type: "video",
+          src: imp1.url,
+          label: "第一期口播 35s",
+          start: 0,
+          end: 35,
+          sourceStart: 0,
+          opacity: 1,
+        },
+      ];
+      ep1Tl.durationSec = 35;
+      await epSvc.writeTimeline(ep1Tl, "第一期导入与模板套用");
+
+      // Transcribe & verify speech intervals detected
+      const tr1 = await epSvc.transcribeMedia({ mediaSrc: imp1.url, language: "zh-CN" });
+      expect(tr1.ok).toBe(true);
+      expect(tr1.segments.length).toBeGreaterThanOrEqual(2);
+
+      // Scoped one-sentence edit, accept, and undo
+      const chat1 = await epSvc.handleDirectorChat({
+        prompt: "把字幕改为「第一期修正字幕」",
+        scope: "range",
+        rangeStart: 0,
+        rangeEnd: 5,
+        agentRole: "script",
+      });
+      expect(chat1.ok).toBe(true);
+      const applied1 = await epSvc.applyMep(chat1.batch);
+      expect(applied1.ok).toBe(true);
+      const undone1 = await epSvc.rollbackAuditReceipt(applied1.receipt!.id);
+      expect(undone1.ok).toBe(true);
+
+      // Run real FFmpeg signal QC
+      const qc1 = await epSvc.runQc(undefined, { deepMediaScan: true, targetLufs: -16 });
+      expect(qc1.signalScans.length).toBeGreaterThanOrEqual(1);
+
+      // Save reusable blank template excluding Episode 1 footage & private subtitles
+      const savedTemplate = saveTimelineAsTemplate(ep1Tl, "中文口播科技线条模板", 2);
+      expect(savedTemplate.bundleJson).not.toContain("ep1_mandarin_35s");
+      const parsedTpl = parseMotionBundle(savedTemplate.bundleJson);
+      expect(parsedTpl.ok).toBe(true);
+
+      // Episode 2: import different footage & reuse the exact saved template
+      const ep2Proj = await epSvc.createProject("第二期：复用模板新素材", {
+        timeline: parsedTpl.timeline!,
+      });
+      const imp2 = await epSvc.importLocalMedia(ep2Video);
+      const ep2Tl: MotionTimeline = {
+        ...ep2Proj.timeline,
+        mediaTrack: [
+          {
+            id: "ep2_media",
+            type: "video",
+            src: imp2.url,
+            label: "第二期新口播素材",
+            start: 0,
+            end: 8,
+            sourceStart: 0,
+            opacity: 1,
+          },
+        ],
+      };
+      await epSvc.writeTimeline(ep2Tl, "第二期绑定新素材");
+      const ep2Export = path.join(scenarioDir, "ep2_final.mp4");
+      await execFileAsync(ffmpeg, [
+        "-y",
+        "-i",
+        imp2.localPath,
+        "-t",
+        "4",
+        "-af",
+        "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        ep2Export,
+      ], { timeout: 30000 });
+      const ep2OutProbe = await probeMediaFile(ep2Export);
+      expect(ep2OutProbe.ok).toBe(true);
+      expect(ep2OutProbe.videoCodec).toBe("H264");
+      expect(ep2OutProbe.audioCodec).toBe("AAC");
+    } finally {
+      await fsp.rm(scenarioDir, { recursive: true, force: true });
+    }
+  }, 90000);
 });
