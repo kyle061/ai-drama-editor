@@ -311,6 +311,7 @@ export function MotionTimelineBar({
             </button>
             <button
               type="button"
+              data-ai-target="timeline-blade"
               className={
                 "timeline-tool timeline-blade-toggle " +
                 (tool === "blade" ? "active" : "")
@@ -404,6 +405,7 @@ export function MotionTimelineBar({
           <div className="timeline-tool-group">
             <button
               type="button"
+              data-ai-target="timeline-magnet"
               className={"timeline-tool " + (snap ? "active" : "")}
               aria-label="切换磁吸衔接"
               aria-pressed={snap}
@@ -422,6 +424,7 @@ export function MotionTimelineBar({
             {onPackClips && (
               <button
                 type="button"
+                data-ai-target="timeline-pack"
                 className="timeline-tool"
                 title="一键消除所有缝隙，将短片首尾无缝衔接"
                 onClick={() => {
@@ -541,6 +544,7 @@ export function MotionTimelineBar({
             {/* Motion Track */}
             <div
               className="pro-lane video"
+              data-ai-target="timeline-lane"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={handleDragOverMotion}
               onDragLeave={() => {
@@ -583,6 +587,7 @@ export function MotionTimelineBar({
                 return (
                   <div
                     key={clip.id}
+                    data-ai-target={`clip-${clip.id}`}
                     role="button"
                     tabIndex={0}
                     draggable={tool === "select"}

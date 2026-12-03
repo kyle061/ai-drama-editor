@@ -56,6 +56,11 @@ import {
   magneticMoveAndJoin,
   packClipsSeamlessly,
 } from "../shared/motionMagnetic";
+import {
+  AiActionOverlay,
+  type AiVisualRun,
+  type AiVisualStep,
+} from "./AiActionOverlay";
 import "./motion-studio.css";
 
 const COMPONENT_CATALOG: Array<{
@@ -135,6 +140,52 @@ export function MotionStudio() {
   const [aiScriptInput, setAiScriptInput] = useState("");
   const [aiClipPrompt, setAiClipPrompt] = useState("");
   const [aiFeedback, setAiFeedback] = useState("");
+  const [aiVisualRun, setAiVisualRun] = useState<AiVisualRun | null>(null);
+  const aiTimersRef = useRef<number[]>([]);
+
+  useEffect(
+    () => () => {
+      aiTimersRef.current.forEach((t) => window.clearTimeout(t));
+    },
+    [],
+  );
+
+  const runAiVisualSequence = (
+    title: string,
+    steps: AiVisualStep[],
+    onCommit?: () => void,
+  ) => {
+    aiTimersRef.current.forEach((t) => window.clearTimeout(t));
+    aiTimersRef.current = [];
+    const runId = Date.now();
+    setShowAiEditModal(false);
+    setAiVisualRun({ id: runId, title, steps, stepIndex: 0, done: false });
+
+    const stepMs = 680;
+    steps.forEach((_, idx) => {
+      if (idx === 0) return;
+      const timer = window.setTimeout(() => {
+        setAiVisualRun((prev) =>
+          prev && prev.id === runId ? { ...prev, stepIndex: idx } : prev,
+        );
+      }, idx * stepMs);
+      aiTimersRef.current.push(timer);
+    });
+
+    const finishTimer = window.setTimeout(() => {
+      onCommit?.();
+      setAiVisualRun((prev) =>
+        prev && prev.id === runId
+          ? { ...prev, stepIndex: steps.length - 1, done: true }
+          : prev,
+      );
+      const hideTimer = window.setTimeout(() => {
+        setAiVisualRun((prev) => (prev && prev.id === runId ? null : prev));
+      }, 1100);
+      aiTimersRef.current.push(hideTimer);
+    }, steps.length * stepMs);
+    aiTimersRef.current.push(finishTimer);
+  };
   const [selectedId, setSelectedId] = useState("");
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [syncStatus, setSyncStatus] = useState<
@@ -956,18 +1007,43 @@ export function MotionStudio() {
       text: lines[idx],
       highlightWords: [lines[idx].slice(0, 5)],
     }));
-    commitTimeline(
-      {
-        ...timeline,
-        durationSec: Number(Math.max(2, cursor).toFixed(3)),
-        motionTrack: nextClips,
-        subtitleTrack: nextSubs,
+    const nextTimeline: MotionTimeline = {
+      ...timeline,
+      durationSec: Number(Math.max(2, cursor).toFixed(3)),
+      motionTrack: nextClips,
+      subtitleTrack: nextSubs,
+    };
+    runAiVisualSequence(
+      "AI 自动剪辑分镜",
+      [
+        {
+          targetSelector: '[data-ai-target="timeline-blade"]',
+          badge: "1/3 智能切分",
+          detail: `按 3–5 秒节奏切分为 ${nextClips.length} 个动效短片`,
+          color: "#0a84ff",
+        },
+        {
+          targetSelector: '[data-ai-target="timeline-lane"]',
+          badge: "2/3 匹配组件与音效",
+          detail: "自动注入 TitleHook / 概念卡 / 数据增长与 SFX",
+          color: "#bf5af2",
+        },
+        {
+          targetSelector: '[data-ai-target="timeline-pack"]',
+          badge: "3/3 磁力无缝衔接",
+          detail: "首尾 0 缝隙贴合，自动保存版本快照",
+          color: "#30d158",
+        },
+      ],
+      () => {
+        commitTimeline(
+          nextTimeline,
+          `AI 自动剪辑生成 ${nextClips.length} 个短片`,
+        );
+        setSelectedId(nextClips[0]?.id || "");
+        setCurrentTime(0);
       },
-      `AI 自动剪辑生成 ${nextClips.length} 个短片`,
     );
-    setSelectedId(nextClips[0]?.id || "");
-    setCurrentTime(0);
-    setAiFeedback(`✓ 已根据文案自动生成 ${nextClips.length} 个无缝衔接的动效短片`);
   };
 
   const handleAiOneClickClean = () => {
@@ -983,16 +1059,33 @@ export function MotionStudio() {
       maxPauseSec: 0.35,
     });
     const packed = packClipsSeamlessly(res.nextTimeline.motionTrack);
-    commitTimeline(
-      {
-        ...res.nextTimeline,
-        motionTrack: packed,
-        durationSec: Number(Math.max(2, ...packed.map((c) => c.end)).toFixed(3)),
+    const nextTimeline: MotionTimeline = {
+      ...res.nextTimeline,
+      motionTrack: packed,
+      durationSec: Number(Math.max(2, ...packed.map((c) => c.end)).toFixed(3)),
+    };
+    runAiVisualSequence(
+      "AI 节奏精简与磁力衔接",
+      [
+        {
+          targetSelector: '[data-ai-target="timeline-blade"]',
+          badge: "1/2 剔除语气词与停顿",
+          detail: `定位 ${fillerIds.size} 处语气词与长静音（预计精简 ${res.savedSec.toFixed(1)}s）`,
+          color: "#ff9f0a",
+        },
+        {
+          targetSelector: '[data-ai-target="timeline-pack"]',
+          badge: "2/2 波纹无缝衔接",
+          detail: "自动收拢全部空隙，短片首尾紧贴",
+          color: "#30d158",
+        },
+      ],
+      () => {
+        commitTimeline(
+          nextTimeline,
+          `AI 一键去语气词并无缝衔接（精简 ${res.savedSec.toFixed(1)}s）`,
+        );
       },
-      `AI 一键去语气词并无缝衔接（精简 ${res.savedSec.toFixed(1)}s）`,
-    );
-    setAiFeedback(
-      `✓ 已自动去除 ${fillerIds.size} 处语气词、压缩长停顿并无缝衔接所有短片（节省 ${res.savedSec.toFixed(1)}s）`,
     );
   };
 
@@ -1046,16 +1139,38 @@ export function MotionStudio() {
       c.id === selectedClip.id ? nextClip : c,
     );
     const packed = packClipsSeamlessly(replaced);
-    commitTimeline(
-      {
-        ...timeline,
-        motionTrack: packed,
-        durationSec: Number(Math.max(2, ...packed.map((c) => c.end)).toFixed(3)),
-      },
-      `AI 局部优化镜头 ${selectedClip.id}`,
-    );
+    const targetId = selectedClip.id;
+    const targetLabel = selectedClip.label || selectedClip.id;
     setAiClipPrompt("");
-    setAiFeedback(`✓ 已按指令优化镜头「${selectedClip.label || selectedClip.id}」并自动衔接时间轴`);
+    runAiVisualSequence(
+      `AI 局部优化 · ${targetLabel}`,
+      [
+        {
+          targetSelector: `[data-ai-target="clip-${targetId}"]`,
+          badge: "1/2 锁定目标镜头",
+          detail: `仅改「${targetLabel}」，保护前后镜头不被破坏`,
+          color: "#0a84ff",
+        },
+        {
+          targetSelector: '[data-ai-target="timeline-pack"]',
+          badge: "2/2 同步衔接时间轴",
+          detail: `应用「${instruction.slice(0, 16)}」并无缝对齐`,
+          color: "#30d158",
+        },
+      ],
+      () => {
+        commitTimeline(
+          {
+            ...timeline,
+            motionTrack: packed,
+            durationSec: Number(
+              Math.max(2, ...packed.map((c) => c.end)).toFixed(3),
+            ),
+          },
+          `AI 局部优化镜头 ${targetId}`,
+        );
+      },
+    );
   };
 
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
@@ -1158,6 +1273,7 @@ export function MotionStudio() {
 
           <button
             type="button"
+            data-ai-target="ai-trigger"
             className="button motion-ai-primary-btn"
             onClick={() => {
               setAiFeedback("");
@@ -1704,8 +1820,24 @@ export function MotionStudio() {
                   type="button"
                   className="button"
                   onClick={() => {
-                    handlePackClips();
-                    setAiFeedback("✓ 已消除所有空隙并将全部短片首尾无缝衔接");
+                    runAiVisualSequence(
+                      "AI 磁力无缝衔接",
+                      [
+                        {
+                          targetSelector: '[data-ai-target="timeline-magnet"]',
+                          badge: "1/2 启用磁吸规则",
+                          detail: "检测全部短片首尾缝隙与重叠",
+                          color: "#ffd60a",
+                        },
+                        {
+                          targetSelector: '[data-ai-target="timeline-pack"]',
+                          badge: "2/2 执行无缝衔接",
+                          detail: "收拢所有空隙并重算总时长",
+                          color: "#30d158",
+                        },
+                      ],
+                      () => handlePackClips(),
+                    );
                   }}
                 >
                   一键消除缝隙 · 无缝衔接全部短片
@@ -1811,6 +1943,8 @@ export function MotionStudio() {
           )}
         </Modal>
       )}
+
+      <AiActionOverlay run={aiVisualRun} />
     </div>
   );
 }
