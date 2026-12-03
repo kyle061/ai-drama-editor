@@ -160,6 +160,8 @@ class DeploymentTests(unittest.TestCase):
         self.assertEqual((deploy.DATA / 'settings.json').read_text(), '{"budget":10}')
 
     def test_dependency_installs_use_unprivileged_account_without_hooks(self):
+        (self.new / '.npm-cache').mkdir()
+        (self.new / '.npm-cache/entry').write_text('cache')
         with patch.object(deploy, 'execute') as run:
             deploy.prepare(self.new, None)
         commands = [c.args[0] for c in run.call_args_list]
@@ -169,6 +171,49 @@ class DeploymentTests(unittest.TestCase):
         for command in commands[1:-1]:
             self.assertEqual(command[:4], ['runuser', '-u', 'auto-studio-build', '--'])
         self.assertEqual(commands[-1], ['chown', '-R', 'root:root', str(self.new)])
+        self.assertFalse((self.new / '.npm-cache').exists())
+
+    def test_prune_release_caches_keeps_active_and_recent_releases(self):
+        import os
+        (self.old / 'node_modules').mkdir()
+        (self.old / '.venv').mkdir()
+        stale = []
+        for index in range(4):
+            rel = self.releases / f'github-hist-{index}'
+            rel.mkdir()
+            (rel / 'node_modules').mkdir()
+            (rel / '.venv').mkdir()
+            (rel / '.npm-cache').mkdir()
+            (rel / 'REVISION').write_text(f'rev-{index}')
+            ts = 1_700_000_000 + index * 100
+            os.utime(rel, (ts, ts))
+            stale.append(rel)
+        deploy.prune_release_caches(self.releases, protected=(self.new,), keep=2)
+        # Current release (self.old) is untouched.
+        self.assertTrue((self.old / 'node_modules').is_dir())
+        self.assertTrue((self.old / '.venv').is_dir())
+        # Two newest historical releases keep node_modules/.venv but lose .npm-cache.
+        for rel in stale[2:]:
+            self.assertTrue((rel / 'node_modules').is_dir())
+            self.assertTrue((rel / '.venv').is_dir())
+            self.assertFalse((rel / '.npm-cache').exists())
+        # Older historical releases have rebuildable caches/deps pruned, source REVISION kept.
+        for rel in stale[:2]:
+            self.assertFalse((rel / 'node_modules').exists())
+            self.assertFalse((rel / '.venv').exists())
+            self.assertFalse((rel / '.npm-cache').exists())
+            self.assertTrue((rel / 'REVISION').is_file())
+        # User data is never touched.
+        self.assertEqual((deploy.DATA / 'settings.json').read_text(), '{"budget":null}')
+
+    def test_format_error_reports_step_and_returncode_safely(self):
+        import subprocess
+        err = subprocess.CalledProcessError(28, ['secret-cmd', '--token=xyz'])
+        err.deploy_step = 'npm-ci'
+        msg = deploy.format_error(err)
+        self.assertEqual(msg, 'CalledProcessError(step=npm-ci, returncode=28)')
+        self.assertNotIn('secret-cmd', msg)
+        self.assertNotIn('xyz', msg)
 
 
 if __name__ == '__main__':

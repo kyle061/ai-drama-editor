@@ -127,21 +127,66 @@ def select_release(release, environment):
     os.replace(link, ROOT / 'current')
 
 
-def execute(args, cwd=None, log=None, timeout=900):
-    subprocess.run(args, cwd=cwd, check=True, stdout=log, stderr=log, timeout=timeout)
+def execute(args, cwd=None, log=None, timeout=900, step=None):
+    try:
+        subprocess.run(args, cwd=cwd, check=True, stdout=log, stderr=log, timeout=timeout)
+    except subprocess.CalledProcessError as error:
+        if step:
+            error.deploy_step = step
+        raise
+
+
+def prune_release_caches(releases, protected=(), keep=2):
+    """Reclaim rebuildable caches/deps from old releases; never touches user data or active releases."""
+    protected_resolved = set()
+    for path in protected:
+        if path is not None:
+            try:
+                protected_resolved.add(Path(path).resolve())
+            except OSError:
+                pass
+    current_link = ROOT / 'current'
+    if current_link.exists():
+        try:
+            protected_resolved.add(current_link.resolve(strict=True))
+        except OSError:
+            pass
+    if not releases.is_dir():
+        return
+    candidates = []
+    for entry in releases.iterdir():
+        if entry.is_symlink() or not entry.is_dir():
+            continue
+        if entry.name.startswith('.github-upload-'):
+            continue
+        resolved = entry.resolve()
+        if resolved in protected_resolved:
+            continue
+        # Always remove .npm-cache from non-active releases.
+        shutil.rmtree(entry / '.npm-cache', ignore_errors=True)
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            mtime = 0
+        candidates.append((mtime, entry))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    for _, old_release in candidates[keep:]:
+        for rebuildable in ('node_modules', '.venv', '.npm-cache'):
+            shutil.rmtree(old_release / rebuildable, ignore_errors=True)
 
 
 def prepare(release, log):
     # Dependency/build hooks cannot read the production workspace or /etc keys.
-    execute(['chown', '-R', BUILD_USER + ':' + BUILD_USER, str(release)], log=log)
+    execute(['chown', '-R', BUILD_USER + ':' + BUILD_USER, str(release)], log=log, step='chown-build')
     try:
         runtime = ROOT / 'runtime/node/bin'
         prefix = ['runuser', '-u', BUILD_USER, '--', 'env', 'PATH=' + str(runtime) + ':/usr/bin:/bin']
-        execute(prefix + [str(runtime / 'node'), str(runtime / 'npm'), 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(release / '.npm-cache')], release, log)
-        execute(prefix + ['python3', '-m', 'venv', '.venv'], release, log)
-        execute(prefix + [str(release / '.venv/bin/python'), '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check', '-r', 'services/ai-service/requirements.txt'], release, log)
+        execute(prefix + [str(runtime / 'node'), str(runtime / 'npm'), 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--cache', str(release / '.npm-cache')], release, log, step='npm-ci')
+        execute(prefix + ['python3', '-m', 'venv', '.venv'], release, log, step='python-venv')
+        execute(prefix + [str(release / '.venv/bin/python'), '-m', 'pip', 'install', '--no-cache-dir', '--disable-pip-version-check', '-r', 'services/ai-service/requirements.txt'], release, log, step='pip-install')
     finally:
-        execute(['chown', '-R', 'root:root', str(release)], log=log)
+        execute(['chown', '-R', 'root:root', str(release)], log=log, step='chown-root')
+        shutil.rmtree(release / '.npm-cache', ignore_errors=True)
 
 
 def publish(release, revision, digest, log, health):
@@ -160,11 +205,11 @@ def publish(release, revision, digest, log, health):
         # select_release changes two paths; rollback also covers partial failure.
         switching = True
         select_release(release, changed)
-        execute(['systemctl', 'restart', *SERVICES], log=log, timeout=60)
+        execute(['systemctl', 'restart', *SERVICES], log=log, timeout=60, step='systemctl-restart')
         result = None
         for attempt in range(10):
             try:
-                execute(['systemctl', 'is-active', '--quiet', *SERVICES], log=log, timeout=10)
+                execute(['systemctl', 'is-active', '--quiet', *SERVICES], log=log, timeout=10, step='systemctl-is-active')
                 result = health(revision)
                 break
             except Exception:
@@ -174,12 +219,24 @@ def publish(release, revision, digest, log, health):
         if before != manifest():
             raise ValueError('Critical project or credential data changed during deployment')
         (release / '.github-deploy.json').write_text(json.dumps({'revision': revision, 'sha256': digest, 'health': result}))
+        prune_release_caches(ROOT / 'releases', protected=(release, previous))
         return {**result, 'criticalFilesPreserved': len(before)}
     except BaseException:
         if switching:
             select_release(previous, environment)
-            execute(['systemctl', 'restart', *SERVICES], log=log, timeout=60)
+            execute(['systemctl', 'restart', *SERVICES], log=log, timeout=60, step='systemctl-rollback')
         raise
+
+
+def format_error(error):
+    if isinstance(error, ValueError):
+        return str(error)
+    if isinstance(error, subprocess.CalledProcessError):
+        step = getattr(error, 'deploy_step', None)
+        if step:
+            return f'CalledProcessError(step={step}, returncode={error.returncode})'
+        return f'CalledProcessError(returncode={error.returncode})'
+    return type(error).__name__
 
 
 def main():
@@ -201,18 +258,32 @@ def main():
             receive(sys.stdin.buffer, archive, digest)
             release = releases / ('github-' + revision + '-' + str(time.time_ns()))
             release.mkdir(mode=0o755)
-            extract(archive, release, revision)
-            with (LOG / (revision + '.log')).open('a') as log:
-                prepare(release, log)
-                # Only this pinned receiver and pinned healthcheck run as root.
-                from healthcheck import check
-                result = publish(release, revision, digest, log, check)
-            print(json.dumps(result))
+            published = False
+            try:
+                extract(archive, release, revision)
+                prune_release_caches(releases, protected=(release,))
+                with (LOG / (revision + '.log')).open('a') as log:
+                    prepare(release, log)
+                    # Only this pinned receiver and pinned healthcheck run as root.
+                    from healthcheck import check
+                    result = publish(release, revision, digest, log, check)
+                published = True
+                print(json.dumps(result))
+            finally:
+                if not published:
+                    current_target = None
+                    if (ROOT / 'current').exists():
+                        try:
+                            current_target = (ROOT / 'current').resolve(strict=True)
+                        except OSError:
+                            current_target = None
+                    if current_target != release.resolve():
+                        shutil.rmtree(release, ignore_errors=True)
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        print('Deployment failed: ' + (str(error) if isinstance(error, ValueError) else type(error).__name__) + '; existing data is never rolled back', file=sys.stderr)
+        print('Deployment failed: ' + format_error(error) + '; existing data is never rolled back', file=sys.stderr)
         raise SystemExit(1)
