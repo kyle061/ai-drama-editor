@@ -20,7 +20,7 @@ func MeasureVoiceActivity(ctx context.Context, file string, in, duration, volume
 	}
 	filter += fmt.Sprintf(",highpass=f=80,afftdn=nf=-25,volume=%s,apad=whole_dur=%s,atrim=duration=%s,silencedetect=noise=-38dB:d=0.22,ametadata=mode=print:file=-", f(volume), f(duration), f(duration))
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error",
-		"-xerror", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mp3,wav,aac,ogg,flac",
+		"-xerror", "-protocol_whitelist", "file", "-format_whitelist", motionAudioInputs,
 		"-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "null", "-")
 	durationMS := duration * 1000
 	quiet, err := scanQuietIntervals(ctx, cmd, durationMS, true)

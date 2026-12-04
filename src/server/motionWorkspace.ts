@@ -42,7 +42,7 @@ import {
   type HighlightReport,
   type VisualHighlightContext,
 } from "../shared/semanticHighlights.js";
-import { runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/motionQc.js";
+import { buildQcAutoFixMepBatch, runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/motionQc.js";
 import {
   computeFileSha256,
   measureAudioLoudness,
@@ -645,6 +645,25 @@ const photoStoryInput = z.object({
   musicId: z.string().max(200),
 }).strict();
 
+export interface MotionTrackPeakInput {
+  id: string;
+  src: string;
+  sourceStart: number;
+  durationSec: number;
+  volume: number;
+}
+
+export interface MotionTrackPeak {
+  truePeakDbtp: number | null;
+  saferVolume?: number;
+}
+
+interface MotionQcScope {
+  start: number;
+  end: number;
+  selectedClipId?: string;
+}
+
 export interface MotionGoBackendAdapter {
   prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
@@ -666,6 +685,7 @@ export interface MotionGoBackendAdapter {
   selectHighlights?(candidates: HighlightCandidate[], reply: string, targetSec: number): Promise<{ selected: HighlightSelection[] }>;
   verifyHighlightSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   prepareDucking?(voices: DuckingVoice[], signal?: AbortSignal): Promise<DuckingPlan>;
+  measureTrackPeaks?(tracks: MotionTrackPeakInput[]): Promise<Record<string, MotionTrackPeak>>;
   measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
   verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   resolveWordAnchors?(input: MotionAnchorInput): Promise<MotionAnchorResolution[]>;
@@ -1118,11 +1138,19 @@ export class MotionWorkspaceService {
 
   async runQc(
     optionalTimeline?: unknown,
-    options?: { deepMediaScan?: boolean; targetLufs?: number },
+    options?: {
+      deepMediaScan?: boolean;
+      targetLufs?: number;
+      scope?: MotionQcScope;
+      peakOnly?: boolean;
+      readOnly?: boolean;
+    },
   ): Promise<
     TimelineQcReport & {
       signalScans: Array<{ clipId: string; src: string; scan: MediaSignalQcScan }>;
       measuredLoudness?: MediaLoudnessReport;
+      unscanned: number;
+      unmeasuredPeaks: number;
     }
   > {
     const started = Date.now();
@@ -1154,18 +1182,62 @@ export class MotionWorkspaceService {
     }
 
     const baseReport = runTimelineQc(timeline, { existingAssets });
-    const findings: QcFinding[] = [...baseReport.findings];
+    const { scope, peakOnly } = options ?? {};
+    const media = new Map(timeline.mediaTrack.map((item) => [item.id, item]));
+    const audioInScope = timeline.audioTracks.filter((item) => !item.muted && item.volume > 0 &&
+      (!scope || item.start < scope.end && item.end > scope.start &&
+        (!scope.selectedClipId || originalAudioMediaId(item, media) === scope.selectedClipId)));
+    const findings: QcFinding[] = peakOnly ? [] : baseReport.findings.filter((finding) => {
+      if (!scope) return true;
+      if (scope.selectedClipId && finding.clipId && finding.clipId !== scope.selectedClipId &&
+          !audioInScope.some((track) => track.id === finding.clipId) &&
+          !timeline.subtitleTrack.some((cue) => cue.id === finding.clipId)) return false;
+      const start = finding.atSec ?? media.get(finding.clipId ?? "")?.start;
+      return start === undefined ||
+        (start < scope.end && (finding.endSec ?? start) >= scope.start);
+    });
     const signalScans: Array<{ clipId: string; src: string; scan: MediaSignalQcScan }> = [];
     let measuredLoudness: MediaLoudnessReport | undefined;
+    let unscanned = 0;
+    let unmeasuredPeaks = 0;
 
     if (options?.deepMediaScan !== false) {
+      const peakTracks = peakOnly && scope
+        ? audioInScope.filter((audio) => audio.start >= scope.start && audio.end <= scope.end)
+        : audioInScope;
+      const measured = await this.goBackend?.measureTrackPeaks?.(peakTracks.slice(0, 6).map((audio) => {
+        const start = Math.max(audio.start, scope?.start ?? 0);
+        const end = Math.min(audio.end, scope?.end ?? audio.end);
+        return {
+          id: audio.id, src: audio.src, volume: audio.volume,
+          sourceStart: (audio.sourceStart ?? 0) + start - audio.start,
+          durationSec: end - start,
+        };
+      })).catch(() => undefined);
+      unmeasuredPeaks = peakTracks.length - Object.keys(measured ?? {}).length;
+      for (const audio of peakTracks) {
+        const peak = measured?.[audio.id];
+        if (peak?.saferVolume === undefined || peak.truePeakDbtp === null) continue;
+        const editable = !scope || audio.start >= scope.start && audio.end <= scope.end;
+        findings.push({
+          id: `qc_ff_peak_${audio.id}`, category: "audio_level", severity: "warning",
+          title: `「${audio.label || audio.id}」峰值偏高（${peak.truePeakDbtp.toFixed(1)} dBTP）`,
+          detail: "按当前音量测量所用源区间，淡变、避让和混音另在成片检查。",
+          atSec: Math.max(audio.start, scope?.start ?? 0),
+          endSec: Math.min(audio.end, scope?.end ?? audio.end),
+          clipId: audio.id, autoFixable: editable, saferVolume: peak.saferVolume,
+        });
+      }
+    }
+
+    if (options?.deepMediaScan !== false && !peakOnly) {
       const targetLufs = options?.targetLufs ?? -16;
       const scannedPaths = new Map<string, MediaSignalQcScan>();
-      const targets: Array<{ clipId: string; src: string; start: number }> = [
-        ...timeline.mediaTrack.map((m) => ({ clipId: m.id, src: m.src, start: m.start })),
-        ...timeline.audioTracks
-          .filter((a) => !a.muted)
-          .map((a) => ({ clipId: a.id, src: a.src, start: a.start })),
+      const targets = [
+        ...timeline.mediaTrack.filter((item) => item.type === "video" && (!scope ||
+          item.start < scope.end && item.end > scope.start && (!scope.selectedClipId || item.id === scope.selectedClipId)))
+          .map((clip) => ({ ...clip, video: true })),
+        ...audioInScope.map((clip) => ({ ...clip, video: false })),
       ];
 
       for (const item of targets.slice(0, 6)) {
@@ -1176,76 +1248,93 @@ export class MotionWorkspaceService {
           scan = await scanMediaBlackAndSilence(localFile, { targetLufs });
           scannedPaths.set(localFile, scan);
         }
-        signalScans.push({ clipId: item.clipId, src: item.src, scan });
+        signalScans.push({ clipId: item.id, src: item.src, scan });
         if (!measuredLoudness && scan.loudness.ok) {
           measuredLoudness = scan.loudness;
         }
-        for (const blk of scan.blackIntervals) {
-          const atSec = Number((item.start + blk.start).toFixed(2));
-          const gapId = `qc_ff_black_${item.clipId}_${blk.start}`;
+        const offset = item.start - (item.sourceStart ?? 0);
+        const start = Math.max(item.start, scope?.start ?? 0);
+        const end = Math.min(item.end, scope?.end ?? item.end);
+        for (const blk of item.video ? scan.blackIntervals : []) {
+          const atSec = Math.max(start, offset + blk.start);
+          const endSec = Math.min(end, offset + blk.end);
+          if (endSec <= atSec) continue;
+          const gapId = `qc_ff_black_${item.id}_${blk.start}`;
           if ((timeline.ignoredQcGapIds || []).includes(gapId)) continue;
           findings.push({
             id: gapId,
             category: "black_gap",
             severity: "warning",
-            title: `FFmpeg 实测黑屏闪帧 (${atSec}s，持续 ${blk.duration.toFixed(2)}s)`,
-            detail: `在素材 ${item.clipId} 内检测到真实全黑画面区间 [${blk.start}s–${blk.end}s]，可跳转复核、裁剪或标记为有意黑场。`,
+            title: `源视频黑场（${(endSec - atSec).toFixed(2)} 秒）`,
+            detail: "可定位检查叠加画面，或在质检面板标记为有意黑场。",
             atSec,
-            clipId: item.clipId,
+            endSec,
+            clipId: item.id,
             autoFixable: false,
           });
         }
-        for (const sil of scan.silenceIntervals) {
-          if (sil.duration < 0.8) continue;
-          const atSec = Number((item.start + sil.start).toFixed(2));
+        for (const sil of item.video ? [] : scan.silenceIntervals) {
+          const atSec = Math.max(start, offset + sil.start);
+          const endSec = Math.min(end, offset + sil.end);
+          if (endSec - atSec < 0.8 - 0.000001) continue;
           findings.push({
-            id: `qc_ff_sil_${item.clipId}_${sil.start}`,
+            id: `qc_ff_sil_${item.id}_${sil.start}`,
             category: "av_sync",
             severity: "warning",
-            title: `FFmpeg 实测长时间静音 (${atSec}s，持续 ${sil.duration.toFixed(2)}s)`,
-            detail: `素材 ${item.clipId} 在 [${sil.start}s–${sil.end}s] 处低于 -38dB，建议检查是否需要气口粗剪。`,
+            title: `「${item.label || item.id}」源音频安静（${(endSec - atSec).toFixed(2)} 秒）`,
+            detail: "该段源声音低于 −38 dB。定位试听当前叠加的音轨。",
             atSec,
-            clipId: item.clipId,
+            endSec,
+            clipId: item.id,
             autoFixable: false,
           });
         }
-        if (scan.loudness.ok) {
-          if (scan.loudness.clippingRisk) {
+        if (!item.video && scan.loudness.ok && scan.loudness.abruptJumpSec !== undefined) {
+          const atSec = offset + scan.loudness.abruptJumpSec;
+          if (atSec >= start && atSec < end) {
             findings.push({
-              id: `qc_ff_peak_${item.clipId}`,
+              id: `qc_ff_jump_${item.id}`,
               category: "audio_level",
               severity: "warning",
-              title: `音频峰值接近削波 (TP ${scan.loudness.truePeakDbtp?.toFixed(1)} dBTP)`,
-              detail: `超过安全真峰值阈值 -1.0 dBTP，建议降低该轨增益或启用导出响度归一化。`,
-              atSec: item.start,
-              clipId: item.clipId,
-              autoFixable: true,
-            });
-          }
-          if (!scan.loudness.withinTolerance && scan.loudness.integratedLufs !== null) {
-            findings.push({
-              id: `qc_ff_lufs_${item.clipId}`,
-              category: "audio_level",
-              severity: "warning",
-              title: `综合响度偏离目标 (${scan.loudness.integratedLufs.toFixed(1)} LUFS，目标 ${targetLufs} ±1.5 LU)`,
-              detail: `建议在导出时保持响度归一化开启，或在音频混音器调整增益。`,
-              atSec: item.start,
-              clipId: item.clipId,
+              title: `「${item.label || item.id}」源音频响度突变`,
+              detail: "瞬时响度变化超过 14 LU。定位试听当前混音。",
+              atSec,
+              clipId: item.id,
               autoFixable: false,
             });
           }
-          if (scan.loudness.abruptJumpSec !== undefined) {
-            findings.push({
-              id: `qc_ff_jump_${item.clipId}`,
-              category: "audio_level",
-              severity: "warning",
-              title: `检测到音量突变 (${(item.start + scan.loudness.abruptJumpSec).toFixed(2)}s)`,
-              detail: `瞬时响度波动超过 14 LU，建议添加淡入淡出或平衡音量。`,
-              atSec: Number((item.start + scan.loudness.abruptJumpSec).toFixed(2)),
-              clipId: item.clipId,
-              autoFixable: false,
-            });
-          }
+        }
+      }
+      unscanned = targets.length - signalScans.length;
+
+      const music = timeline.audioTracks.filter((item) => item.role === "bgm" && !item.muted && item.volume > 0);
+      const voices = audioInScope.filter((item) => item.role === "voice" && music.some((track) =>
+        Math.max(item.start, track.start, scope?.start ?? 0) < Math.min(item.end, track.end, scope?.end ?? timeline.durationSec)));
+      if (voices.length) {
+        const plan = await this.prepareTimelineDucking({ ...timeline, audioDucking: true, audioTracks: [...voices, ...music] })
+          .catch(() => undefined);
+        const overlaps = (plan?.ranges ?? []).flatMap((range) => music.flatMap((track) => {
+          const start = Math.max(range.start, track.start, scope?.start ?? 0);
+          const end = Math.min(range.end, track.end, scope?.end ?? timeline.durationSec);
+          return start < end ? [{ start, end }] : [];
+        })).sort((a, b) => a.start - b.start);
+        const first = overlaps[0];
+        if (first && timeline.audioDucking === false) {
+          findings.push({
+            id: "qc_ducking_off", category: "audio_level", severity: "warning",
+            title: "检测到配乐和人声音轨重叠，避让已关闭",
+            detail: "可发送「开启人声避让」调整全片的混音设置。",
+            atSec: first.start, endSec: first.end, autoFixable: false,
+          });
+        }
+        if (!plan || plan.unresolved > 0) {
+          findings.push({
+            id: "qc_ducking_unresolved", category: "audio_level", severity: "warning",
+            title: "部分人声音轨的避让状态无法验证",
+            detail: "检查原声素材是否可读，再到音乐面板监听避让。",
+            atSec: Math.max(scope?.start ?? 0, Math.min(...voices.map((voice) => voice.start))),
+            autoFixable: false,
+          });
         }
       }
     }
@@ -1253,7 +1342,7 @@ export class MotionWorkspaceService {
     const blockers = findings.filter((f) => f.severity === "blocker").length;
     const warnings = findings.filter((f) => f.severity === "warning").length;
     const score = Math.max(0, 100 - blockers * 30 - warnings * 8);
-    await this.appendProvenance(
+    if (!options?.readOnly) await this.appendProvenance(
       "qc",
       `质检完成：得分 ${score}，阻断 ${blockers}，告警 ${warnings}`,
       Date.now() - started,
@@ -1267,6 +1356,8 @@ export class MotionWorkspaceService {
       warnings,
       findings,
       signalScans,
+      unscanned,
+      unmeasuredPeaks,
       ...(measuredLoudness ? { measuredLoudness } : {}),
     };
   }
@@ -2062,12 +2153,46 @@ export class MotionWorkspaceService {
       return { ok: false, summary: selectionError, agentRole, batch: null, preview: null };
     }
 
+    const command = textPrompt.replace(/^请\s*/, "").replace(/[。！!]+$/, "");
+    const repairPeak = /^(?:修复|降低)(?:实测)?(?:音频|音轨|声音)?(?:过高的)?峰值$/.test(command);
+    const recheckPeak = /^(?:复查|检查)音频峰值$/.test(command);
+    const diagnose = /^(?:出片(?:前)?(?:自查|质检|检查)|(?:只)?(?:诊断|检查)(?:当前|选中)?(?:片段|区间|全片|整条视频))$/.test(command) ||
+      /出片前.{0,80}(?:查一遍|检查|诊断)|(?:查一遍|诊断).{0,60}(?:先别改|只检查)/s.test(command);
+    if (diagnose || repairPeak || recheckPeak) {
+      const bounds = selection.scope === "whole" ? undefined : resolveDirectorEditBounds(timeline, selection);
+      const scope = bounds && {
+        ...bounds,
+        selectedClipId: selection.scope === "clip" ? selection.selectedClipId : undefined,
+      };
+      const report = await this.runQc(timeline, { scope, peakOnly: repairPeak || recheckPeak, readOnly: true });
+      const findings = report.findings.sort((a, b) => (a.atSec ?? 0) - (b.atSec ?? 0));
+      const unmeasured = report.unmeasuredPeaks ? `${report.unmeasuredPeaks} 条音轨未测得峰值。` : "";
+      const base = { source: "measured-audio" as const, agentRole, batch: null, preview: null };
+      if (repairPeak) {
+        const batch = buildQcAutoFixMepBatch(timeline, audit.revision, report);
+        if (!batch) {
+          return { ...base, ok: true, noOp: true, summary: `可完整检查并调整的音轨中未发现过高峰值。${unmeasured}`, qcFindings: findings };
+        }
+        const scopeError = directorBatchScopeError(timeline, selection, batch);
+        if (scopeError) return { ...base, ok: false, summary: scopeError };
+        const preview = previewMepBatch(timeline, audit.revision, batch);
+        if (!preview.ok) return { ...base, ok: false, summary: preview.error || "无法降低音轨峰值。" };
+        return {
+          ...base, ok: true, batch, preview, recheckPeak: true,
+          summary: `已降低 ${batch.ops.length} 条音轨的音量，可一次撤销。${unmeasured}`,
+        };
+      }
+      const coverage = report.unscanned ? `${report.unscanned} 个片段未扫描源画面或静音。` : "";
+      const summary = recheckPeak ? `音轨峰值复查发现 ${findings.length} 项告警。${unmeasured}`
+        : `出片自查发现 ${report.blockers} 项阻断、${report.warnings} 项提醒。${coverage}${unmeasured} 当前结果来自时间线和源素材，成片混音在导出后检查。`;
+      return { ...base, ok: true, noOp: true, summary, qcFindings: findings };
+    }
+
     const highlight = semanticHighlightIntent(textPrompt);
     if (highlight) return this.planSemanticHighlights(timeline, audit.revision, selection, agentRole, highlight);
 
-    const duckingCommand = textPrompt.replace(/^请\s*/, "").replace(/[。！!]+$/, "");
-    const enableDucking = /^(?:(?:开启|启用)(?:人声|对白|口播)(?:自动)?避让|降低(?:对白|人声|口播)期间(?:的)?(?:配乐|背景音乐|BGM))$/i.test(duckingCommand);
-    const disableDucking = /^(?:关闭|取消|禁用)(?:人声|对白|口播)(?:自动)?避让$/.test(duckingCommand);
+    const enableDucking = /^(?:(?:开启|启用)(?:人声|对白|口播)(?:自动)?避让|降低(?:对白|人声|口播)期间(?:的)?(?:配乐|背景音乐|BGM))$/i.test(command);
+    const disableDucking = /^(?:关闭|取消|禁用)(?:人声|对白|口播)(?:自动)?避让$/.test(command);
     if (enableDucking || disableDucking) {
       const base = { source: "local-planner" as const, agentRole, batch: null, preview: null };
       if (selection.scope !== "whole") {

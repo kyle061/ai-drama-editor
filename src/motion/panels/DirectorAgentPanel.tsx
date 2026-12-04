@@ -35,6 +35,7 @@ import {
 } from "../../shared/mepProtocol";
 
 import type { HighlightReport } from "../../shared/semanticHighlights";
+import type { QcFinding } from "../../shared/motionQc";
 
 interface ChatMessage {
   id: string;
@@ -46,6 +47,8 @@ interface ChatMessage {
   source?: "本地规则" | "在线模型" | "原声检测";
   highlights?: HighlightReport;
   delivery?: ProjectExportResult;
+  qcFindings?: QcFinding[];
+  qcRecheck?: string;
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -65,7 +68,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   selectedClipId: string;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
-  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
+  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
@@ -91,7 +94,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [externalResult, setExternalResult] = useState("");
   const [copiedContext, setCopiedContext] = useState(false);
   const activeRequest = useRef(false);
-  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | null>(null);
+  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | "checking" | null>(null);
   const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
@@ -263,8 +266,21 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     }
   };
 
-  const handleSend = async () => {
-    const text = promptInput.trim();
+  const requestDirector = async (prompt: string, sourceTimeline: MotionTimeline) => {
+    const res = await fetch("/__motion/director-chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, scope, targetClipId: selectedClipId, rangeStart, rangeEnd, agentRole: activeAgent, timeline: sourceTimeline }),
+    });
+    const data = res.headers.get("content-type")?.includes("application/json") ? await res.json() : null;
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || data?.summary || `剪辑服务返回 ${res.status}`);
+    }
+    return data;
+  };
+
+  const handleSend = async (command = promptInput) => {
+    const text = command.trim();
     if (!text || activeRequest.current || selectionError) return;
     activeRequest.current = true;
     setStage("planning");
@@ -307,34 +323,28 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }]);
         return;
       }
-      const res = await fetch("/__motion/director-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          prompt: text,
-          scope,
-          targetClipId: selectedClipId,
-          rangeStart,
-          rangeEnd,
-          agentRole: activeAgent,
-          timeline,
-        }),
-      });
-      const data = res.headers.get("content-type")?.includes("application/json")
-        ? await res.json()
-        : null;
-      if (!res.ok) {
-        throw new Error(data?.error || data?.summary || `剪辑服务返回 ${res.status}`);
-      }
-      if (!data?.noOp) {
-        if (!data?.ok || !data.batch || !data.preview?.ok || !data.preview.changes.length) {
+      const data = await requestDirector(text, timeline);
+      let qcFindings = data.qcFindings;
+      let qcRecheck: string | undefined;
+      if (!data.noOp) {
+        if (!data.batch || !data.preview?.ok || !data.preview.changes.length) {
           throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
         }
         const scopeError = directorBatchScopeError(timeline, selection, data.batch);
         if (scopeError) throw new Error(scopeError);
 
         setStage("saving");
-        await onApplyMepBatch(data.batch, data.preview, timeline);
+        const saved = await onApplyMepBatch(data.batch, data.preview, timeline);
+        if (data.recheckPeak) {
+          setStage("checking");
+          try {
+            const report = await requestDirector("复查音频峰值", saved);
+            qcFindings = report.qcFindings;
+            qcRecheck = report.summary;
+          } catch {
+            qcRecheck = "音量已保存，复查失败。可重新发送「复查音频峰值」。";
+          }
+        }
       }
       setPromptInput("");
       const agentMsg: ChatMessage = {
@@ -345,6 +355,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         batch: data.batch,
         preview: data.preview,
         highlights: data.highlights,
+        qcFindings,
+        qcRecheck,
         source: data.source === "measured-audio" ? "原声检测" : data.source === "local-planner" ? "本地规则" : "在线模型",
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
@@ -525,6 +537,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
       {/* Editable Prefill Action Chips (F04: prefills input so user can edit before sending) */}
       <div className="director-prefill-row">
+        <button type="button" className="button subtle small" disabled={Boolean(stage || selectionError)}
+          onClick={() => void handleSend("出片自查")}>出片自查</button>
         {prefillActions.map((act) => (
           <button
             key={act.label}
@@ -567,6 +581,35 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 )}
               </div>
             ))}
+            {msg.qcRecheck && <p>{msg.qcRecheck}</p>}
+            {msg.qcFindings && msg.qcFindings.length > 0 && (
+              <details className="director-mep-card" open>
+                <summary>检查报告 · {msg.qcFindings.length} 项</summary>
+                <ul className="director-mep-changes">
+                  {msg.qcFindings.map((finding) => (
+                    <li key={finding.id}>
+                      <div>
+                        <strong>{finding.title}</strong>
+                        <p>{finding.detail}</p>
+                      </div>
+                      {finding.atSec !== undefined && (
+                        <button type="button" className="button subtle small mono"
+                          onClick={() => {
+                            if (finding.clipId) onSelectClip(finding.clipId);
+                            onSeek(finding.atSec!);
+                          }}>
+                          {finding.atSec.toFixed(2)} 秒
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {msg.qcFindings.some((finding) => finding.saferVolume !== undefined && finding.autoFixable) && (
+                  <button type="button" className="button subtle small"
+                    onClick={() => setPromptInput("修复音频峰值")}>修复音频峰值</button>
+                )}
+              </details>
+            )}
             {msg.highlights && (msg.highlights.selected.length > 0 || msg.highlights.coverage) && (
               <details className="director-mep-card" open>
                 <summary>
@@ -677,7 +720,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <p className="motion-empty-tip" role="status">
           {stage === "exporting" ? renderProgress?.stage || "正在准备 MP4 导出…"
             : stage === "transcribing" ? "正在整理口播字幕和动效…"
-            : stage === "planning" ? "正在生成剪辑指令…" : "正在校验并保存改动…"}
+            : stage === "checking" ? "正在复查已保存的音轨峰值…"
+            : stage === "planning" ? "正在处理剪辑指令…" : "正在校验并保存改动…"}
         </p>
       )}
       {sendError && <p className="warning" role="alert">{sendError}</p>}

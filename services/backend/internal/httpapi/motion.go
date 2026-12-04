@@ -313,6 +313,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, map[string]bool{"ok": true})
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/audio/track-peaks", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tracks []motion.TrackPeakInput `json:"tracks"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "motion_track_peak_input", "error": "无效的音轨峰值检测请求"})
+			return
+		}
+		result, err := store.MeasureTrackPeaks(r.Context(), body.Tracks)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_track_peak_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/audio/ducking", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Voices []motion.DuckingTrack `json:"voices"`

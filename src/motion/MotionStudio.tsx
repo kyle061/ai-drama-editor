@@ -1860,6 +1860,7 @@ export function MotionStudio() {
             setCurrentTime(change.atSec);
           }
         }
+        return next;
       } finally {
         applyingProposalRef.current = false;
       }

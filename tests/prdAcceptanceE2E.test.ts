@@ -539,6 +539,88 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(logs.some((l) => l.stage === "qc")).toBe(true);
   }, 60000);
 
+  test("director diagnoses trimmed media and only lowers measured peaks inside the requested scope", async () => {
+    const { timeline: previous } = await svc.readTimeline();
+    const video = await svc.importLocalMedia(fixturePath);
+    const audioPath = path.join(tmpRoot, "measured-peak.wav");
+    await execFileAsync(resolveFfmpegPath(), [
+      "-y", "-f", "lavfi", "-i",
+      "aevalsrc=if(lt(t\\,1)\\,0.98\\,0.2)*sin(2*PI*489*t):s=48000:d=2",
+      "-c:a", "pcm_f32le", audioPath,
+    ]);
+    const audio = await svc.importLocalMedia(audioPath);
+    const clip = { id: "trimmed", type: "video" as const, start: 1, end: 6, sourceStart: 2.5, src: video.url, opacity: 1 };
+    const timeline = TimelineSchema.parse({
+      title: "自查夹具", width: 1280, height: 720, durationSec: 6,
+      mediaTrack: [clip],
+      audioTracks: [
+        createVideoOriginalAudio(clip),
+        { id: "peak", src: audio.url, start: 2, end: 2.8, sourceStart: 0, volume: 0.98, role: "sfx" },
+        { id: "quiet", src: audio.url, start: 3, end: 3.8, sourceStart: 1.1, volume: 1, role: "bgm" },
+      ],
+      audioDucking: false,
+    });
+    try {
+      await svc.writeTimeline(timeline);
+      const baseline = await svc.readTimeline();
+      const check = await svc.handleDirectorChat({
+        prompt: "出片前帮我把整条片子查一遍，先别改", scope: "whole", rangeStart: 2, rangeEnd: 3,
+      });
+      expect(check).toMatchObject({ ok: true, noOp: true, batch: null });
+      const findings = "qcFindings" in check ? check.qcFindings ?? [] : [];
+      expect(findings).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "qc_ff_black_trimmed_6", atSec: 4.5 }),
+        expect.objectContaining({ id: "qc_ff_sil_voice_trimmed_3", atSec: 1.5 }),
+        expect.objectContaining({ id: "qc_ff_peak_peak", atSec: 2, autoFixable: true }),
+        expect.objectContaining({ id: "qc_ducking_off" }),
+      ]));
+      expect(findings.filter((item) => item.id.startsWith("qc_ff_sil_"))).toHaveLength(1);
+      expect(findings.some((item) => item.id === "qc_ff_peak_quiet")).toBe(false);
+      expect((await svc.readTimeline()).tag).toBe(baseline.tag);
+
+      const partial = await svc.handleDirectorChat({
+        prompt: "修复音频峰值", scope: "range", rangeStart: 2.1, rangeEnd: 2.8,
+      });
+      expect(partial).toMatchObject({ ok: true, noOp: true, batch: null });
+      const target = { prompt: "修复音频峰值", scope: "range" as const, rangeStart: 2, rangeEnd: 3 };
+      const locked = await svc.handleDirectorChat({
+        ...target, timeline: { ...timeline, lockedTracks: { audio: true } },
+      });
+      expect(locked).toMatchObject({ ok: false, batch: null });
+
+      const suggestion = await svc.handleDirectorChat(target);
+      expect(suggestion).toMatchObject({ ok: true, recheckPeak: true });
+      const batch = MepBatchRequestSchema.parse(suggestion.batch);
+      expect(batch.ops).toHaveLength(1);
+      const op = batch.ops[0];
+      expect(op).toMatchObject({ op: "setAudioVolume", id: "peak" });
+      if (op.op !== "setAudioVolume") throw new Error("Expected a gain-only repair");
+      expect(op.volume).toBeLessThan(0.98);
+      expect(op.volume).toBeGreaterThan(0.7);
+      const applied = await svc.applyMep(batch, baseline.tag);
+      expect(applied).toMatchObject({ ok: true });
+      if (!applied.timeline || !applied.receipt) throw new Error("Expected a saved timeline and an edit receipt");
+      expect(applied.timeline.mediaTrack).toEqual(timeline.mediaTrack);
+      expect(applied.timeline.audioTracks).toEqual(timeline.audioTracks.map((track) =>
+        track.id === op.id ? { ...track, volume: op.volume } : track));
+      const recheck = await svc.handleDirectorChat({ ...target, prompt: "复查音频峰值" });
+      expect(recheck).toMatchObject({ ok: true, noOp: true, qcFindings: [], summary: "音轨峰值复查发现 0 项告警。" });
+      const stale = await svc.applyMep(batch, baseline.tag);
+      expect(stale).toMatchObject({ ok: false, preview: { conflict: true } });
+      expect(await svc.rollbackAuditReceipt(applied.receipt.id)).toMatchObject({ ok: true });
+      expect(TimelineSchema.parse((await svc.readTimeline()).timeline)).toEqual(timeline);
+
+      const ignored = await svc.handleDirectorChat({
+        prompt: "出片自查", scope: "clip", targetClipId: clip.id,
+        timeline: { ...timeline, ignoredQcGapIds: ["qc_ff_black_trimmed_6"] },
+      });
+      expect(ignored).toMatchObject({ ok: true, noOp: true });
+      expect("qcFindings" in ignored && ignored.qcFindings?.some((item) => item.id === "qc_ff_black_trimmed_6")).toBe(false);
+    } finally {
+      await svc.writeTimeline(previous);
+    }
+  }, 60000);
+
   test("director measures scoped pauses, preserves protected cues and verifies the registered file before committing", async () => {
     const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "director-pauses-"));
     const backend = await startBackend(directory);

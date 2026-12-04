@@ -6,6 +6,7 @@ import {
   type MotionTheme,
   type MotionTimeline,
 } from "../motion/schema.js";
+import { originalAudioMediaId } from "../motion/linkedAudio.js";
 import { recommendBgmForTimeline } from "./bgmLibrary.js";
 import {
   MepBatchRequestSchema,
@@ -321,6 +322,13 @@ export function directorBatchScopeError(
       }
       case "removeClip":
         return !op.magnetic && Boolean(validTarget(op.track, op.id));
+      case "setAudioVolume": {
+        const audio = timeline.audioTracks.find((item) => item.id === op.id);
+        if (!audio || !containsSpan(bounds, audio)) return false;
+        if (selection.scope === "range") return true;
+        const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+        return originalAudioMediaId(audio, media) === selection.selectedClipId;
+      }
       case "keepSemanticHighlights":
         return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
           containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));
