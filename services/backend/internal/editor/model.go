@@ -88,15 +88,18 @@ type Cue struct {
 	Style       json.RawMessage `json:"style,omitempty"`
 }
 type Job struct {
-	ID         string   `json:"id"`
-	Kind       string   `json:"kind"`
-	State      string   `json:"state"`
-	Phase      string   `json:"phase"`
-	Progress   *float64 `json:"progress"`
-	Error      string   `json:"error,omitempty"`
-	OutputPath string   `json:"outputPath,omitempty"`
-	CreatedAt  string   `json:"createdAt"`
-	UpdatedAt  string   `json:"updatedAt"`
+	ID            string               `json:"id"`
+	Kind          string               `json:"kind"`
+	State         string               `json:"state"`
+	Phase         string               `json:"phase"`
+	Progress      *float64             `json:"progress"`
+	Error         string               `json:"error,omitempty"`
+	OutputPath    string               `json:"outputPath,omitempty"`
+	ArticleExport *ArticleExportSource `json:"articleExport,omitempty"`
+	Quality       *QualityReport       `json:"quality,omitempty"`
+	QualityError  string               `json:"qualityError,omitempty"`
+	CreatedAt     string               `json:"createdAt"`
+	UpdatedAt     string               `json:"updatedAt"`
 }
 type State struct {
 	Clips []Clip `json:"clips"`

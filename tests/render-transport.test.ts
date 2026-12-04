@@ -46,7 +46,7 @@ describe("Go 导出传输的不确定状态处理", () => {
     });
     await expect(
       render("job_race", edl, [], controller.signal, () => {}),
-    ).resolves.toBe("/verified/output.mp4");
+    ).resolves.toMatchObject({ outputPath: "/verified/output.mp4" });
     expect(calls).toEqual(["/render-jobs", "/render-jobs/job_race/cancel"]);
   });
   it("Go 状态无法核实时明确报错，不假报成功或回退 Node 渲染", async () => {

@@ -11,6 +11,7 @@ import { Store } from "./store.js";
 import { ModelGateway, type Cipher } from "./ai.js";
 import { Engine } from "./engine.js";
 import { OperationService, PREVIEW_ACTIONS } from "./operations.js";
+import { appliedArticleSource, articleSource } from "../core/workflow.js";
 import { toEdl } from "../core/edl.js";
 import { toProtocolEdl } from "../core/protocol.js";
 import { serializeEdl } from "@auto-studio/edl";
@@ -666,6 +667,24 @@ export async function startServer(
             throw error;
           }
         }
+        if (action === "production-assembly" && url.searchParams.get("deliver") === "mp4") {
+          const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(body?.taskId);
+          const previous = appliedArticleSource(p, taskId);
+          if (previous) return apiJson(res, await engine.export(p, "burn-in", previous));
+          if (await operations.pendingOperation(p))
+            throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
+          const prepared = await operations.prepare(p, action, body);
+          const article = articleSource(prepared.operations, taskId, prepared.id);
+          let applied;
+          try {
+            if (!article) throw new AppError("workflow_input", "请使用完成的文章生产任务");
+            applied = await operations.confirm(p, prepared.id);
+          } catch (error) {
+            await operations.discard(p.id, prepared.id);
+            throw error;
+          }
+          return apiJson(res, await engine.export(applied, "burn-in", article));
+        }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
         if (action === "operation-execution") {
@@ -721,18 +740,20 @@ export async function startServer(
           case "start":
             await engine.start(p);
             break;
-          case "export":
-            await engine.export(
-              p,
-              z
-                .object({
-                  subtitleMode: z
-                    .enum(["sidecar", "burn-in"])
-                    .default("sidecar"),
-                })
-                .parse(body).subtitleMode,
-            );
+          case "export": {
+            const request = z
+              .object({
+                subtitleMode: z.enum(["sidecar", "burn-in"]).default("sidecar"),
+                article: z.object({
+                  taskId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+                  operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+                }).strict().optional(),
+              })
+              .strict()
+              .parse(body);
+            await engine.export(p, request.subtitleMode, request.article);
             break;
+          }
           default:
             throw new AppError("not_found", "操作不存在");
         }

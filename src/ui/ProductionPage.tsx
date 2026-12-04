@@ -25,6 +25,7 @@ import type {
   WorkflowState,
   PublishCopy,
   AssemblyInput,
+  ArticleExportSource,
 } from "../core/workflow";
 import {
   PublicationReview,
@@ -66,13 +67,17 @@ export function ProductionPage({
   onImportImage,
   onImportCaptions,
   onAssemble,
+  onExportArticle,
+  onCancelExport,
   onConfigureAI,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
   onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
-  onAssemble: (input: AssemblyInput) => Promise<boolean>;
+  onAssemble: (input: AssemblyInput, deliver?: boolean) => Promise<boolean>;
+  onExportArticle: (source: ArticleExportSource) => Promise<void>;
+  onCancelExport: () => void;
   onConfigureAI: (providerId?: string) => void;
 }) {
   const draftKey = project?.id || "unassigned";
@@ -147,6 +152,12 @@ export function ProductionPage({
   const [retryProvider, setRetryProvider] = useState("");
   useEffect(() => setRetryProvider(""), [task?.id]);
   const articleTask = task?.input.agent?.articleProduction;
+  const articleExport = articleTask
+    ? project?.jobs
+        .slice()
+        .reverse()
+        .find((job) => job.articleExport?.taskId === task?.id)
+    : undefined;
   const articleFlow = template?.id === "article-production";
   const retryTool = task?.workflow.nodes.find(
     (node, index) =>
@@ -1133,14 +1144,22 @@ export function ProductionPage({
                       {n.toolId === "transcribe_audio" &&
                         task.state === "succeeded" &&
                         project?.id === task.projectId && (
-                          <ProductionAssembly
-                            key={task.id + n.id + ":assembly"}
-                            task={task}
-                            nodeId={n.id}
-                            project={project}
-                            disabled={busy}
-                            onAssemble={onAssemble}
-                          />
+                          <>
+                            <ProductionAssembly
+                              key={task.id + n.id + ":assembly"}
+                              task={task}
+                              nodeId={n.id}
+                              project={project}
+                              disabled={busy}
+                              exportJob={articleExport}
+                              onAssemble={onAssemble}
+                              onExport={onExportArticle}
+                              onCancelExport={onCancelExport}
+                            />
+                            {articleExport?.quality && (
+                              <QualityResult output={articleExport.quality} />
+                            )}
+                          </>
                         )}
                       {s.output !== undefined &&
                         n.toolId === "generate_image" && (

@@ -225,10 +225,12 @@ async function applyAction(
                 })
                 .strict(),
             )
-            .min(1)
-            .max(20),
+            .max(20)
+            .optional(),
+          useImageOrder: z.boolean().optional(),
         })
         .strict()
+        .refine((value) => value.useImageOrder ? !value.shots?.length : !!value.shots?.length)
         .parse(body);
       await engine.productionAssembly(p, b, voiceCopyId);
       break;

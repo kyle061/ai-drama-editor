@@ -8,7 +8,7 @@ import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
 import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
 import type { EdlRenderer } from "./renderEdl.js";
-import type { AssemblyInput } from "../core/workflow.js";
+import type { ArticleExportSource, AssemblyInput } from "../core/workflow.js";
 import type {
   AssistantInput,
   AssistantTranscript,
@@ -1140,15 +1140,34 @@ export class Engine {
       "等待超时。远程任务保留，继续执行时查询原任务",
     );
   }
-  async export(p: Project, subtitleMode: "sidecar" | "burn-in" = "sidecar") {
+  async export(
+    p: Project,
+    subtitleMode: "sidecar" | "burn-in" = "sidecar",
+    article?: ArticleExportSource,
+  ) {
+    if (article && p.jobs.some((job) =>
+      job.articleExport?.taskId === article.taskId &&
+      job.articleExport.operationId === article.operationId &&
+      (job.state === "running" || job.state === "completed"),
+    )) return p;
     this.assertIdle(p);
     if (!this.renderer) throw new AppError("renderer", "缺少 Go 导出服务");
     const edl = toProtocolEdl(p);
-    edl.render.subtitleMode = subtitleMode;
+    edl.render.subtitleMode = article ? "burn-in" : subtitleMode;
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");
+    job.articleExport = article;
     const snapshot = structuredClone(p);
+    if (article) {
+      try {
+        await this.store.save(p);
+      } catch (error) {
+        this.running.delete(p.id);
+        p.jobs.pop();
+        throw error;
+      }
+    }
     void this.renderer(
       job.id,
       edl,
@@ -1158,15 +1177,19 @@ export class Engine {
         job.progress = n;
         job.phase = phase;
       },
+      article,
     )
-      .then(async (file) => {
+      .then((receipt) => {
         job.state = "completed";
-        job.outputPath = file;
+        job.phase = receipt.phase;
+        job.outputPath = receipt.outputPath;
+        job.quality = receipt.quality;
+        job.qualityError = receipt.qualityError;
         job.progress = 100;
         p.deliverables.push({
           id: nid("out"),
           kind: "mp4",
-          path: file,
+          path: receipt.outputPath,
           createdAt: new Date().toISOString(),
           complete: true,
         });
@@ -1180,8 +1203,14 @@ export class Engine {
         job.error = this.ai.safeError(e);
       })
       .finally(async () => {
-        this.running.delete(p.id);
-        await this.store.save(p);
+        job.updatedAt = new Date().toISOString();
+        try {
+          await this.store.save(p);
+        } catch {
+          // Store.save exposes the actual disk failure on the live project.
+        } finally {
+          this.running.delete(p.id);
+        }
       });
     return p;
   }

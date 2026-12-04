@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Film, Loader2, RefreshCw } from "lucide-react";
-import type { Project } from "../core/types";
+import { Download, Film, Loader2, RefreshCw } from "lucide-react";
+import type { Job, Project } from "../core/types";
 import type {
+  ArticleExportSource,
   AssemblyInput,
   AssemblyOptions,
   AssemblySelection,
   ProductionTask,
 } from "../core/workflow";
+import { appliedArticleSource } from "../core/workflow";
 import { api, thumbUrl } from "./api";
 
 export function ProductionAssembly({
@@ -14,15 +16,32 @@ export function ProductionAssembly({
   nodeId,
   project,
   disabled,
+  exportJob,
   onAssemble,
+  onExport,
+  onCancelExport,
 }: {
   task: ProductionTask;
   nodeId: string;
   project: Project;
   disabled: boolean;
-  onAssemble: (input: AssemblyInput) => Promise<boolean>;
+  exportJob?: Job;
+  onAssemble: (input: AssemblyInput, deliver?: boolean) => Promise<boolean>;
+  onExport: (source: ArticleExportSource) => Promise<void>;
+  onCancelExport: () => void;
 }) {
   const articleFlow = !!task.input.agent?.articleProduction;
+  const source = articleFlow
+    ? appliedArticleSource(project, task.id)
+    : undefined;
+  const output = project.deliverables.find(
+    (file) => file.path === exportJob?.outputPath,
+  );
+  const exportRunning = exportJob?.state === "running";
+  const finishedCurrentEdit =
+    !!source &&
+    exportJob?.state === "completed" &&
+    exportJob.articleExport?.operationId === source.operationId;
   const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<AssemblyOptions | null>(null);
   const [shots, setShots] = useState<AssemblySelection[]>([]);
@@ -31,14 +50,16 @@ export function ProductionAssembly({
   const images = project.assets.filter(
     (a) => a.kind === "image" && a.status === "ready",
   );
+  const getOptions = () =>
+    api<AssemblyOptions>(
+      `/production/tasks/${task.id}/assembly?projectId=${encodeURIComponent(project.id)}&nodeId=${encodeURIComponent(nodeId)}`,
+    );
   const load = async () => {
     setExpanded(true);
     setBusy(true);
     setError("");
     try {
-      const value = await api<AssemblyOptions>(
-        `/production/tasks/${task.id}/assembly?projectId=${encodeURIComponent(project.id)}&nodeId=${encodeURIComponent(nodeId)}`,
-      );
+      const value = await getOptions();
       setOptions(value);
       setShots(
         value.shots.map((s, i) => ({
@@ -54,26 +75,29 @@ export function ProductionAssembly({
       setBusy(false);
     }
   };
-  const preview = async () => {
-    if (!options || busy) return;
+  const apply = async (deliver = false, useImageOrder = false) => {
+    if (busy || (!options && !useImageOrder)) return;
     setBusy(true);
     setError("");
     try {
-      const applied = await onAssemble({
-        taskId: task.id,
-        nodeId,
-        revision: options.taskRevision,
-        projectSha256: options.projectSha256,
-        shots,
-      });
+      const current = useImageOrder ? await getOptions() : options;
+      if (!current) return;
+      const applied = await onAssemble(
+        {
+          taskId: task.id,
+          nodeId,
+          revision: current.taskRevision,
+          projectSha256: current.projectSha256,
+          ...(useImageOrder ? { useImageOrder: true } : { shots }),
+        },
+        deliver,
+      );
       if (applied) {
         setExpanded(false);
         setOptions(null);
       }
     } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "无法创建预览，请刷新组合设置后重试",
-      );
+      setError(e instanceof Error ? e.message : "无法组合分镜，请刷新后重试");
     } finally {
       setBusy(false);
     }
@@ -81,6 +105,13 @@ export function ProductionAssembly({
   const total = shots.reduce((sum, s) => sum + s.durationMs, 0);
   const changed =
     !!options && options.projectRevision !== project.mutationGeneration;
+  const canApply =
+    !disabled &&
+    !busy &&
+    !changed &&
+    !!images.length &&
+    total === options?.durationMs &&
+    shots.every((shot) => shot.assetId && shot.durationMs >= 100);
   return (
     <section
       className="mt-5 border-t border-[var(--line)] pt-4"
@@ -94,26 +125,81 @@ export function ProductionAssembly({
           </h4>
           <p className="mt-1 max-w-prose text-xs leading-5 text-[var(--muted)]">
             {articleFlow
-              ? "选图后一次加入画面、配音和字幕，可在时间线继续编辑。"
+              ? "将图片、配音和字幕保存到时间线，可直接导出并检查成片。"
               : "为已审核分镜选图，将配音和字幕组合成可编辑时间线。"}
           </p>
         </div>
-        <button
-          className="button"
-          disabled={disabled || busy}
-          onClick={() => void load()}
-        >
-          {busy ? (
-            <Loader2 size={15} className="spin" />
-          ) : expanded ? (
-            <RefreshCw size={15} />
-          ) : (
-            <Film size={15} />
+        <div className="flex flex-wrap gap-2">
+          {articleFlow && !source && (
+            <button
+              className="button primary"
+              disabled={disabled || busy || exportRunning || !images.length}
+              onClick={() => void apply(true, true)}
+            >
+              <Film size={15} />
+              按素材顺序出片
+            </button>
           )}
-          {expanded ? "刷新组合设置" : "选择分镜图片"}
-        </button>
+          {source && !finishedCurrentEdit && !exportRunning && (
+            <button
+              className="button primary"
+              disabled={disabled || busy}
+              onClick={() => void onExport(source)}
+            >
+              <Film size={15} />
+              {exportJob?.state === "failed" || exportJob?.state === "cancelled"
+                ? "重试导出"
+                : "导出已保存时间线"}
+            </button>
+          )}
+          {!source && (
+            <button
+              className="button"
+              disabled={disabled || busy}
+              onClick={() => void load()}
+            >
+              {busy ? (
+                <Loader2 size={15} className="spin" />
+              ) : expanded ? (
+                <RefreshCw size={15} />
+              ) : (
+                <Film size={15} />
+              )}
+              {expanded ? "刷新组合设置" : "选择分镜图片"}
+            </button>
+          )}
+        </div>
       </div>
-      {expanded && options && (
+      {exportJob && (
+        <div className="mt-4 grid gap-2 text-sm" aria-label="文章成片记录">
+          <p role="status">
+            {exportJob.qualityError || exportJob.error || exportJob.phase}
+          </p>
+          {exportRunning && (
+            <div className="flex flex-wrap items-center gap-2">
+              <progress
+                max={100}
+                value={exportJob.progress ?? undefined}
+                aria-label={exportJob.phase}
+              />
+              <button className="button" onClick={onCancelExport}>
+                停止导出或检查
+              </button>
+            </div>
+          )}
+          {output && (
+            <a
+              className="button w-fit"
+              href={`/api/projects/${project.id}/download?id=${encodeURIComponent(output.id)}`}
+              download
+            >
+              <Download size={15} />
+              下载成片
+            </a>
+          )}
+        </div>
+      )}
+      {expanded && options && !source && (
         <div className="mt-4 space-y-4">
           <p className="max-w-prose text-xs leading-5 text-[var(--muted)]">
             配音实测 {(options.durationMs / 1000).toFixed(3)}{" "}
@@ -223,25 +309,30 @@ export function ProductionAssembly({
                 工程已变化，请刷新组合设置后重新预览。
               </p>
             )}
-            <button
-              className="button primary"
-              disabled={
-                disabled ||
-                busy ||
-                changed ||
-                !images.length ||
-                total !== options.durationMs ||
-                shots.some((s) => !s.assetId || s.durationMs < 100)
-              }
-              onClick={() => void preview()}
-            >
-              {busy ? (
-                <Loader2 size={15} className="spin" />
-              ) : (
-                <Film size={15} />
+            <div className="flex flex-wrap gap-2">
+              {articleFlow && (
+                <button
+                  className="button primary"
+                  disabled={!canApply}
+                  onClick={() => void apply(true)}
+                >
+                  <Film size={15} />
+                  应用并导出
+                </button>
               )}
-              {articleFlow ? "应用到时间线" : "预览组合方案"}
-            </button>
+              <button
+                className={articleFlow ? "button" : "button primary"}
+                disabled={!canApply}
+                onClick={() => void apply()}
+              >
+                {busy ? (
+                  <Loader2 size={15} className="spin" />
+                ) : (
+                  <Film size={15} />
+                )}
+                {articleFlow ? "应用到时间线" : "预览组合方案"}
+              </button>
+            </div>
           </div>
         </div>
       )}

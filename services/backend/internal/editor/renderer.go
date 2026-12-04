@@ -11,24 +11,28 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 // RenderRequest is an immutable EDL plus the editor's local asset registry.
 // Output directories are derived by Go, never supplied by the caller.
 type RenderRequest struct {
-	ID     string          `json:"id"`
-	EDL    json.RawMessage `json:"edl"`
-	Assets []Asset         `json:"assets"`
+	ID      string               `json:"id"`
+	EDL     json.RawMessage      `json:"edl"`
+	Assets  []Asset              `json:"assets"`
+	Article *ArticleExportSource `json:"article,omitempty"`
 }
 
 type RenderJob struct {
-	ID         string  `json:"id"`
-	ProjectID  string  `json:"projectId"`
-	State      string  `json:"state"`
-	Progress   float64 `json:"progress"`
-	Phase      string  `json:"phase"`
-	OutputPath string  `json:"outputPath,omitempty"`
-	Error      string  `json:"error,omitempty"`
+	ID           string         `json:"id"`
+	ProjectID    string         `json:"projectId"`
+	State        string         `json:"state"`
+	Progress     float64        `json:"progress"`
+	Phase        string         `json:"phase"`
+	OutputPath   string         `json:"outputPath,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Quality      *QualityReport `json:"quality,omitempty"`
+	QualityError string         `json:"qualityError,omitempty"`
 }
 
 type renderEntry struct {
@@ -186,7 +190,13 @@ func (s *Renderer) Start(request RenderRequest) (RenderJob, error) {
 		}
 		return entry.job, nil
 	}
-	p, doc, err := s.snapshot(owned)
+	var p Project
+	var doc edl.Edl
+	if owned.Article != nil {
+		p, doc, err = s.articleSnapshot(owned)
+	} else {
+		p, doc, err = s.snapshot(owned)
+	}
 	if err != nil {
 		return RenderJob{}, err
 	}
@@ -200,15 +210,43 @@ func (s *Renderer) Start(request RenderRequest) (RenderJob, error) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		output, err := renderDocument(ctx, p, doc, func(progress float64, phase string) {
+		progress := func(progress float64, phase string) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			entry.job.Progress, entry.job.Phase = progress, phase
-		})
+		}
+		var err error
+		var output, qualityError string
+		var quality *QualityReport
+		encoded := false
+		if owned.Article == nil {
+			output, err = renderDocument(ctx, p, doc, progress)
+		} else {
+			output, err = renderArticle(ctx, p, doc, progress)
+			if err == nil && ctx.Err() == nil {
+				encoded = true
+				progress(94, "检查已编码成片")
+				check, stop := context.WithTimeout(ctx, 120*time.Second)
+				report, inspectErr := InspectRenderedMP4(check, output, ExportQualitySpec{
+					DurationMS: duration(p), Width: int(doc.Project.Resolution.Width),
+					Height: int(doc.Project.Resolution.Height),
+					FPS:    float64(doc.Project.FrameRate.Numerator) / float64(doc.Project.FrameRate.Denominator),
+				})
+				stop()
+				if inspectErr == nil {
+					report.JobID = owned.ID
+					quality = &report
+				} else if ctx.Err() != nil {
+					qualityError = "成片已保存，检查已取消"
+				} else {
+					qualityError = "成片已保存，检查未完成：" + inspectErr.Error()
+				}
+			}
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		defer cancel()
-		if ctx.Err() != nil {
+		if ctx.Err() != nil && !encoded {
 			if output != "" {
 				os.Remove(output)
 				os.Remove(strings.TrimSuffix(output, ".mp4") + ".srt")
@@ -218,6 +256,7 @@ func (s *Renderer) Start(request RenderRequest) (RenderJob, error) {
 			entry.job.State, entry.job.Phase, entry.job.Error = "failed", "导出失败", err.Error()
 		} else {
 			entry.job.State, entry.job.Phase, entry.job.Progress, entry.job.OutputPath = "completed", "导出完成", 100, output
+			entry.job.Quality, entry.job.QualityError = quality, qualityError
 		}
 		entry.cancel = nil
 		s.receipt(entry.job.ID)

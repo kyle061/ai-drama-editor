@@ -1831,19 +1831,25 @@ export default function App() {
               setSettingsProvider(providerId);
               openEditorTool("settings");
             }}
-            onAssemble={async (input) => {
+            onAssemble={async (input, deliver) => {
               if (!project) return false;
               const applied = await performProjectAction(
-                "组合分镜",
+                deliver ? "编排并导出" : "组合分镜",
                 () =>
                   api<Project | OperationPreview>(
-                    "/projects/" + project.id + "/production-assembly",
+                    "/projects/" + project.id + "/production-assembly" +
+                      (deliver ? "?deliver=mp4" : ""),
                     input,
                   ),
               );
-              if (applied) setNotice("画面、配音和字幕已组合，可一次撤销。");
+              if (applied && !deliver)
+                setNotice("画面、配音和字幕已组合，可一次撤销。");
               return !!applied;
             }}
+            onExportArticle={async (article) => {
+              await action("export", { article, subtitleMode: "burn-in" }, "导出文章成片");
+            }}
+            onCancelExport={() => void action("cancel-export")}
             onImportCaptions={async (taskId, nodeId) => {
               if (!project) return;
               await performProjectAction(

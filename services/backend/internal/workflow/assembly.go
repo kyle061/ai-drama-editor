@@ -43,6 +43,7 @@ type AssemblyRequest struct {
 	Shots         []AssemblySelection `json:"shots"`
 	VoiceCopyID   string              `json:"voiceCopyId,omitempty"`
 	VerifyOnly    bool                `json:"verifyOnly,omitempty"`
+	UseImageOrder bool                `json:"useImageOrder,omitempty"`
 }
 
 // Resolve immutable, directly reviewed receipts, but use today's project for a
@@ -238,6 +239,15 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	if req.Revision != options.TaskRevision || req.ProjectSHA256 != options.ProjectSHA256 {
 		return editor.CommandResult{}, problem("workflow_conflict", "任务或工程已变化，请刷新组合设置后重新预览")
 	}
+	if req.UseImageOrder {
+		if options.articleVoice == nil || len(req.Shots) != 0 {
+			return editor.CommandResult{}, problem("workflow_input", "按素材顺序编排仅用于文章任务")
+		}
+		req.Shots, err = orderedArticleShots(p, options.Shots)
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+	}
 	if len(req.Shots) != len(options.Shots) {
 		return editor.CommandResult{}, problem("workflow_input", "请为每个分镜选择一张图片")
 	}
@@ -348,7 +358,7 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if options.articleVoice != nil {
 			timing = "proportional-plan"
 		}
-		parameters["productionSource"] = map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": timing}
+		parameters["productionSource"] = map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": timing, "useImageOrder": req.UseImageOrder}
 		result.Operations[0].Parameters, err = json.Marshal(parameters)
 		if err != nil {
 			return editor.CommandResult{}, err

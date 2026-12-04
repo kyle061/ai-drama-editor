@@ -482,6 +482,14 @@ export interface Job {
   progress: number | null;
   error?: string;
   outputPath?: string;
+  articleExport?: import("./workflow.js").ArticleExportSource;
+  quality?: import("../motion/desktopBridge.js").RenderQualityReport & {
+    type: "export-quality";
+    jobId: string;
+    file: string;
+    sha256: string;
+  };
+  qualityError?: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,3 +1,5 @@
+import type { AtomicOperationRecord, Project } from "./types.js";
+
 export type WorkflowState =
   | "pending"
   | "queued"
@@ -38,8 +40,46 @@ export interface AssemblyInput {
   nodeId: string;
   revision: number;
   projectSha256: string;
-  shots: AssemblySelection[];
+  shots?: AssemblySelection[];
+  useImageOrder?: boolean;
 }
+export interface ArticleExportSource {
+  taskId: string;
+  operationId: string;
+}
+
+export function articleSource(
+  operations: AtomicOperationRecord[] | undefined,
+  taskId: string,
+  operationId: string,
+): ArticleExportSource | undefined {
+  const operation = operations?.[0];
+  if (operation?.operationType !== "registerAsset") return;
+  const parameters = operation.parameters;
+  if (
+    !parameters ||
+    typeof parameters !== "object" ||
+    !("productionSource" in parameters)
+  )
+    return;
+  const source = parameters.productionSource;
+  if (
+    source &&
+    typeof source === "object" &&
+    "taskId" in source &&
+    source.taskId === taskId &&
+    "timing" in source &&
+    source.timing === "proportional-plan"
+  ) {
+    return { taskId, operationId };
+  }
+}
+
+export function appliedArticleSource(project: Project, taskId: string) {
+  const history = project.history.at(-1);
+  return history && articleSource(history.operations, taskId, history.id);
+}
+
 export interface DeliveryRecord {
   id: string;
   taskId: string;

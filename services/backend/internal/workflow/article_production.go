@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -329,4 +330,42 @@ func verifyArticleVoiceCopy(p editor.Project, id string, artifact VoiceArtifact)
 		return errors.New("文章配音副本摘要已变化")
 	}
 	return nil
+}
+
+// Use timeline order for imported pictures and registry order for unused assets.
+func orderedArticleShots(p editor.Project, shots []AssemblyShot) ([]AssemblySelection, error) {
+	ready := make(map[string]bool)
+	for _, asset := range p.Assets {
+		if asset.Kind == "image" && asset.Status == "ready" {
+			ready[asset.ID] = true
+		}
+	}
+	clips := append([]editor.Clip(nil), p.Clips...)
+	sort.SliceStable(clips, func(i, j int) bool {
+		return clips[i].TimelineInMS < clips[j].TimelineInMS
+	})
+	ids := []string{}
+	take := func(assetID string) {
+		if ready[assetID] {
+			ids = append(ids, assetID)
+			delete(ready, assetID)
+		}
+	}
+	for _, clip := range clips {
+		take(clip.AssetID)
+	}
+	if len(ids) > len(shots) {
+		return nil, problem("workflow_input", "时间线已有图片多于分镜，请先调整时间线或手选图片")
+	}
+	for _, asset := range p.Assets {
+		take(asset.ID)
+	}
+	if len(ids) == 0 {
+		return nil, problem("workflow_input", "请先导入用于成片的 PNG/JPEG 图片")
+	}
+	result := make([]AssemblySelection, len(shots))
+	for i, shot := range shots {
+		result[i] = AssemblySelection{SegmentID: shot.SegmentID, AssetID: ids[i%len(ids)], DurationMS: shot.DurationMS}
+	}
+	return result, nil
 }
