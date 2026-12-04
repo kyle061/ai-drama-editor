@@ -36,7 +36,8 @@ export function MusicDock({
   );
   const title = (assetId: string) =>
     assets.find((asset) => asset.id === assetId)?.name || "音频片段";
-  const displayTime = (ms: number) => formatTimecode(ms).slice(0, -1);
+  const displayTime = (ms: number) =>
+    formatTimecode(ms).slice(ms < 3_600_000 ? 3 : 0, -1);
   const fitUnavailable =
     selected &&
     (selected.locked || selected.mustKeep

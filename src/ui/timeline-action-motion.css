@@ -7,16 +7,16 @@
 }
 
 .timeline-canvas .timeline-action-anchor {
-  --action-color: #ffd60a;
-  --action-label-bg: rgba(48, 36, 12, 0.9);
+  --action-color: var(--accent, #0066cc);
+  --action-label-bg: #ecf4fe;
   z-index: 6;
   width: 2px;
   background: var(--action-color);
 }
 
 .timeline-canvas .timeline-action-anchor.applied {
-  --action-color: #30d158;
-  --action-label-bg: rgba(16, 42, 26, 0.9);
+  --action-color: var(--timeline-applied, #267049);
+  --action-label-bg: #e8f3ed;
 }
 
 .timeline-action-port {
@@ -28,7 +28,7 @@
   height: 8px;
   border: 1.5px solid var(--action-color);
   border-radius: 50%;
-  background: var(--studio-stage, #101114);
+  background: var(--panel, #fff);
   transform: translate(-50%, -50%);
 }
 
@@ -41,13 +41,12 @@
   gap: 6px;
   padding: 3px 6px 3px 7px;
   border: 1px solid color-mix(in srgb, var(--action-color), transparent 50%);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--action-label-bg);
   color: var(--action-color);
   font-size: 12px;
   line-height: 1.2;
   white-space: nowrap;
-  box-shadow: 0 2px 7px #0005;
 }
 
 .timeline-action-label b {
@@ -70,40 +69,29 @@
 }
 
 .timeline-action-anchor[data-animating="true"] .timeline-action-port {
-  animation: timeline-action-impact 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-.timeline-canvas .timeline-action-anchor:not(.applied) .timeline-action-port {
-  box-shadow: 0 0 0 0 rgba(255, 214, 10, 0.6);
-  animation: pending-sonar-pulse 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
-
-.timeline-canvas .timeline-action-anchor .timeline-action-label {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  animation: timeline-action-impact 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .timeline-action-range {
   position: absolute;
   z-index: 3;
   inset-block: 5px;
-  border: 1.5px dashed rgba(255, 214, 10, 0.75);
-  border-radius: 6px;
-  background: rgba(255, 214, 10, 0.1);
+  border: 1px dashed var(--accent, #0066cc);
+  border-radius: 4px;
+  background: #0066cc12;
   pointer-events: none;
-  animation: pending-range-glow 1.6s ease-in-out infinite;
 }
 
 .timeline-action-range.applied {
-  border-color: rgba(48, 209, 88, 0.7);
+  border-color: var(--timeline-applied, #267049);
   border-style: solid;
-  background: rgba(48, 209, 88, 0.12);
+  background: #26704916;
 }
 
 .timeline-action-upcoming {
   position: absolute;
   z-index: 5;
-  --action-color: #64d2ff;
+  --action-color: #626b75;
   inset-block: 6px;
   width: 1px;
   border-left: 1px dashed var(--action-color);
@@ -119,11 +107,11 @@
 
 .pro-timeline .timeline-action-departure {
   z-index: 4;
-  outline: 2px solid #ff453a;
+  outline: 2px solid var(--accent, #0066cc);
   outline-offset: -2px;
   transform-origin: left center;
   pointer-events: none;
-  animation: timeline-action-remove 510ms cubic-bezier(0.18, 0.82, 0.28, 1) both;
+  animation: timeline-action-remove 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes timeline-action-remove {
@@ -146,38 +134,12 @@
   }
 }
 
-@keyframes pending-sonar-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(255, 214, 10, 0.7);
-  }
-  70% {
-    box-shadow: 0 0 0 9px rgba(255, 214, 10, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(255, 214, 10, 0);
-  }
-}
-
-@keyframes pending-range-glow {
-  0%,
-  100% {
-    background: rgba(255, 214, 10, 0.08);
-    border-color: rgba(255, 214, 10, 0.65);
-  }
-  50% {
-    background: rgba(255, 214, 10, 0.17);
-    border-color: rgba(255, 214, 10, 0.95);
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .pro-timeline .timeline-action-departure {
     animation-name: timeline-action-remove-opacity;
     animation-duration: 360ms;
   }
-  .timeline-action-anchor[data-animating="true"] .timeline-action-port,
-  .timeline-canvas .timeline-action-anchor:not(.applied) .timeline-action-port,
-  .timeline-action-range {
+  .timeline-action-anchor[data-animating="true"] .timeline-action-port {
     animation: none;
   }
 }

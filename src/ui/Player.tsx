@@ -167,7 +167,7 @@ export function Player(p: Props) {
                   slot="media"
                   ref={p.videoRef}
                   src={mediaUrl(p.project.id, p.asset.id)}
-                  preload="metadata"
+                  preload="auto"
                   playsInline
                   style={{
                     objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,

@@ -363,10 +363,7 @@ export function ProductionPage({
         </button>
       </div>
       {(error || query.error) && (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-red-400/30 bg-red-400/5 p-4 text-sm text-red-200"
-        >
+        <div role="alert" className="production-alert mb-4">
           {error ||
             (query.error instanceof Error
               ? query.error.message
@@ -419,257 +416,259 @@ export function ProductionPage({
                 : "本地执行 · 不调用模型 · 费用 ¥0"}
           </span>
         </div>
-        <div className="production-setup-inputs">
-          <label className="grid gap-2 text-xs text-[var(--muted)]">
-            工作流模板
-            <select
-              aria-label="工作流模板"
-              value={template ? template.id + ":" + template.version : ""}
-              disabled={busy || !data}
-              onChange={(e) => setTemplateKey(e.target.value)}
-            >
-              {creatableTemplates?.map((d) => (
-                <option
-                  key={d.id + ":" + d.version}
-                  value={d.id + ":" + d.version}
-                >
-                  {d.name} · v{d.version}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        {usesModels && (
-          <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
-            <label className="grid gap-2 text-sm">
-              {usesImage
-                ? "图像描述"
-                : usesVoice
-                  ? "配音正文"
-                  : usesPublication
-                    ? "视频脚本或内容说明"
-                    : "文章内容"}
-              <textarea
-                className="min-h-40 w-full"
-                maxLength={usesImage ? 5900 : usesVoice ? 3000 : 50000}
-                value={article}
-                onChange={(e) => setArticle(e.target.value)}
-                placeholder={
-                  usesImage
-                    ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
-                    : usesVoice
-                      ? "输入要朗读的正文，最多3000字。已审核脚本也可在其结果节点直接创建配音任务。"
-                      : usesPublication
-                        ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
-                        : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
-                }
-                disabled={busy}
-              />
+        <div className="production-setup-body">
+          <div className="production-setup-inputs">
+            <label className="grid gap-2 text-xs text-[var(--muted)]">
+              工作流模板
+              <select
+                aria-label="工作流模板"
+                value={template ? template.id + ":" + template.version : ""}
+                disabled={busy || !data}
+                onChange={(e) => setTemplateKey(e.target.value)}
+              >
+                {creatableTemplates?.map((d) => (
+                  <option
+                    key={d.id + ":" + d.version}
+                    value={d.id + ":" + d.version}
+                  >
+                    {d.name} · v{d.version}
+                  </option>
+                ))}
+              </select>
             </label>
-            {!usesVoice && (
+          </div>
+          {usesModels && (
+            <div className="production-model-fields">
               <label className="grid gap-2 text-sm">
-                {usesPublication
-                  ? "发布要求（受众、平台、语气等）"
-                  : "制作要求"}
-                <input
-                  value={goal}
-                  maxLength={2000}
-                  onChange={(e) => setGoal(e.target.value)}
+                {usesImage
+                  ? "图像描述"
+                  : usesVoice
+                    ? "配音正文"
+                    : usesPublication
+                      ? "视频脚本或内容说明"
+                      : "文章内容"}
+                <textarea
+                  className="min-h-40 w-full"
+                  maxLength={usesImage ? 5900 : usesVoice ? 3000 : 50000}
+                  value={article}
+                  onChange={(e) => setArticle(e.target.value)}
+                  placeholder={
+                    usesImage
+                      ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
+                      : usesVoice
+                        ? "输入要朗读的正文，最多3000字。已审核脚本也可在其结果节点直接创建配音任务。"
+                        : usesPublication
+                          ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
+                          : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
+                  }
                   disabled={busy}
                 />
               </label>
-            )}
-            <div className="grid gap-4 sm:grid-cols-3">
-              <label className="grid gap-2 text-xs">
-                模型服务
-                <select
-                  aria-label="生产模型服务"
-                  value={selectedProvider}
-                  onChange={(e) => setProvider(e.target.value)}
-                  disabled={busy}
-                >
-                  {bootstrap.data?.settings.providers
-                    .filter(
-                      (p) =>
-                        p.kind !== "video" &&
-                        (!(usesVoice || usesImage) ||
-                          ["openai", "compatible", "local"].includes(p.kind)),
-                    )
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ·{" "}
-                        {usesImage
-                          ? p.imageModel || "自动核对GPT图像模型"
-                          : p.model || "未选择模型"}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              {usesImage ? (
-                <p className="text-xs text-[var(--muted)]">
-                  Copilot · 图像审核后，通过操作预览加入视频轨
-                </p>
-              ) : usesVoice ? (
-                <label className="grid gap-2 text-xs">
-                  音色ID
+              {!usesVoice && (
+                <label className="grid gap-2 text-sm">
+                  {usesPublication
+                    ? "发布要求（受众、平台、语气等）"
+                    : "制作要求"}
                   <input
-                    aria-label="配音音色ID"
-                    value={voice}
-                    maxLength={100}
-                    onChange={(e) => setVoice(e.target.value)}
-                    placeholder="填写服务方提供的音色ID"
+                    value={goal}
+                    maxLength={2000}
+                    onChange={(e) => setGoal(e.target.value)}
                     disabled={busy}
                   />
-                </label>
-              ) : (
-                <label className="grid gap-2 text-xs">
-                  执行模式
-                  <select
-                    aria-label="执行模式"
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value)}
-                    disabled={busy}
-                  >
-                    <option value="assistant">Assistant · 只生成方案</option>
-                    <option value="copilot">Copilot · 关键步骤审核</option>
-                    <option value="auto">Auto · 授权内连续执行</option>
-                  </select>
                 </label>
               )}
-              {usesImage ? (
-                <p className="text-xs text-[var(--muted)]">
-                  输出：1024 × 1024 PNG · 每次1张
-                </p>
-              ) : usesVoice ? (
+              <div className="production-model-options">
                 <label className="grid gap-2 text-xs">
-                  语速
-                  <input
-                    aria-label="配音语速"
-                    type="number"
-                    min={0.25}
-                    max={4}
-                    step={0.05}
-                    value={speed}
-                    onChange={(e) => setSpeed(Number(e.target.value))}
+                  模型服务
+                  <select
+                    aria-label="生产模型服务"
+                    value={selectedProvider}
+                    onChange={(e) => setProvider(e.target.value)}
                     disabled={busy}
-                  />
+                  >
+                    {bootstrap.data?.settings.providers
+                      .filter(
+                        (p) =>
+                          p.kind !== "video" &&
+                          (!(usesVoice || usesImage) ||
+                            ["openai", "compatible", "local"].includes(p.kind)),
+                      )
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ·{" "}
+                          {usesImage
+                            ? p.imageModel || "自动核对GPT图像模型"
+                            : p.model || "未选择模型"}
+                        </option>
+                      ))}
+                  </select>
                 </label>
-              ) : (
-                !usesPublication && (
+                {usesImage ? (
+                  <p className="text-xs text-[var(--muted)]">
+                    Copilot · 图像审核后，通过操作预览加入视频轨
+                  </p>
+                ) : usesVoice ? (
                   <label className="grid gap-2 text-xs">
-                    目标时长（秒）
+                    音色ID
                     <input
-                      aria-label="生产目标时长"
-                      type="number"
-                      min={10}
-                      max={300}
-                      value={seconds}
-                      onChange={(e) => setSeconds(Number(e.target.value))}
+                      aria-label="配音音色ID"
+                      value={voice}
+                      maxLength={100}
+                      onChange={(e) => setVoice(e.target.value)}
+                      placeholder="填写服务方提供的音色ID"
                       disabled={busy}
                     />
                   </label>
-                )
-              )}
+                ) : (
+                  <label className="grid gap-2 text-xs">
+                    执行模式
+                    <select
+                      aria-label="执行模式"
+                      value={mode}
+                      onChange={(e) => setMode(e.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="assistant">Assistant · 只生成方案</option>
+                      <option value="copilot">Copilot · 关键步骤审核</option>
+                      <option value="auto">Auto · 授权内连续执行</option>
+                    </select>
+                  </label>
+                )}
+                {usesImage ? (
+                  <p className="text-xs text-[var(--muted)]">
+                    输出：1024 × 1024 PNG · 每次1张
+                  </p>
+                ) : usesVoice ? (
+                  <label className="grid gap-2 text-xs">
+                    语速
+                    <input
+                      aria-label="配音语速"
+                      type="number"
+                      min={0.25}
+                      max={4}
+                      step={0.05}
+                      value={speed}
+                      onChange={(e) => setSpeed(Number(e.target.value))}
+                      disabled={busy}
+                    />
+                  </label>
+                ) : (
+                  !usesPublication && (
+                    <label className="grid gap-2 text-xs">
+                      目标时长（秒）
+                      <input
+                        aria-label="生产目标时长"
+                        type="number"
+                        min={10}
+                        max={300}
+                        value={seconds}
+                        onChange={(e) => setSeconds(Number(e.target.value))}
+                        disabled={busy}
+                      />
+                    </label>
+                  )
+                )}
+              </div>
+              <p className="text-xs text-[var(--muted)]">
+                {usesImage
+                  ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
+                  : usesVoice
+                    ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
+                    : usesPublication && modelReady
+                      ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
+                      : modelReady
+                        ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
+                        : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
+              </p>
             </div>
-            <p className="text-xs text-[var(--muted)]">
-              {usesImage
-                ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
-                : usesVoice
-                  ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
-                  : usesPublication && modelReady
-                    ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
-                    : modelReady
-                      ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
-                      : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
-            </p>
+          )}
+          <div className="production-setup-footer">
+            {startIssue && (
+              <div className="production-start-help">
+                <p role="status">{startIssue}</p>
+                {usesModels && !modelReady && (
+                  <button
+                    className="button"
+                    disabled={busy}
+                    onClick={() => onConfigureAI(selectedProvider)}
+                  >
+                    在 App 配置 AI 服务
+                  </button>
+                )}
+              </div>
+            )}
+            <button
+              className="button primary"
+              disabled={busy || !!startIssue}
+              onClick={() => void create()}
+            >
+              {busy ? <Loader2 className="spin" /> : <Play />}
+              新建并运行
+            </button>
           </div>
-        )}
-        <div className="production-setup-footer">
-          {startIssue && (
-            <div className="production-start-help">
-              <p role="status">{startIssue}</p>
-              {usesModels && !modelReady && (
+          <details className="production-template-options">
+            <summary>模板维护</summary>
+            <div className="flex flex-wrap items-center gap-2">
+              {template?.description && (
+                <p className="w-full text-xs text-[var(--muted)]">
+                  {template.description}
+                </p>
+              )}
+              <button
+                className="button"
+                disabled={!template || busy}
+                onClick={() => editTemplate(true)}
+              >
+                复制模板
+              </button>
+              <button
+                className="button"
+                disabled={!template || busy}
+                onClick={() => editTemplate(false)}
+              >
+                编辑新版本
+              </button>
+            </div>
+          </details>
+          {editing && (
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <label
+                className="mb-2 block text-sm font-semibold"
+                htmlFor="workflow-definition"
+              >
+                模板定义
+              </label>
+              <p className="mb-3 text-xs text-[var(--muted)]">
+                可修改名称、节点、依赖与超时。保存会校验 DAG
+                和可用能力；已有任务始终使用创建时的版本。
+              </p>
+              <textarea
+                id="workflow-definition"
+                className="min-h-64 w-full font-mono text-xs"
+                value={definitionText}
+                onChange={(e) => setDefinitionText(e.target.value)}
+                disabled={busy}
+                spellCheck={false}
+              />
+              <div className="mt-3 flex justify-end gap-2">
                 <button
                   className="button"
                   disabled={busy}
-                  onClick={() => onConfigureAI(selectedProvider)}
+                  onClick={() => setEditing(false)}
                 >
-                  在 App 配置 AI 服务
+                  取消
                 </button>
-              )}
+                <button
+                  className="button primary"
+                  disabled={busy}
+                  onClick={() => void saveTemplate()}
+                >
+                  保存模板
+                </button>
+              </div>
             </div>
           )}
-          <button
-            className="button primary"
-            disabled={busy || !!startIssue}
-            onClick={() => void create()}
-          >
-            {busy ? <Loader2 className="spin" /> : <Play />}
-            新建并运行
-          </button>
         </div>
-        <details className="production-template-options">
-          <summary>模板维护</summary>
-          <div className="flex flex-wrap items-center gap-2">
-            {template?.description && (
-              <p className="w-full text-xs text-[var(--muted)]">
-                {template.description}
-              </p>
-            )}
-            <button
-              className="button"
-              disabled={!template || busy}
-              onClick={() => editTemplate(true)}
-            >
-              复制模板
-            </button>
-            <button
-              className="button"
-              disabled={!template || busy}
-              onClick={() => editTemplate(false)}
-            >
-              编辑新版本
-            </button>
-          </div>
-        </details>
-        {editing && (
-          <div className="mt-5 border-t border-[var(--line)] pt-4">
-            <label
-              className="mb-2 block text-sm font-semibold"
-              htmlFor="workflow-definition"
-            >
-              模板定义
-            </label>
-            <p className="mb-3 text-xs text-[var(--muted)]">
-              可修改名称、节点、依赖与超时。保存会校验 DAG
-              和可用能力；已有任务始终使用创建时的版本。
-            </p>
-            <textarea
-              id="workflow-definition"
-              className="min-h-64 w-full font-mono text-xs"
-              value={definitionText}
-              onChange={(e) => setDefinitionText(e.target.value)}
-              disabled={busy}
-              spellCheck={false}
-            />
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                className="button"
-                disabled={busy}
-                onClick={() => setEditing(false)}
-              >
-                取消
-              </button>
-              <button
-                className="button primary"
-                disabled={busy}
-                onClick={() => void saveTemplate()}
-              >
-                保存模板
-              </button>
-            </div>
-          </div>
-        )}
       </section>
       <div
         className={
@@ -802,7 +801,7 @@ export function ProductionPage({
               {task.error && (
                 <div
                   role="status"
-                  className="m-5 rounded-lg border border-amber-300/25 p-4 text-sm text-amber-200"
+                  className="production-alert production-alert-warning m-5"
                 >
                   {task.error}
                 </div>
@@ -1058,7 +1057,7 @@ export function ProductionPage({
                               : ""}
                           </summary>
                           {s.error && (
-                            <p className="mt-2 text-xs text-red-200">
+                            <p className="production-error-text mt-2 text-xs">
                               {s.error}
                             </p>
                           )}
@@ -1341,7 +1340,7 @@ function QualityResult({ output }: { output: unknown }) {
           if (!value || typeof value !== "object") return null;
           const finding = value as Record<string, unknown>;
           return (
-            <li key={index} className="text-amber-200">
+            <li key={index} className="production-warning-text">
               {typeof finding.startMs === "number" && (
                 <p className="mb-1 font-mono text-xs">
                   {seconds(finding.startMs)} → {seconds(finding.endMs)}

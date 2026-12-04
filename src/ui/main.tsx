@@ -3,22 +3,28 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import "./workspace.css";
 import "./tailwind.css";
-import "./studio-workspace.css";
-import "./workbench-tools.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { getDesktopBridge } from "../motion/desktopBridge";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 const path = window.location.pathname.replace(/\/$/, "");
 const params = new URLSearchParams(window.location.search);
+const useMotionStudio =
+  params.get("render") === "1" ||
+  params.get("headless") === "1" ||
+  params.get("motion") === "1" ||
+  (params.get("legacy") !== "1" && Boolean(getDesktopBridge()));
+document.documentElement.dataset.workbenchTheme =
+  path === "/admin" || !useMotionStudio ? "apple" : "motion";
 const Surface = React.lazy(() =>
   path === "/admin"
     ? import("./AdminPage")
-    : params.get("legacy") === "1"
-      ? import("./App")
-      : import("../motion/MotionStudio").then((m) => ({
+    : useMotionStudio
+      ? import("../motion/MotionStudio").then((m) => ({
           default: m.MotionStudio,
-        })),
+        }))
+      : import("./App"),
 );
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

@@ -13,6 +13,7 @@ import {
   History,
 } from "lucide-react";
 import { api } from "./api";
+import "./apple-workspace.css";
 import "./workflow-surfaces.css";
 import type {
   TrendLibrary,
@@ -108,7 +109,7 @@ export default function AdminPage() {
       <header className="admin-header">
         <div>
           <h1>管理后台</h1>
-          <p>配置热点来源，维护 App 中可浏览与引用的资料。</p>
+          <p>维护剪辑工作台的参考来源与资料</p>
         </div>
         <div className="admin-header-actions">
           <button
@@ -150,7 +151,7 @@ export default function AdminPage() {
             ))}
           </nav>
           <p className="admin-boundary">
-            模型、API Key 和发送授权在 App 的「AI 设置」中管理。
+            模型、密钥与授权在工作台的「AI 设置」中管理
           </p>
         </aside>
         <div className="admin-content">

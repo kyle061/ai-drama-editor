@@ -125,6 +125,8 @@ import {
 import { remapWordAnchors } from "../shared/wordAnchors";
 import { snapTimelineCutsToBeats } from "../shared/beatDetector";
 import { DEFAULT_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer";
+import "../ui/studio-workspace.css";
+import "../ui/workbench-tools.css";
 import "./motion-studio.css";
 
 interface SavedProjectEntry {
@@ -642,6 +644,7 @@ export function MotionStudio() {
   const [renderError, setRenderError] = useState("");
 
   const desktop = useMemo(() => getDesktopBridge(), []);
+  const editingWorkspaceUrl = desktop ? "/?legacy=1" : "/";
   const audioRef = useRef<MotionAudioEngine | null>(null);
   const prevTimeRef = useRef<number>(currentTime);
   const currentTimeRef = useRef<number>(currentTime);
@@ -2891,17 +2894,14 @@ export function MotionStudio() {
             新建空白
           </button>
 
-          <button
-            type="button"
+          <a
             className="button subtle"
-            title="切换至 Go/FFmpeg 实拍工程 NLE 模式"
-            onClick={() => {
-              window.location.search = "?legacy=1";
-            }}
+            title="打开素材剪辑工作台"
+            href={editingWorkspaceUrl}
           >
             <Film size={14} />
-            实拍 NLE
-          </button>
+            素材剪辑
+          </a>
 
           <button
             type="button"
@@ -3549,10 +3549,10 @@ export function MotionStudio() {
                 </div>
                 <a
                   className="button subtle full"
-                  href="?legacy=1"
+                  href={editingWorkspaceUrl}
                   style={{ marginTop: 8, justifyContent: "center" }}
                 >
-                  打开原素材剪辑工作台
+                  打开素材剪辑工作台
                 </a>
               </div>
             </aside>

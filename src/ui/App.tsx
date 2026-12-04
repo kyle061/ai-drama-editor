@@ -12,6 +12,7 @@ import {
 import {
   Clapperboard,
   PanelsTopLeft,
+  PanelRight,
   Flame,
   Captions,
   SlidersHorizontal,
@@ -30,7 +31,6 @@ import {
   ArrowUpRight,
   Sparkles,
   ChevronLeft,
-  ChevronRight,
   LockKeyhole,
   LockKeyholeOpen,
   Check,
@@ -47,14 +47,13 @@ import {
   LayoutGrid,
   List,
   ChevronDown,
+  Ellipsis,
   ArrowLeft,
-  ArrowRight,
   Keyboard,
   MonitorPlay,
   PictureInPicture2,
   CheckCircle2,
   Settings2,
-  History,
   SquareSplitHorizontal,
 } from "lucide-react";
 import type {
@@ -122,6 +121,8 @@ import {
 import type { ProviderDataKind } from "../core/types";
 import "./project-hub.css";
 import "./editor-navigation.css";
+import "./apple-workspace.css";
+import "./apple-workbench-tools.css";
 import { MusicDock } from "./MusicDock";
 
 const ProductionPage = lazy(() =>
@@ -235,6 +236,8 @@ export default function App() {
   const { selected, setSelected, playhead, setPlayhead, playing, setPlaying } =
     useEditorState();
   const [advancedAssistant, setAdvancedAssistant] = useState(false);
+  const [showInspector, setShowInspector] = useState(false);
+  const contextTrigger = useRef<HTMLElement | null>(null);
   const [rightTab, setRightTab] = useState<"ai" | "properties" | "activity">(
     "ai",
   );
@@ -398,10 +401,13 @@ export default function App() {
   ]);
   useEffect(() => () => assistantAbort.current?.abort(), []);
   useEffect(() => {
-    if (editorTool) toolDock.current?.focus({ preventScroll: true });
+    if (editorTool)
+      toolDock.current?.focus({ preventScroll: window.innerWidth >= 860 });
   }, [editorTool]);
   const [script, setScript] = useState("");
   const [name, setName] = useState("我的视频");
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const newProjectTrigger = useRef<HTMLButtonElement>(null);
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
   const [newAspect, setNewAspect] = useState<Project["aspect"]>("9:16");
   const input = useRef<HTMLInputElement>(null);
@@ -599,6 +605,7 @@ export default function App() {
     setShowingReceipt(false);
     setAdvancedAssistant(false);
     setRightTab("ai");
+    setShowInspector(false);
     setRoughCutOpen(false);
     setAuditioningResult(false);
     setScript(project?.script?.body || "");
@@ -1394,6 +1401,7 @@ export default function App() {
   }
   function openEditorTool(tool: Page) {
     if (project) {
+      setShowInspector(false);
       setPage("editor");
       setEditorTool(tool);
     } else setPage(tool);
@@ -1450,10 +1458,17 @@ export default function App() {
         mode: newMode,
         aspect: newAspect,
       });
+      setNewProjectOpen(false);
       setProject(p);
       setPage("editor");
       await refresh();
     });
+  }
+  function closeNewProjectDialog() {
+    if (busy) return;
+    setNewProjectOpen(false);
+    setError("");
+    requestAnimationFrame(() => newProjectTrigger.current?.focus());
   }
   async function restoreEdlFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -1600,7 +1615,16 @@ export default function App() {
     { id: "tasks", title: "任务", icon: <Clapperboard /> },
     { id: "settings", title: "AI 设置", icon: <SlidersHorizontal /> },
   ];
+  const editorWorkspace = page === "editor" && !!project;
   const activeNavigation = page === "editor" ? editorTool || "editor" : page;
+  const drawerOpen = !!editorTool || showInspector || inlineReview;
+
+  function closeContext(restoreFocus = false) {
+    setEditorTool("");
+    setShowInspector(false);
+    if (restoreFocus) contextTrigger.current?.focus({ preventScroll: true });
+  }
+
   function navigate(id: Page) {
     if (busy || operation) return;
     if (navigationMenu.current) navigationMenu.current.open = false;
@@ -1609,24 +1633,111 @@ export default function App() {
     if (project && id !== "projects" && id !== "editor") openEditorTool(id);
     else {
       setPage(id);
-      setEditorTool("");
+      closeContext();
     }
     setPlaying(false);
   }
+
+  function switchTool(id: Page, trigger: HTMLElement) {
+    if (busy || operation) return;
+    if (navigationMenu.current) navigationMenu.current.open = false;
+    if (id !== "trends") setPendingTrendId("");
+    if (editorTool === id) closeContext(true);
+    else {
+      contextTrigger.current = navigationMenu.current?.contains(trigger)
+        ? navigationMenu.current.querySelector("summary")
+        : trigger;
+      openEditorTool(id);
+    }
+  }
+
+  function showContext(tab: typeof rightTab, trigger: HTMLElement) {
+    if (inlineReview) return;
+    const alreadyOpen = showInspector && !editorTool && rightTab === tab;
+    contextTrigger.current = trigger;
+    setEditorTool("");
+    setShowInspector(!alreadyOpen);
+    setRightTab(tab);
+  }
+
   function navigationButton({ id, title, icon }: (typeof nav)[number]) {
     return (
       <button
         key={id}
         type="button"
-        aria-current={activeNavigation === id ? "page" : undefined}
+        aria-current={
+          !editorWorkspace && activeNavigation === id ? "page" : undefined
+        }
+        aria-pressed={
+          editorWorkspace ? !inlineReview && editorTool === id : undefined
+        }
+        aria-controls={editorWorkspace ? "editor-context" : undefined}
         disabled={!!busy || !!operation}
-        onClick={() => navigate(id)}
+        onClick={(event) =>
+          editorWorkspace ? switchTool(id, event.currentTarget) : navigate(id)
+        }
       >
         {icon}
-        <span>{title}</span>
+        <span>{editorWorkspace && id === "editor" ? "素材" : title}</span>
       </button>
     );
   }
+
+  const secondaryNavigation = nav.slice(4);
+  const workspaceNavigation = (
+    <nav className="editor-navigation" aria-label="工作区导航">
+      {(editorWorkspace ? nav.slice(1, 4) : nav.slice(0, 4)).map(
+        navigationButton,
+      )}
+      {editorWorkspace && (
+        <button
+          type="button"
+          aria-pressed={
+            showInspector && !editorTool && rightTab === "ai" && !inlineReview
+          }
+          aria-controls="editor-context"
+          disabled={inlineReview}
+          onClick={(event) => showContext("ai", event.currentTarget)}
+        >
+          <Sparkles />
+          <span>AI 助手</span>
+        </button>
+      )}
+      <details
+        className="editor-navigation-more"
+        ref={navigationMenu}
+        onBlur={({ currentTarget, relatedTarget }) => {
+          if (relatedTarget && !currentTarget.contains(relatedTarget))
+            currentTarget.open = false;
+        }}
+        onKeyDown={({ key, currentTarget }) => {
+          if (key === "Escape") {
+            currentTarget.open = false;
+            currentTarget.querySelector("summary")?.focus();
+          }
+        }}
+      >
+        <summary
+          data-current={secondaryNavigation.some(
+            (entry) => entry.id === activeNavigation,
+          )}
+        >
+          {editorWorkspace ? (
+            <>
+              <Ellipsis />
+              <span>更多</span>
+            </>
+          ) : (
+            <>
+              更多
+              <ChevronDown size={14} aria-hidden="true" />
+            </>
+          )}
+        </summary>
+        <div>{secondaryNavigation.map(navigationButton)}</div>
+      </details>
+    </nav>
+  );
 
   const assistantControls = project ? (
     <div className="row">
@@ -1841,8 +1952,15 @@ export default function App() {
       )}
     </>
   );
+  const featuredProject =
+    page === "projects"
+      ? (projects.find((entry) => entry.thumbnailAssetId) ?? projects[0])
+      : undefined;
+  const recentProjects = featuredProject
+    ? projects.filter((entry) => entry.id !== featuredProject.id)
+    : [];
   return (
-    <div className="app studio-workspace" data-page={page}>
+    <div className="app studio-workspace apple-workspace" data-page={page}>
       <input
         ref={input}
         type="file"
@@ -1860,94 +1978,44 @@ export default function App() {
         accept=".mp3,.wav,.m4a,.aac,.ogg,.flac"
         onChange={importFiles}
       />
-      <header className="titlebar">
-        <button
-          className="brand"
-          onClick={() => navigate("projects")}
-          disabled={!!busy || !!operation}
-          aria-label="AI Auto Studio首页"
-        >
-          <span className="brand-mark">
-            <Clapperboard />
-          </span>
-          <strong>AI Auto Studio</strong>
-        </button>
-        <nav className="editor-navigation" aria-label="工作区导航">
-          {nav.slice(0, 4).map(navigationButton)}
-          <details
-            className="editor-navigation-more"
-            ref={navigationMenu}
-            onBlur={(event) => {
-              if (
-                event.relatedTarget &&
-                !event.currentTarget.contains(event.relatedTarget)
-              )
-                event.currentTarget.open = false;
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.currentTarget.open = false;
-                event.currentTarget.querySelector("summary")?.focus();
-              }
-            }}
-          >
-            <summary
-              data-current={nav.slice(4).some((n) => n.id === activeNavigation)}
-            >
-              {nav.slice(4).find((n) => n.id === activeNavigation)?.title ||
-                "更多"}
-              <ChevronDown size={14} aria-hidden="true" />
-            </summary>
-            <div>{nav.slice(4).map(navigationButton)}</div>
-          </details>
-        </nav>
-        <div className="titlebar-right">
-          {project && page === "editor" && (
-            <>
-              <span
-                className={
-                  "save-dot " +
-                  (project.saveState === "save_failed"
-                    ? "error-dot"
-                    : operation
-                      ? "staged-dot"
-                      : "")
-                }
-              />
-              <span aria-live="polite">
-                {savingEdit
-                  ? "正在保存…"
-                  : executionActive
-                    ? "暂存执行 · 尚未保存"
-                    : operation
-                      ? "预览暂存 · 未保存"
-                      : project.saveState === "saved"
-                        ? "工程已保存"
-                        : project.saveState === "save_failed"
-                          ? "保存失败"
-                          : "等待保存"}
-              </span>
-            </>
-          )}
+      {!editorWorkspace && (
+        <header className="titlebar">
           <button
-            className="icon-button help-button"
-            aria-label="使用帮助和快捷键"
-            onClick={() => setShowHelp(true)}
+            className="brand"
+            onClick={() => navigate("projects")}
+            disabled={!!busy || !!operation}
+            aria-label="AI Auto Studio首页"
           >
-            <CircleHelp />
+            <span className="brand-mark">
+              <Clapperboard />
+            </span>
+            <strong>AI Auto Studio</strong>
           </button>
-          {page === "projects" && (
-            <a
-              className="button subtle"
-              href="/admin"
-              target="_blank"
-              rel="noreferrer"
-            >
-              管理后台
+          {workspaceNavigation}
+          <div className="titlebar-right">
+            <a className="button subtle" href="/?motion=1">
+              AI 导演
             </a>
-          )}
-        </div>
-      </header>
+            <button
+              className="icon-button help-button"
+              aria-label="使用帮助和快捷键"
+              onClick={() => setShowHelp(true)}
+            >
+              <CircleHelp />
+            </button>
+            {page === "projects" && (
+              <a
+                className="button subtle"
+                href="/admin"
+                target="_blank"
+                rel="noreferrer"
+              >
+                管理后台
+              </a>
+            )}
+          </div>
+        </header>
+      )}
       <div className="shell">
         <main
           ref={editorRoot}
@@ -1957,9 +2025,7 @@ export default function App() {
               ? "editor-main" +
                 (editorTool ? " tool-open" : "") +
                 (chatEnabled ? " conversation-open" : "") +
-                ((inlineReview && !localReview) || completedHint
-                  ? " action-review"
-                  : "")
+                (inlineReview ? " action-review" : "")
               : "")
           }
           onDragOver={(e) => {
@@ -1989,170 +2055,208 @@ export default function App() {
           )}
           {page === "projects" && (
             <div className="project-hub">
-              <h1>我的项目</h1>
-              <section
-                className="project-hub-create"
-                aria-labelledby="create-project-heading"
-              >
-                <h2 id="create-project-heading">新建项目</h2>
-                <form
-                  className="project-hub-form"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (!busy && name.trim()) void createProject();
+              <header className="project-hub-heading">
+                <h1>项目</h1>
+                <button
+                  type="button"
+                  ref={newProjectTrigger}
+                  className="button primary project-hub-new"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setError("");
+                    setNewProjectOpen(true);
                   }}
                 >
-                  <label className="project-hub-name">
-                    <span>项目名称</span>
-                    <input
-                      value={name}
-                      onChange={(event) => setName(event.target.value)}
-                      maxLength={100}
-                      placeholder="输入项目名称"
-                      disabled={!!busy}
-                      required
-                    />
-                  </label>
-                  <fieldset className="project-hub-modes" disabled={!!busy}>
-                    <legend>创作方式</legend>
-                    <div>
-                      <button
-                        type="button"
-                        aria-pressed={newMode === "edit"}
-                        onClick={() => setNewMode("edit")}
+                  <Plus size={16} aria-hidden="true" />
+                  新建项目
+                </button>
+              </header>
+              {featuredProject ? (
+                <div className="project-hub-launcher">
+                  {[
+                    { title: "继续编辑", projects: [featuredProject] },
+                    { title: "最近项目", projects: recentProjects },
+                  ]
+                    .filter((group) => group.projects.length)
+                    .map((group, groupIndex) => (
+                      <section
+                        key={group.title}
+                        className={
+                          groupIndex === 0
+                            ? "project-hub-feature"
+                            : "project-hub-recent"
+                        }
                       >
-                        <Film size={16} aria-hidden="true" />
-                        已有素材剪辑
-                      </button>
-                      <button
-                        type="button"
-                        aria-pressed={newMode === "generate"}
-                        onClick={() => setNewMode("generate")}
-                      >
-                        <BookOpen size={16} aria-hidden="true" />
-                        从剧本生成
-                      </button>
-                    </div>
-                  </fieldset>
-                  <label className="project-hub-aspect">
-                    <span>画幅</span>
-                    <select
-                      value={newAspect}
-                      disabled={!!busy}
-                      onChange={(event) =>
-                        setNewAspect(event.target.value as Project["aspect"])
-                      }
-                    >
-                      <option>9:16</option>
-                      <option>16:9</option>
-                      <option>1:1</option>
-                    </select>
-                  </label>
-                  <Button
-                    type="submit"
-                    primary
-                    disabled={!!busy || !name.trim()}
-                  >
-                    <Plus aria-hidden="true" />
-                    创建项目
-                  </Button>
-                </form>
-              </section>
-              <section
-                className="project-hub-index"
-                aria-labelledby="recent-projects-heading"
-              >
-                <div className="project-hub-index-head">
-                  <h2 id="recent-projects-heading">最近项目</h2>
-                  {!!projects.length && <span>{projects.length} 个项目</span>}
+                        <h2>{group.title}</h2>
+                        <ul className="project-hub-list">
+                          {group.projects.map((p, index) => (
+                            <li key={p.id}>
+                              <button
+                                type="button"
+                                className="project-hub-row"
+                                onClick={() => void openProject(p.id)}
+                                disabled={!!busy}
+                              >
+                                <span className="project-hub-thumbnail">
+                                  {p.mode === "generate" ? (
+                                    <BookOpen size={28} aria-hidden="true" />
+                                  ) : (
+                                    <Film size={28} aria-hidden="true" />
+                                  )}
+                                  {p.thumbnailAssetId && (
+                                    <img
+                                      key={p.thumbnailAssetId}
+                                      src={thumbUrl(p.id, p.thumbnailAssetId)}
+                                      alt=""
+                                      loading={index < 3 ? "eager" : "lazy"}
+                                      onError={(event) => {
+                                        event.currentTarget.hidden = true;
+                                      }}
+                                    />
+                                  )}
+                                  {!!p.durationMs && (
+                                    <span className="project-hub-duration">
+                                      {shortTime(p.durationMs)}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="project-hub-project">
+                                  <strong title={p.name}>{p.name}</strong>
+                                  <span className="project-hub-meta">
+                                    <span>
+                                      {p.mode === "generate"
+                                        ? "剧本生成"
+                                        : "素材剪辑"}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{p.aspect}</span>
+                                    {p.assetCount !== undefined && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{p.assetCount} 个素材</span>
+                                      </>
+                                    )}
+                                  </span>
+                                  <time dateTime={p.updatedAt}>
+                                    {new Date(p.updatedAt).toLocaleString(
+                                      "zh-CN",
+                                      {
+                                        year: "numeric",
+                                        month: "2-digit",
+                                        day: "2-digit",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      },
+                                    )}
+                                  </time>
+                                </span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ))}
                 </div>
-                {projects.length ? (
-                  <ul className="project-hub-list">
-                    {projects.map((p, index) => (
-                      <li key={p.id}>
+              ) : (
+                <div className="project-hub-empty" role="status">
+                  <FolderOpen size={32} aria-hidden="true" />
+                  <strong>
+                    {boot
+                      ? "还没有项目"
+                      : error && !busy
+                        ? "项目列表暂不可用"
+                        : "正在读取项目…"}
+                  </strong>
+                  {boot && <p>创建项目后，可在这里继续编辑。</p>}
+                  {!boot && error && !busy && (
+                    <Button onClick={() => void run("刷新项目", refresh)}>
+                      重新读取
+                    </Button>
+                  )}
+                </div>
+              )}
+              {newProjectOpen && (
+                <Modal
+                  title="新建项目"
+                  className="project-hub-create"
+                  onClose={closeNewProjectDialog}
+                >
+                  <form
+                    className="project-hub-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      if (!busy && name.trim()) void createProject();
+                    }}
+                  >
+                    <label className="project-hub-name">
+                      <span>项目名称</span>
+                      <input
+                        ref={(element) =>
+                          element?.setAttribute("autofocus", "")
+                        }
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        maxLength={100}
+                        placeholder="输入项目名称"
+                        disabled={!!busy}
+                        required
+                      />
+                    </label>
+                    <fieldset className="project-hub-modes" disabled={!!busy}>
+                      <legend>创作方式</legend>
+                      <div>
                         <button
                           type="button"
-                          className="project-hub-row"
-                          onClick={() => void openProject(p.id)}
-                          disabled={!!busy}
+                          aria-pressed={newMode === "edit"}
+                          onClick={() => setNewMode("edit")}
                         >
-                          <span className="project-hub-thumbnail">
-                            {p.mode === "generate" ? (
-                              <BookOpen size={20} aria-hidden="true" />
-                            ) : (
-                              <Film size={20} aria-hidden="true" />
-                            )}
-                            {p.thumbnailAssetId && (
-                              <img
-                                key={p.thumbnailAssetId}
-                                src={thumbUrl(p.id, p.thumbnailAssetId)}
-                                alt=""
-                                loading={index < 3 ? "eager" : "lazy"}
-                                onError={(event) => {
-                                  event.currentTarget.hidden = true;
-                                }}
-                              />
-                            )}
-                          </span>
-                          <span className="project-hub-project">
-                            <strong title={p.name}>{p.name}</strong>
-                            <span className="project-hub-meta">
-                              <span>
-                                {p.mode === "generate"
-                                  ? "剧本生成"
-                                  : "素材剪辑"}
-                              </span>
-                              <span>{p.aspect}</span>
-                              {p.assetCount !== undefined && (
-                                <span>{p.assetCount} 个素材</span>
-                              )}
-                              {!!p.durationMs && (
-                                <span>{shortTime(p.durationMs)}</span>
-                              )}
-                            </span>
-                          </span>
-                          <time dateTime={p.updatedAt}>
-                            {new Date(p.updatedAt).toLocaleString("zh-CN", {
-                              year: "numeric",
-                              month: "2-digit",
-                              day: "2-digit",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </time>
-                          <span className="project-hub-open">
-                            {index === 0 && <span>继续编辑</span>}
-                            {index === 0 ? (
-                              <ArrowRight size={16} aria-hidden="true" />
-                            ) : (
-                              <ChevronRight size={16} aria-hidden="true" />
-                            )}
-                          </span>
+                          <Film size={16} aria-hidden="true" />
+                          已有素材剪辑
                         </button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <div className="project-hub-empty" role="status">
-                    <FolderOpen size={22} aria-hidden="true" />
-                    <div>
-                      <strong>
-                        {boot
-                          ? "还没有项目"
-                          : error && !busy
-                            ? "项目列表暂不可用"
-                            : "正在读取项目…"}
-                      </strong>
-                      {boot && <p>创建项目后，可在这里继续编辑。</p>}
-                      {!boot && error && !busy && (
-                        <Button onClick={() => void run("刷新项目", refresh)}>
-                          重新读取
-                        </Button>
-                      )}
+                        <button
+                          type="button"
+                          aria-pressed={newMode === "generate"}
+                          onClick={() => setNewMode("generate")}
+                        >
+                          <BookOpen size={16} aria-hidden="true" />
+                          从剧本生成
+                        </button>
+                      </div>
+                    </fieldset>
+                    <label className="project-hub-aspect">
+                      <span>画幅</span>
+                      <select
+                        value={newAspect}
+                        disabled={!!busy}
+                        onChange={(event) =>
+                          setNewAspect(event.target.value as Project["aspect"])
+                        }
+                      >
+                        <option>9:16</option>
+                        <option>16:9</option>
+                        <option>1:1</option>
+                      </select>
+                    </label>
+                    {error && (
+                      <p className="project-hub-error" role="alert">
+                        {error}
+                      </p>
+                    )}
+                    <div className="project-hub-form-actions">
+                      <Button disabled={!!busy} onClick={closeNewProjectDialog}>
+                        取消
+                      </Button>
+                      <Button
+                        type="submit"
+                        primary
+                        disabled={!!busy || !name.trim()}
+                      >
+                        创建项目
+                      </Button>
                     </div>
-                  </div>
-                )}
-              </section>
+                  </form>
+                </Modal>
+              )}
             </div>
           )}
 
@@ -2228,15 +2332,13 @@ export default function App() {
                       </button>
                     </section>
                   )}
-                <div className="projectbar">
+                <header className="projectbar">
                   <div className="project-heading">
                     <button
                       className="icon-button"
                       aria-label="返回项目列表"
-                      onClick={() => {
-                        void refresh();
-                        setPage("projects");
-                      }}
+                      disabled={!!busy || !!operation}
+                      onClick={() => navigate("projects")}
                     >
                       <ChevronLeft />
                     </button>
@@ -2261,13 +2363,52 @@ export default function App() {
                           }
                         }}
                       />
-                      <div className="muted small">
+                      <div className="project-detail muted small">
                         {project.mode === "generate" ? "剧本生成" : "素材剪辑"}{" "}
-                        / {project.aspect} / {shortTime(durationMs)}
+                        · {project.aspect} · {shortTime(durationMs)}
                       </div>
+                    </div>
+                    <div className="project-save" title="工程保存状态">
+                      {project && (
+                        <>
+                          <span
+                            className={
+                              "save-dot " +
+                              (project.saveState === "save_failed"
+                                ? "error-dot"
+                                : operation
+                                  ? "staged-dot"
+                                  : "")
+                            }
+                          />
+                          <span aria-live="polite">
+                            {savingEdit
+                              ? "正在保存…"
+                              : executionActive
+                                ? "暂存执行 · 尚未保存"
+                                : operation
+                                  ? "预览暂存 · 未保存"
+                                  : project.saveState === "saved"
+                                    ? "工程已保存"
+                                    : project.saveState === "save_failed"
+                                      ? "保存失败"
+                                      : "等待保存"}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="row wrap project-actions">
+                    <a
+                      className="button toolbar-tool"
+                      href="/?motion=1"
+                      aria-disabled={blocked}
+                      onClick={(event) => {
+                        if (blocked) event.preventDefault();
+                      }}
+                    >
+                      AI 导演
+                    </a>
                     <select
                       aria-label="画幅"
                       value={project.aspect}
@@ -2331,7 +2472,7 @@ export default function App() {
                       <>
                         <div className="rough-cut-tool">
                           <button
-                            className="button"
+                            className="button toolbar-tool"
                             aria-expanded={roughCutOpen && !operation}
                             aria-controls="rough-cut-settings"
                             disabled={blocked}
@@ -2344,7 +2485,7 @@ export default function App() {
                         <div>
                           <button
                             type="button"
-                            className="button"
+                            className="button toolbar-tool"
                             title="检测所选视频片段的镜头切换并预览分割"
                             disabled={blocked}
                             aria-busy={
@@ -2364,6 +2505,32 @@ export default function App() {
                         </div>
                       </>
                     )}
+                    <div className="toolbar-layout">
+                      <button
+                        className="icon-button"
+                        type="button"
+                        title="检查器"
+                        aria-label="检查器"
+                        aria-controls="editor-context"
+                        aria-pressed={
+                          showInspector && !editorTool && !inlineReview
+                        }
+                        disabled={inlineReview}
+                        onClick={(event) =>
+                          showContext("properties", event.currentTarget)
+                        }
+                      >
+                        <PanelRight />
+                      </button>
+                      <button
+                        className="icon-button help-button"
+                        aria-label="使用帮助和快捷键"
+                        title="使用帮助和快捷键"
+                        onClick={() => setShowHelp(true)}
+                      >
+                        <CircleHelp />
+                      </button>
+                    </div>
                     <Button
                       primary
                       disabled={
@@ -2376,290 +2543,13 @@ export default function App() {
                       导出
                     </Button>
                   </div>
-                </div>
-                <div className="editor-grid">
-                  {editorTool && (
-                    <section
-                      ref={toolDock}
-                      className="workspace-tool-panel"
-                      tabIndex={-1}
-                      aria-labelledby="workspace-tool-heading"
-                    >
-                      <div className="workspace-tool-heading">
-                        <h2 id="workspace-tool-heading">
-                          {editorToolNames[editorTool]}
-                        </h2>
-                        <button
-                          className="button subtle"
-                          onClick={() => setEditorTool("")}
-                        >
-                          <ChevronLeft size={15} />
-                          返回素材
-                        </button>
-                      </div>
-                      <div className="workspace-tool-content" key={editorTool}>
-                        <WorkbenchToolBoundary key={editorTool}>
-                          {toolContent}
-                        </WorkbenchToolBoundary>
-                      </div>
-                    </section>
-                  )}
-                  <aside
-                    className="library"
-                    hidden={!!editorTool}
-                    aria-label={
-                      project.mode === "edit" ? "项目素材" : "剧本与分镜"
-                    }
-                  >
-                    <div className="section-heading">
-                      <h2>
-                        {project.mode === "edit" ? "项目素材" : "剧本与分镜"}
-                      </h2>
-                      <span className="library-count">
-                        {project.mode === "edit"
-                          ? `${project.assets.length} 个素材`
-                          : `${project.shots.length} 个分镜`}
-                      </span>
-                    </div>
-                    {project.mode === "edit" ? (
-                      <>
-                        <div className="media-search">
-                          <Search />
-                          <input
-                            aria-label="搜索项目素材"
-                            placeholder="搜索素材"
-                            value={mediaQuery}
-                            onChange={(e) => setMediaQuery(e.target.value)}
-                          />
-                        </div>
-                        <div className="media-filterbar">
-                          <div
-                            className="media-filters"
-                            role="group"
-                            aria-label="素材类型"
-                          >
-                            {[
-                              ["all", "全部"],
-                              ["video", "视频"],
-                              ["audio", "音频"],
-                              ["image", "图片"],
-                              ["subtitle", "字幕"],
-                            ].map(([id, label]) => (
-                              <button
-                                key={id}
-                                className={mediaFilter === id ? "active" : ""}
-                                aria-pressed={mediaFilter === id}
-                                onClick={() => setMediaFilter(id)}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                          <button
-                            className="icon-button"
-                            title={
-                              mediaView === "grid" ? "列表视图" : "网格视图"
-                            }
-                            aria-label="切换素材显示方式"
-                            onClick={() =>
-                              setMediaView(
-                                mediaView === "grid" ? "list" : "grid",
-                              )
-                            }
-                          >
-                            {mediaView === "grid" ? <List /> : <LayoutGrid />}
-                          </button>
-                        </div>
-                        <div className={"media-list " + mediaView}>
-                          {visibleAssets.map((a) => {
-                            const clip = project.clips.find(
-                              (item) => item.assetId === a.id,
-                            );
-                            return (
-                              <div
-                                key={a.id}
-                                className={
-                                  "media-card " +
-                                  (selectedClip?.assetId === a.id
-                                    ? "selected"
-                                    : "")
-                                }
-                              >
-                                <button
-                                  className="media-card-main"
-                                  title={
-                                    clip ? "在时间线定位 " + a.name : a.name
-                                  }
-                                  disabled={!clip}
-                                  onClick={() => {
-                                    if (clip) {
-                                      selectClip(clip.id);
-                                      seek(clip.timelineInMs);
-                                    }
-                                  }}
-                                >
-                                  <div className={"media-thumb " + a.kind}>
-                                    {a.kind === "audio" ? (
-                                      <Music2 />
-                                    ) : a.kind === "subtitle" ? (
-                                      <Captions />
-                                    ) : (
-                                      <img
-                                        alt=""
-                                        src={thumbUrl(project.id, a.id)}
-                                        onError={(e) => {
-                                          e.currentTarget.style.display =
-                                            "none";
-                                        }}
-                                      />
-                                    )}
-                                    <span className="media-duration mono">
-                                      {shortTime(a.durationMs).split(".")[0]}
-                                    </span>
-                                  </div>
-                                  <div className="media-meta">
-                                    <strong>{a.name}</strong>
-                                    <span>
-                                      {a.status !== "ready"
-                                        ? "素材缺失"
-                                        : a.kind === "audio"
-                                          ? "音频"
-                                          : a.kind === "image"
-                                            ? "图片"
-                                            : a.kind === "subtitle"
-                                              ? "字幕文件"
-                                              : a.width && a.height
-                                                ? `${a.width} × ${a.height}`
-                                                : "视频"}
-                                    </span>
-                                  </div>
-                                </button>
-                                <div className="media-card-actions">
-                                  {a.kind !== "subtitle" && (
-                                    <button
-                                      className="media-add"
-                                      title="添加到时间线"
-                                      aria-label={
-                                        "添加 " + a.name + " 到时间线"
-                                      }
-                                      disabled={blocked || a.status !== "ready"}
-                                      onClick={() =>
-                                        void action(
-                                          "append",
-                                          { assetId: a.id },
-                                          "添加到时间线",
-                                        )
-                                      }
-                                    >
-                                      <Plus />
-                                    </button>
-                                  )}
-                                  {(a.kind === "video" ||
-                                    a.kind === "image") && (
-                                    <button
-                                      className="media-overlay"
-                                      title="添加为画中画"
-                                      aria-label={
-                                        "将 " + a.name + " 添加为画中画"
-                                      }
-                                      disabled={blocked || a.status !== "ready"}
-                                      onClick={() =>
-                                        void action(
-                                          "overlay",
-                                          {
-                                            assetId: a.id,
-                                            atMs: Math.round(playhead),
-                                          },
-                                          "添加画中画",
-                                        ).then((next) => {
-                                          const added = next?.clips.find(
-                                            (c) =>
-                                              !project.clips.some(
-                                                (old) => old.id === c.id,
-                                              ),
-                                          );
-                                          if (added) {
-                                            setSelected(added.id);
-                                            setRightTab("properties");
-                                          }
-                                        })
-                                      }
-                                    >
-                                      <PictureInPicture2 size={14} />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                        {!project.assets.length && (
-                          <div className="media-empty">
-                            <div className="upload-glyph">
-                              <Upload />
-                            </div>
-                            <h3>素材库为空</h3>
-                            <p>拖入视频、音频、图片或字幕。</p>
-                            <Button
-                              primary
-                              disabled={blocked}
-                              onClick={pickMedia}
-                            >
-                              <Plus />
-                              导入素材
-                            </Button>
-                          </div>
-                        )}
-                        {project.assets.length > 0 && !visibleAssets.length && (
-                          <p className="quiet-empty">没有匹配的素材</p>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <div className="library-subhead">
-                          分镜可编辑，逐镜生成
-                        </div>
-                        {project.shots.map((s) => (
-                          <button
-                            className={
-                              "shot-item " +
-                              (selected === s.id ? "selected" : "")
-                            }
-                            key={s.id}
-                            onClick={() => setSelected(s.id)}
-                          >
-                            <span className="shot-order">{s.order}</span>
-                            <div>
-                              <strong>{s.action.slice(0, 35)}</strong>
-                              <span>
-                                {s.shotSize} · {s.targetDurationMs / 1000} 秒 ·{" "}
-                                {s.mediaAssetId ? "已生成" : "待生成"}
-                              </span>
-                            </div>
-                          </button>
-                        ))}
-                        {!project.shots.length && (
-                          <p className="quiet-empty">
-                            在中间输入剧本，先生成可编辑分镜。
-                          </p>
-                        )}
-                        <div className="divider" />
-                        <h3>角色设定</h3>
-                        {project.characters.map((c) => (
-                          <div className="character" key={c.id}>
-                            <strong>{c.name}</strong>
-                            <p>{c.appearance}</p>
-                          </div>
-                        ))}
-                        <CharacterForm
-                          disabled={blocked}
-                          onAdd={(body) =>
-                            action("characters", body, "保存角色")
-                          }
-                        />
-                      </>
-                    )}
-                  </aside>
+                </header>
+                <div
+                  className={
+                    "editor-grid" + (drawerOpen ? " context-open" : "")
+                  }
+                >
+                  <div className="workbench-switch">{workspaceNavigation}</div>
                   <section className="preview-column">
                     {project.mode === "edit" && roughCutOpen && (
                       <div hidden={!!operation}>
@@ -2978,670 +2868,1001 @@ export default function App() {
                         </div>
                       )}
                   </section>
-                  <aside
-                    className="inspector-panel"
-                    aria-label={inlineReview ? "剪辑审阅" : "剪辑面板"}
+                  <section
+                    id="editor-context"
+                    className="editor-context"
+                    hidden={!drawerOpen}
+                    aria-label="当前工具"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Escape" ||
+                        inlineReview ||
+                        event.defaultPrevented
+                      )
+                        return;
+                      event.stopPropagation();
+                      closeContext(true);
+                    }}
                   >
-                    {inlineReview && operation ? (
-                      <div className="review-panel-heading">
-                        <h2>
-                          {operation.action === "rough-cut"
-                            ? "停顿审阅"
-                            : operation.action === "opening-title"
-                              ? "片头审阅"
-                              : operation.action === "scene-split"
-                                ? "镜头分割审阅"
-                                : "剪辑审阅"}
+                    <header
+                      className="editor-context-header"
+                      hidden={inlineReview}
+                    >
+                      <h2>
+                        {editorTool
+                          ? editorToolNames[editorTool] || "素材"
+                          : "检查器"}
+                      </h2>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        aria-label="收起工具面板"
+                        onClick={() => closeContext(true)}
+                      >
+                        <X />
+                      </button>
+                    </header>
+                    {editorTool && editorTool !== "editor" && (
+                      <section
+                        ref={toolDock}
+                        className="workspace-tool-panel"
+                        hidden={inlineReview}
+                        tabIndex={-1}
+                        aria-labelledby="workspace-tool-heading"
+                      >
+                        <h2 id="workspace-tool-heading" className="sr-only">
+                          {editorToolNames[editorTool]}
                         </h2>
-                        {(operation.executionAvailable ||
-                          (operation.action === "scene-split" &&
-                            !operation.readOnly)) && (
-                          <span>
-                            {executionView
-                              ? `${executionView.cursor} / ${executionView.total} 已暂存`
-                              : `${operation.operations.length} 项操作`}
-                          </span>
-                        )}
-                      </div>
-                    ) : (
-                      <div
-                        className="panel-tabs"
-                        role="group"
-                        aria-label="剪辑面板视图"
-                      >
-                        <button
-                          aria-pressed={rightTab === "ai"}
-                          onClick={() => setRightTab("ai")}
-                        >
-                          <Sparkles />
-                          AI 助手
-                        </button>
-                        <button
-                          aria-pressed={rightTab === "properties"}
-                          onClick={() => setRightTab("properties")}
-                        >
-                          <SlidersHorizontal />
-                          片段属性
-                        </button>
-                        <button
-                          aria-pressed={rightTab === "activity"}
-                          onClick={() => setRightTab("activity")}
-                        >
-                          <History />
-                          编辑记录
-                        </button>
-                      </div>
-                    )}
-                    {inlineReview && operation && (
-                      <div
-                        ref={setCanvasDetailsHost}
-                        className="canvas-details-host"
-                      />
-                    )}
-                    {rightTab === "activity" && !inlineReview && (
-                      <EditActivity
-                        key={project.id}
-                        project={project}
-                        onLocate={(clipId, atMs) => {
-                          setPlaying(false);
-                          setSelected(clipId);
-                          seek(atMs);
-                        }}
-                      />
-                    )}
-                    {rightTab === "properties" && !inlineReview ? (
-                      <Inspector
-                        key={selected + inputEpoch}
-                        clip={selectedClip}
-                        aspect={project.aspect}
-                        asset={project.assets.find(
-                          (a) => a.id === selectedClip?.assetId,
-                        )}
-                        disabled={blocked}
-                        onSave={edit}
-                      />
-                    ) : rightTab === "ai" ? (
-                      <div
-                        hidden={inlineReview && !!operation}
-                        style={
-                          inlineReview && operation
-                            ? { display: "none" }
-                            : undefined
-                        }
-                        className={
-                          "ai-panel" +
-                          (chatEnabled && !advancedAssistant
-                            ? " conversation-active"
-                            : "")
-                        }
-                      >
-                        <div className="section-heading">
-                          <h2 className="row">
-                            {useAI ? "AI 剪辑" : "手动剪辑"}
-                          </h2>
-                          {project.mode === "edit" && (
-                            <label className="editor-ai-enable">
-                              <input
-                                type="checkbox"
-                                disabled={blocked}
-                                checked={useAI}
-                                onChange={(e) => setUseAI(e.target.checked)}
-                              />
-                              启用 AI
-                            </label>
-                          )}
-                        </div>
-                        {chatEnabled && boot && (
-                          <>
-                            <EditorConversation
-                              key={project.id}
-                              project={project}
-                              busy={blocked}
-                              status={boot.aiTextTasks.plan}
-                              speechStatus={boot.aiSpeechTask}
-                              transcriptionEnabled={
-                                !!editorTaskCapability.data?.transcription
-                              }
-                              providers={boot.settings.providers}
-                              framesAllowed={
-                                providerPermissions(
-                                  boot.settings.dataScope,
-                                  boot.aiTextTasks.plan.providerId,
-                                ).frames
-                              }
-                              onPreview={previewSavedEditorTask}
-                              onBatch={(request) =>
-                                action("batch-edit", request, "预览批量指令")
-                              }
-                              onLocate={(clipId, atMs) => {
-                                setSelected(clipId);
-                                seek(atMs);
-                              }}
-                              onSettings={(providerId) => {
-                                setSettingsProvider(
-                                  providerId || planModel?.providerId,
-                                );
-                                openEditorTool("settings");
-                              }}
-                              onImport={pickMedia}
-                              advanced={advancedAssistant}
-                              onCaptions={() => openEditorTool("captions")}
-                              onSeek={(assetId, sourceMs) => {
-                                const clip = project.clips.find(
-                                  (c) =>
-                                    c.track === "video" &&
-                                    c.assetId === assetId &&
-                                    sourceMs >= c.sourceInMs &&
-                                    sourceMs < c.sourceOutMs,
-                                );
-                                if (clip)
-                                  seek(
-                                    clip.timelineInMs +
-                                      sourceMs -
-                                      clip.sourceInMs,
-                                  );
-                                else
-                                  setError(
-                                    "该源时间已不在当前时间线中；分析记录仍保留。",
-                                  );
-                              }}
-                            />
-                          </>
-                        )}
-                        {project.mode === "edit" && !chatEnabled && (
-                          <div className="manual-edit-help">
-                            <Scissors size={24} />
-                            <p>
-                              选中片段即可分割、裁切或调节声音。修改自动保存，可随时撤销。
-                            </p>
-                            <button
-                              className="button"
-                              disabled={blocked}
-                              onClick={() => openEditorTool("captions")}
-                            >
-                              <Captions size={15} /> 校对字幕
-                            </button>
-                            {!useAI && <p>启用 AI 后可在这里输入剪辑要求。</p>}
-                            {useAI && (
-                              <p>
-                                对话入口尚未就绪，可在下方专业工具中查看已有任务和生成方案。
-                              </p>
-                            )}
-                          </div>
-                        )}
-                        {project.mode === "edit" && (
-                          <button
-                            className="assistant-advanced-toggle"
-                            aria-expanded={advancedAssistant}
-                            onClick={() => setAdvancedAssistant((v) => !v)}
-                          >
-                            <ChevronDown size={14} />
-                            {advancedAssistant
-                              ? "收起专业工具"
-                              : "专业工具与历史方案"}
-                          </button>
-                        )}
                         <div
-                          hidden={project.mode === "edit" && !advancedAssistant}
+                          className="workspace-tool-content"
+                          key={editorTool}
                         >
-                          {project.mode === "edit" &&
-                            editorTaskCapability.data?.enabled && (
-                              <EditorPlanningTasks
-                                key={project.id}
-                                project={project}
-                                requestedTaskId={requestedEditorTask}
-                                busy={blocked}
-                                providers={boot?.settings.providers || []}
-                                onWorkingChange={setSavedTaskBusy}
-                                onPreview={previewSavedEditorTask}
-                                onReady={previewSavedEditorTask}
-                                onRestore={(input) => {
-                                  setGoal(input.goal);
-                                  setDuration(input.durationMs / 1000);
-                                  setAiAutoCut(input.autoCut);
-                                  setAiSubtitles(input.subtitles);
-                                  setAiSourceLanguage(input.language);
-                                  setUseAI(true);
-                                }}
-                              />
-                            )}
-                          <p className="assistant-intro">
-                            勾选功能，生成当前时间线的完整方案。
-                          </p>
-                          {project.mode === "edit" && useAI && (
-                            <fieldset
-                              className="editor-ai-options"
-                              disabled={blocked}
-                            >
-                              <legend className="sr-only">AI处理功能</legend>
-                              <label className="flex items-start gap-2 text-sm">
-                                <input
-                                  className="mt-1"
-                                  type="checkbox"
-                                  checked={aiAutoCut}
-                                  onChange={(e) =>
-                                    setAiAutoCut(e.target.checked)
-                                  }
-                                />
-                                <span>
-                                  <strong className="block">AI 自动剪辑</strong>
-                                </span>
-                              </label>
-                              <label className="flex items-start gap-2 text-sm">
-                                <input
-                                  className="mt-1"
-                                  type="checkbox"
-                                  checked={aiSubtitles}
-                                  onChange={(e) =>
-                                    setAiSubtitles(e.target.checked)
-                                  }
-                                />
-                                <span>
-                                  <strong className="block">自动字幕</strong>
-                                </span>
-                              </label>
-                              {aiSubtitles && (
-                                <label className="flex items-center justify-between gap-3 text-xs">
-                                  原声语言
-                                  <select
-                                    aria-label="AI剪辑原声语言"
-                                    value={aiSourceLanguage}
-                                    onChange={(e) =>
-                                      setAiSourceLanguage(e.target.value)
-                                    }
-                                  >
-                                    <option value="">自动识别</option>
-                                    <option value="zh">中文</option>
-                                    <option value="en">英语</option>
-                                    <option value="ja">日语</option>
-                                    <option value="ko">韩语</option>
-                                  </select>
-                                </label>
-                              )}
-                            </fieldset>
-                          )}
-                          <label className="sr-only" htmlFor="creative-goal">
-                            剪辑目标
-                          </label>
-                          <textarea
-                            id="creative-goal"
-                            disabled={blocked}
-                            className="goal-input"
-                            value={goal}
-                            onChange={(e) => setGoal(e.target.value)}
-                            rows={3}
-                          />
-                          <div className="prompt-presets">
-                            <button
-                              disabled={blocked}
-                              onClick={() => {
-                                setGoal(
-                                  "剪成 60 秒预告，突出人物冲突，保留结尾悬念",
-                                );
-                                setDuration(60);
-                              }}
-                            >
-                              60 秒预告
-                            </button>
-                            <button
-                              disabled={blocked}
-                              onClick={() => {
-                                setGoal(
-                                  "移除静音停顿，保留完整对白，让节奏更紧凑",
-                                );
-                              }}
-                            >
-                              精简停顿
-                            </button>
-                            <button
-                              disabled={blocked}
-                              onClick={() => {
-                                setGoal("保留所有关键对白，整理成 90 秒视频");
-                                setDuration(90);
-                              }}
-                            >
-                              对白精剪
-                            </button>
+                          <WorkbenchToolBoundary key={editorTool}>
+                            {toolContent}
+                          </WorkbenchToolBoundary>
+                        </div>
+                      </section>
+                    )}
+                    <aside
+                      className="library"
+                      ref={editorTool === "editor" ? toolDock : undefined}
+                      tabIndex={-1}
+                      hidden={inlineReview || editorTool !== "editor"}
+                      aria-label={
+                        project.mode === "edit" ? "项目素材" : "剧本与分镜"
+                      }
+                    >
+                      <div className="section-heading">
+                        <h2>
+                          {project.mode === "edit" ? "项目素材" : "剧本与分镜"}
+                        </h2>
+                        <span className="library-count">
+                          {project.mode === "edit"
+                            ? `${project.assets.length} 个素材`
+                            : `${project.shots.length} 个分镜`}
+                        </span>
+                      </div>
+                      {project.mode === "edit" ? (
+                        <>
+                          <div className="media-search">
+                            <Search />
+                            <input
+                              aria-label="搜索项目素材"
+                              placeholder="搜索素材"
+                              value={mediaQuery}
+                              onChange={(e) => setMediaQuery(e.target.value)}
+                            />
                           </div>
-                          <div className="goal-options">
-                            <label>
-                              目标时长{" "}
-                              <span>
-                                <input
-                                  aria-label="目标时长秒数"
-                                  disabled={blocked}
-                                  type="number"
-                                  min={1}
-                                  max={3600}
-                                  value={duration}
-                                  onChange={(e) =>
-                                    setDuration(Number(e.target.value))
-                                  }
-                                />{" "}
-                                秒
-                              </span>
-                            </label>
-                          </div>
-                          {project.mode === "edit" && useAI && (
-                            <div className="ai-model-status" role="status">
-                              {aiAutoCut && planModel && (
-                                <p>
-                                  {planModel.ready
-                                    ? "剪辑 · " +
-                                      planModel.providerName +
-                                      " · " +
-                                      planModel.model
-                                    : "剪辑 · " + planModel.message}
-                                </p>
-                              )}
-                              {aiSubtitles && (
-                                <p>
-                                  {boot?.aiSpeechTask?.ready
-                                    ? "字幕 · " +
-                                      boot.aiSpeechTask.providerName +
-                                      " · " +
-                                      boot.aiSpeechTask.model
-                                    : "字幕 · " +
-                                      (boot?.aiSpeechTask?.message ||
-                                        "请配置语音识别服务")}
-                                </p>
-                              )}
-                              <div className="row wrap">
-                                <Button
-                                  disabled={blocked}
-                                  onClick={() => {
-                                    setSettingsProvider(
-                                      aiSubtitles && !boot?.aiSpeechTask?.ready
-                                        ? boot?.aiSpeechTask?.providerId
-                                        : planModel?.providerId,
-                                    );
-                                    openEditorTool("settings");
-                                  }}
+                          <div className="media-filterbar">
+                            <div
+                              className="media-filters"
+                              role="group"
+                              aria-label="素材类型"
+                            >
+                              {[
+                                ["all", "全部"],
+                                ["video", "视频"],
+                                ["audio", "音频"],
+                                ["image", "图片"],
+                                ["subtitle", "字幕"],
+                              ].map(([id, label]) => (
+                                <button
+                                  key={id}
+                                  className={mediaFilter === id ? "active" : ""}
+                                  aria-pressed={mediaFilter === id}
+                                  onClick={() => setMediaFilter(id)}
                                 >
-                                  AI 服务设置
-                                </Button>
-                                {!planModel?.ready && (
-                                  <Button
-                                    disabled={blocked}
-                                    onClick={() => setUseAI(false)}
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <button
+                              className="icon-button"
+                              title={
+                                mediaView === "grid" ? "列表视图" : "网格视图"
+                              }
+                              aria-label="切换素材显示方式"
+                              onClick={() =>
+                                setMediaView(
+                                  mediaView === "grid" ? "list" : "grid",
+                                )
+                              }
+                            >
+                              {mediaView === "grid" ? <List /> : <LayoutGrid />}
+                            </button>
+                          </div>
+                          <div className={"media-list " + mediaView}>
+                            {visibleAssets.map((a) => {
+                              const clip = project.clips.find(
+                                (item) => item.assetId === a.id,
+                              );
+                              return (
+                                <div
+                                  key={a.id}
+                                  className={
+                                    "media-card " +
+                                    (selectedClip?.assetId === a.id
+                                      ? "selected"
+                                      : "")
+                                  }
+                                >
+                                  <button
+                                    className="media-card-main"
+                                    title={
+                                      clip ? "在时间线定位 " + a.name : a.name
+                                    }
+                                    disabled={!clip}
+                                    onClick={() => {
+                                      if (clip) {
+                                        selectClip(clip.id);
+                                        seek(clip.timelineInMs);
+                                      }
+                                    }}
                                   >
-                                    使用本地规则
-                                  </Button>
-                                )}
+                                    <div className={"media-thumb " + a.kind}>
+                                      {a.kind === "audio" ? (
+                                        <Music2 />
+                                      ) : a.kind === "subtitle" ? (
+                                        <Captions />
+                                      ) : (
+                                        <img
+                                          alt=""
+                                          src={thumbUrl(project.id, a.id)}
+                                          onError={(e) => {
+                                            e.currentTarget.style.display =
+                                              "none";
+                                          }}
+                                        />
+                                      )}
+                                      <span className="media-duration mono">
+                                        {shortTime(a.durationMs).split(".")[0]}
+                                      </span>
+                                    </div>
+                                    <div className="media-meta">
+                                      <strong>{a.name}</strong>
+                                      <span>
+                                        {a.status !== "ready"
+                                          ? "素材缺失"
+                                          : a.kind === "audio"
+                                            ? "音频"
+                                            : a.kind === "image"
+                                              ? "图片"
+                                              : a.kind === "subtitle"
+                                                ? "字幕文件"
+                                                : a.width && a.height
+                                                  ? `${a.width} × ${a.height}`
+                                                  : "视频"}
+                                      </span>
+                                    </div>
+                                  </button>
+                                  <div className="media-card-actions">
+                                    {a.kind !== "subtitle" && (
+                                      <button
+                                        className="media-add"
+                                        title="添加到时间线"
+                                        aria-label={
+                                          "添加 " + a.name + " 到时间线"
+                                        }
+                                        disabled={
+                                          blocked || a.status !== "ready"
+                                        }
+                                        onClick={() =>
+                                          void action(
+                                            "append",
+                                            { assetId: a.id },
+                                            "添加到时间线",
+                                          )
+                                        }
+                                      >
+                                        <Plus />
+                                      </button>
+                                    )}
+                                    {(a.kind === "video" ||
+                                      a.kind === "image") && (
+                                      <button
+                                        className="media-overlay"
+                                        title="添加为画中画"
+                                        aria-label={
+                                          "将 " + a.name + " 添加为画中画"
+                                        }
+                                        disabled={
+                                          blocked || a.status !== "ready"
+                                        }
+                                        onClick={() =>
+                                          void action(
+                                            "overlay",
+                                            {
+                                              assetId: a.id,
+                                              atMs: Math.round(playhead),
+                                            },
+                                            "添加画中画",
+                                          ).then((next) => {
+                                            const added = next?.clips.find(
+                                              (c) =>
+                                                !project.clips.some(
+                                                  (old) => old.id === c.id,
+                                                ),
+                                            );
+                                            if (added) {
+                                              setSelected(added.id);
+                                              setRightTab("properties");
+                                            }
+                                          })
+                                        }
+                                      >
+                                        <PictureInPicture2 size={14} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          {!project.assets.length && (
+                            <div className="media-empty">
+                              <div className="upload-glyph">
+                                <Upload />
                               </div>
+                              <h3>素材库为空</h3>
+                              <p>拖入视频、音频、图片或字幕。</p>
+                              <Button
+                                primary
+                                disabled={blocked}
+                                onClick={pickMedia}
+                              >
+                                <Plus />
+                                导入素材
+                              </Button>
                             </div>
                           )}
-                          <p className="hint">
-                            {project.mode === "generate"
-                              ? "确认分镜、模型与预算后，连续生成视频。"
-                              : useAI
-                                ? "使用当前时间线的素材。所选内容经授权服务处理，结果一起预览，确认后才应用。未启用字幕时仅依据已有字幕与素材信息，不分析画面。"
-                                : "本地规则按时长与静音粗剪，不理解剧情。"}
-                          </p>
-                          {useAI &&
-                            project.mode === "edit" &&
-                            plan &&
-                            !assistantProposal && (
-                              <details className="assistant-report">
-                                <summary>
-                                  上次已保存方案 · {plan.steps.length} 步
-                                </summary>
-                                <p>{plan.summary}</p>
-                                {plan.conflict && (
-                                  <p className="warning">
-                                    {plan.conflict.message}
+                          {project.assets.length > 0 &&
+                            !visibleAssets.length && (
+                              <p className="quiet-empty">没有匹配的素材</p>
+                            )}
+                        </>
+                      ) : (
+                        <>
+                          <div className="library-subhead">
+                            分镜可编辑，逐镜生成
+                          </div>
+                          {project.shots.map((s) => (
+                            <button
+                              className={
+                                "shot-item " +
+                                (selected === s.id ? "selected" : "")
+                              }
+                              key={s.id}
+                              onClick={() => setSelected(s.id)}
+                            >
+                              <span className="shot-order">{s.order}</span>
+                              <div>
+                                <strong>{s.action.slice(0, 35)}</strong>
+                                <span>
+                                  {s.shotSize} · {s.targetDurationMs / 1000} 秒
+                                  · {s.mediaAssetId ? "已生成" : "待生成"}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                          {!project.shots.length && (
+                            <p className="quiet-empty">
+                              在中间输入剧本，先生成可编辑分镜。
+                            </p>
+                          )}
+                          <div className="divider" />
+                          <h3>角色设定</h3>
+                          {project.characters.map((c) => (
+                            <div className="character" key={c.id}>
+                              <strong>{c.name}</strong>
+                              <p>{c.appearance}</p>
+                            </div>
+                          ))}
+                          <CharacterForm
+                            disabled={blocked}
+                            onAdd={(body) =>
+                              action("characters", body, "保存角色")
+                            }
+                          />
+                        </>
+                      )}
+                    </aside>
+                    <aside
+                      className="inspector-panel"
+                      id="editor-inspector"
+                      hidden={!inlineReview && (!showInspector || !!editorTool)}
+                      aria-label={inlineReview ? "剪辑审阅" : "剪辑面板"}
+                    >
+                      {inlineReview && operation ? (
+                        <div className="review-panel-heading">
+                          <h2>
+                            {operation.action === "rough-cut"
+                              ? "停顿审阅"
+                              : operation.action === "opening-title"
+                                ? "片头审阅"
+                                : operation.action === "scene-split"
+                                  ? "镜头分割审阅"
+                                  : "剪辑审阅"}
+                          </h2>
+                          {(operation.executionAvailable ||
+                            (operation.action === "scene-split" &&
+                              !operation.readOnly)) && (
+                            <span>
+                              {executionView
+                                ? `${executionView.cursor} / ${executionView.total} 已暂存`
+                                : `${operation.operations.length} 项操作`}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          className="panel-tabs"
+                          role="group"
+                          aria-label="剪辑面板视图"
+                        >
+                          <button
+                            aria-pressed={rightTab === "ai"}
+                            onClick={() => setRightTab("ai")}
+                          >
+                            AI 助手
+                          </button>
+                          <button
+                            aria-pressed={rightTab === "properties"}
+                            onClick={() => setRightTab("properties")}
+                          >
+                            片段属性
+                          </button>
+                          <button
+                            aria-pressed={rightTab === "activity"}
+                            onClick={() => setRightTab("activity")}
+                          >
+                            编辑记录
+                          </button>
+                        </div>
+                      )}
+                      {inlineReview && operation && (
+                        <div
+                          ref={setCanvasDetailsHost}
+                          className="canvas-details-host"
+                        />
+                      )}
+                      {rightTab === "activity" && !inlineReview && (
+                        <EditActivity
+                          key={project.id}
+                          project={project}
+                          onLocate={(clipId, atMs) => {
+                            setPlaying(false);
+                            setSelected(clipId);
+                            seek(atMs);
+                          }}
+                        />
+                      )}
+                      {rightTab === "properties" && !inlineReview ? (
+                        <Inspector
+                          key={selected + inputEpoch}
+                          clip={selectedClip}
+                          aspect={project.aspect}
+                          asset={project.assets.find(
+                            (a) => a.id === selectedClip?.assetId,
+                          )}
+                          disabled={blocked}
+                          onSave={edit}
+                        />
+                      ) : rightTab === "ai" ? (
+                        <div
+                          hidden={inlineReview && !!operation}
+                          style={
+                            inlineReview && operation
+                              ? { display: "none" }
+                              : undefined
+                          }
+                          className={
+                            "ai-panel" +
+                            (chatEnabled && !advancedAssistant
+                              ? " conversation-active"
+                              : "")
+                          }
+                        >
+                          <div className="section-heading">
+                            <h2 className="row">
+                              {useAI ? "AI 剪辑" : "手动剪辑"}
+                            </h2>
+                            {project.mode === "edit" && (
+                              <label className="editor-ai-enable">
+                                <input
+                                  type="checkbox"
+                                  disabled={blocked}
+                                  checked={useAI}
+                                  onChange={(e) => setUseAI(e.target.checked)}
+                                />
+                                启用 AI
+                              </label>
+                            )}
+                          </div>
+                          {chatEnabled && boot && (
+                            <>
+                              <EditorConversation
+                                key={project.id}
+                                project={project}
+                                busy={blocked}
+                                status={boot.aiTextTasks.plan}
+                                speechStatus={boot.aiSpeechTask}
+                                transcriptionEnabled={
+                                  !!editorTaskCapability.data?.transcription
+                                }
+                                providers={boot.settings.providers}
+                                framesAllowed={
+                                  providerPermissions(
+                                    boot.settings.dataScope,
+                                    boot.aiTextTasks.plan.providerId,
+                                  ).frames
+                                }
+                                onPreview={previewSavedEditorTask}
+                                onBatch={(request) =>
+                                  action("batch-edit", request, "预览批量指令")
+                                }
+                                onLocate={(clipId, atMs) => {
+                                  setSelected(clipId);
+                                  seek(atMs);
+                                }}
+                                onSettings={(providerId) => {
+                                  setSettingsProvider(
+                                    providerId || planModel?.providerId,
+                                  );
+                                  openEditorTool("settings");
+                                }}
+                                onImport={pickMedia}
+                                advanced={advancedAssistant}
+                                onCaptions={() => openEditorTool("captions")}
+                                onSeek={(assetId, sourceMs) => {
+                                  const clip = project.clips.find(
+                                    (c) =>
+                                      c.track === "video" &&
+                                      c.assetId === assetId &&
+                                      sourceMs >= c.sourceInMs &&
+                                      sourceMs < c.sourceOutMs,
+                                  );
+                                  if (clip)
+                                    seek(
+                                      clip.timelineInMs +
+                                        sourceMs -
+                                        clip.sourceInMs,
+                                    );
+                                  else
+                                    setError(
+                                      "该源时间已不在当前时间线中；分析记录仍保留。",
+                                    );
+                                }}
+                              />
+                            </>
+                          )}
+                          {project.mode === "edit" && !chatEnabled && (
+                            <div className="manual-edit-help">
+                              <Scissors size={24} />
+                              <p>
+                                选中片段即可分割、裁切或调节声音。修改自动保存，可随时撤销。
+                              </p>
+                              <button
+                                className="button"
+                                disabled={blocked}
+                                onClick={() => openEditorTool("captions")}
+                              >
+                                <Captions size={15} /> 校对字幕
+                              </button>
+                              {!useAI && (
+                                <p>启用 AI 后可在这里输入剪辑要求。</p>
+                              )}
+                              {useAI && (
+                                <p>
+                                  对话入口尚未就绪，可在下方专业工具中查看已有任务和生成方案。
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {project.mode === "edit" && (
+                            <button
+                              className="assistant-advanced-toggle"
+                              aria-expanded={advancedAssistant}
+                              onClick={() => setAdvancedAssistant((v) => !v)}
+                            >
+                              <ChevronDown size={14} />
+                              {advancedAssistant
+                                ? "收起专业工具"
+                                : "专业工具与历史方案"}
+                            </button>
+                          )}
+                          <div
+                            hidden={
+                              project.mode === "edit" && !advancedAssistant
+                            }
+                          >
+                            {project.mode === "edit" &&
+                              editorTaskCapability.data?.enabled && (
+                                <EditorPlanningTasks
+                                  key={project.id}
+                                  project={project}
+                                  requestedTaskId={requestedEditorTask}
+                                  busy={blocked}
+                                  providers={boot?.settings.providers || []}
+                                  onWorkingChange={setSavedTaskBusy}
+                                  onPreview={previewSavedEditorTask}
+                                  onReady={previewSavedEditorTask}
+                                  onRestore={(input) => {
+                                    setGoal(input.goal);
+                                    setDuration(input.durationMs / 1000);
+                                    setAiAutoCut(input.autoCut);
+                                    setAiSubtitles(input.subtitles);
+                                    setAiSourceLanguage(input.language);
+                                    setUseAI(true);
+                                  }}
+                                />
+                              )}
+                            <p className="assistant-intro">
+                              勾选功能，生成当前时间线的完整方案。
+                            </p>
+                            {project.mode === "edit" && useAI && (
+                              <fieldset
+                                className="editor-ai-options"
+                                disabled={blocked}
+                              >
+                                <legend className="sr-only">AI处理功能</legend>
+                                <label className="flex items-start gap-2 text-sm">
+                                  <input
+                                    className="mt-1"
+                                    type="checkbox"
+                                    checked={aiAutoCut}
+                                    onChange={(e) =>
+                                      setAiAutoCut(e.target.checked)
+                                    }
+                                  />
+                                  <span>
+                                    <strong className="block">
+                                      AI 自动剪辑
+                                    </strong>
+                                  </span>
+                                </label>
+                                <label className="flex items-start gap-2 text-sm">
+                                  <input
+                                    className="mt-1"
+                                    type="checkbox"
+                                    checked={aiSubtitles}
+                                    onChange={(e) =>
+                                      setAiSubtitles(e.target.checked)
+                                    }
+                                  />
+                                  <span>
+                                    <strong className="block">自动字幕</strong>
+                                  </span>
+                                </label>
+                                {aiSubtitles && (
+                                  <label className="flex items-center justify-between gap-3 text-xs">
+                                    原声语言
+                                    <select
+                                      aria-label="AI剪辑原声语言"
+                                      value={aiSourceLanguage}
+                                      onChange={(e) =>
+                                        setAiSourceLanguage(e.target.value)
+                                      }
+                                    >
+                                      <option value="">自动识别</option>
+                                      <option value="zh">中文</option>
+                                      <option value="en">英语</option>
+                                      <option value="ja">日语</option>
+                                      <option value="ko">韩语</option>
+                                    </select>
+                                  </label>
+                                )}
+                              </fieldset>
+                            )}
+                            <label className="sr-only" htmlFor="creative-goal">
+                              剪辑目标
+                            </label>
+                            <textarea
+                              id="creative-goal"
+                              disabled={blocked}
+                              className="goal-input"
+                              value={goal}
+                              onChange={(e) => setGoal(e.target.value)}
+                              rows={3}
+                            />
+                            <div className="prompt-presets">
+                              <button
+                                disabled={blocked}
+                                onClick={() => {
+                                  setGoal(
+                                    "剪成 60 秒预告，突出人物冲突，保留结尾悬念",
+                                  );
+                                  setDuration(60);
+                                }}
+                              >
+                                60 秒预告
+                              </button>
+                              <button
+                                disabled={blocked}
+                                onClick={() => {
+                                  setGoal(
+                                    "移除静音停顿，保留完整对白，让节奏更紧凑",
+                                  );
+                                }}
+                              >
+                                精简停顿
+                              </button>
+                              <button
+                                disabled={blocked}
+                                onClick={() => {
+                                  setGoal("保留所有关键对白，整理成 90 秒视频");
+                                  setDuration(90);
+                                }}
+                              >
+                                对白精剪
+                              </button>
+                            </div>
+                            <div className="goal-options">
+                              <label>
+                                目标时长{" "}
+                                <span>
+                                  <input
+                                    aria-label="目标时长秒数"
+                                    disabled={blocked}
+                                    type="number"
+                                    min={1}
+                                    max={3600}
+                                    value={duration}
+                                    onChange={(e) =>
+                                      setDuration(Number(e.target.value))
+                                    }
+                                  />{" "}
+                                  秒
+                                </span>
+                              </label>
+                            </div>
+                            {project.mode === "edit" && useAI && (
+                              <div className="ai-model-status" role="status">
+                                {aiAutoCut && planModel && (
+                                  <p>
+                                    {planModel.ready
+                                      ? "剪辑 · " +
+                                        planModel.providerName +
+                                        " · " +
+                                        planModel.model
+                                      : "剪辑 · " + planModel.message}
                                   </p>
                                 )}
-                                <ol>
-                                  {plan.steps.map((step) => (
-                                    <li key={step.id}>
-                                      <strong>{step.action}</strong>
-                                      <p>{step.timeLabel}</p>
-                                      <p>{step.purpose}</p>
-                                      <p>{step.impact}</p>
-                                      {step.error && (
-                                        <p className="warning">{step.error}</p>
-                                      )}
-                                    </li>
-                                  ))}
-                                </ol>
-                              </details>
-                            )}
-                          {(!useAI || project.mode !== "edit") && (
-                            <>
-                              {plan && (
-                                <div className="plan-summary">
-                                  <strong>已保存方案</strong>
-                                  <p>{plan.summary}</p>
-                                  {plan.invalidated && (
-                                    <p className="warning">
-                                      工程已修改，请重新生成方案。
-                                    </p>
+                                {aiSubtitles && (
+                                  <p>
+                                    {boot?.aiSpeechTask?.ready
+                                      ? "字幕 · " +
+                                        boot.aiSpeechTask.providerName +
+                                        " · " +
+                                        boot.aiSpeechTask.model
+                                      : "字幕 · " +
+                                        (boot?.aiSpeechTask?.message ||
+                                          "请配置语音识别服务")}
+                                  </p>
+                                )}
+                                <div className="row wrap">
+                                  <Button
+                                    disabled={blocked}
+                                    onClick={() => {
+                                      setSettingsProvider(
+                                        aiSubtitles &&
+                                          !boot?.aiSpeechTask?.ready
+                                          ? boot?.aiSpeechTask?.providerId
+                                          : planModel?.providerId,
+                                      );
+                                      openEditorTool("settings");
+                                    }}
+                                  >
+                                    AI 服务设置
+                                  </Button>
+                                  {!planModel?.ready && (
+                                    <Button
+                                      disabled={blocked}
+                                      onClick={() => setUseAI(false)}
+                                    >
+                                      使用本地规则
+                                    </Button>
                                   )}
+                                </div>
+                              </div>
+                            )}
+                            <p className="hint">
+                              {project.mode === "generate"
+                                ? "确认分镜、模型与预算后，连续生成视频。"
+                                : useAI
+                                  ? "使用当前时间线的素材。所选内容经授权服务处理，结果一起预览，确认后才应用。未启用字幕时仅依据已有字幕与素材信息，不分析画面。"
+                                  : "本地规则按时长与静音粗剪，不理解剧情。"}
+                            </p>
+                            {useAI &&
+                              project.mode === "edit" &&
+                              plan &&
+                              !assistantProposal && (
+                                <details className="assistant-report">
+                                  <summary>
+                                    上次已保存方案 · {plan.steps.length} 步
+                                  </summary>
+                                  <p>{plan.summary}</p>
                                   {plan.conflict && (
                                     <p className="warning">
                                       {plan.conflict.message}
                                     </p>
                                   )}
-                                </div>
+                                  <ol>
+                                    {plan.steps.map((step) => (
+                                      <li key={step.id}>
+                                        <strong>{step.action}</strong>
+                                        <p>{step.timeLabel}</p>
+                                        <p>{step.purpose}</p>
+                                        <p>{step.impact}</p>
+                                        {step.error && (
+                                          <p className="warning">
+                                            {step.error}
+                                          </p>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                </details>
                               )}
-                              <div className="next-heading">
-                                <h3>接下来三步</h3>
-                                <span className="muted small">
-                                  {plan
-                                    ? plan.steps.filter(
-                                        (s) => s.status === "done",
-                                      ).length +
-                                      "/" +
-                                      plan.steps.length
-                                    : "等待方案"}
-                                </span>
-                              </div>
-                              <ol className="steps">
-                                {(
-                                  plan?.steps
-                                    .filter(
-                                      (s) =>
-                                        !["done", "skipped"].includes(s.status),
-                                    )
-                                    .slice(0, 3) || []
-                                ).map((s) => (
-                                  <li
-                                    key={s.id}
-                                    className={
-                                      s.status === "running"
-                                        ? "current"
-                                        : s.status === "failed"
-                                          ? "failed"
-                                          : ""
-                                    }
-                                  >
-                                    <span className="step-number">
-                                      {s.status === "running" ? (
-                                        <Loader2 className="spin" />
-                                      ) : (
-                                        s.index
-                                      )}
-                                    </span>
-                                    <div>
-                                      <strong>{s.action}</strong>
-                                      <span className="small muted">
-                                        {s.timeLabel}
-                                      </span>
-                                      <p>{s.purpose}</p>
-                                      {s.error && (
-                                        <p className="warning">{s.error}</p>
-                                      )}
-                                    </div>
-                                  </li>
-                                ))}
-                              </ol>
-                              {!plan && (
-                                <div className="plan-empty">
-                                  <div className="step-ghost-stack">
-                                    <span>1</span>
-                                    <span>2</span>
-                                    <span>3</span>
+                            {(!useAI || project.mode !== "edit") && (
+                              <>
+                                {plan && (
+                                  <div className="plan-summary">
+                                    <strong>已保存方案</strong>
+                                    <p>{plan.summary}</p>
+                                    {plan.invalidated && (
+                                      <p className="warning">
+                                        工程已修改，请重新生成方案。
+                                      </p>
+                                    )}
+                                    {plan.conflict && (
+                                      <p className="warning">
+                                        {plan.conflict.message}
+                                      </p>
+                                    )}
                                   </div>
-                                  <strong>每一步，都心中有数</strong>
-                                  <p>
-                                    操作位置、剪辑目的、影响范围
-                                    <br />
-                                    执行前先看到，随时可暂停。
-                                  </p>
-                                </div>
-                              )}
-                              {project.execution.lastError && (
-                                <p className="warning">
-                                  {project.execution.lastError}
-                                </p>
-                              )}
-                              <div className="ai-bottom">
-                                {remoteBusy ? (
-                                  <Button
-                                    className="full"
-                                    onClick={() =>
-                                      void action("pause", {}, "暂停执行")
-                                    }
-                                  >
-                                    <Pause />
-                                    暂停并接管
-                                  </Button>
-                                ) : (
-                                  <Button
-                                    className="full"
-                                    primary
-                                    disabled={
-                                      blocked ||
-                                      !plan ||
-                                      plan.invalidated ||
-                                      !!plan.conflict ||
-                                      project.execution.phase === "completed"
-                                    }
-                                    onClick={() =>
-                                      void action("start", {}, "启动执行")
-                                    }
-                                  >
-                                    <Play />
-                                    {plan?.approved
-                                      ? "继续未完成步骤"
-                                      : "确认方案并执行"}
-                                  </Button>
                                 )}
-                                <p className="hint">
-                                  执行前先展示操作预告，完成后记录真实结果。
-                                </p>
-                              </div>
-                            </>
-                          )}
-                          {useAI && project.mode === "edit" && (
-                            <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
-                              {editorTaskCapability.data?.enabled && (
-                                <span className="block">
-                                  自动剪辑方案会保存为任务，可暂停和重开；勾选自动字幕时使用当前整体预览流程。
-                                </span>
-                              )}
-                              确认后可直接播放、手动修改或导出成片。
-                              <button
-                                className="ml-1 underline underline-offset-4"
-                                onClick={() => openEditorTool("captions")}
-                              >
-                                校对与翻译字幕
-                              </button>
-                            </p>
-                          )}
-                          {useAI && project.mode === "edit" && (
-                            <section
-                              className="assistant-run"
-                              aria-label="AI 处理进度"
-                              aria-live="polite"
-                            >
-                              {!!assistantProgress.length && (
-                                <ol>
-                                  {assistantProgress.map((item, index) => (
-                                    <li key={index}>
-                                      <strong>{item.detail}</strong>
-                                      {item.model && (
-                                        <span>
-                                          {item.provider} · {item.model}
+                                <div className="next-heading">
+                                  <h3>接下来三步</h3>
+                                  <span className="muted small">
+                                    {plan
+                                      ? plan.steps.filter(
+                                          (s) => s.status === "done",
+                                        ).length +
+                                        "/" +
+                                        plan.steps.length
+                                      : "等待方案"}
+                                  </span>
+                                </div>
+                                <ol className="steps">
+                                  {(
+                                    plan?.steps
+                                      .filter(
+                                        (s) =>
+                                          !["done", "skipped"].includes(
+                                            s.status,
+                                          ),
+                                      )
+                                      .slice(0, 3) || []
+                                  ).map((s) => (
+                                    <li
+                                      key={s.id}
+                                      className={
+                                        s.status === "running"
+                                          ? "current"
+                                          : s.status === "failed"
+                                            ? "failed"
+                                            : ""
+                                      }
+                                    >
+                                      <span className="step-number">
+                                        {s.status === "running" ? (
+                                          <Loader2 className="spin" />
+                                        ) : (
+                                          s.index
+                                        )}
+                                      </span>
+                                      <div>
+                                        <strong>{s.action}</strong>
+                                        <span className="small muted">
+                                          {s.timeLabel}
                                         </span>
-                                      )}
+                                        <p>{s.purpose}</p>
+                                        {s.error && (
+                                          <p className="warning">{s.error}</p>
+                                        )}
+                                      </div>
                                     </li>
                                   ))}
                                 </ol>
-                              )}
-
-                              {assistantError && (
-                                <p className="warning" role="alert">
-                                  {assistantError}
-                                </p>
-                              )}
-                              {assistantError && (
-                                <p className="muted small">
-                                  已保留目标和功能选择。调整后点击生成可手动重试。
-                                </p>
-                              )}
-                            </section>
-                          )}
-                          {(assistantProposal?.assistantReport ||
-                            project.history
-                              .slice()
-                              .reverse()
-                              .find((h) => h.assistantReport)
-                              ?.assistantReport) && (
-                            <div>
-                              {!assistantProposal && (
-                                <p className="hint">
-                                  上次已确认的方案记录；后续编辑以当前时间线为准。
-                                </p>
-                              )}
-                              <AssistantReportView
-                                compact
-                                report={
-                                  (assistantProposal?.assistantReport ||
-                                    project.history
-                                      .slice()
-                                      .reverse()
-                                      .find((h) => h.assistantReport)
-                                      ?.assistantReport)!
-                                }
-                              />
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                    {!executionActive &&
-                      !inlineReview &&
-                      rightTab === "ai" &&
-                      (project.mode !== "edit" || advancedAssistant) && (
-                        <div className="assistant-primary-action">
-                          {project.mode === "edit" && !project.clips.length && (
-                            <p className="assistant-action-hint">
-                              尚无时间线素材。点击开始可直接导入。
-                            </p>
-                          )}
-                          {project.mode === "edit" &&
-                            useAI &&
-                            project.clips.length > 0 &&
-                            ((aiAutoCut && !planModel?.ready) ||
-                              (aiSubtitles && !boot?.aiSpeechTask?.ready)) && (
-                              <p className="assistant-action-hint">
-                                所选任务还需配置模型或授权。点击开始可打开 App
-                                的 AI 设置。
+                                {!plan && (
+                                  <div className="plan-empty">
+                                    <div className="step-ghost-stack">
+                                      <span>1</span>
+                                      <span>2</span>
+                                      <span>3</span>
+                                    </div>
+                                    <strong>每一步，都心中有数</strong>
+                                    <p>
+                                      操作位置、剪辑目的、影响范围
+                                      <br />
+                                      执行前先看到，随时可暂停。
+                                    </p>
+                                  </div>
+                                )}
+                                {project.execution.lastError && (
+                                  <p className="warning">
+                                    {project.execution.lastError}
+                                  </p>
+                                )}
+                                <div className="ai-bottom">
+                                  {remoteBusy ? (
+                                    <Button
+                                      className="full"
+                                      onClick={() =>
+                                        void action("pause", {}, "暂停执行")
+                                      }
+                                    >
+                                      <Pause />
+                                      暂停并接管
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      className="full"
+                                      primary
+                                      disabled={
+                                        blocked ||
+                                        !plan ||
+                                        plan.invalidated ||
+                                        !!plan.conflict ||
+                                        project.execution.phase === "completed"
+                                      }
+                                      onClick={() =>
+                                        void action("start", {}, "启动执行")
+                                      }
+                                    >
+                                      <Play />
+                                      {plan?.approved
+                                        ? "继续未完成步骤"
+                                        : "确认方案并执行"}
+                                    </Button>
+                                  )}
+                                  <p className="hint">
+                                    执行前先展示操作预告，完成后记录真实结果。
+                                  </p>
+                                </div>
+                              </>
+                            )}
+                            {useAI && project.mode === "edit" && (
+                              <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
+                                {editorTaskCapability.data?.enabled && (
+                                  <span className="block">
+                                    自动剪辑方案会保存为任务，可暂停和重开；勾选自动字幕时使用当前整体预览流程。
+                                  </span>
+                                )}
+                                确认后可直接播放、手动修改或导出成片。
+                                <button
+                                  className="ml-1 underline underline-offset-4"
+                                  onClick={() => openEditorTool("captions")}
+                                >
+                                  校对与翻译字幕
+                                </button>
                               </p>
                             )}
-                          {assistantControls}
-                          {assistantAbort.current && busy && !operation && (
-                            <Button
-                              onClick={() => assistantAbort.current?.abort()}
-                            >
-                              停止准备
-                            </Button>
-                          )}
+                            {useAI && project.mode === "edit" && (
+                              <section
+                                className="assistant-run"
+                                aria-label="AI 处理进度"
+                                aria-live="polite"
+                              >
+                                {!!assistantProgress.length && (
+                                  <ol>
+                                    {assistantProgress.map((item, index) => (
+                                      <li key={index}>
+                                        <strong>{item.detail}</strong>
+                                        {item.model && (
+                                          <span>
+                                            {item.provider} · {item.model}
+                                          </span>
+                                        )}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                )}
+
+                                {assistantError && (
+                                  <p className="warning" role="alert">
+                                    {assistantError}
+                                  </p>
+                                )}
+                                {assistantError && (
+                                  <p className="muted small">
+                                    已保留目标和功能选择。调整后点击生成可手动重试。
+                                  </p>
+                                )}
+                              </section>
+                            )}
+                            {(assistantProposal?.assistantReport ||
+                              project.history
+                                .slice()
+                                .reverse()
+                                .find((h) => h.assistantReport)
+                                ?.assistantReport) && (
+                              <div>
+                                {!assistantProposal && (
+                                  <p className="hint">
+                                    上次已确认的方案记录；后续编辑以当前时间线为准。
+                                  </p>
+                                )}
+                                <AssistantReportView
+                                  compact
+                                  report={
+                                    (assistantProposal?.assistantReport ||
+                                      project.history
+                                        .slice()
+                                        .reverse()
+                                        .find((h) => h.assistantReport)
+                                        ?.assistantReport)!
+                                  }
+                                />
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      )}
-                  </aside>
+                      ) : null}
+                      {!executionActive &&
+                        !inlineReview &&
+                        rightTab === "ai" &&
+                        (project.mode !== "edit" || advancedAssistant) && (
+                          <div className="assistant-primary-action">
+                            {project.mode === "edit" &&
+                              !project.clips.length && (
+                                <p className="assistant-action-hint">
+                                  尚无时间线素材。点击开始可直接导入。
+                                </p>
+                              )}
+                            {project.mode === "edit" &&
+                              useAI &&
+                              project.clips.length > 0 &&
+                              ((aiAutoCut && !planModel?.ready) ||
+                                (aiSubtitles &&
+                                  !boot?.aiSpeechTask?.ready)) && (
+                                <p className="assistant-action-hint">
+                                  所选任务还需配置模型或授权。点击开始可打开 App
+                                  的 AI 设置。
+                                </p>
+                              )}
+                            {assistantControls}
+                            {assistantAbort.current && busy && !operation && (
+                              <Button
+                                onClick={() => assistantAbort.current?.abort()}
+                              >
+                                停止准备
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                    </aside>
+                  </section>
                 </div>
                 <Timeline
                   operation={canvasOperation}
@@ -3696,7 +3917,7 @@ export default function App() {
         </span>
         <span className="status-spacer" />
       </footer>
-      {error && (
+      {error && !(page === "projects" && newProjectOpen) && (
         <div className="toast error-toast" role="alert">
           <AlertCircle />
           <span>{error}</span>

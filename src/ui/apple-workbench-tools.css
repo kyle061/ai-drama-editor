@@ -1,0 +1,728 @@
+:where(:root[data-workbench-theme="apple"]) .studio-tool,
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog {
+  --tool-ground: #f5f5f7;
+  --tool-pearl: #fafafc;
+  --tool-panel: var(--panel);
+  --tool-line: var(--line);
+  --tool-text: var(--text);
+  --tool-muted: var(--muted);
+  --tool-accent: var(--accent);
+  --tool-focus: #0071e3;
+  --tool-success: var(--studio-success, #286855);
+  color: var(--tool-text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .studio-tool {
+  gap: 12px;
+  padding: 16px;
+  max-width: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .workspace-tool-content {
+  min-width: 0;
+  scrollbar-color: var(--line) transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-page-title {
+  margin: 0;
+  font-size: clamp(24px, 4vw, 40px);
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.32px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-action-bar,
+:where(:root[data-workbench-theme="apple"]) .settings-toolbar,
+:where(:root[data-workbench-theme="apple"]) .tool-reference-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool .tool-action-bar .button {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 14px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .studio-tool .tool-action-bar .button {
+  padding-inline: 8px;
+  font-size: 13px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-hint,
+:where(:root[data-workbench-theme="apple"]) .tool-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-empty {
+  padding: 12px 0;
+  border-block-start: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-list-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-list-section > :is(h2, h3), :where(:root[data-workbench-theme="apple"]) .tool-form-section > h2 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-disclosures {
+  border-radius: 11px;
+  background: var(--tool-pearl);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .tool-disclosures {
+  padding-inline: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool .tool-disclosure {
+  min-width: 0;
+  margin: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-disclosures > .tool-disclosure + .tool-disclosure {
+  border-top: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool .tool-disclosure > summary {
+  cursor: pointer;
+  color: var(--tool-text);
+  font-size: 13px;
+  padding-block: 12px;
+  min-height: 40px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .tool-disclosure.embedded-speech-options {
+  padding-block-start: 0;
+  margin-block-start: 0;
+  border-color: var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .embedded-speech-options > summary {
+  margin-bottom: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool .tool-disclosure[open] > summary {
+  color: var(--tool-accent);
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-form-section {
+  display: grid;
+  gap: 8px;
+  padding: 4px 0 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr));
+  gap: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-field-grid > label,
+:where(:root[data-workbench-theme="apple"]) .tool-add-caption > label,
+:where(:root[data-workbench-theme="apple"]) .studio-export-config > label {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-field-grid input,
+:where(:root[data-workbench-theme="apple"]) .tool-field-grid select,
+:where(:root[data-workbench-theme="apple"]) .tool-add-caption input,
+:where(:root[data-workbench-theme="apple"]) .studio-export-config select {
+  width: 100%;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-inline-field select {
+  width: auto;
+  min-width: 5rem;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-follow-toolbar {
+  padding-block: 8px;
+  margin-block-end: 0;
+  background: var(--tool-panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-follow-toolbar [aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--tool-accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-row textarea,
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .tool-add-caption input,
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool select,
+:where(:root[data-workbench-theme="apple"]) .studio-reference-tool .trend-form :is(input, select, textarea),
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-form :is(input:not([type="checkbox"]), select),
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .assignment-grid :is(input, select),
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog :is(input, select) {
+  color: var(--tool-text);
+  background: var(--tool-panel);
+  border-color: var(--tool-line);
+  border-radius: var(--studio-radius);
+  padding: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool :is(.caption-table, .caption-header, .caption-row) {
+  border-color: var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-header {
+  background: var(--tool-ground);
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .studio-caption-tool .caption-row {
+  gap: 8px;
+  padding: 12px 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .studio-caption-tool .caption-row[aria-current="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--tool-accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-field-label {
+  font-size: 12px;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .caption-seek {
+  color: var(--tool-accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .proof-label {
+  margin-top: 4px;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-caption-tool .add-caption {
+  border-color: var(--tool-line);
+  margin-top: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-add-caption {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .tool-add-caption {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .tool-add-caption > .button {
+  grid-column: 2;
+  justify-self: start;
+}
+
+:where(:root[data-workbench-theme="apple"]) .settings-toolbar {
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-block-end: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .settings-toolbar {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  padding: 0 0 8px;
+  background: var(--tool-panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-switch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--tool-ground);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-switch > button {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tool-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-switch > button:hover:enabled,
+:where(:root[data-workbench-theme="apple"]) .tool-switch > button[aria-pressed="true"] {
+  color: var(--tool-text);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-switch > button[aria-pressed="true"] {
+  background: var(--tool-panel);
+  color: var(--tool-accent);
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .settings-toolbar > .button {
+  min-height: 36px;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-success {
+  margin: 0;
+  padding: 4px 0;
+  color: var(--tool-success);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-layout {
+  gap: 24px;
+  padding-top: 0;
+  border: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-main {
+  min-width: 0;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--tool-panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .studio-settings-tool .settings-main {
+  padding: 12px 0 0;
+  border-radius: 0;
+  border-block-start: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-main .section-heading {
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-main .section-heading h2 {
+  font-size: 17px;
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-main .outlined-tag {
+  padding: 0;
+  border: 0;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-form,
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .assignment-grid {
+  gap: 12px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .settings-form label,
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .assignment-grid label {
+  color: var(--tool-muted);
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .provider-nav button {
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--tool-muted);
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .provider-nav button:hover:enabled {
+  color: var(--tool-text);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .provider-nav button.active {
+  color: var(--tool-accent);
+  background: var(--accent-soft);
+}
+
+:where(:root[data-workbench-theme="apple"]) .workspace-tool-panel .studio-settings-tool .provider-nav {
+  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .connection-dot.configured {
+  background: var(--tool-success);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .provider-permissions {
+  border-top: 1px solid var(--tool-line);
+  padding-block: 8px 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .ai-model-status {
+  margin: 0;
+  border-color: var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool :is(.hint, .info-note), :where(:root[data-workbench-theme="apple"]) .studio-reference-tool .trend-form label {
+  color: var(--tool-muted);
+  margin-block: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-settings-tool .info-note {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--tool-ground);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .tool-load-error {
+  color: var(--tool-text, var(--text));
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-search {
+  display: flex;
+  align-items: center;
+  flex: 1 1 165px;
+  min-width: 0;
+  gap: 8px;
+  padding-inline: 8px 4px;
+  border: 1px solid var(--tool-line);
+  border-radius: 11px;
+  background: var(--tool-pearl);
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-search > svg {
+  flex: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-tool .tool-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding-inline: 0 4px;
+  border-radius: 0;
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-search:focus-within {
+  outline: 2px solid var(--tool-focus);
+  outline-offset: 1px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-meta {
+  justify-content: space-between;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-meta a,
+:where(:root[data-workbench-theme="apple"]) .tool-reference-list .trend-row a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tool-accent);
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-reference-tool .reference-sources {
+  border-block: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-reference-tool .reference-sources p {
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-list .trend-row {
+  border-color: var(--tool-line);
+  padding: 12px 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-list .trend-row :is(p, h3) {
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-list .trend-row p {
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-reference-list .trend-row h3 {
+  color: var(--tool-text);
+  margin-bottom: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-list > li + li {
+  border-top: 1px solid var(--tool-line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-delivery,
+:where(:root[data-workbench-theme="apple"]) .tool-job {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-delivery > svg {
+  color: var(--tool-muted);
+  flex: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-job .job-icon {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--tool-muted);
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-job .job-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-job .job-icon.completed {
+  color: var(--tool-success);
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-body {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 100px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-body :is(span, time) {
+  color: var(--tool-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-body time {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(:root[data-workbench-theme="apple"]) .tool-record-body progress {
+  width: 100%;
+  accent-color: var(--tool-accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .modal.studio-export-dialog {
+  width: calc(100vw - 24px);
+  max-width: 820px;
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+  border-color: var(--tool-line);
+  border-radius: 18px;
+  background: var(--tool-panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog > .modal-body {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 26px);
+  padding: clamp(12px, 3vw, 24px);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog .modal-body > header,
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog .modal-actions {
+  flex-shrink: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog .modal-body > header h2 {
+  color: var(--tool-text);
+  font-size: 21px;
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-content {
+  overflow: auto;
+  min-height: 0;
+  padding: 4px 2px 2px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-summary strong {
+  color: var(--tool-text);
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-preview,
+:where(:root[data-workbench-theme="apple"]) .studio-export-config {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-stage {
+  display: grid;
+  place-items: center;
+  min-height: 112px;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 11px;
+  overflow: hidden;
+  background: #000000;
+  color: #cccccc;
+  text-align: center;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-stage p {
+  margin: 0;
+  padding: 12px;
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-stage img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: 250px;
+  object-fit: contain;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-preview .tool-inline-field input {
+  width: 80px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-specs {
+  display: grid;
+  margin: 0;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 11px;
+  background: var(--tool-ground);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-specs > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-specs dt {
+  color: var(--tool-muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-specs dd {
+  margin: 0;
+  text-align: right;
+  color: var(--tool-text);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-config > .button {
+  justify-self: start;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-export-dialog .modal-actions {
+  border-color: var(--tool-line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .studio-export-dialog .modal-actions > .button.primary {
+  padding-inline: 16px;
+  border-radius: 9999px;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-tool, .studio-export-dialog)
+  :is(
+    summary,
+    input:not(.tool-search > input),
+    select,
+    textarea
+  ):focus-visible {
+  outline: 2px solid var(--tool-focus);
+  outline-offset: 1px;
+}
+
+@media (max-width: 640px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-export-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-export-stage {
+    max-height: 180px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-export-stage img {
+    max-height: 180px;
+  }
+}
+
+@media (max-width: 380px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-tool:not(.embedded-captions) .tool-add-caption {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .tool-add-caption > .button {
+    justify-self: start;
+  }
+}

@@ -49,6 +49,7 @@ import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 import "./timeline-action-motion.css";
 import "./timeline-workspace.css";
+import "./apple-timeline-workspace.css";
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
 const rulerSteps = [
   0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600,
@@ -623,12 +624,9 @@ export function Timeline(p: Props) {
       <div className="timeline-toolbar">
         <div className="timeline-heading">
           <h2>时间线</h2>
-          <div className="timeline-timecode mono">
-            <span title="播放位置">{short(p.playhead)}</span>
-            <span className="timeline-total" title="时间线总时长">
-              / {short(duration)}
-            </span>
-          </div>
+          <span className="timeline-total mono" title="时间线总时长">
+            {short(duration)}
+          </span>
         </div>
         <div className="timeline-tools" role="group" aria-label="编辑工具">
           <div
@@ -813,7 +811,13 @@ export function Timeline(p: Props) {
       <div className="timeline-layout">
         <div className="track-labels" style={{ overflow: "hidden" }}>
           <div style={{ transform: `translateY(${-scrollY}px)` }}>
-            <div className="track-label-ruler">轨道</div>
+            <div className="track-label-ruler timeline-timecode mono">
+              <span
+                className="timeline-timecode-indicator"
+                aria-hidden="true"
+              />
+              <span title="播放位置">{short(p.playhead)}</span>
+            </div>
             {lanes.map(({ track, layer }) => {
               const clips = p.project.clips.filter((c) =>
                   matches(c, track, layer),

@@ -1,27 +1,23 @@
 .workflow-nav {
-  min-width: 0;
   display: flex;
+  align-items: stretch;
   flex-wrap: wrap;
   gap: 4px;
 }
 
 .workflow-nav > button {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding-inline: 12px;
+  min-height: 40px;
+  padding: 4px 12px;
   border: 1px solid transparent;
-  border-radius: var(--studio-radius);
+  border-radius: 8px;
   background: transparent;
   color: var(--muted);
   font-size: 13px;
   font-weight: 500;
   text-align: start;
-  transition:
-    background-color 140ms ease-out,
-    color 140ms ease-out,
-    border-color 140ms ease-out;
 }
 
 .workflow-nav > button:hover:enabled {
@@ -30,17 +26,15 @@
 }
 
 .workflow-nav > button[aria-pressed="true"] {
-  border-color: var(--line);
-  background: var(--panel);
-  color: var(--text);
-}
-
-.workflow-nav > button[aria-pressed="true"] > svg {
-  color: var(--mint);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .workflow-nav > button > svg {
-  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.5;
+  flex: none;
 }
 
 .workflow-nav > button > span:not(.admin-unsaved) {
@@ -50,15 +44,20 @@
   font-variant-numeric: tabular-nums;
 }
 
-.production-page .production-page-heading {
-  margin-bottom: 12px;
+.production-page {
+  --production-error: #a12125;
+  --production-warning: #704b00;
 }
 
-.production-page-heading > div,
-.production-setup-intro > div,
-.production-setup-inputs > label,
-.production-setup-inputs select {
-  min-width: 0;
+.production-page .production-page-heading {
+  margin: 0 0 24px;
+}
+
+.production-page > .production-page-heading h1 {
+  font-weight: 600;
+  font-size: clamp(24px, 4vw, 40px);
+  line-height: 1.1;
+  letter-spacing: -0.32px;
 }
 
 .production-page-heading p {
@@ -68,24 +67,18 @@
 }
 
 .production-toolbar,
-.production-setup-intro,
 .production-setup-footer {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
 }
 
 .production-toolbar {
-  align-items: center;
-  margin-bottom: 16px;
+  justify-content: space-between;
+  margin-bottom: 24px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--line);
-}
-
-.production-toolbar > button {
-  margin-left: auto;
 }
 
 .production-setup,
@@ -93,9 +86,8 @@
 .production-page .production-history {
   min-width: 0;
   border: 1px solid var(--line);
-  border-radius: var(--studio-radius-lg, 12px);
+  border-radius: 18px;
   background: var(--panel);
-  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
 }
 
 .production-page [hidden].production-layout,
@@ -108,15 +100,63 @@
 }
 
 .production-setup {
-  padding: 20px;
+  display: grid;
+  grid-template-columns: minmax(190px, 0.9fr) minmax(0, 1.8fr);
+}
+
+.production-setup-intro,
+.production-setup-body {
+  min-width: 0;
+  padding: clamp(24px, 3vw, 48px);
 }
 
 .production-setup-intro {
-  margin-bottom: 16px;
+  background: #fafafc;
+  border-inline-end: 1px solid var(--line);
+  border-start-start-radius: 17px;
+  border-end-start-radius: 17px;
+}
+
+.production-setup-intro h2 {
+  margin: 0 0 8px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.production-setup-intro p {
+  margin: 0 0 16px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 
 .production-setup-inputs {
-  max-width: 460px;
+  max-width: 440px;
+}
+
+.production-model-fields {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.production-model-fields :is(input, select, textarea),
+.production-setup-inputs select {
+  width: 100%;
+  min-width: 0;
+}
+
+.production-model-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+  gap: 12px;
+}
+
+.production-model-options > label {
+  align-content: start;
+  min-width: 0;
 }
 
 .production-page .production-tag {
@@ -127,16 +167,17 @@
 
 .production-setup-footer {
   align-items: flex-end;
-  margin-top: 16px;
+  margin-top: 20px;
 }
 
 .production-setup-footer .production-start-help {
-  flex: 1 1 210px;
+  flex: 1 1 200px;
   margin-top: 0;
 }
 
 .production-setup-footer > .button.primary {
-  margin-left: auto;
+  margin-inline-start: auto;
+  border-radius: 9999px;
 }
 
 .production-template-options {
@@ -147,21 +188,25 @@
 
 .production-template-options > summary {
   width: fit-content;
+  min-height: 32px;
+  padding-block: 4px;
   cursor: pointer;
   color: var(--muted);
   font-size: 13px;
 }
 
 .production-template-options > div {
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .production-page .production-task {
   padding: 12px 16px;
+  border-inline-start: 3px solid transparent;
 }
 
 .production-page .production-task.selected {
-  background: var(--surface);
+  border-inline-start-color: transparent;
+  background: var(--accent-soft);
   box-shadow: none;
 }
 
@@ -173,22 +218,25 @@
   outline-offset: -2px;
 }
 
-.production-page .production-task.selected strong {
-  color: var(--mint);
-}
-
 .production-page .production-task:last-child {
   border-bottom: none;
 }
 
 .production-page .production-task strong,
 .production-page .production-task-detail h2 {
+  color: var(--text);
   overflow-wrap: anywhere;
+}
+
+.production-page .production-task-detail h2 {
+  font-weight: 600;
 }
 
 .production-page .production-node-icon {
   width: 24px;
   height: 24px;
+  border-radius: 5px;
+  background: var(--surface);
 }
 
 .production-page .production-nodes {
@@ -196,7 +244,7 @@
 }
 
 .production-page .production-node {
-  padding: 12px 0;
+  padding: 16px 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -206,132 +254,247 @@
   border-top: 1px solid var(--line);
 }
 
-:is(.production-page, .admin-workspace)
-  :is(input:not([type="checkbox"]), select, textarea) {
-  max-width: 100%;
-  padding: 8px;
-  border-color: var(--line);
-  border-radius: var(--studio-radius);
-  background: var(--bg);
+.production-alert {
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, var(--line));
+  border-inline-start: 3px solid currentColor;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.production-alert,
+.production-error-text {
+  color: var(--production-error);
+}
+
+.production-alert-warning,
+.production-warning-text {
+  color: var(--production-warning);
+}
+
+.production-page
+  :is(.production-state.succeeded, .succeeded .production-node-icon) {
+  color: var(--studio-success, #286855);
+}
+
+.production-page
+  :is(
+    .production-state.waiting_approval,
+    .waiting_approval .production-node-icon
+  ) {
+  color: var(--production-warning);
+}
+
+.production-page :is(.production-state.failed, .failed .production-node-icon) {
+  color: var(--production-error);
+}
+
+.production-page
+  :is(.production-state.running, .running .production-node-icon) {
   color: var(--text);
 }
 
 :is(.production-page, .admin-workspace)
+  :is(input:not([type="checkbox"]), select, textarea) {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-color: var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+}
+
+:is(.production-page, .admin-workspace)
   :is(input, select, textarea, summary):focus-visible {
-  outline: 2px solid var(--mint);
+  outline: 2px solid #0071e3;
   outline-offset: 1px;
 }
 
 .workspace-tool-panel .production-page {
-  padding: 12px;
+  padding: 16px;
+}
+
+.workspace-tool-panel .production-toolbar {
+  margin-bottom: 16px;
+}
+
+.workspace-tool-panel .production-toolbar .workflow-nav {
+  flex: 1 1 168px;
+}
+
+.workspace-tool-panel .production-toolbar > .button {
+  min-height: 32px;
+  padding-inline: 8px;
+}
+
+.workspace-tool-panel .production-page-heading {
+  display: none;
 }
 
 .workspace-tool-panel .production-setup,
 .workspace-tool-panel .production-task-detail {
   border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
-.workspace-tool-panel .production-setup {
+.workspace-tool-panel .production-setup,
+.workspace-tool-panel .production-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace-tool-panel :is(.production-setup-intro, .production-setup-body) {
   padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.workspace-tool-panel .production-setup-intro {
+  margin-bottom: 12px;
+}
+
+.workspace-tool-panel .production-setup-intro h2 {
+  font-size: 17px;
+}
+
+.workspace-tool-panel .production-setup-intro p {
+  margin-bottom: 8px;
 }
 
 .workspace-tool-panel .production-page .workflow-nav > button {
-  padding-inline: 8px;
+  min-height: 32px;
+  gap: 4px;
+  padding-inline: 6px;
 }
 
 .admin-workspace {
-  --admin-margin: clamp(16px, 3vw, 40px);
-  --admin-max-width: 1360px;
+  --admin-margin: clamp(16px, 4vw, 64px);
+  --admin-max-width: 1320px;
+  color: var(--text);
 }
 
 .admin-workspace .admin-header {
-  min-height: 80px;
-  padding: 16px
+  min-height: 104px;
+  padding: 24px
     max(var(--admin-margin), calc((100vw - var(--admin-max-width)) / 2));
+  border-bottom: 1px solid var(--line);
   background: var(--panel);
 }
 
 .admin-workspace .admin-header h1 {
-  margin-bottom: 4px;
-  font-size: 22px;
+  margin-bottom: 8px;
+  font-size: clamp(24px, 4vw, 40px);
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.32px;
 }
 
 .admin-header-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  flex-shrink: 0;
 }
 
 .admin-workspace .admin-main {
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-columns: minmax(168px, 196px) minmax(0, 1fr);
   align-items: start;
-  gap: 24px;
+  gap: 32px;
   width: min(calc(100% - var(--admin-margin) * 2), var(--admin-max-width));
   max-width: none;
   padding: 24px 0;
 }
 
-.admin-workspace .admin-navigation {
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--studio-radius-lg, 12px);
-  background: var(--panel);
-  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
-}
-
 .admin-workspace .admin-nav {
   display: grid;
-  align-items: stretch;
   gap: 4px;
   margin: 0;
 }
 
-.admin-workspace .admin-nav > button[aria-pressed="true"] {
-  background: var(--surface);
+.admin-workspace .admin-nav > button {
+  justify-content: flex-start;
+  min-width: 0;
 }
 
 .admin-unsaved {
   width: 6px;
   height: 6px;
-  margin-left: auto;
+  margin-inline-start: auto;
   border-radius: 50%;
-  background: var(--mint);
+  background: var(--accent);
 }
 
 .admin-workspace .admin-boundary {
-  margin: 8px 4px 0;
-  padding: 8px 4px 4px;
+  margin: 12px 0 0;
+  padding: 12px;
   border: 0;
   border-top: 1px solid var(--line);
   font-size: 12px;
+  line-height: 1.55;
 }
 
 .admin-workspace .admin-content {
   min-width: 0;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--studio-radius-lg, 12px);
+  padding: clamp(24px, 3vw, 48px);
+  border-radius: 18px;
   background: var(--panel);
-  box-shadow: var(--glass-highlight, inset 0 0.5px 0 rgba(255, 255, 255, 0.08));
 }
 
 .admin-workspace .admin-section-heading {
+  align-items: flex-start;
   min-width: 0;
-  margin: 0 0 16px;
+  margin: 0 0 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.admin-workspace .admin-section-heading h2 {
+  margin-bottom: 4px;
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.admin-workspace :is(.button, input, select, textarea) {
+  border-color: var(--line);
+  color: var(--text);
+  background: var(--panel);
+}
+
+.admin-workspace .button:hover:enabled,
+.admin-workspace a.button:hover {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.admin-workspace .button.primary {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.admin-workspace .button.primary:hover:enabled {
+  color: #fff;
+  background: color-mix(in srgb, var(--accent) 86%, var(--text));
+  border-color: var(--accent);
 }
 
 .admin-workspace .admin-source {
-  margin-bottom: 12px;
-  padding: 16px;
-  border-radius: var(--studio-radius);
+  margin-bottom: 16px;
+  padding: 16px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
 }
 
 .admin-workspace .admin-source legend {
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding-inline: 4px;
+  padding-inline: 0 8px;
   font-weight: 600;
 }
 
@@ -342,6 +505,19 @@
 
 .admin-workspace .admin-source-actions {
   margin: 12px 0 8px;
+}
+
+.admin-workspace
+  :is(.admin-source-actions, .admin-record-controls)
+  > label.row {
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+}
+
+.admin-workspace .admin-source-actions input[type="checkbox"] {
+  margin: 0;
 }
 
 .admin-workspace .admin-save {
@@ -388,8 +564,9 @@
 .admin-workspace .admin-record-form {
   margin: 0;
   padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--studio-radius);
+  border: 0;
+  border-radius: 11px;
+  background: #fafafc;
 }
 
 .admin-workspace .admin-record-form .admin-form-grid {
@@ -398,10 +575,24 @@
 
 .admin-workspace .admin-record-form h3 {
   margin: 0 0 12px;
+  font-weight: 500;
 }
 
 .admin-workspace .admin-record {
   padding: 12px 0;
+}
+
+.admin-workspace :is(.admin-error, .admin-source-error) {
+  color: #a12125;
+}
+
+.admin-workspace .admin-error {
+  margin-bottom: 16px;
+  border-color: color-mix(in srgb, currentColor 32%, var(--line));
+}
+
+.admin-workspace .admin-notice {
+  color: var(--studio-success, #286855);
 }
 
 .admin-workspace .admin-audit {
@@ -416,9 +607,20 @@
 }
 
 @media (max-width: 760px) {
-  .admin-workspace .admin-main {
+  .admin-workspace .admin-main,
+  .production-setup {
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 0;
+  }
+
+  .production-setup-intro {
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 17px 17px 0 0;
+  }
+
+  .admin-workspace .admin-main {
+    gap: 16px;
     padding-top: 12px;
   }
 
@@ -428,7 +630,7 @@
 
   .admin-workspace .admin-boundary {
     margin-top: 8px;
-    padding-top: 8px;
+    padding: 8px 0 0;
   }
 }
 
@@ -440,19 +642,12 @@
   }
 
   .admin-workspace .admin-content,
-  .production-setup {
-    padding: 12px;
+  .production-setup-intro,
+  .production-setup-body {
+    padding: 16px;
   }
 
   .admin-workspace .admin-nav > button {
-    flex: 1 1 110px;
-    justify-content: center;
     padding-inline: 8px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .workflow-nav > button {
-    transition: none;
   }
 }
