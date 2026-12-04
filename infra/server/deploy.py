@@ -164,16 +164,16 @@ def prune_release_caches(releases, protected=(), keep=1):
         resolved = entry.resolve()
         if resolved in protected_resolved:
             continue
-        # Always remove .npm-cache from non-active releases.
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            mtime = 0
+        # Always remove .npm-cache from non-active releases (after reading mtime so directory mtime isn't clobbered).
         shutil.rmtree(entry / '.npm-cache', ignore_errors=True)
         # Remove orphaned failed/incomplete releases immediately.
         if entry.name.startswith('github-') and not (entry / '.github-deploy.json').is_file():
             shutil.rmtree(entry, ignore_errors=True)
             continue
-        try:
-            mtime = entry.stat().st_mtime
-        except OSError:
-            mtime = 0
         completed.append((mtime, entry))
     completed.sort(key=lambda item: item[0], reverse=True)
     for _, old_release in completed[keep:]:
