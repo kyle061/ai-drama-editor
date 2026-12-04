@@ -1,9 +1,18 @@
+import type { SnapshotEntry } from "../motion/versions.js";
+
 export interface MotionPackageMedia {
   file: string;
   name: string;
   kind: "video" | "image" | "audio";
   bytes: number;
   sha256: string;
+}
+
+export type MotionPackageVersion = Pick<SnapshotEntry, "id" | "reason" | "createdAt">;
+
+export interface MotionPackageVersionTarget {
+  id: string;
+  tag: string;
 }
 
 export interface MotionPackagePreview {
@@ -15,4 +24,5 @@ export interface MotionPackagePreview {
   fps: number;
   nameConflict: boolean;
   media: MotionPackageMedia[];
+  versions: MotionPackageVersion[];
 }

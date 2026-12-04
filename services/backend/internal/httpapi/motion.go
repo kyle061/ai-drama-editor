@@ -17,11 +17,12 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 
 	mux.HandleFunc("POST /api/v1/motion/packages/{action}", protect(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
-			ID        string            `json:"id"`
-			ProjectID string            `json:"projectId,omitempty"`
-			Tag       string            `json:"tag,omitempty"`
-			Builtins  map[string]string `json:"builtins,omitempty"`
-			Digest    string            `json:"digest,omitempty"`
+			ID        string                        `json:"id"`
+			ProjectID string                        `json:"projectId,omitempty"`
+			Tag       string                        `json:"tag,omitempty"`
+			Builtins  map[string]string             `json:"builtins,omitempty"`
+			Digest    string                        `json:"digest,omitempty"`
+			Versions  []motion.PackageVersionTarget `json:"versions,omitempty"`
 		}
 		if err := decode(w, r, &input); err != nil {
 			write(w, 422, map[string]string{"code": "motion_package_input", "error": "工程包请求无效"})
@@ -34,7 +35,7 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		switch r.PathValue("action") {
 		case "export":
 			var title string
-			title, err = store.ExportPackage(ctx, input.ID, input.ProjectID, input.Tag, input.Builtins)
+			title, err = store.ExportPackage(ctx, input.ID, input.ProjectID, input.Tag, input.Builtins, input.Versions)
 			value = map[string]string{"title": title}
 		case "preview":
 			value, err = store.PreviewPackage(ctx, input.ID)

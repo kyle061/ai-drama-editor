@@ -55,7 +55,7 @@ import {
 
 import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
-import type { MotionPackageMedia, MotionPackagePreview } from "../shared/motionProjectPackage.js";
+import type { MotionPackageMedia, MotionPackagePreview, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { composePhotoStory, type PhotoStoryInput, type PhotoStoryTiming } from "../shared/photoStory.js";
 
 export interface MotionProjectMeta {
@@ -110,6 +110,13 @@ const MAX_REDIRECT_HOPS = 3;
 
 function motionTimelineTag(raw: string): string {
   return `"${crypto.createHash("sha256").update(raw).digest("hex")}"`;
+}
+
+function validatePortableTimeline(input: unknown) {
+  const timeline = TimelineSchema.parse(input);
+  const invalid = validateTimeline(timeline).issues.find((issue) => issue.severity === "error");
+  if (invalid) throw new Error(invalid.message);
+  return timeline;
 }
 
 export const ALLOWED_MEDIA_EXTENSIONS = new Set([
@@ -639,9 +646,11 @@ const photoStoryInput = z.object({
 
 export interface MotionGoBackendAdapter {
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
-  exportProjectPackage?(input: { id: string; projectId: string; tag: string; builtins: Record<string, string> }): Promise<{ title: string }>;
+  exportProjectPackage?(input: {
+    id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
+  }): Promise<{ title: string }>;
   previewProjectPackage?(id: string, signal: AbortSignal): Promise<{
-    media: MotionPackageMedia[]; timeline: unknown; digest: string;
+    media: MotionPackageMedia[]; timeline: unknown; digest: string; versions: unknown[];
   }>;
   importProjectPackage?(id: string, digest: string): Promise<{
     project: MotionProjectMeta; index: { activeProjectId: string; projects: MotionProjectMeta[] };
@@ -1535,27 +1544,39 @@ export class MotionWorkspaceService {
     return { id, stage };
   }
 
-  private async prepareProjectPackage(tag?: string) {
+  private async prepareProjectPackage(tag: string | undefined, includeVersions: boolean, expectedProjectId?: string) {
     const pack = this.goBackend?.exportProjectPackage;
     if (!pack) throw new Error("本机工程打包服务未就绪。");
     const { id, stage } = await this.createPackageStage();
     try {
       const result = await this.enqueueWrite(async () => {
         const saved = await this.readTimeline();
-        if (tag !== saved.tag) throw new Error("工程已更新，请重新载入后再打包。");
-        const timeline = TimelineSchema.parse(saved.timeline);
-        const sources = new Set([
+        const { activeProjectId: projectId } = await this.readProjectsIndex();
+        if (tag !== saved.tag || (expectedProjectId && expectedProjectId !== projectId)) {
+          throw new Error("工程已更新，请重新载入后再打包。");
+        }
+        const versions: MotionPackageVersionTarget[] = [];
+        const timelines = [TimelineSchema.parse(saved.timeline)];
+        if (includeVersions) {
+          const snapshots = (await this.listProjectSnapshots(projectId)).filter((version) => version.projectId === projectId);
+          for (const snapshot of snapshots) {
+            const version = await this.readSnapshot(snapshot.id, projectId);
+            versions.push({ id: snapshot.id, tag: version.tag });
+            timelines.push(version.timeline);
+          }
+        }
+        const sources = new Set(timelines.flatMap((timeline) => [
           ...timeline.audioTracks.map((audio) => audio.src),
           timeline.beatGrid?.src,
           ...timeline.motionTrack.map(({ sfx }) => sfx && (sfx.src || `/__motion/sfx/${sfx.name}.wav`)),
-        ]);
+        ]));
         const builtins: Record<string, string> = {};
         for (const src of sources) {
           if (!src || !/^\/__motion\/(bgm|sfx)\//.test(src)) continue;
           const file = await this.resolveLocalAssetFile(src);
           if (file) builtins[src] = path.basename(file);
         }
-        return pack({ id, projectId: (await this.readProjectsIndex()).activeProjectId, tag, builtins });
+        return pack({ id, projectId, tag, builtins, versions });
       });
       await fsp.utimes(stage, new Date(), new Date());
       return { id, ...result };
@@ -1580,9 +1601,15 @@ export class MotionWorkspaceService {
     try {
       await pipeline(req, fs.createWriteStream(path.join(stage, "upload.zip"), { flags: "wx", mode: 0o600 }));
       const result = await preview(id, controller.signal);
-      const timeline = TimelineSchema.parse(result.timeline);
-      const invalid = validateTimeline(timeline).issues.find((issue) => issue.severity === "error");
-      if (invalid) throw new Error(invalid.message);
+      const timeline = validatePortableTimeline(result.timeline);
+      const versions = z.array(SnapshotMetaSchema.extend({ timeline: z.unknown() })).parse(result.versions);
+      for (const version of versions) {
+        try {
+          validatePortableTimeline(version.timeline);
+        } catch (error) {
+          throw new Error(`版本「${version.reason}」的时间线无法导入：${error instanceof Error ? error.message : "无效的时间线"}`);
+        }
+      }
       const { projects } = await this.readProjectsIndex();
       await fsp.writeFile(path.join(stage, "approved"), result.digest, { flag: "wx", mode: 0o600 });
       await fsp.unlink(path.join(stage, "upload.zip"));
@@ -1595,6 +1622,7 @@ export class MotionWorkspaceService {
         durationSec: timeline.durationSec,
         nameConflict: projects.some(({ title }) => title.toLowerCase() === timeline.title.toLowerCase()),
         media: result.media,
+        versions: versions.map(({ id, reason, createdAt }) => ({ id, reason, createdAt })),
       };
     } catch (error) {
       await fsp.rm(stage, { recursive: true, force: true });
@@ -2963,30 +2991,44 @@ export class MotionWorkspaceService {
   async listSnapshots(): Promise<SnapshotEntry[]> {
     return this.enqueueWrite(async () => {
       const { activeProjectId } = await this.readProjectsIndex();
-      const files = (await fsp.readdir(this.historyDir))
-        .filter((f) => f.endsWith(".json"))
-        .sort()
-        .reverse();
-      const snapshots: SnapshotEntry[] = [];
-      for (const file of files) {
+      return this.listProjectSnapshots(activeProjectId);
+    });
+  }
+
+  private async listProjectSnapshots(projectId: string) {
+    const scopedDir = path.join(this.projectsDir, projectId, "history");
+    const snapshots = new Map<string, SnapshotEntry>();
+    for (const directory of [scopedDir, this.historyDir]) {
+      const entries = await fsp.readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return [];
+      });
+      for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
         try {
-          const snapshot = SnapshotMetaSchema.parse(JSON.parse(await fsp.readFile(path.join(this.historyDir, file), "utf8")));
-          if (snapshot.projectId && snapshot.projectId !== activeProjectId) continue;
-          snapshots.push(snapshot);
-          if (snapshots.length === 30) break;
+          const snapshot = SnapshotMetaSchema.parse(JSON.parse(await fsp.readFile(path.join(directory, entry.name), "utf8")));
+          if (entry.name !== snapshot.id + ".json" || snapshots.has(snapshot.id)) continue;
+          if (snapshot.projectId !== projectId && (snapshot.projectId || directory === scopedDir)) continue;
+          snapshots.set(snapshot.id, snapshot);
         } catch {
           // One missing or damaged record does not interrupt the version list.
         }
       }
-      return snapshots;
-    });
+    }
+    return [...snapshots.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   }
 
   private async readSnapshot(id: string, projectId: string) {
-    if (!VersionIdSchema.safeParse(id).success) throw new Error("版本标识无效。");
-    const raw = await fsp.readFile(path.join(this.historyDir, `${id}.json`), "utf8").catch(() => {
-      throw new Error("保存的版本已不可用。");
-    });
+    if (!VersionIdSchema.safeParse(id).success || !VersionIdSchema.safeParse(projectId).success) {
+      throw new Error("版本标识无效。");
+    }
+    const file = id + ".json";
+    const raw = await fsp.readFile(path.join(this.projectsDir, projectId, "history", file), "utf8")
+      .catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        return fsp.readFile(path.join(this.historyDir, file), "utf8");
+      })
+      .catch(() => { throw new Error("保存的版本已不可用。"); });
     let data: unknown;
     try {
       data = JSON.parse(raw);
@@ -3472,7 +3514,11 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/project-packages/export" && req.method === "POST") {
-      json(await this.prepareProjectPackage(req.headers["if-match"]));
+      const input = z.object({
+        includeVersions: z.boolean().default(false),
+        projectId: VersionIdSchema.optional(),
+      }).strict().parse(await readBody(req));
+      json(await this.prepareProjectPackage(req.headers["if-match"], input.includeVersions, input.projectId));
       return true;
     }
 

@@ -81,6 +81,7 @@ import {
   SnapshotMetaSchema,
   type SnapshotEntry,
   type VersionComparison,
+  type VersionTarget,
 } from "./versions";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { assertAudioEditAllowed, AudioTrackLockedError, createVideoOriginalAudio } from "./linkedAudio";
@@ -2096,8 +2097,8 @@ export function MotionStudio() {
     if (!headlessRender) void refreshDiskProjects();
   }, [headlessRender, refreshDiskProjects]);
 
-  const getSavedPackageTag = async (): Promise<string> => {
-    if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
+  const getSavedPackageTarget = async (): Promise<VersionTarget> => {
+    if (!activeDiskProjectId || applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
     const queued = pendingSaveRef.current;
     if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
     else await saveDrainRef.current;
@@ -2110,7 +2111,7 @@ export function MotionStudio() {
         typeof data.tag !== "string" || saved !== timelineRef.current) {
       throw new Error("工程已更新，请重新载入后再打包。");
     }
-    return data.tag;
+    return { projectId: activeDiskProjectId, timelineTag: data.tag };
   };
 
   const handleSwitchDiskProject = useCallback(async (projectId: string) => {
@@ -4623,7 +4624,7 @@ export function MotionStudio() {
               </div>
             </div>
             <ProjectPackagesPanel
-              getSavedTag={getSavedPackageTag}
+              getSavedTarget={getSavedPackageTarget}
               onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
               onOpen={(id) => void handleSwitchDiskProject(id)}
             />

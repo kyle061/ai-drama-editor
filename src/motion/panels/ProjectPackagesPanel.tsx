@@ -2,6 +2,7 @@ import { Download, FolderArchive, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { MotionPackagePreview } from "../../shared/motionProjectPackage";
 import { Modal } from "../../ui/Modal";
+import type { VersionTarget } from "../versions";
 
 async function packageRequest<T>(action: string, init: RequestInit): Promise<T> {
   const response = await fetch("/__motion/project-packages/" + action, {
@@ -26,9 +27,9 @@ function formatSize(bytes: number) {
 }
 
 export function ProjectPackagesPanel({
-  getSavedTag, onImported, onOpen,
+  getSavedTarget, onImported, onOpen,
 }: {
-  getSavedTag: () => Promise<string>;
+  getSavedTarget: () => Promise<VersionTarget>;
   onImported: () => Promise<void>;
   onOpen: (id: string) => void;
 }) {
@@ -38,6 +39,7 @@ export function ProjectPackagesPanel({
   const [preview, setPreview] = useState<MotionPackagePreview>();
   const [imported, setImported] = useState<{ id: string; title: string }>();
   const [busy, setBusy] = useState("");
+  const [includeVersions, setIncludeVersions] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => () => {
@@ -49,8 +51,11 @@ export function ProjectPackagesPanel({
     setError("");
     setBusy("正在生成工程包…");
     try {
-      const tag = await getSavedTag();
-      const result = await packageRequest<{ id: string; title: string }>("export", { headers: { "If-Match": tag } });
+      const { timelineTag, projectId } = await getSavedTarget();
+      const result = await packageRequest<{ id: string; title: string }>("export", {
+        headers: { "If-Match": timelineTag, "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId, includeVersions }),
+      });
       const link = document.createElement("a");
       const query = new URLSearchParams({ title: result.title });
       link.href = `/__motion/project-packages/download/${result.id}?${query}`;
@@ -137,6 +142,11 @@ export function ProjectPackagesPanel({
           }}
         />
       </div>
+      <label className="row gap-2">
+        <input type="checkbox" checked={includeVersions} disabled={!!busy}
+          onChange={(event) => setIncludeVersions(event.target.checked)} />
+        包含保存的版本
+      </label>
       {!preview && busy && <p role="status">{busy}</p>}
       {!preview && error && <p className="warning" role="alert">{error}</p>}
       {imported && (
@@ -162,6 +172,21 @@ export function ProjectPackagesPanel({
                   </li>
                 ))}
               </ul>
+            )}
+            {preview.versions.length > 0 && (
+              <details>
+                <summary className="cursor-pointer font-semibold">{preview.versions.length} 个保存的版本</summary>
+                <ul className="projects-list" aria-label="版本清单">
+                  {preview.versions.map((version) => (
+                    <li key={version.id} className="project-row-card">
+                      <strong className="min-w-0 break-all">{version.reason}</strong>
+                      <time dateTime={version.createdAt} className="shrink-0">
+                        {new Date(version.createdAt).toLocaleString("zh-CN")}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
             <p>{preview.nameConflict ? "存在同名项目，新工程将自动编号。" : "工程包将保存到项目列表。"}</p>
             {busy && <p role="status">{busy}</p>}

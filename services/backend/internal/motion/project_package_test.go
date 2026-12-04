@@ -38,7 +38,7 @@ func TestPackageImportKeepsOpenProjectAndWordTiming(t *testing.T) {
 	id := strings.Repeat("a", 32)
 	stage := packageTestStage(t, store, id)
 	tag := `"` + packageSHA(saved) + `"`
-	if _, err := store.ExportPackage(ctx, id, "proj_default", tag, nil); err != nil {
+	if _, err := store.ExportPackage(ctx, id, "proj_default", tag, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(filepath.Join(stage, "export.zip"), filepath.Join(stage, "upload.zip")); err != nil {

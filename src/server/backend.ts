@@ -1,7 +1,7 @@
 // Temporary transport/lifecycle adapter while the existing editor service is
 // migrated. Configuration rules and persistence belong exclusively to Go.
 import type { MotionAssetRecord, MotionProjectMeta } from "./motionWorkspace.js";
-import type { MotionPackageMedia } from "../shared/motionProjectPackage.js";
+import type { MotionPackageMedia, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -390,10 +390,12 @@ export async function startBackend(directory: string) {
     motion: {
       restoreCopiedAsset: (id: string, source: string) =>
         request<{ ok: true; asset: MotionAssetRecord }>("/motion/assets/restore", { id, source }, 175000),
-      exportProjectPackage: (input: { id: string; projectId: string; tag: string; builtins: Record<string, string> }) =>
+      exportProjectPackage: (input: {
+        id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
+      }) =>
         request<{ title: string }>("/motion/packages/export", input, 175000),
       previewProjectPackage: (id: string, signal: AbortSignal) =>
-        request<{ media: MotionPackageMedia[]; timeline: unknown; digest: string }>(
+        request<{ media: MotionPackageMedia[]; timeline: unknown; digest: string; versions: unknown[] }>(
           "/motion/packages/preview", { id }, 175000, signal,
         ),
       importProjectPackage: (id: string, digest: string) =>

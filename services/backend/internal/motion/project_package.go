@@ -46,16 +46,18 @@ type PackageMedia struct {
 }
 
 type packageManifest struct {
-	Format      string         `json:"format"`
-	TimelineSHA string         `json:"timelineSha256"`
-	Media       []PackageMedia `json:"media"`
+	Format      string               `json:"format"`
+	TimelineSHA string               `json:"timelineSha256"`
+	Media       []PackageMedia       `json:"media"`
+	Versions    []packageVersionFile `json:"versions,omitempty"`
 }
 
 type PackagePreview struct {
-	Project  ProjectMeta     `json:"project"`
-	Timeline json.RawMessage `json:"timeline"`
-	Digest   string          `json:"digest"`
-	Media    []PackageMedia  `json:"media"`
+	Project  ProjectMeta      `json:"project"`
+	Timeline json.RawMessage  `json:"timeline"`
+	Digest   string           `json:"digest"`
+	Media    []PackageMedia   `json:"media"`
+	Versions []packageVersion `json:"versions"`
 }
 
 type PackageImport struct {
@@ -233,7 +235,7 @@ func copyPackageBytes(ctx context.Context, dest io.Writer, src io.Reader, size i
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func (s *Store) ExportPackage(ctx context.Context, id, projectID, tag string, builtins map[string]string) (string, error) {
+func (s *Store) ExportPackage(ctx context.Context, id, projectID, tag string, builtins map[string]string, versions []PackageVersionTarget) (string, error) {
 	stage, err := s.packageStage(id)
 	if err != nil {
 		return "", err
@@ -260,8 +262,12 @@ func (s *Store) ExportPackage(ctx context.Context, id, projectID, tag string, bu
 	archive := zip.NewWriter(out)
 	manifest := packageManifest{Format: "motion-package-1", Media: []PackageMedia{}}
 	mapped := make(map[string]PackageMedia)
+	documentLimit := 2 * maxPackageJSON
+	if len(versions) != 0 {
+		documentLimit = maxPackageDocuments
+	}
 	var total int64
-	timeline, err := rewritePackageTimeline(raw, func(src, required string) (string, error) {
+	resolve := func(src, required string) (string, error) {
 		if asset := mapped[src]; asset.File != "" {
 			if !packageKindMatches(required, asset.Kind) {
 				return "", errors.New("素材类型与时间线引用不匹配")
@@ -281,7 +287,7 @@ func (s *Store) ExportPackage(ctx context.Context, id, projectID, tag string, bu
 		}
 		ext := strings.ToLower(filepath.Ext(file))
 		kind := packageFormats[ext]
-		if kind == "" || !packageKindMatches(required, kind) || len(manifest.Media) >= maxPackageMedia || total+info.Size() > maxPackageBytes-2*maxPackageJSON {
+		if kind == "" || !packageKindMatches(required, kind) || len(manifest.Media) >= maxPackageMedia || total+info.Size() > int64(maxPackageBytes-documentLimit) {
 			return "", errors.New("工程包的素材格式、数量或总容量超出支持范围")
 		}
 		asset := PackageMedia{File: fmt.Sprintf("media/%04d%s", len(manifest.Media)+1, ext),
@@ -303,29 +309,32 @@ func (s *Store) ExportPackage(ctx context.Context, id, projectID, tag string, bu
 		total += info.Size()
 		mapped[src] = asset
 		return "asset://" + asset.File, nil
-	})
+	}
+	timeline, err := rewritePackageTimeline(raw, resolve)
 	if err != nil {
 		return "", err
+	}
+	documentBytes := len(timeline)
+	if len(versions) != 0 {
+		manifest.Format = "motion-package-2"
+		manifest.Versions, err = s.writePackageVersions(archive, projectID, versions, resolve, &documentBytes)
+		if err != nil {
+			return "", err
+		}
 	}
 	manifest.TimelineSHA = packageSHA(timeline)
 	manifestData, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	for _, item := range []struct {
-		name string
-		data []byte
-	}{{"timeline.json", timeline}, {"manifest.json", manifestData}} {
-		if len(item.data) > maxPackageJSON {
-			return "", errors.New("清单或时间线超过工程包容量")
-		}
-		w, err := archive.Create(item.name)
-		if err != nil {
-			return "", err
-		}
-		if _, err := w.Write(item.data); err != nil {
-			return "", err
-		}
+	if documentBytes+len(manifestData) > maxPackageDocuments {
+		return "", errors.New("工程包的时间线与版本记录超过容量")
+	}
+	if err := writePackageDocument(archive, "timeline.json", timeline); err != nil {
+		return "", err
+	}
+	if err := writePackageDocument(archive, "manifest.json", manifestData); err != nil {
+		return "", err
 	}
 	if err := archive.Close(); err != nil {
 		return "", err
@@ -367,14 +376,19 @@ func (s *Store) PreviewPackage(ctx context.Context, id string) (PackagePreview, 
 		return PackagePreview{}, errors.New("无法读取工程包，需要有效的 ZIP 文件")
 	}
 	defer archive.Close()
-	if len(archive.File) > maxPackageMedia+2 {
+	if len(archive.File) > maxPackageMedia+maxPackageVersions+2 {
 		return PackagePreview{}, errors.New("工程包条目过多")
 	}
 	files := make(map[string]*zip.File)
+	var uncompressed uint64
 	for _, entry := range archive.File {
 		if !entry.Mode().IsRegular() || files[entry.Name] != nil {
 			return PackagePreview{}, errors.New("工程包包含重复或不受支持的条目")
 		}
+		if entry.UncompressedSize64 > uint64(maxPackageBytes)-uncompressed {
+			return PackagePreview{}, errors.New("工程包解压后超过容量限制")
+		}
+		uncompressed += entry.UncompressedSize64
 		files[entry.Name] = entry
 	}
 	meta, err := readPackageJSON(files["manifest.json"])
@@ -387,15 +401,17 @@ func (s *Store) PreviewPackage(ctx context.Context, id string) (PackagePreview, 
 	}
 	var manifest packageManifest
 	var header ProjectMeta
-	if json.Unmarshal(meta, &manifest) != nil || manifest.Format != "motion-package-1" ||
-		manifest.TimelineSHA != packageSHA(raw) || len(manifest.Media)+2 != len(files) ||
+	if json.Unmarshal(meta, &manifest) != nil ||
+		!((manifest.Format == "motion-package-1" && len(manifest.Versions) == 0) ||
+			(manifest.Format == "motion-package-2" && len(manifest.Versions) > 0)) ||
+		len(manifest.Media) > maxPackageMedia || len(manifest.Versions) > maxPackageVersions ||
+		manifest.TimelineSHA != packageSHA(raw) || len(manifest.Media)+len(manifest.Versions)+2 != len(files) ||
 		json.Unmarshal(raw, &header) != nil || header.Title == "" || header.DurationSec <= 0 ||
 		header.Width < 320 || header.Width > 3840 || header.Height < 320 || header.Height > 3840 ||
 		header.FPS < 15 || header.FPS > 120 {
 		return PackagePreview{}, errors.New("工程包清单、时间线或文件数量不匹配")
 	}
 	media := make(map[string]PackageMedia)
-	var total int64
 	for i, asset := range manifest.Media {
 		ext := strings.ToLower(filepath.Ext(asset.File))
 		hash, hashErr := hex.DecodeString(asset.SHA)
@@ -405,14 +421,10 @@ func (s *Store) PreviewPackage(ctx context.Context, id string) (PackagePreview, 
 			files[asset.File] == nil || uint64(asset.Bytes) != files[asset.File].UncompressedSize64 {
 			return PackagePreview{}, errors.New("工程包素材清单无效")
 		}
-		total += asset.Bytes
-		if total > maxPackageBytes-2*maxPackageJSON {
-			return PackagePreview{}, errors.New("工程包解压后超过容量限制")
-		}
 		media["asset://"+asset.File] = asset
 	}
 	used := make(map[string]bool)
-	timeline, err := rewritePackageTimeline(raw, func(src, required string) (string, error) {
+	resolve := func(src, required string) (string, error) {
 		if media[src].File == "" {
 			return "", errors.New("工程包存在缺失或未登记的素材引用")
 		}
@@ -421,7 +433,12 @@ func (s *Store) PreviewPackage(ctx context.Context, id string) (PackagePreview, 
 		}
 		used[src] = true
 		return src, checkPackageSFX(required, media[src].Bytes)
-	})
+	}
+	timeline, err := rewritePackageTimeline(raw, resolve)
+	if err != nil {
+		return PackagePreview{}, err
+	}
+	versions, err := readPackageVersions(files, manifest.Versions, resolve, len(meta)+len(raw))
 	if err != nil {
 		return PackagePreview{}, err
 	}
@@ -446,7 +463,18 @@ func (s *Store) PreviewPackage(ctx context.Context, id string) (PackagePreview, 
 			return PackagePreview{}, err
 		}
 	}
-	return PackagePreview{Project: header, Timeline: timeline, Digest: packageSHA(timeline), Media: manifest.Media}, nil
+	var versionData []byte
+	if len(versions) != 0 {
+		versionData, err = json.Marshal(versions)
+		if err != nil {
+			return PackagePreview{}, err
+		}
+		if err := writeFileAtomic(filepath.Join(stage, "preview-versions.json"), versionData); err != nil {
+			return PackagePreview{}, err
+		}
+	}
+	return PackagePreview{Project: header, Timeline: timeline, Digest: packagePreviewDigest(timeline, versionData),
+		Media: manifest.Media, Versions: versions}, nil
 }
 
 func extractPackageMedia(ctx context.Context, entry *zip.File, file, stored string, asset PackageMedia) (AssetRecord, error) {
@@ -515,7 +543,13 @@ func (s *Store) ImportPackage(ctx context.Context, id, digest string) (PackageIm
 		}
 	}
 	raw, err := os.ReadFile(filepath.Join(stage, "preview.json"))
-	if err != nil || packageSHA(raw) != digest {
+	if err != nil {
+		return PackageImport{}, errors.New("工程包预览已失效，请重新选择文件")
+	}
+	var versions []packageVersion
+	versionRaw, err := os.ReadFile(filepath.Join(stage, "preview-versions.json"))
+	if (err != nil && !os.IsNotExist(err)) || packagePreviewDigest(raw, versionRaw) != digest ||
+		(len(versionRaw) > 0 && json.Unmarshal(versionRaw, &versions) != nil) {
 		return PackageImport{}, errors.New("工程包预览已失效，请重新选择文件")
 	}
 	var imported []AssetRecord
@@ -532,12 +566,15 @@ func (s *Store) ImportPackage(ctx context.Context, id, digest string) (PackageIm
 		}
 		references["asset://media/"+strings.TrimPrefix(asset.StoredName, "package_"+id+"_")] = asset.URL
 	}
-	rewritten, err := rewritePackageTimeline(raw, func(src, _ string) (string, error) {
-		if to := references[src]; to != "" {
-			return to, nil
-		}
-		return "", errors.New("工程包预览包含无法恢复的素材")
-	})
+	rewrite := func(raw json.RawMessage) (json.RawMessage, error) {
+		return rewritePackageTimeline(raw, func(src, _ string) (string, error) {
+			if to := references[src]; to != "" {
+				return to, nil
+			}
+			return "", errors.New("工程包预览包含无法恢复的素材")
+		})
+	}
+	rewritten, err := rewrite(raw)
 	if err != nil {
 		return PackageImport{}, err
 	}
@@ -545,8 +582,9 @@ func (s *Store) ImportPackage(ctx context.Context, id, digest string) (PackageIm
 	if err := json.Unmarshal(rewritten, &header); err != nil {
 		return PackageImport{}, err
 	}
+	sourceTitle := header.Title
 	header.ID = projectID
-	header.Title = packageProjectTitle(header.Title, index)
+	header.Title = packageProjectTitle(sourceTitle, index)
 	header.Aspect = fmt.Sprintf("%dx%d", header.Width, header.Height)
 	header.CreatedAt = time.Now().UTC().Format(time.RFC3339)
 	header.UpdatedAt = header.CreatedAt
@@ -604,6 +642,16 @@ func (s *Store) ImportPackage(ctx context.Context, id, digest string) (PackageIm
 		}
 	}()
 	if err := writeFileAtomic(filepath.Join(projectDir, "timeline.json"), append(next, '\n')); err != nil {
+		return PackageImport{}, err
+	}
+	rewriteVersion := func(raw json.RawMessage) (json.RawMessage, error) {
+		rewritten, err := rewrite(raw)
+		if err != nil || sourceTitle == header.Title {
+			return rewritten, err
+		}
+		return renamePackageVersionTitle(rewritten, sourceTitle, header.Title)
+	}
+	if err := writeImportedVersions(projectDir, projectID, versions, rewriteVersion); err != nil {
 		return PackageImport{}, err
 	}
 	for i := range imported {
