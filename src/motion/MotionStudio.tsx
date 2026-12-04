@@ -126,7 +126,6 @@ import {
   exportEdlFromTimeline,
   exportSrtFromTimeline,
 } from "../shared/motionTemplates";
-import { remapWordAnchors } from "../shared/wordAnchors";
 import { snapTimelineCutsToBeats } from "../shared/beatDetector";
 import { DEFAULT_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer";
 import "./motion-studio.css";
@@ -986,7 +985,18 @@ export function MotionStudio() {
             if (res.ok) {
               const payload = await res.json();
               lastMtimeRef.current = payload.mtimeMs || Date.now();
-              savedTimelineRef.current = item.timeline;
+              const resolved = item.timeline.motionTrack.some((clip) => clip.wordAnchor);
+              const saved = resolved ? TimelineSchema.parse(payload.timeline) : item.timeline;
+              savedTimelineRef.current = saved;
+              if (resolved && timelineRef.current === item.timeline) {
+                timelineRef.current = saved;
+                setTimeline(saved);
+                try {
+                  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(saved));
+                } catch {
+                  // Saved to the project even if the local cache is full.
+                }
+              }
               setSyncStatus("synced");
               void refreshSnapshots();
               continue;
@@ -2012,7 +2022,7 @@ export function MotionStudio() {
       const queued = pendingSaveRef.current;
       if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
       else await saveDrainRef.current;
-      if (queued && savedTimelineRef.current !== queued.timeline) {
+      if (savedTimelineRef.current !== timelineRef.current) {
         throw new Error("当前工程尚未保存，请先保存再切换工程。");
       }
       const res = await fetch("/__motion/projects/switch", {
@@ -2157,10 +2167,9 @@ export function MotionStudio() {
   const handleRemapWordAnchors = useCallback(() => {
     const current = timelineRef.current;
     if (!current) return;
-    const { timeline: next, reports } = remapWordAnchors(current);
-    if (reports.length === 0) return;
-    commitTimeline(next, `重映射 ${reports.length} 处口播词锚点`, true);
-  }, [commitTimeline]);
+    if (!current.motionTrack.some((clip) => clip.wordAnchor)) return;
+    void flushPersistTimeline(current, "重新核对词锚点");
+  }, [flushPersistTimeline]);
 
   const handleSaveCurrentProjectToList = useCallback(() => {
     const current = timelineRef.current;

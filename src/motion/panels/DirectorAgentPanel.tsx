@@ -539,14 +539,14 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         ?? draft?.subtitleTrack.find((cue) => cue.id === ch.targetId);
                       const seekSec = op?.op === "splitClip" ? op.atSec : ch.atSec ?? item?.start;
                       return (
-                        <li key={`${ch.opIndex}-${ch.op}`}>
+                        <li key={`${ch.opIndex}-${ch.op}-${ch.targetId ?? ""}`}>
                           <code>{ch.op}</code>
                           <span>{ch.description}</span>
                           {seekSec !== undefined && (
                             <button
                               type="button"
                               className="icon-tiny"
-                              aria-label={`定位改动 ${ch.opIndex + 1}`}
+                              aria-label={ch.opIndex < 0 ? "定位联动词锚点" : `定位改动 ${ch.opIndex + 1}`}
                               title={`跳转到 ${seekSec.toFixed(2)}s`}
                               onClick={() => {
                                 if (clip) onSelectClip(clip.id);

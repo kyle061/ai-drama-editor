@@ -123,3 +123,10 @@ start绑定原快照/批准结果/操作回执；advance实际调用Go原apply�
 浏览器刷新可用`GET /api/projects/:id/pending-operation`发现本工程原预览；返回`null`或`{preview,committing,execution?,conflict?,executionError?}`。沿用Bearer/工程归属、Store保存屏障和10分钟清理；响应为克隆副本，Go仅执行view，不新建执行或修改工程。恢复前重读基线；客户端使用原预览ID/真实version关闭自动审批，running保持停止、paused保持暂停、ready等待人工保存。工程冲突或Go状态丢失不允许恢复，可重读或显式discard；提交中discard返回preview_busy，不能伪称已放弃。重新准备预览仍沿用既有清理旧预览逻辑。此能力仅跨页面刷新，不提供跨服务重启的暂存持久化。
 
 原confirm-operation在执行开始后必须读取Go ready回执，复核原工程/源文件并通过唯一Store一次原子保存，实际记录随原历史保存。取消、接管、失败及进度查看不提交；保存失败保留ready回执供显式重试，不重执行Command或模型。接管回原工程手动操作，不把未批准的半批结果保存。UI断连停止发下一步，需人工读取进度再决定；读取ready结果也需人工保存，不能因GET自动提交。应用重启后临时预览/执行失效，原工程及持久分析方案保留，不自动恢复或付费重试。验收与限制见[OPERATION_EXECUTION_ACCEPTANCE.md](OPERATION_EXECUTION_ACCEPTANCE.md)。
+
+
+## Motion Studio 的口播词锚点
+
+原 `wordAnchor.phrase` 和 `offsetSec` 工程可继续读取。保存时由 Go 匹配字幕，记录 `cueId` 和解析状态。新绑定可显式选择字幕。跨词短语使用第一个匹配词的起点。无可核对的词时间时按字幕区间估算。只有唯一匹配且允许移动时才重新排时，使用原动效时长及附带音效偏移。已绑定的字幕消失时标记失效并保留当前位置。对相同时段之外的同词需要重新绑定。
+
+MEP 的 `addClip` 和 `patchClip` 可设置 `wordAnchor`。派生变化随实际保存批次一并记录，撤销原操作时重新解析相应字幕和动效。播放器与桌面渲染读取同一份已保存的时间线。此字段属于 Motion Studio 工程。

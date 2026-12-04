@@ -248,7 +248,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             title="根据最新字幕重新对齐已绑定口播词锚点的动效与音效"
             onClick={onRemapWordAnchors}
           >
-            <Link2 size={11} /> 重映射词锚点
+            <Link2 size={11} /> 重新核对词锚点
           </button>
         </div>
         <input

@@ -229,7 +229,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     <ul>
                       {r.changes.map((c) => (
                         <li
-                          key={`${c.opIndex}-${c.op}`}
+                          key={`${c.opIndex}-${c.op}-${c.targetId ?? ""}`}
                           className="row between"
                           style={{ gap: 6, alignItems: "center" }}
                         >
@@ -248,7 +248,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                               </ul>
                             )}
                           </div>
-                          {onUndoSingleOp && (
+                          {onUndoSingleOp && c.opIndex >= 0 && (
                             <button
                               type="button"
                               className="button subtle small"

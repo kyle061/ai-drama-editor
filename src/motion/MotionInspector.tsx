@@ -21,6 +21,7 @@ import {
   type TimelineIssue,
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
+import { WordAnchorEditor } from "./panels/WordAnchorEditor";
 import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
@@ -870,51 +871,13 @@ export const MotionInspector = React.memo(function MotionInspector({
                 </div>
               </section>
 
-              <section className="property-group">
-                <h3>口播词锚点绑定 (F09)</h3>
-                <div className="property-grid">
-                  <label>
-                    绑定词 / 短语
-                    <input
-                      value={selectedClip.wordAnchor?.phrase || ""}
-                      placeholder="例如：破万"
-                      onChange={(e) => {
-                        const phrase = e.target.value;
-                        onUpdateClip({
-                          ...selectedClip,
-                          wordAnchor: phrase.trim()
-                            ? {
-                                phrase: phrase.slice(0, 40),
-                                offsetSec: selectedClip.wordAnchor?.offsetSec ?? 0,
-                              }
-                            : undefined,
-                        });
-                      }}
-                    />
-                  </label>
-                  <label>
-                    偏移 <span>秒</span>
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={selectedClip.wordAnchor?.offsetSec ?? 0}
-                      disabled={!selectedClip.wordAnchor}
-                      onChange={(e) => {
-                        if (!selectedClip.wordAnchor) return;
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        onUpdateClip({
-                          ...selectedClip,
-                          wordAnchor: {
-                            ...selectedClip.wordAnchor,
-                            offsetSec: Math.max(-5, Math.min(5, v)),
-                          },
-                        });
-                      }}
-                    />
-                  </label>
-                </div>
-              </section>
+              <WordAnchorEditor
+                key={JSON.stringify([selectedClip.id, selectedClip.wordAnchor])}
+                clip={selectedClip}
+                captions={timeline.subtitleTrack}
+                locked={timeline.lockedTracks?.motion === true}
+                onUpdate={onUpdateClip}
+              />
             </div>
           ))}
 

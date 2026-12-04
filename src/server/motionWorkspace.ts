@@ -7,7 +7,7 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { TimelineSchema, type MotionTimeline } from "../motion/schema.js";
+import { TimelineSchema, type MotionClip, type MotionTimeline } from "../motion/schema.js";
 import {
   applyMepBatch,
   MepBatchRequestSchema,
@@ -18,6 +18,7 @@ import {
   type MepAuditReceipt,
   type MepBatchRequest,
   type MepOperation,
+  type MepPreviewResult,
 } from "../shared/mepProtocol.js";
 import {
   directorBatchScopeError,
@@ -561,6 +562,21 @@ export interface MotionPauseResult {
 
 type SourcePlanOperation = Extract<MepOperation, { op: "cutMeasuredPauses" | "keepSemanticHighlights" }>;
 
+export interface MotionAnchorInput {
+  clips: Array<Pick<MotionClip, "id" | "start" | "end" | "wordAnchor"> & { hasSfx: boolean }>;
+  cues: MotionTimeline["subtitleTrack"];
+  motionLocked: boolean;
+  audioLocked: boolean;
+}
+
+export interface MotionAnchorResolution {
+  clipId: string;
+  cueId?: string;
+  start: number;
+  end: number;
+  status: NonNullable<NonNullable<MotionClip["wordAnchor"]>["status"]>;
+}
+
 export interface MotionGoBackendAdapter {
   prepareHighlights?(input: HighlightInput): Promise<HighlightContext>;
   prepareVisualHighlights?(input: HighlightInput): Promise<VisualHighlightContext>;
@@ -569,6 +585,7 @@ export interface MotionGoBackendAdapter {
   prepareDucking?(voices: DuckingVoice[], signal?: AbortSignal): Promise<DuckingPlan>;
   measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
   verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
+  resolveWordAnchors?(input: MotionAnchorInput): Promise<MotionAnchorResolution[]>;
   syncProjectTimeline(projectId: string, timeline: MotionTimeline): Promise<unknown>;
   validateMep(payload: {
     baseRevision: number;
@@ -673,10 +690,65 @@ export class MotionWorkspaceService {
     return { revision: audit.revision, context, prompt };
   }
 
+  private async resolveTimelineAnchors(timeline: MotionTimeline): Promise<MotionTimeline> {
+    if (!timeline.motionTrack.some((clip) => clip.wordAnchor)) return timeline;
+    if (!this.goBackend?.resolveWordAnchors) throw new Error("本机词锚点服务未就绪。");
+    const positions = new Map((await this.goBackend.resolveWordAnchors({
+      clips: timeline.motionTrack.map(({ id, start, end, wordAnchor, sfx }) => ({
+        id, start, end, hasSfx: !!sfx,
+        ...(wordAnchor ? { wordAnchor: { phrase: wordAnchor.phrase, offsetSec: wordAnchor.offsetSec, cueId: wordAnchor.cueId } } : {}),
+      })),
+      cues: timeline.subtitleTrack.map(({ id, start, end, text, words }) => ({ id, start, end, text, words })),
+      motionLocked: timeline.lockedTracks?.motion === true,
+      audioLocked: timeline.lockedTracks?.audio === true,
+    })).map((result) => [result.clipId, result]));
+    let durationSec = timeline.durationSec;
+    const motionTrack = timeline.motionTrack.map((clip) => {
+      const result = positions.get(clip.id);
+      if (!clip.wordAnchor || !result) return clip;
+      durationSec = Math.max(durationSec, result.end);
+      return {
+        ...clip, start: result.start, end: result.end,
+        wordAnchor: { ...clip.wordAnchor, cueId: result.cueId, status: result.status },
+      };
+    });
+    motionTrack.sort((a, b) => a.start - b.start);
+    return TimelineSchema.parse({ ...timeline, motionTrack, durationSec });
+  }
+
+  private async prepareMepAnchorChanges(
+    current: MotionTimeline,
+    preview: MepPreviewResult,
+  ): Promise<MepPreviewResult> {
+    if (!preview.ok || !preview.nextTimeline) return preview;
+    const staged = preview.nextTimeline;
+    const nextTimeline = await this.resolveTimelineAnchors(staged);
+    if (nextTimeline === staged) return preview;
+    const resolved = new Map(nextTimeline.motionTrack.map((clip) => [clip.id, clip]));
+    const changes = preview.changes.map((change) => {
+      const clip = resolved.get(change.targetId ?? "");
+      return clip?.wordAnchor ? { ...change, atSec: clip.start } : change;
+    });
+    const before = new Map(current.motionTrack.map((clip) => [clip.id, clip.start]));
+    for (const clip of nextTimeline.motionTrack) {
+      if (!clip.wordAnchor || !before.has(clip.id) || before.get(clip.id) === clip.start ||
+          changes.some((change) => change.targetId === clip.id)) continue;
+      changes.push({
+        opIndex: -1, op: "patchClip", targetId: clip.id, atSec: clip.start,
+        description: `「${clip.wordAnchor.phrase}」的动效及关联音效对齐到 ${clip.start.toFixed(3)} 秒`,
+      });
+    }
+    return {
+      ...preview, nextTimeline, changes,
+      durationAfterSec: nextTimeline.durationSec,
+      durationDeltaSec: nextTimeline.durationSec - preview.durationBeforeSec,
+    };
+  }
+
   async previewMep(rawBatch: unknown) {
     const { timeline } = await this.readTimeline();
     const audit = await this.readAuditState();
-    return previewMepBatch(timeline as MotionTimeline, audit.revision, rawBatch);
+    return this.prepareMepAnchorChanges(timeline, previewMepBatch(timeline, audit.revision, rawBatch));
   }
 
   private sourcePlanSignature(
@@ -771,10 +843,14 @@ export class MotionWorkspaceService {
           }
         }
       }
-      const { preview, receipt } = applyMepBatch(current, audit.revision, rawBatch);
+      const prepared = applyMepBatch(current, audit.revision, rawBatch);
+      const { receipt } = prepared;
+      const preview = await this.prepareMepAnchorChanges(current, prepared.preview);
       if (!preview.ok || !preview.nextTimeline || !receipt) {
         return { ok: false, preview };
       }
+      receipt.changes = preview.changes;
+      receipt.durationAfterSec = preview.durationAfterSec;
       const batch = MepBatchRequestSchema.parse(rawBatch);
       const sourcePlan = batch.ops.find((op) => op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights");
       if (sourcePlan) {
@@ -838,12 +914,13 @@ export class MotionWorkspaceService {
       }
       const raw = await fsp.readFile(this.timelinePath, "utf8");
       const current = TimelineSchema.parse(JSON.parse(raw));
-      const restored = TimelineSchema.parse(target.beforeTimeline);
+      const restored = await this.resolveTimelineAnchors(TimelineSchema.parse(target.beforeTimeline));
       await this.saveSnapshot(current, `回滚 MEP ${target.id} 前备份`);
       await this.atomicWriteFile(
         this.timelinePath,
         JSON.stringify(restored, null, 2) + "\n",
       );
+      await this.syncActiveProjectTimeline(restored);
       const nextRevision = audit.revision + 1;
       const rollbackReceipt: MepAuditReceipt = {
         id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
@@ -895,12 +972,14 @@ export class MotionWorkspaceService {
       if (!res.ok || !res.timeline || !res.receipt) {
         return res;
       }
+      const restored = await this.resolveTimelineAnchors(res.timeline);
+      res.receipt.durationAfterSec = restored.durationSec;
       await this.saveSnapshot(current, `单步撤回 ${receiptId}#${opIndex} 前备份`);
       await this.atomicWriteFile(
         this.timelinePath,
-        JSON.stringify(res.timeline, null, 2) + "\n",
+        JSON.stringify(restored, null, 2) + "\n",
       );
-      await this.syncActiveProjectTimeline(res.timeline);
+      await this.syncActiveProjectTimeline(restored);
       await this.writeAuditState({
         revision: res.receipt.revision,
         receipts: [res.receipt, ...audit.receipts].slice(0, 40),
@@ -911,7 +990,7 @@ export class MotionWorkspaceService {
         ok: true,
         revision: res.receipt.revision,
         mtimeMs: stat.mtimeMs,
-        timeline: res.timeline,
+        timeline: restored,
         receipt: res.receipt,
       };
     });
@@ -1279,7 +1358,7 @@ export class MotionWorkspaceService {
       const width = options?.width ?? options?.timeline?.width ?? 1080;
       const height = options?.height ?? options?.timeline?.height ?? 1920;
       const fps = options?.fps ?? options?.timeline?.fps ?? 30;
-      const baseTimeline: MotionTimeline = options?.timeline
+      const baseTimeline = await this.resolveTimelineAnchors(options?.timeline
         ? TimelineSchema.parse({
             ...options.timeline,
             title: title || options.timeline.title,
@@ -1299,7 +1378,7 @@ export class MotionWorkspaceService {
             mediaTrack: [],
             subtitleTrack: [],
             motionTrack: [],
-          });
+          }));
 
       const projFile = path.join(this.projectsDir, id, "timeline.json");
       await this.atomicWriteFile(projFile, JSON.stringify(baseTimeline, null, 2) + "\n");
@@ -1652,6 +1731,38 @@ export class MotionWorkspaceService {
       return { ...base, ok: preview.ok, summary: preview.ok ? batch.reason : preview.error || "无法调整人声避让", batch, preview };
     }
 
+    const anchorCommand = textPrompt.match(/^(?:请\s*)?(?:把|将)?(?:选中|当前|这个)?动效(?:绑定到|对齐到|卡在)[「“"]([^」”"]{1,40})[」”"](?:上)?[。！!]?$/u);
+    if (anchorCommand) {
+      const fail = (summary: string) => ({ ok: false, agentRole, summary, batch: null, preview: null });
+      const clip = timeline.motionTrack.find((item) => item.id === selection.selectedClipId);
+      if (!clip) return fail("请先在时间线上选中要绑定的动效。");
+      const phrase = anchorCommand[1].trim();
+      const batch: MepBatchRequest = {
+        protocolVersion: "mep/1.0", baseRevision: audit.revision, agentRole,
+        reason: `绑定动效到「${phrase}」`,
+        ops: [{ op: "patchClip", id: clip.id, wordAnchor: { phrase, offsetSec: 0 } }],
+      };
+      const scopeError = directorBatchScopeError(timeline, selection, batch);
+      if (scopeError) return fail(scopeError);
+      const preview = await this.prepareMepAnchorChanges(timeline, previewMepBatch(timeline, audit.revision, batch));
+      if (!preview.ok) return fail(preview.error || "无法绑定词锚点。");
+      const bound = preview.nextTimeline?.motionTrack.find((item) => item.id === clip.id);
+      const status = bound?.wordAnchor?.status;
+      if (!bound || (status !== "word" && status !== "cue")) {
+        return fail(status === "ambiguous"
+          ? `「${phrase}」出现多次，请在属性中选择要绑定的字幕。`
+          : status === "overlap"
+            ? "绑定位置与其他动效重叠，请先调整动效时间。"
+            : status === "locked"
+              ? "动效或关联音效已锁定，请解锁后绑定。"
+              : `当前字幕找不到「${phrase}」。`);
+      }
+      return {
+        ok: true, source: "local-planner" as const, agentRole, batch, preview,
+        summary: `绑定到「${phrase}」 · ${bound.start.toFixed(3)} 秒（${status === "word" ? "词时间" : "字幕估算"}）`,
+      };
+    }
+
     const pauseRequest = directorPauseRange(timeline, selection, textPrompt);
     if (pauseRequest) {
       const source = "measured-audio" as const;
@@ -1729,6 +1840,7 @@ export class MotionWorkspaceService {
             "你是 AI Motion Studio 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
             "仅返回合法 JSON 对象，不要包含解释文字或 Markdown 代码块，格式：",
             `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${agentRole}","reason":"操作原因","ops":[...]}}`,
+            "绑定动效和关联音效到字幕词时用 patchClip 的 wordAnchor:{phrase,offsetSec,cueId?}。cueId 必须为现有字幕 ID。",
             "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
             "clip 范围只支持修改选中片段及其时间内的字幕。range 范围只修改完全位于起止时间内的片段和字幕。局部裁剪与删除必须设置 magnetic:false。",
           ].join("\n");
@@ -1762,7 +1874,7 @@ export class MotionWorkspaceService {
           if (scopeError) {
             return { ok: false, summary: scopeError, agentRole, batch: null, preview: null };
           }
-          const preview = previewMepBatch(timeline, audit.revision, candidateBatch);
+          const preview = await this.prepareMepAnchorChanges(timeline, previewMepBatch(timeline, audit.revision, candidateBatch));
           if (!preview.ok) {
             return {
               ok: false,
@@ -2473,17 +2585,18 @@ export class MotionWorkspaceService {
     }
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
+      const resolved = await this.resolveTimelineAnchors(validated.data);
       if (fs.existsSync(this.timelinePath)) {
         const prev = JSON.parse(await fsp.readFile(this.timelinePath, "utf8"));
         await this.saveSnapshot(prev, reason);
       }
       await this.atomicWriteFile(
         this.timelinePath,
-        JSON.stringify(validated.data, null, 2) + "\n",
+        JSON.stringify(resolved, null, 2) + "\n",
       );
-      await this.syncActiveProjectTimeline(validated.data);
+      await this.syncActiveProjectTimeline(resolved);
       const stat = await fsp.stat(this.timelinePath);
-      return { ok: true, mtimeMs: stat.mtimeMs };
+      return { ok: true, mtimeMs: stat.mtimeMs, timeline: resolved };
     });
   }
 
@@ -2518,7 +2631,7 @@ export class MotionWorkspaceService {
       snap.timeline,
       `回滚至 ${safeId} 前自动备份`,
     );
-    return { ok: true, timeline: snap.timeline, mtimeMs: saved.mtimeMs };
+    return saved;
   }
 
   async importLocalMedia(filePath: string) {
@@ -2772,7 +2885,7 @@ export class MotionWorkspaceService {
       motionTrack,
     };
     const saved = await this.writeTimeline(next, "导入字幕自动分镜");
-    return { timeline: next, mtimeMs: saved.mtimeMs };
+    return { timeline: saved.timeline, mtimeMs: saved.mtimeMs };
   }
 
   async handleHttp(

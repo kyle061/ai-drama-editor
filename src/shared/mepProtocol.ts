@@ -7,6 +7,7 @@ import {
   SfxAttachmentSchema,
   SubtitleCueSchema,
   TimelineSchema,
+  WordAnchorSchema,
   autoAlignTimeline,
   defaultPropsFor,
   validateTimeline,
@@ -46,6 +47,8 @@ export const DirectorAgentRoleSchema = z.enum([
 ]);
 export type DirectorAgentRole = z.infer<typeof DirectorAgentRoleSchema>;
 
+const WordAnchorEditSchema = WordAnchorSchema.omit({ status: true });
+
 export const MepOpSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("addClip"),
@@ -58,6 +61,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
       durationSec: z.number().finite().min(MIN_CLIP_DURATION_SEC).max(60).optional(),
       props: z.record(z.string(), z.unknown()).optional(),
       sfx: SfxAttachmentSchema.optional(),
+      wordAnchor: WordAnchorEditSchema.optional(),
     }),
   }),
   z.object({
@@ -69,6 +73,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     end: z.number().finite().positive().optional(),
     props: z.record(z.string(), z.unknown()).optional(),
     sfx: SfxAttachmentSchema.nullable().optional(),
+    wordAnchor: WordAnchorEditSchema.nullable().optional(),
   }),
   z.object({
     op: z.literal("moveClip"),
@@ -325,6 +330,7 @@ export function previewMepBatch(
             end,
             component: op.clip.component,
             ...(op.clip.sfx ? { sfx: op.clip.sfx } : {}),
+            ...(op.clip.wordAnchor ? { wordAnchor: op.clip.wordAnchor } : {}),
             props: mergedProps,
           };
           const checked = MotionClipSchema.safeParse(candidate);
@@ -368,6 +374,7 @@ export function previewMepBatch(
               : op.sfx !== undefined
                 ? { sfx: op.sfx }
                 : {}),
+            ...(op.wordAnchor !== undefined ? { wordAnchor: op.wordAnchor ?? undefined } : {}),
             props: op.props ? { ...baseProps, ...op.props } : baseProps,
           };
           const checked = MotionClipSchema.safeParse(candidate);
@@ -495,10 +502,18 @@ export function previewMepBatch(
           assertUnlocked("subtitle", `修改字幕 ${op.id}`);
           const idx = draft.subtitleTrack.findIndex((s) => s.id === op.id);
           if (idx < 0) throw new Error(`未找到字幕: ${op.id}`);
+          const cue = draft.subtitleTrack[idx];
+          const start = op.start ?? cue.start;
+          const end = op.end ?? cue.end;
+          const delta = start - cue.start;
+          const words = cue.words && Math.abs(end - cue.end - delta) < .000001 && delta !== 0
+            ? cue.words.map((word) => ({ ...word, start: word.start + delta, end: word.end + delta }))
+            : cue.words;
           draft.subtitleTrack[idx] = {
-            ...draft.subtitleTrack[idx],
-            ...(op.start !== undefined ? { start: op.start } : {}),
-            ...(op.end !== undefined ? { end: op.end } : {}),
+            ...cue,
+            start,
+            end,
+            words,
             ...(op.text !== undefined ? { text: op.text } : {}),
             ...(op.highlightWords !== undefined
               ? { highlightWords: op.highlightWords }
@@ -801,6 +816,7 @@ export function buildMepContextForExternalAi(
       start: c.start,
       end: c.end,
       sfx: c.sfx?.name || null,
+      wordAnchor: c.wordAnchor || null,
       props: c.props,
     })),
     mediaTrack: timeline.mediaTrack.map((m) => ({

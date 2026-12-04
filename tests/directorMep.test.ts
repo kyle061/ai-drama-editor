@@ -26,7 +26,6 @@ import {
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../src/shared/motionQc";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 import { closeGapInTimeline } from "../src/motion/timelineActions";
-import { remapWordAnchors } from "../src/shared/wordAnchors";
 // @ts-expect-error untyped ESM script
 import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
 // @ts-expect-error untyped ESM script
@@ -509,32 +508,24 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     );
     expect(lockedSub.ok).toBe(false);
 
-    // F09: Bind wireframe effect to spoken phrase "破万", insert 4s intro -> anchor shifts from 3s to 7s
+    // F09: A subtitle shift carries the original time of each spoken word.
     const anchoredTl = baseTimeline();
-    anchoredTl.subtitleTrack = [
-      { id: "s_intro", start: 0, end: 4, text: "片头 4 秒导入" },
-      {
-        id: "s_main",
-        start: 6.0,
-        end: 9.0,
-        text: "今天播放量正式破万啦",
-        words: [
-          { text: "今天播放量正式", start: 6.0, end: 7.0 },
-          { text: "破万", start: 7.0, end: 7.6 },
-        ],
-      },
-    ];
-    anchoredTl.motionTrack[1] = {
-      ...anchoredTl.motionTrack[1],
-      start: 3.0,
-      end: 6.0,
-      wordAnchor: { phrase: "破万", offsetSec: 0 },
-    };
-    const remapped = remapWordAnchors(anchoredTl);
-    expect(remapped.reports).toHaveLength(1);
-    expect(remapped.reports[0].resolved).toBe(true);
-    expect(remapped.timeline.motionTrack[1].start).toBe(7.0);
-    expect(remapped.timeline.motionTrack[1].end).toBe(10.0);
+    anchoredTl.subtitleTrack = [{
+      id: "s_main",
+      start: 2,
+      end: 5,
+      text: "今天播放量正式破万啦",
+      words: [
+        { text: "今天播放量正式", start: 2, end: 3 },
+        { text: "破万", start: 3, end: 3.6 },
+      ],
+    }];
+    const moved = previewMepBatch(anchoredTl, 1, {
+      baseRevision: 1,
+      reason: "字幕后移四秒",
+      ops: [{ op: "patchSubtitle", id: "s_main", start: 6, end: 9 }],
+    });
+    expect(moved.nextTimeline?.subtitleTrack[0]?.words?.[1]?.start).toBe(7);
 
     // F06: Audio fadeInSec and fadeOutSec emit FFmpeg afade filters
     const fadeGraph = buildAudioFilterGraph([

@@ -150,6 +150,8 @@ export type MotionComponentType = z.infer<typeof MotionComponentTypeSchema>;
 export const WordAnchorSchema = z.object({
   phrase: z.string().min(1).max(40),
   offsetSec: z.number().finite().min(-5).max(5).default(0),
+  cueId: z.string().min(1).optional(),
+  status: z.enum(["word", "cue", "missing", "ambiguous", "locked", "overlap"]).optional(),
 });
 export type WordAnchor = z.infer<typeof WordAnchorSchema>;
 

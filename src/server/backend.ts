@@ -392,6 +392,8 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      resolveWordAnchors: (input: import("./motionWorkspace.js").MotionAnchorInput) =>
+        request<import("./motionWorkspace.js").MotionAnchorResolution[]>("/motion/word-anchors", input),
       prepareHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
         request<import("../shared/semanticHighlights.js").HighlightContext>("/motion/highlights/prepare", input, 105000),
       prepareVisualHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>

@@ -100,6 +100,15 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, map[string]bool{"ok": true})
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/word-anchors", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.WordAnchorInput
+		if err := decode(w, r, &req); err != nil || len(req.Clips) > 5000 || len(req.Cues) > 5000 {
+			write(w, 422, map[string]string{"code": "motion_anchor_input", "error": "无效的字幕锚点数据"})
+			return
+		}
+		write(w, 200, motion.ResolveWordAnchors(req))
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/mep/validate", protect(func(w http.ResponseWriter, r *http.Request) {
 		var req motion.MepValidateRequest
 		if err := decode(w, r, &req); err != nil {

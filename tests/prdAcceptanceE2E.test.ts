@@ -30,7 +30,6 @@ import {
   parseMotionBundle,
   saveTimelineAsTemplate,
 } from "../src/shared/motionTemplates";
-import { remapWordAnchors } from "../src/shared/wordAnchors";
 import { snapTimelineCutsToBeats } from "../src/shared/beatDetector";
 import {
   DEFAULT_CUSTOM_MOTION_CODE,
@@ -111,6 +110,7 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
   let linkedClipPath = "";
   let corruptPath = "";
   let svc: MotionWorkspaceService;
+  let workspaceBackend: Awaited<ReturnType<typeof startBackend>> | undefined;
 
   beforeAll(async () => {
     tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "prd-e2e-"));
@@ -129,11 +129,13 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     await fsp.writeFile(corruptPath, "not-a-real-mp4-binary");
 
     const seed = path.resolve("public/workspace/timeline.json");
-    svc = new MotionWorkspaceService(tmpRoot, seed);
+    workspaceBackend = await startBackend(tmpRoot);
+    svc = new MotionWorkspaceService(tmpRoot, seed, { goBackend: workspaceBackend.motion });
     await svc.ensureInitialized();
   }, 45000);
 
   afterAll(async () => {
+    workspaceBackend?.stop();
     if (tmpRoot) {
       await fsp.rm(tmpRoot, { recursive: true, force: true });
     }
@@ -386,20 +388,32 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(asr2.cached).toBe(true);
     expect(asr2.segments[0].start).toBeGreaterThanOrEqual(12);
 
-    // F09: Word-anchor re-mapping when 4s intro shifts speech from 3s to 7s
-    const shiftedForIntro: MotionTimeline = {
-      ...base,
+    // F09: A measured word moves from 3s to 7s alongside its subtitle.
+    const saved = await svc.readTimeline();
+    const withWords = await svc.writeTimeline({
+      ...saved.timeline,
+      subtitleTrack: base.subtitleTrack.map((cue) => cue.id === "sub_2" ? {
+        ...cue,
+        words: [
+          { text: "三天播放", start: 2.2, end: 3 },
+          { text: "破万", start: 3, end: 3.5 },
+          { text: "的秘密", start: 3.5, end: 4.5 },
+        ],
+      } : cue),
+    }, "校验词时间");
+    expect(withWords.timeline.motionTrack.find((clip) => clip.id === "shot_02")?.start).toBe(3);
+    const shifted = await svc.writeTimeline({
+      ...withWords.timeline,
       durationSec: 14,
-      subtitleTrack: base.subtitleTrack.map((s) => ({
-        ...s,
-        start: s.start + 4,
-        end: s.end + 4,
+      subtitleTrack: withWords.timeline.subtitleTrack.map((cue) => ({
+        ...cue,
+        start: cue.start + 4,
+        end: cue.end + 4,
+        words: cue.words?.map((word) => ({ ...word, start: word.start + 4, end: word.end + 4 })),
       })),
-    };
-    const remapped = remapWordAnchors(shiftedForIntro);
-    expect(remapped.reports.length).toBe(1);
-    const anchored = remapped.timeline.motionTrack.find((c) => c.id === "shot_02")!;
-    expect(anchored.start).toBeGreaterThan(6.0);
+    }, "插入四秒片头");
+    const anchored = shifted.timeline.motionTrack.find((clip) => clip.id === "shot_02")!;
+    expect(anchored).toMatchObject({ start: 7, end: 10, wordAnchor: { cueId: "sub_2", status: "word" } });
   });
 
   test("F06/F07/F08/F09/F10/F11/F12: real FFmpeg signal QC, beat detection, custom frame(t), template reuse, real MP4 export + FFprobe verify & MCP auth", async () => {
