@@ -31,9 +31,12 @@ type AudioQuality struct {
 type audioRange struct{ start, end float64 }
 type audioScan struct {
 	AudioQuality
-	ranges    []audioRange
-	truncated bool
+	ranges        []audioRange
+	truncated     bool
+	firstSignalMS *float64
 }
+
+const openingQuietAmplitude = 0.00316227766 // −50 dBFS
 
 func decibels(amplitude float64) *float64 {
 	if amplitude <= 0 {
@@ -80,6 +83,10 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 				value := math.Abs(float64(math.Float32frombits(endian.LittleEndian.Uint32(buffer[position : position+4]))))
 				if math.IsNaN(value) || math.IsInf(value, 0) {
 					return result, errors.New("解码音频包含无效样本")
+				}
+				if result.firstSignalMS == nil && value > openingQuietAmplitude {
+					at := float64(frame) * 1000 / float64(rate)
+					result.firstSignalMS = &at
 				}
 				peak = math.Max(peak, value)
 				sum += value * value

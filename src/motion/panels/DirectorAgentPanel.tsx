@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { MotionTimeline } from "../schema";
 import type { TalkingHeadSummary, VersionTarget } from "../versions";
-import { getDesktopBridge, type ProjectExportResult, type RenderProgressPayload } from "../desktopBridge";
+import { getDesktopBridge, type ProjectExportResult, type ProjectInspection, type RenderProgressPayload } from "../desktopBridge";
 import { copyText } from "../clipboard";
 import {
   DIRECTOR_AGENTS,
@@ -49,6 +49,7 @@ interface ChatMessage {
   delivery?: ProjectExportResult;
   qcFindings?: QcFinding[];
   qcRecheck?: string;
+  inspection?: ProjectInspection;
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -61,6 +62,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onInsertIntro,
   onCreateTalkingHead,
   onExportTalkingHead,
+  onInspectProject,
   renderProgress,
 }: {
   timeline: MotionTimeline;
@@ -72,6 +74,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
+  onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
 }) {
   const [activeAgent, setActiveAgent] =
@@ -94,7 +97,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [externalResult, setExternalResult] = useState("");
   const [copiedContext, setCopiedContext] = useState(false);
   const activeRequest = useRef(false);
-  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | "checking" | null>(null);
+  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | "checking" | "inspecting" | null>(null);
   const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
@@ -287,6 +290,19 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setSendError("");
     const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
+      if (/^(?:请\s*)?(?:试渲染自查|渲染(?:并)?检查(?:整片|全片|成片))(?:[，,]\s*先别改)?[。！!]?$/.test(text)) {
+        if (!onInspectProject) throw new Error("请在 ClipForge 桌面版试渲染。");
+        if (scope !== "whole") throw new Error("试渲染自查检查完整成片，请选择整条视频。");
+        setStage("inspecting");
+        const inspection = await onInspectProject();
+        setPromptInput("");
+        setMessages((prev) => [...prev.slice(-14), userMsg, {
+          id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
+          text: `试渲染检查了整条成片，发现 ${inspection.quality.findings.length} 项提醒。`,
+          inspection,
+        }]);
+        return;
+      }
       const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
       const exportOnly = /^(?:请\s*)?导出口播成片(?:\s*MP4)?[。！!]?$/.test(text);
       if ((talkingHead && onCreateTalkingHead) || exportOnly) {
@@ -539,6 +555,10 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       <div className="director-prefill-row">
         <button type="button" className="button subtle small" disabled={Boolean(stage || selectionError)}
           onClick={() => void handleSend("出片自查")}>出片自查</button>
+        {onInspectProject && scope === "whole" && (
+          <button type="button" className="button subtle small" disabled={Boolean(stage)}
+            onClick={() => void handleSend("试渲染自查")}>试渲染自查</button>
+        )}
         {prefillActions.map((act) => (
           <button
             key={act.label}
@@ -582,6 +602,38 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
               </div>
             ))}
             {msg.qcRecheck && <p>{msg.qcRecheck}</p>}
+            {msg.inspection && (
+              <details className="director-mep-card" open>
+                <summary>试渲染报告</summary>
+                <p>
+                  {msg.inspection.quality.width} × {msg.inspection.quality.height}
+                  {" · "}{(msg.inspection.quality.durationMs / 1000).toFixed(2)} 秒
+                  {msg.inspection.quality.audio?.integratedLufs != null &&
+                    ` · ${msg.inspection.quality.audio.integratedLufs.toFixed(1)} LUFS`}
+                  {msg.inspection.quality.audio?.truePeakDbtp != null &&
+                    ` · ${msg.inspection.quality.audio.truePeakDbtp.toFixed(1)} dBTP`}
+                </p>
+                {msg.inspection.unresolvedDucking > 0 && (
+                  <p>{msg.inspection.unresolvedDucking} 条人声音轨未能测量避让区间。</p>
+                )}
+                {msg.inspection.quality.findingsTruncated && <p>已显示前 100 项提醒。</p>}
+                <ul className="director-mep-changes">
+                  {msg.inspection.quality.findings.map((finding, i) => {
+                    const start = finding.startMs;
+                    return (
+                      <li key={`${finding.code}-${start ?? i}`}>
+                        <span>{finding.message}</span>
+                        {start !== undefined && (
+                          <button type="button" className="button subtle small mono" onClick={() => onSeek(start / 1000)}>
+                            {(start / 1000).toFixed(2)} 秒
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            )}
             {msg.qcFindings && msg.qcFindings.length > 0 && (
               <details className="director-mep-card" open>
                 <summary>检查报告 · {msg.qcFindings.length} 项</summary>
@@ -718,11 +770,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
       {stage && (
         <p className="motion-empty-tip" role="status">
-          {stage === "exporting" ? renderProgress?.stage || "正在准备 MP4 导出…"
+          {stage === "inspecting" ? renderProgress?.stage || "正在准备试渲染…"
+            : stage === "exporting" ? renderProgress?.stage || "正在准备 MP4 导出…"
             : stage === "transcribing" ? "正在整理口播字幕和动效…"
             : stage === "checking" ? "正在复查已保存的音轨峰值…"
             : stage === "planning" ? "正在处理剪辑指令…" : "正在校验并保存改动…"}
         </p>
+      )}
+      {stage === "inspecting" && getDesktopBridge()?.cancelRender && (
+        <button type="button" className="button subtle small"
+          onClick={() => void getDesktopBridge()?.cancelRender?.()}>取消试渲染</button>
       )}
       {sendError && <p className="warning" role="alert">{sendError}</p>}
 

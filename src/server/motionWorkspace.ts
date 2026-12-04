@@ -3056,7 +3056,7 @@ export class MotionWorkspaceService {
     const read = async () => {
       const saved = await this.readTimeline();
       if (target && (target.timelineTag !== saved.tag || target.projectId !== (await this.readProjectsIndex()).activeProjectId)) {
-        throw new Error("工程已更新。要导出当前版本，请发送「导出口播成片」。");
+        throw new Error("工程已更新，请对当前版本重新下达指令。");
       }
       const parsed = TimelineSchema.parse(saved.timeline);
       const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);

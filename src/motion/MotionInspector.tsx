@@ -31,7 +31,7 @@ import type {
 } from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
 import type { SnapshotEntry, TalkingHeadSummary, VersionTarget } from "./versions";
-import type { ProjectExportResult, RenderProgressPayload } from "./desktopBridge";
+import type { ProjectExportResult, ProjectInspection, RenderProgressPayload } from "./desktopBridge";
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
@@ -52,6 +52,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onInsertIntro,
   onCreateTalkingHead,
   onExportTalkingHead,
+  onInspectProject,
   renderProgress,
   onAutoFixQc,
   onRunDeepMediaQc,
@@ -82,6 +83,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
+  onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
@@ -236,6 +238,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             onInsertIntro={onInsertIntro}
             onCreateTalkingHead={onCreateTalkingHead}
             onExportTalkingHead={onExportTalkingHead}
+            onInspectProject={onInspectProject}
             renderProgress={renderProgress}
           />
         )}

@@ -41,6 +41,7 @@ import {
   type ExportAspect,
   type ExportFit,
   type ProjectExportResult,
+  type ProjectInspection,
   type RenderProgressPayload,
   type RenderQualityReport,
 } from "./desktopBridge";
@@ -2262,6 +2263,34 @@ export function MotionStudio() {
     }
   };
 
+  const handleInspectProject = async (): Promise<ProjectInspection> => {
+    if (!desktop?.inspectProjectMp4) throw new Error("请在 ClipForge 桌面版试渲染。");
+    if (rendering || autoExportPending.current) throw new Error("请等待当前渲染结束。");
+    autoExportPending.current = true;
+    setRendering(true);
+    setRenderProgress(null);
+    try {
+      const target = await getSavedTimelineTarget();
+      const saved = timelineRef.current;
+      const result = await desktop.inspectProjectMp4(target, {
+        resolution: exportResolution, fps: exportFps, aspect: exportAspect, fit: exportFit, lufsTarget: exportLufsTarget,
+      });
+      if (result.canceled) throw new Error("已取消试渲染。");
+      if (saved !== timelineRef.current) throw new Error("工程已更新，请重新试渲染。");
+      if (!result.ok || !result.quality?.decodable) throw new Error("未取得可解码的试渲染报告。");
+      return { quality: result.quality, unresolvedDucking: result.unresolvedDucking ?? 0 };
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
+        : "试渲染自查失败。";
+      throw new Error(message);
+    } finally {
+      autoExportPending.current = false;
+      setRendering(false);
+      setRenderProgress(null);
+    }
+  };
+
   const handleSwitchDiskProject = useCallback(async (projectId: string) => {
     if (applyingProposalRef.current) return;
     applyingProposalRef.current = true;
@@ -4155,6 +4184,7 @@ export function MotionStudio() {
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
               onExportTalkingHead={desktop ? handleExportTalkingHead : undefined}
+              onInspectProject={desktop ? handleInspectProject : undefined}
               renderProgress={renderProgress}
               overlayProperties={selectedOverlay && (
                 <CanvasOverlayProperties

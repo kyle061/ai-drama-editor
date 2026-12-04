@@ -65,6 +65,17 @@ func TestAudioSilencePartialFramesAndCancellation(t *testing.T) {
 	}
 }
 
+func TestAudioOpeningMeasuresFirstSignalOnEitherChannel(t *testing.T) {
+	values := make([]float32, 8000*4)
+	for i := 8000; i < 16000; i++ {
+		values[2*i+1] = 0.1
+	}
+	result, err := scanAudioPCM(context.Background(), bytes.NewReader(pcmFixture(values)), 8000, 2)
+	if err != nil || result.firstSignalMS == nil || *result.firstSignalMS != 1000 {
+		t.Fatal("incorrect opening signal time", result, err)
+	}
+}
+
 func TestAudioSinglePeaksAreNotCalledClippingAndFindingsBounded(t *testing.T) {
 	values := make([]float32, 8000)
 	values[123] = 1

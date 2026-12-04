@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("autoStudioDesktop", {
     ipcRenderer.invoke("desktop:save-export-path", defaultName),
   renderMp4: (options) => ipcRenderer.invoke("desktop:render-mp4", options),
   renderProjectMp4: (target, options) => ipcRenderer.invoke("desktop:render-project-mp4", target, options),
+  inspectProjectMp4: (target, options) => ipcRenderer.invoke("desktop:inspect-project-mp4", target, options),
   cancelRender: () => ipcRenderer.invoke("desktop:cancel-render"),
   revealInFolder: (filePath) =>
     ipcRenderer.invoke("desktop:reveal-in-folder", filePath),

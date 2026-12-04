@@ -238,12 +238,12 @@ function rememberMotionFrame(key, png) {
   motionFrameCacheBytes += png.length;
 }
 
-async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
+async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
   }
   const requestedPath = path.resolve(rawOutputPath);
-  let outputPath = resolveNonOverwritingPath(requestedPath);
+  let outputPath = inspectOnly ? "" : resolveNonOverwritingPath(requestedPath);
   const saved = pinnedTimeline ?? (options.format === "wav"
     ? (await service.motionWorkspace.readTimeline()).timeline
     : await service.motionWorkspace.readVisualRenderTimeline());
@@ -376,10 +376,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
     );
   }
 
-  await fsp.mkdir(path.dirname(outputPath), { recursive: true });
+  const outputDirectory = path.dirname(requestedPath);
+  await fsp.mkdir(outputDirectory, { recursive: true });
   const stagingDir = format === "gif"
     ? null
-    : await fsp.mkdtemp(path.join(path.dirname(outputPath), ".jingxu-export-"));
+    : await fsp.mkdtemp(path.join(outputDirectory, ".jingxu-export-"));
   const stagedName = format === "wav" ? "audio.wav" : "video.mp4";
   const encodedPath = stagingDir ? path.join(stagingDir, masterAudio ? "mix.mov" : stagedName) : outputPath;
   let offscreen;
@@ -390,11 +391,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
   let stdinError = null;
   let unresolvedDucking = 0;
   let quality;
+  const renderToken = { ffmpeg: null, offscreen: null, master: new AbortController(), canceled: false };
   const inspect = (file) => service.inspectMotionExport(file, {
     durationMs: Number(encodedDuration) * 1000, width, height, fps,
     targetLufs: lufsTarget,
-  });
-  const renderToken = { ffmpeg: null, offscreen: null, master: new AbortController(), canceled: false };
+  }, renderToken.master.signal);
   try {
     if (activeRender) throw new Error("已有视频正在导出");
     activeRender = renderToken;
@@ -584,17 +585,19 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
     }
     if (stagingDir) {
       if (pinnedTimeline) {
-        notify(totalFrames, "正在核验暂存 MP4…", true);
+        notify(totalFrames, inspectOnly ? "正在检查试渲染的画面和声音…" : "正在核验暂存 MP4…", true);
         quality = await inspect(path.join(stagingDir, stagedName));
         if (renderToken.canceled) throw new Error("RENDER_CANCELED");
-        if (!quality.decodable || quality.width !== width || quality.height !== height ||
-            (audioInputs.length > 0 && !quality.hasAudio) || quality.findings.some(({ code }) => code === "duration_mismatch")) {
+        if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
+            (audioInputs.length > 0 && !quality.hasAudio) || quality.findings.some(({ code }) => code === "duration_mismatch"))) {
           throw new Error("成片未通过解码或输出规格检查，请查看工程后重试导出。");
         }
       }
-      activeRender = null;
-      notify(totalFrames, "正在保存成片…", true);
-      outputPath = await publishRenderedFile(path.join(stagingDir, stagedName), requestedPath);
+      if (!inspectOnly) {
+        activeRender = null;
+        notify(totalFrames, "正在保存成片…", true);
+        outputPath = await publishRenderedFile(path.join(stagingDir, stagedName), requestedPath);
+      }
     }
   } catch (error) {
     if (ffmpeg && !ffClosed) {
@@ -604,7 +607,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
     }
     if (ffmpeg && !stagingDir) await fsp.unlink(encodedPath).catch(() => undefined);
     if (renderToken.canceled) {
-      notify(0, "已取消导出并清理临时文件");
+      notify(0, inspectOnly ? "已取消试渲染并清理临时文件" : "已取消导出并清理临时文件");
       return { ok: false, canceled: true, outputPath, frames: 0, durationSec };
     }
     throw error;
@@ -619,6 +622,10 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
 
 
   const result = { ok: true, outputPath, frames: totalFrames, durationSec, frameWork };
+  if (inspectOnly) {
+    notify(totalFrames, "试渲染自查完成");
+    return { ...result, quality, unresolvedDucking };
+  }
   if (quality) {
     result.quality = { ...quality, file: path.basename(outputPath) };
   } else if (format === "mp4" && options.inspect === true) {
@@ -633,6 +640,21 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
     ? `导出完成，有 ${unresolvedDucking} 段人声音轨未能测量避让区间`
     : "导出完成");
   return result;
+}
+
+async function readPinnedRenderTarget(target) {
+  const workspace = service?.motionWorkspace;
+  if (!workspace) throw new Error("桌面引擎尚未就绪");
+  if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
+      typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
+    throw new Error("工程版本无效。");
+  }
+  const timeline = await workspace.readVisualRenderTimeline(target);
+  if (!timeline.mediaTrack.length &&
+      (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
+    throw new Error("工程没有可渲染的画面。");
+  }
+  return { workspace, timeline };
 }
 
 function registerDesktopIpc() {
@@ -714,17 +736,7 @@ function registerDesktopIpc() {
   });
 
   ipcMain.handle("desktop:render-project-mp4", async (_event, target, options) => {
-    const workspace = service?.motionWorkspace;
-    if (!workspace) throw new Error("桌面引擎尚未就绪");
-    if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
-        typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
-      throw new Error("导出工程版本无效。");
-    }
-    const timeline = await workspace.readVisualRenderTimeline(target);
-    if (!timeline.mediaTrack.length &&
-        (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
-      throw new Error("工程没有可导出的画面。");
-    }
+    const { workspace, timeline } = await readPinnedRenderTarget(target);
     const report = await workspace.runQc(timeline, { deepMediaScan: false });
     const blocker = report.findings.find(({ severity }) => severity === "blocker");
     if (blocker) throw new Error(blocker.detail);
@@ -738,6 +750,19 @@ function registerDesktopIpc() {
         timelineTag: target.timelineTag, file: path.basename(result.outputPath), sha256: result.quality?.sha256,
       }, target.projectId);
     }
+    return result;
+  });
+
+  ipcMain.handle("desktop:inspect-project-mp4", async (_event, target, options) => {
+    const { workspace, timeline } = await readPinnedRenderTarget(target);
+    const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: true });
+    const blocker = report.findings.find(({ severity }) => severity === "blocker");
+    if (blocker) throw new Error(blocker.detail);
+    const result = await renderOffscreenMp4(path.join(app.getPath("temp"), "ClipForge-check.mp4"), {
+      resolution: options?.resolution, fps: options?.fps, aspect: options?.aspect,
+      fit: options?.fit, lufsTarget: options?.lufsTarget, format: "mp4",
+    }, timeline, true);
+    if (result.ok) await workspace.readVisualRenderTimeline(target);
     return result;
   });
 

@@ -439,8 +439,8 @@ export async function startBackend(directory: string) {
         request<Record<string, import("./motionWorkspace.js").MotionTrackPeak>>("/motion/audio/track-peaks", { tracks }, 50000),
       masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
         request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
-      inspectExport: (path: string, spec: { durationMs: number; width: number; height: number; fps: number; targetLufs?: number }) =>
-        request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/export-quality", { path, spec }, 145000),
+      inspectExport: (path: string, spec: { durationMs: number; width: number; height: number; fps: number; targetLufs?: number }, signal?: AbortSignal) =>
+        request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/export-quality", { path, spec }, 145000, signal),
       measurePauses: (payload: import("./motionWorkspace.js").MotionPauseRequest) =>
         request<import("./motionWorkspace.js").MotionPauseResult>("/motion/pauses", payload, 120000),
       verifyPauseSources: (sourceHashes: Record<string, string>) =>

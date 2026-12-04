@@ -43,6 +43,11 @@ export interface RenderQualityReport {
   scope: string;
 }
 
+export interface ProjectInspection {
+  quality: RenderQualityReport;
+  unresolvedDucking: number;
+}
+
 export interface DesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -75,6 +80,13 @@ export interface DesktopBridge {
     resolution: "720p" | "1080p" | "4k";
     lufsTarget: number;
   }) => Promise<RenderResult>;
+  inspectProjectMp4: (target: VersionTarget, options: {
+    resolution: "720p" | "1080p" | "4k";
+    fps?: number;
+    aspect?: ExportAspect;
+    fit?: ExportFit;
+    lufsTarget: number;
+  }) => Promise<RenderResult & { unresolvedDucking?: number }>;
   cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;
   onRenderProgress: (cb: (p: RenderProgressPayload) => void) => () => void;

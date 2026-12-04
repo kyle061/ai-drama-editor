@@ -233,6 +233,16 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 		if audio.Silent {
 			add(QualityFinding{Code: "audio_silent", Severity: "warning", Message: "音轨峰值不高于 -100 dBFS，接近静音，请确认声音是否符合预期"})
 		}
+		if audio.firstSignalMS != nil {
+			start, end := 0.0, math.Round(audio.StartMS+*audio.firstSignalMS)
+			if end >= 800 && end < asset.DurationMS {
+				add(QualityFinding{
+					Code: "audio_quiet_opening", Severity: "warning",
+					Message: "片头声音低于 −50 dBFS，随后才起声。请试听是否需要调整入场。",
+					StartMS: &start, EndMS: &end,
+				})
+			}
+		}
 	}
 	after, err := qualityHash(ctx, real)
 	if err != nil || after != digest {
