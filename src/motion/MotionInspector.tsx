@@ -30,7 +30,8 @@ import type {
   MepPreviewResult,
 } from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
-import type { SnapshotEntry, TalkingHeadSummary } from "./versions";
+import type { SnapshotEntry, TalkingHeadSummary, VersionTarget } from "./versions";
+import type { ProjectExportResult, RenderProgressPayload } from "./desktopBridge";
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
@@ -50,6 +51,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch,
   onInsertIntro,
   onCreateTalkingHead,
+  onExportTalkingHead,
+  renderProgress,
   onAutoFixQc,
   onRunDeepMediaQc,
   deepQcBusy = false,
@@ -78,6 +81,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
+  onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
+  renderProgress?: RenderProgressPayload | null;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
@@ -230,6 +235,8 @@ export const MotionInspector = React.memo(function MotionInspector({
             onApplyMepBatch={onApplyMepBatch}
             onInsertIntro={onInsertIntro}
             onCreateTalkingHead={onCreateTalkingHead}
+            onExportTalkingHead={onExportTalkingHead}
+            renderProgress={renderProgress}
           />
         )}
         {tab === "props" &&

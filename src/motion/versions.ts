@@ -66,5 +66,6 @@ export const TalkingHeadResultSchema = RestoredVersionTimelineSchema.extend({
   asrUsed: z.boolean(),
   captions: z.number().int().nonnegative(),
   effects: z.number().int().nonnegative(),
+  exportTarget: VersionTargetSchema,
 });
 export type TalkingHeadSummary = Omit<z.infer<typeof TalkingHeadResultSchema>, "timeline" | "mtimeMs">;

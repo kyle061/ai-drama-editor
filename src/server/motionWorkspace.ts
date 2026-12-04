@@ -2651,9 +2651,9 @@ export class MotionWorkspaceService {
     summary: string,
     durationMs?: number,
     meta?: Record<string, unknown>,
+    projectId?: string,
   ) {
     try {
-      const index = await this.readProjectsIndex();
       let logs: ProvenanceLogEntry[] = [];
       if (fs.existsSync(this.provenancePath)) {
         logs = JSON.parse(await fsp.readFile(this.provenancePath, "utf8"));
@@ -2661,7 +2661,7 @@ export class MotionWorkspaceService {
       const entry: ProvenanceLogEntry = {
         id: `log_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
         timestamp: new Date().toISOString(),
-        projectId: index.activeProjectId,
+        projectId: projectId ?? (await this.readProjectsIndex()).activeProjectId,
         stage,
         summary,
         ...(durationMs !== undefined ? { durationMs } : {}),
@@ -2927,12 +2927,18 @@ export class MotionWorkspaceService {
     return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs, tag: motionTimelineTag(raw) };
   }
 
-  async readVisualRenderTimeline(): Promise<MotionTimeline> {
-    const { timeline } = await this.readTimeline();
-    const parsed = TimelineSchema.parse(timeline);
-    const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);
-    if (invalid && !parsed.hideMotionLayer) throw new Error(invalid.message);
-    return parsed;
+  async readVisualRenderTimeline(target?: VersionTarget): Promise<MotionTimeline> {
+    const read = async () => {
+      const saved = await this.readTimeline();
+      if (target && (target.timelineTag !== saved.tag || target.projectId !== (await this.readProjectsIndex()).activeProjectId)) {
+        throw new Error("工程已更新。要导出当前版本，请发送「导出口播成片」。");
+      }
+      const parsed = TimelineSchema.parse(saved.timeline);
+      const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);
+      if (invalid && !parsed.hideMotionLayer) throw new Error(invalid.message);
+      return parsed;
+    };
+    return target ? this.enqueueWrite(read) : read();
   }
 
   async saveSnapshot(
@@ -3077,11 +3083,11 @@ export class MotionWorkspaceService {
         if (issue) throw new Error(issue.message);
         await requireCurrent();
         if (JSON.stringify(resolved) === JSON.stringify(base)) {
-          return { ...result, changed: false, timeline: base, mtimeMs: saved.mtimeMs };
+          return { ...result, changed: false, timeline: base, mtimeMs: saved.mtimeMs, exportTarget: target };
         }
         const written = await this.writeResolvedTimeline(resolved, "自动完成口播字幕和包装");
         await this.appendProvenance("edit", `生成口播成片（${captions} 条字幕，${additions.length} 个动效）`, Date.now() - started);
-        return { ...written, ...result, changed: true };
+        return { ...written, ...result, changed: true, exportTarget: { ...target, timelineTag: written.tag } };
       });
     } finally {
       this.activeTalkingHeads.delete(target.projectId);
@@ -3098,13 +3104,11 @@ export class MotionWorkspaceService {
       const previous = (await this.readTimeline()).timeline;
       await this.saveSnapshot(previous, reason);
     }
-    await this.atomicWriteFile(
-      this.timelinePath,
-      JSON.stringify(resolved, null, 2) + "\n",
-    );
+    const raw = JSON.stringify(resolved, null, 2) + "\n";
+    await this.atomicWriteFile(this.timelinePath, raw);
     await this.syncActiveProjectTimeline(resolved);
     const stat = await fsp.stat(this.timelinePath);
-    return { ok: true, mtimeMs: stat.mtimeMs, timeline: resolved };
+    return { ok: true, mtimeMs: stat.mtimeMs, timeline: resolved, tag: motionTimelineTag(raw) };
   }
 
   async listSnapshots(): Promise<SnapshotEntry[]> {

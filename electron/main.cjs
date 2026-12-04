@@ -238,15 +238,15 @@ function rememberMotionFrame(key, png) {
   motionFrameCacheBytes += png.length;
 }
 
-async function renderOffscreenMp4(rawOutputPath, options = {}) {
+async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
   }
   const requestedPath = path.resolve(rawOutputPath);
   let outputPath = resolveNonOverwritingPath(requestedPath);
-  const saved = options.format === "wav"
+  const saved = pinnedTimeline ?? (options.format === "wav"
     ? (await service.motionWorkspace.readTimeline()).timeline
-    : await service.motionWorkspace.readVisualRenderTimeline();
+    : await service.motionWorkspace.readVisualRenderTimeline());
   const dimensions = {
     "9:16": [1080, 1920],
     "16:9": [1920, 1080],
@@ -389,6 +389,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   let ffClosed = false;
   let stdinError = null;
   let unresolvedDucking = 0;
+  let quality;
+  const inspect = (file) => service.inspectMotionExport(file, {
+    durationMs: Number(encodedDuration) * 1000, width, height, fps,
+    targetLufs: lufsTarget,
+  });
   const renderToken = { ffmpeg: null, offscreen: null, master: new AbortController(), canceled: false };
   try {
     if (activeRender) throw new Error("已有视频正在导出");
@@ -578,6 +583,15 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       if (renderToken.canceled) throw new Error("RENDER_CANCELED");
     }
     if (stagingDir) {
+      if (pinnedTimeline) {
+        notify(totalFrames, "正在核验暂存 MP4…", true);
+        quality = await inspect(path.join(stagingDir, stagedName));
+        if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+        if (!quality.decodable || quality.width !== width || quality.height !== height ||
+            (audioInputs.length > 0 && !quality.hasAudio) || quality.findings.some(({ code }) => code === "duration_mismatch")) {
+          throw new Error("成片未通过解码或输出规格检查，请查看工程后重试导出。");
+        }
+      }
       activeRender = null;
       notify(totalFrames, "正在保存成片…", true);
       outputPath = await publishRenderedFile(path.join(stagingDir, stagedName), requestedPath);
@@ -605,13 +619,12 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
 
 
   const result = { ok: true, outputPath, frames: totalFrames, durationSec, frameWork };
-  if (format === "mp4" && options.inspect === true) {
+  if (quality) {
+    result.quality = { ...quality, file: path.basename(outputPath) };
+  } else if (format === "mp4" && options.inspect === true) {
     notify(totalFrames, "正在检查已编码的 MP4…", true);
     try {
-      result.quality = await service.inspectMotionExport(outputPath, {
-        durationMs: Number(encodedDuration) * 1000, width, height, fps,
-        targetLufs: lufsTarget,
-      });
+      result.quality = await inspect(outputPath);
     } catch (error) {
       result.qualityError = error instanceof Error ? error.message : "成片检查失败";
     }
@@ -687,7 +700,7 @@ function registerDesktopIpc() {
           : { name: "MP4 视频", extensions: ["mp4"] };
     const res = await dialog.showSaveDialog(window, {
       title: `选择 ${filter.name}保存位置`,
-      defaultPath: defaultName || "AI-Motion-Studio-Export.mp4",
+    defaultPath: defaultName || "ClipForge-Export.mp4",
       filters: [filter],
     });
     if (res.canceled || !res.filePath) return { canceled: true };
@@ -698,6 +711,34 @@ function registerDesktopIpc() {
     const outputPath = options?.outputPath;
     if (!outputPath) throw new Error("未指定导出文件路径");
     return renderOffscreenMp4(outputPath, options);
+  });
+
+  ipcMain.handle("desktop:render-project-mp4", async (_event, target, options) => {
+    const workspace = service?.motionWorkspace;
+    if (!workspace) throw new Error("桌面引擎尚未就绪");
+    if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
+        typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
+      throw new Error("导出工程版本无效。");
+    }
+    const timeline = await workspace.readVisualRenderTimeline(target);
+    if (!timeline.mediaTrack.length &&
+        (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
+      throw new Error("工程没有可导出的画面。");
+    }
+    const report = await workspace.runQc(timeline, { deepMediaScan: false });
+    const blocker = report.findings.find(({ severity }) => severity === "blocker");
+    if (blocker) throw new Error(blocker.detail);
+    const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
+    const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
+    const result = await renderOffscreenMp4(requestedPath, {
+      resolution: options?.resolution, lufsTarget: options?.lufsTarget, format: "mp4",
+    }, timeline);
+    if (result.ok) {
+      await workspace.appendProvenance("export", "自动导出口播 MP4", undefined, {
+        timelineTag: target.timelineTag, file: path.basename(result.outputPath), sha256: result.quality?.sha256,
+      }, target.projectId);
+    }
+    return result;
   });
 
   ipcMain.handle("desktop:cancel-render", async () => {

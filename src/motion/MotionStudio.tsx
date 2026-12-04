@@ -40,6 +40,7 @@ import {
   getDesktopBridge,
   type ExportAspect,
   type ExportFit,
+  type ProjectExportResult,
   type RenderProgressPayload,
   type RenderQualityReport,
 } from "./desktopBridge";
@@ -672,6 +673,7 @@ export function MotionStudio() {
   const [showRenderModal, setShowRenderModal] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const autoExportPending = useRef(false);
   const [renderProgress, setRenderProgress] =
     useState<RenderProgressPayload | null>(null);
   const renderProgressIndeterminate = renderProgress?.indeterminate ?? renderProgress?.checking;
@@ -1601,7 +1603,7 @@ export function MotionStudio() {
 
   const handleNativeExportMp4 = async () => {
     const current = timelineRef.current;
-    if (!desktop || !current || rendering) return;
+    if (!desktop || !current || rendering || autoExportPending.current) return;
     setRenderError("");
     setRenderOutputPath("");
     setRenderQuality(null);
@@ -2212,21 +2214,51 @@ export function MotionStudio() {
     if (!headlessRender) void refreshDiskProjects();
   }, [headlessRender, refreshDiskProjects]);
 
-  const getSavedPackageTarget = async (): Promise<VersionTarget> => {
+  const getSavedTimelineTarget = async (): Promise<VersionTarget> => {
     if (!activeDiskProjectId || applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
     const queued = pendingSaveRef.current;
     if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
     else await saveDrainRef.current;
     const saved = savedTimelineRef.current;
-    if (!saved || saved !== timelineRef.current) throw new Error("请先保存工程再打包。");
+    if (!saved || saved !== timelineRef.current) throw new Error("请先保存工程再继续。");
     const res = await fetch("/__motion/timeline", { cache: "no-store" });
     if (!res.ok) throw new Error("无法读取已保存的工程。");
     const data = await res.json();
     if (JSON.stringify(TimelineSchema.parse(data.timeline)) !== JSON.stringify(saved) ||
         typeof data.tag !== "string" || saved !== timelineRef.current) {
-      throw new Error("工程已更新，请重新载入后再打包。");
+      throw new Error("工程已更新，请重新载入后再继续。");
     }
     return { projectId: activeDiskProjectId, timelineTag: data.tag };
+  };
+
+  const handleExportTalkingHead = async (target?: VersionTarget): Promise<ProjectExportResult> => {
+    if (!desktop?.renderProjectMp4) return { ok: false, error: "请在 ClipForge 桌面版导出 MP4。", target };
+    if (rendering || autoExportPending.current) return { ok: false, error: "已有成片正在导出。", target };
+    autoExportPending.current = true;
+    setRendering(true);
+    setRenderProgress(null);
+    setRenderOutputPath("");
+    setRenderQuality(null);
+    setRenderQualityError("");
+    setRenderError("");
+    try {
+      target ??= await getSavedTimelineTarget();
+      const result = await desktop.renderProjectMp4(target, {
+        resolution: exportResolution, lufsTarget: exportLufsTarget,
+      });
+      if (!result.ok) throw new Error(result.canceled ? "已取消导出。" : "MP4 导出失败。");
+      setRenderOutputPath(result.outputPath);
+      setRenderQuality(result.quality ?? null);
+      return { ok: true, outputPath: result.outputPath, findings: result.quality?.findings.length ?? 0 };
+    } catch (error) {
+      const message = error instanceof Error
+        ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
+        : "MP4 导出失败。";
+      return { ok: false, error: message, target };
+    } finally {
+      autoExportPending.current = false;
+      setRendering(false);
+    }
   };
 
   const handleSwitchDiskProject = useCallback(async (projectId: string) => {
@@ -4121,6 +4153,8 @@ export function MotionStudio() {
               selectedOverlayId={selectedOverlay?.id}
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
+              onExportTalkingHead={desktop ? handleExportTalkingHead : undefined}
+              renderProgress={renderProgress}
               overlayProperties={selectedOverlay && (
                 <CanvasOverlayProperties
                   key={selectedOverlay.id}
@@ -4714,7 +4748,7 @@ export function MotionStudio() {
               </div>
             </div>
             <ProjectPackagesPanel
-              getSavedTarget={getSavedPackageTarget}
+              getSavedTarget={getSavedTimelineTarget}
               onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
               onOpen={(id) => void handleSwitchDiskProject(id)}
             />

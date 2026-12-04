@@ -1,9 +1,25 @@
 import type { MotionTimeline } from "./schema.js";
+import type { VersionTarget } from "./versions.js";
 
 export type ExportAspect = "original" | "9:16" | "16:9" | "1:1";
 export type ExportFit = "cover" | "contain";
 
 type RenderFrameWork = { reused: number; captured: number };
+
+export type ProjectExportResult =
+  | { ok: true; outputPath: string; findings: number }
+  | { ok: false; error: string; target?: VersionTarget };
+
+interface RenderResult {
+  ok: boolean;
+  canceled?: boolean;
+  outputPath: string;
+  frames: number;
+  durationSec: number;
+  frameWork?: RenderFrameWork;
+  quality?: RenderQualityReport;
+  qualityError?: string;
+}
 
 export interface RenderProgressPayload {
   frame: number;
@@ -54,16 +70,11 @@ export interface DesktopBridge {
     format?: "mp4" | "wav" | "gif";
     lufsTarget?: number;
     inspect?: boolean;
-  }) => Promise<{
-    ok: boolean;
-    canceled?: boolean;
-    outputPath: string;
-    frames: number;
-    durationSec: number;
-    frameWork?: RenderFrameWork;
-    quality?: RenderQualityReport;
-    qualityError?: string;
-  }>;
+  }) => Promise<RenderResult>;
+  renderProjectMp4: (target: VersionTarget, options: {
+    resolution: "720p" | "1080p" | "4k";
+    lufsTarget: number;
+  }) => Promise<RenderResult>;
   cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;
   onRenderProgress: (cb: (p: RenderProgressPayload) => void) => () => void;

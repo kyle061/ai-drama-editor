@@ -23,9 +23,12 @@ describe("desktop MotionWorkspaceService", () => {
       expect(applied.timeline).toMatchObject({ width: 1280, height: 720, durationSec: 7, subtitleTrack: initial.timeline.subtitleTrack });
       expect(applied.timeline.motionTrack[1]).toEqual(initial.timeline.motionTrack[0]);
       await expect(service.createTalkingHead(original)).rejects.toThrow("已更新");
+      await expect(service.readVisualRenderTimeline(original)).rejects.toThrow("已更新");
       const after = await version();
+      expect(applied.exportTarget).toEqual(after);
+      expect(await service.readVisualRenderTimeline(applied.exportTarget)).toEqual(applied.timeline);
       const versions = await service.listSnapshots();
-      expect(await service.createTalkingHead(after)).toMatchObject({ changed: false });
+      expect(await service.createTalkingHead(after)).toMatchObject({ changed: false, exportTarget: after });
       expect(await version()).toEqual(after);
       expect(await service.listSnapshots()).toEqual(versions);
       await service.writeTimeline({ ...applied.timeline, lockedTracks: { subtitle: true } });

@@ -14,7 +14,8 @@ import {
   X,
 } from "lucide-react";
 import type { MotionTimeline } from "../schema";
-import type { TalkingHeadSummary } from "../versions";
+import type { TalkingHeadSummary, VersionTarget } from "../versions";
+import { getDesktopBridge, type ProjectExportResult, type RenderProgressPayload } from "../desktopBridge";
 import { copyText } from "../clipboard";
 import {
   DIRECTOR_AGENTS,
@@ -44,6 +45,7 @@ interface ChatMessage {
   preview?: MepPreviewResult | null;
   source?: "本地规则" | "在线模型" | "原声检测";
   highlights?: HighlightReport;
+  delivery?: ProjectExportResult;
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -55,6 +57,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onApplyMepBatch,
   onInsertIntro,
   onCreateTalkingHead,
+  onExportTalkingHead,
+  renderProgress,
 }: {
   timeline: MotionTimeline;
   revision: number;
@@ -64,6 +68,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
+  onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
+  renderProgress?: RenderProgressPayload | null;
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
@@ -85,7 +91,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [externalResult, setExternalResult] = useState("");
   const [copiedContext, setCopiedContext] = useState(false);
   const activeRequest = useRef(false);
-  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | null>(null);
+  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | null>(null);
   const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
@@ -216,7 +222,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       ];
     }
     return [
-      { label: "口播成片", prompt: "生成口播成片" },
+      { label: "口播成片", prompt: onExportTalkingHead ? "生成口播成片并导出" : "生成口播成片" },
       { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
       { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
       {
@@ -236,7 +242,26 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         prompt: "应用科技线条流程图并切换午夜青主题与科技 BGM",
       },
     ];
-  }, [scope, rangeStart, rangeEnd, selectedTarget]);
+  }, [scope, rangeStart, rangeEnd, selectedTarget, onExportTalkingHead]);
+
+  const deliverTalkingHead = async (target?: VersionTarget): Promise<ProjectExportResult> => {
+    if (!onExportTalkingHead) return { ok: false, error: "请在 ClipForge 桌面版导出 MP4。", target };
+    setStage("exporting");
+    return onExportTalkingHead(target);
+  };
+
+  const retryTalkingHead = async (messageId: string, target: VersionTarget) => {
+    if (activeRequest.current) return;
+    activeRequest.current = true;
+    setSendError("");
+    try {
+      const delivery = await deliverTalkingHead(target);
+      setMessages((history) => history.map((message) => message.id === messageId ? { ...message, delivery } : message));
+    } finally {
+      activeRequest.current = false;
+      setStage(null);
+    }
+  };
 
   const handleSend = async () => {
     const text = promptInput.trim();
@@ -246,17 +271,24 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setSendError("");
     const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
-      if (/^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)[。！!]?$/.test(text) && onCreateTalkingHead) {
+      const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
+      const exportOnly = /^(?:请\s*)?导出口播成片(?:\s*MP4)?[。！!]?$/.test(text);
+      if ((talkingHead && onCreateTalkingHead) || exportOnly) {
         if (scope !== "whole") throw new Error("口播成片需要整条视频，请切换范围后发送。");
-        setStage("transcribing");
-        const result = await onCreateTalkingHead();
+        let result: TalkingHeadSummary | undefined;
+        if (talkingHead && onCreateTalkingHead) {
+          setStage("transcribing");
+          result = await onCreateTalkingHead();
+        }
+        const delivery = exportOnly || talkingHead?.[1] ? await deliverTalkingHead(result?.exportTarget) : undefined;
         setPromptInput("");
         setMessages((prev) => [...prev.slice(-14), userMsg, {
           id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
-          source: result.asrUsed ? "在线模型" : "本地规则",
-          text: result.changed
+          source: result?.asrUsed ? "在线模型" : "本地规则",
+          text: !result ? "导出已保存的工程版本。" : result.changed
             ? `口播成片已保存。更新 ${result.captions} 条字幕，添加 ${result.effects} 个动效，可一次撤销。`
             : "字幕和口播动效已就绪，工程无需重复修改。",
+          delivery,
         }]);
         return;
       }
@@ -513,6 +545,28 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         {messages.map((msg) => (
           <div key={msg.id} className={`director-msg ${msg.sender}`}>
             <p>{msg.text}</p>
+            {msg.delivery && (msg.delivery.ok ? (
+              <div className="director-mep-card ok">
+                <strong>{msg.delivery.outputPath.split(/[\\/]/).at(-1)}</strong>
+                <p>{msg.delivery.findings ? `MP4 已导出，质检有 ${msg.delivery.findings} 项提示。` : "MP4 已导出，完整解码通过。"}</p>
+                <button type="button" className="button subtle small"
+                  onClick={() => { if (msg.delivery?.ok) void getDesktopBridge()?.revealInFolder(msg.delivery.outputPath); }}>
+                  在文件夹中显示
+                </button>
+              </div>
+            ) : (
+              <div className="director-mep-card err">
+                <p role="alert">{msg.delivery.error}</p>
+                {onExportTalkingHead && msg.delivery.target && (
+                  <button type="button" className="button subtle small" disabled={Boolean(stage)}
+                    onClick={() => {
+                      if (msg.delivery && !msg.delivery.ok && msg.delivery.target) void retryTalkingHead(msg.id, msg.delivery.target);
+                    }}>
+                    仅重试导出
+                  </button>
+                )}
+              </div>
+            ))}
             {msg.highlights && (msg.highlights.selected.length > 0 || msg.highlights.coverage) && (
               <details className="director-mep-card" open>
                 <summary>
@@ -621,7 +675,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
       {stage && (
         <p className="motion-empty-tip" role="status">
-          {stage === "transcribing" ? "正在整理口播字幕和动效…"
+          {stage === "exporting" ? renderProgress?.stage || "正在准备 MP4 导出…"
+            : stage === "transcribing" ? "正在整理口播字幕和动效…"
             : stage === "planning" ? "正在生成剪辑指令…" : "正在校验并保存改动…"}
         </p>
       )}
