@@ -183,4 +183,12 @@ export class Store {
   async flush(projectId: string) {
     while (this.saves.has(projectId)) await this.saves.get(projectId);
   }
+  async readAfterSaves(projectId: string): Promise<Project> {
+    // A task can enqueue another save after flush resolves and before this
+    // continuation runs. Capture the response while the queue is still empty.
+    do {
+      await this.flush(projectId);
+    } while (this.saves.has(projectId));
+    return structuredClone(this.get(projectId));
+  }
 }

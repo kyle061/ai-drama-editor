@@ -70,3 +70,49 @@ it("waits for queued project writes before exposing terminal status to disk-base
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
+
+it("publishes an independent snapshot after a final save queued at the read barrier", async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "auto-store-final-save-"));
+  const store = new Store(directory);
+  await store.init();
+  const project = await store.create("Final save fixture", "edit", "16:9");
+  project.execution.phase = "running";
+  await store.save(project);
+  const file = path.join(project.directory, "project.json");
+  const entered = deferred();
+  const gate = deferred();
+  const rename = fs.rename.bind(fs);
+  const intercept = vi.spyOn(fs, "rename").mockImplementationOnce(async (from, to) => {
+    entered.resolve();
+    await gate.promise;
+    await rename(from, to);
+  });
+  const flush = store.flush.bind(store);
+  let write: Promise<void> | undefined;
+  const barrier = vi.spyOn(store, "flush").mockImplementationOnce(async (id) => {
+    await flush(id);
+    project.execution.phase = "completed";
+    write = store.save(project);
+  });
+  let settled = false;
+  const reading = store.readAfterSaves(project.id).then((view) => {
+    settled = true;
+    return view;
+  });
+  try {
+    await entered.promise;
+    expect(settled).toBe(false);
+    expect(JSON.parse(await fs.readFile(file, "utf8")).execution.phase).toBe("running");
+    gate.resolve();
+    const snapshot = await reading;
+    expect(JSON.parse(await fs.readFile(file, "utf8")).execution.phase).toBe("completed");
+    project.execution.phase = "running";
+    expect(snapshot.execution.phase).toBe("completed");
+  } finally {
+    gate.resolve();
+    await Promise.allSettled([reading, write]);
+    barrier.mockRestore();
+    intercept.mockRestore();
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});

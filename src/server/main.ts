@@ -185,8 +185,7 @@ export async function startServer(
     try {
       for (;;) {
         signal.throwIfAborted();
-        await store.flush(projectId);
-        const project = store.get(projectId);
+        const project = await store.readAfterSaves(projectId);
         const job = project.jobs.find((record) => record.id === jobId);
         if (!job) throw new AppError("renderer", "导出任务记录已丢失");
         if (job.state === "completed") {
@@ -484,8 +483,7 @@ export async function startServer(
         if (!action && req.method === "GET") {
           // Go workflows read the saved project; do not expose a terminal job
           // state while its existing Store save is still in flight.
-          await store.flush(p.id);
-          return apiJson(res, store.get(p.id));
+          return apiJson(res, await store.readAfterSaves(p.id));
         }
         if (action === "batch-context" && req.method === "GET")
           return apiJson(res, await backend.batchContext(p));
