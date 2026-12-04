@@ -300,7 +300,9 @@ func renderPhotoTimeline(ctx context.Context, p Project, doc edl.Edl, assets map
 			}
 			if _, err := run(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
 				"-f", "image2", "-loop", "1", "-framerate", fps, "-i", photo.path, "-vf", filter,
-				"-frames:v", fmt.Sprint(shot.frames), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+				"-r", fps, "-frames:v", fmt.Sprint(shot.frames), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+				// Keep decode and presentation timestamps identical when independently encoded shots are joined.
+				"-bf", "0",
 				"-pix_fmt", "yuv420p", "-video_track_timescale", timescale, part); err != nil {
 				return true, err
 			}
