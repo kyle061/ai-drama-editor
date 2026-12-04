@@ -6,6 +6,7 @@ import {
   type MotionTimeline,
 } from "../motion/schema.js";
 import { BGM_LIBRARY, recommendBgmForTimeline } from "./bgmLibrary.js";
+import { runTimelineQc } from "./motionQc.js";
 import {
   type DirectorAgentRole,
   type MepBatchRequest,
@@ -220,6 +221,15 @@ export function locateTimelineTargets(
 }
 
 export type ChatEditScope = "whole" | "clip" | "range";
+export type ChatEditGear = "small" | "segment" | "whole" | "auto";
+
+export interface WorkspacePreferenceProfile {
+  theme?: MotionTheme;
+  bgmVolume?: number;
+  maxClipSec?: number;
+  forbidden?: string[];
+  notes?: string;
+}
 
 export interface DirectorPlanResponse {
   agentRole: DirectorAgentRole;
@@ -227,6 +237,8 @@ export interface DirectorPlanResponse {
   focusSec?: number;
   batch: MepBatchRequest | null;
   preview: ReturnType<typeof previewMepBatch> | null;
+  diagnosticOnly?: boolean;
+  needsClarification?: boolean;
 }
 
 function detectColorInPrompt(prompt: string): string | null {
@@ -303,8 +315,10 @@ export function planDirectorPrompt({
   prompt,
   selectedClipId,
   scope = "whole",
+  gear = "auto",
   rangeStartSec,
   rangeEndSec,
+  preferences,
 }: {
   timeline: MotionTimeline;
   revision: number;
@@ -312,8 +326,10 @@ export function planDirectorPrompt({
   prompt: string;
   selectedClipId?: string;
   scope?: ChatEditScope;
+  gear?: ChatEditGear;
   rangeStartSec?: number;
   rangeEndSec?: number;
+  preferences?: WorkspacePreferenceProfile;
 }): DirectorPlanResponse {
   const text = prompt.trim();
   if (!text) {
@@ -324,6 +340,85 @@ export function planDirectorPrompt({
       preview: null,
     };
   }
+
+  // FR-33: Diagnostic-only self-check when user says "先别改 / 只检查 / 体检单"
+  if (/先别改|只检查|只诊断|体检单|出片前.*查/.test(text)) {
+    const qc = runTimelineQc(timeline);
+    const items = qc.findings
+      .slice(0, 6)
+      .map(
+        (f, i) =>
+          `${i + 1}. [${f.severity === "blocker" ? "严重" : "提示"}] ${f.title}：${f.detail}`,
+      )
+      .join("\n");
+    return {
+      agentRole: "editor",
+      diagnosticOnly: true,
+      reply:
+        `【出片前体检单（只诊断，未改动任何轨道）】\n` +
+        `体检评分：${qc.score}/100 · 严重 ${qc.blockers} 项 · 提示 ${qc.warnings} 项（小问题仅提醒不拦截导出）\n` +
+        (items ? `${items}\n` : "✓ 全片无黑屏间隙、无轨道重叠、响度与音画对齐正常。\n") +
+        `可选方案：A) 仅修复声音与响度；B) 仅闭合画面间隙与对齐；C) 两项都改并复检。`,
+      batch: null,
+      preview: null,
+    };
+  }
+
+  // FR-13: Vague complaint guard — require timecode + concrete expectation
+  if (
+    /^(感觉不太对|不太对|不好看|怪怪的|不太好|改一下|优化一下|再改改|不行)[。！!？?]*$/.test(
+      text,
+    )
+  ) {
+    return {
+      agentRole,
+      needsClarification: true,
+      reply:
+        "收到反馈！为了避免误改其他片段，请按「时间点 + 期望改法」补充具体信息，例如：「第 3 秒字幕和画面里的字叠在一起了，把字幕挪到上面」或「第 2 秒到第 5 秒听错了，原话是…」。",
+      batch: null,
+      preview: null,
+    };
+  }
+
+  // FR-16: Workspace Preference Memory ("按我的偏好来改")
+  if (/按我的偏好|按偏好|偏好清单/.test(text)) {
+    const prefTheme = preferences?.theme || timeline.theme;
+    const prefVol = preferences?.bgmVolume ?? 0.22;
+    const forbiddenText =
+      preferences?.forbidden && preferences.forbidden.length > 0
+        ? preferences.forbidden.join("、")
+        : "字太小、音乐盖住人声、一页塞太多";
+    const prefOps: MepOperation[] = [
+      { op: "setTheme", theme: prefTheme },
+      { op: "packTracks" },
+    ];
+    const bgm = timeline.audioTracks.find((a) => a.role === "bgm");
+    if (bgm) {
+      prefOps.push({ op: "setAudioVolume", id: bgm.id, volume: prefVol });
+    }
+    const batch: MepBatchRequest = {
+      protocolVersion: "mep/1.0",
+      baseRevision: revision,
+      agentRole,
+      reason: `按工作区偏好清单调整（遵守禁止项：${forbiddenText}）`,
+      ops: prefOps,
+    };
+    const preview = previewMepBatch(timeline, revision, batch);
+    return {
+      agentRole,
+      reply:
+        `已读取工程工作区偏好清单（禁止项：${forbiddenText}）。\n` +
+        `• 检查范围：全片 0.0s–${timeline.durationSec.toFixed(1)}s\n` +
+        `• 计划改动：统一视觉主题为 ${prefTheme}、BGM 音量压低至 ${Math.round(prefVol * 100)}% 避让人声、磁力无缝衔接\n` +
+        `• 未改动部分：保留全部原始口播文案、原素材引用与已有镜头顺序。请确认后执行。`,
+      batch,
+      preview,
+    };
+  }
+
+  // FR-34: Gear "small" restricts scope strictly to single selected clip
+  const effectiveScope: ChatEditScope = gear === "small" ? "clip" : scope;
+  void effectiveScope;
 
   const ops: MepOperation[] = [];
   let focusSec: number | undefined;

@@ -20,8 +20,13 @@ import {
   locateTimelineTargets,
   planDirectorPrompt,
   type AgentPersona,
+  type ChatEditGear,
   type ChatEditScope,
 } from "../../shared/directorAgents";
+import {
+  buildUnifiedDiff,
+  generateCompositionHtml,
+} from "../../shared/motionPrdCore";
 import {
   buildMepContextForExternalAi,
   previewMepBatch,
@@ -57,7 +62,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
-  const [autoExecute, setAutoExecute] = useState(true);
+  // FR-11: Plan-first confirmation by default (users can reply "好" or click 确认应用, or toggle ⚡直出)
+  const [autoExecute, setAutoExecute] = useState(false);
+  // FR-05 / FR-34: Four-level edit gear (小改 / 一段 / 整级 / 自动, default 自动)
+  const [gear, setGear] = useState<ChatEditGear>("auto");
+  const [diffMsgId, setDiffMsgId] = useState<string | null>(null);
   const [scope, setScope] = useState<ChatEditScope>("whole");
   const [rangeStart, setRangeStart] = useState(2);
   const [rangeEnd, setRangeEnd] = useState(5);
@@ -218,6 +227,22 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const handleSend = async (raw?: string) => {
     const text = (raw ?? promptInput).trim();
     if (!text || sending) return;
+
+    // FR-11: Replying "好" / "确认" approves the most recent pending proposal
+    if (/^(好|好的|确认|同意|执行|ok|yes)[。！!]?$/i.test(text)) {
+      const pending = [...messages]
+        .reverse()
+        .find((m) => m.sender === "agent" && m.batch && m.preview?.ok && !m.applied);
+      if (pending && pending.batch && pending.preview) {
+        setPromptInput("");
+        onApproveMepBatch(pending.batch, pending.preview);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === pending.id ? { ...m, applied: true } : m)),
+        );
+        return;
+      }
+    }
+
     setSending(true);
     setSendError(null);
     const userMsg: ChatMessage = {
@@ -276,6 +301,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           prompt: text,
           selectedClipId,
           scope,
+          gear,
           rangeStartSec: rangeStart,
           rangeEndSec: rangeEnd,
         });
@@ -538,8 +564,20 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
               : undefined
           }
         >
-          {autoExecute ? "⚡ 直出执行" : "👁 先预览"}
+          {autoExecute ? "⚡ 直出执行" : "👁 方案先行"}
         </button>
+        <select
+          aria-label="对话修改档位"
+          title="FR-34 对话修改档位：小改 / 一段 / 整级 / 自动（默认自动）"
+          value={gear}
+          onChange={(e) => setGear(e.target.value as ChatEditGear)}
+          style={{ fontSize: 11, padding: "2px 6px", borderRadius: 999 }}
+        >
+          <option value="auto">档位：自动</option>
+          <option value="small">档位：小改</option>
+          <option value="segment">档位：一段</option>
+          <option value="whole">档位：整级</option>
+        </select>
         {prefillActions.map((act) => (
           <button
             key={act.label}
@@ -591,30 +629,59 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                   </ul>
                 )}
                 {msg.preview.ok && (
-                  <div className="director-mep-actions">
-                    {msg.applied ? (
-                      <span className="director-mep-applied">
-                        <CheckCircle2 size={13} /> 已原子执行并记录审计回执
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="button subtle small"
-                          onClick={() => handleCancelProposal(msg.id)}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="button primary small"
-                          onClick={() => handleApproveMessage(msg)}
-                        >
-                          <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
-                        </button>
-                      </>
+                  <>
+                    <div className="director-mep-actions">
+                      <button
+                        type="button"
+                        className="button subtle small"
+                        onClick={() =>
+                          setDiffMsgId((cur) => (cur === msg.id ? null : msg.id))
+                        }
+                      >
+                        <Code2 size={12} /> {diffMsgId === msg.id ? "收起 Diff" : "看改动 Diff"}
+                      </button>
+                      {msg.applied ? (
+                        <span className="director-mep-applied">
+                          <CheckCircle2 size={13} /> 已原子执行并记录审计回执
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="button subtle small"
+                            onClick={() => handleCancelProposal(msg.id)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="button primary small"
+                            onClick={() => handleApproveMessage(msg)}
+                          >
+                            <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {diffMsgId === msg.id && msg.preview.nextTimeline && (
+                      <pre className="director-code-diff mono">
+                        {buildUnifiedDiff(
+                          generateCompositionHtml(timeline),
+                          generateCompositionHtml(msg.preview.nextTimeline),
+                        )
+                          .filter((l) => l.kind !== "context")
+                          .slice(0, 24)
+                          .map((line, idx) => (
+                            <div
+                              key={idx}
+                              className={`diff-line ${line.kind}`}
+                            >
+                              {line.prefix} {line.text}
+                            </div>
+                          ))}
+                      </pre>
                     )}
-                  </div>
+                  </>
                 )}
               </div>
             )}

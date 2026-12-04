@@ -63,6 +63,11 @@ import {
 import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
+import { HomeHub } from "./panels/HomeHub";
+import {
+  evaluateExportWarnings,
+  generateCompositionHtml,
+} from "../shared/motionPrdCore";
 import { Modal } from "../ui/Modal";
 import { copyText } from "./clipboard";
 import {
@@ -278,7 +283,13 @@ export function MotionStudio() {
   const [videoPlan, setVideoPlan] = useState<AiEditPlan | null>(null);
   const [analyzingVideo, setAnalyzingVideo] = useState(false);
   const [exportResolution, setExportResolution] = useState<"720p" | "1080p" | "4k">("1080p");
-  const [exportFormat, setExportFormat] = useState<"mp4" | "wav" | "gif">("mp4");
+  const [exportFormat, setExportFormat] = useState<
+    "mp4" | "wav" | "gif" | "project"
+  >("mp4");
+  const [showHomeHub, setShowHomeHub] = useState(false);
+  const [showMobileModal, setShowMobileModal] = useState(false);
+  const [mobileDraftStep, setMobileDraftStep] = useState(0);
+  const [mobileIdea, setMobileIdea] = useState("");
   const [exportLufsTarget, setExportLufsTarget] = useState<number>(-16);
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [deepQcReport, setDeepQcReport] = useState<TimelineQcReport | null>(null);
@@ -1375,7 +1386,7 @@ export function MotionStudio() {
         outputPath: picked.filePath,
         resolution: exportResolution,
         fps: (current.fps === 24 || current.fps === 60 ? current.fps : 30) as 24 | 30 | 60,
-        format: exportFormat,
+        format: exportFormat === "project" ? "mp4" : exportFormat,
         lufsTarget: exportLufsTarget,
       });
       if (result.canceled) {
@@ -2811,14 +2822,28 @@ export function MotionStudio() {
               : "时间轴校验通过"}
           </span>
 
-          <span className="motion-sync-state">
+          <span className="motion-sync-state" title="FR-05/FR-08 持续自动保存">
             <RefreshCw size={12} />
-            {syncStatus === "synced"
-              ? "已同步 timeline.json"
-              : syncStatus === "saving"
-                ? "正在保存…"
-                : "本地缓存模式"}
+            {syncStatus === "saving" ? "正在保存…" : "已自动保存"}
           </span>
+
+          <button
+            type="button"
+            className="button subtle"
+            title="FR-01 返回首页三入口（新创作 / 进行中 / 新手教程）"
+            onClick={() => setShowHomeHub(true)}
+          >
+            ← 首页
+          </button>
+
+          <button
+            type="button"
+            className="button subtle"
+            title="FR-38~40 移动端对话式创作预览"
+            onClick={() => setShowMobileModal(true)}
+          >
+            移动端 Beta
+          </button>
 
           <button
             type="button"
@@ -4324,13 +4349,16 @@ export function MotionStudio() {
               aria-label="导出格式"
               value={exportFormat}
               onChange={(e) =>
-                setExportFormat(e.target.value as "mp4" | "wav" | "gif")
+                setExportFormat(
+                  e.target.value as "mp4" | "wav" | "gif" | "project",
+                )
               }
               style={{ padding: "4px 8px", fontSize: 12 }}
             >
               <option value="mp4">MP4 (H.264/AAC)</option>
               <option value="wav">纯音频 WAV</option>
               <option value="gif">动态 GIF</option>
+              <option value="project">.motion 工程包 (composition.html)</option>
             </select>
             <select
               aria-label="发布响度预设"
@@ -4350,6 +4378,74 @@ export function MotionStudio() {
               {deepQcBusy ? "FFmpeg 检测中…" : "FFmpeg 深度质检"}
             </button>
           </div>
+
+          {/* FR-35: Aspect letterbox ratio + upscale warnings + project export */}
+          {(() => {
+            const targetW =
+              exportResolution === "4k"
+                ? timeline.width >= timeline.height
+                  ? 3840
+                  : 2160
+                : exportResolution === "720p"
+                  ? timeline.width >= timeline.height
+                    ? 1280
+                    : 720
+                  : timeline.width;
+            const targetH =
+              exportResolution === "4k"
+                ? timeline.width >= timeline.height
+                  ? 2160
+                  : 3840
+                : exportResolution === "720p"
+                  ? timeline.width >= timeline.height
+                    ? 720
+                    : 1280
+                  : timeline.height;
+            const fitMode =
+              timeline.aspectFitMode === "contain" ? "contain" : "cover";
+            const warn = evaluateExportWarnings({
+              projectWidth: timeline.width,
+              projectHeight: timeline.height,
+              targetWidth: targetW,
+              targetHeight: targetH,
+              fitMode,
+            });
+            return (
+              <>
+                {warn.letterboxWarning && (
+                  <div className="media-error-box" style={{ marginBottom: 8 }}>
+                    <span>⚠️ {warn.letterboxWarning}</span>
+                  </div>
+                )}
+                {warn.upscaleWarning && (
+                  <div className="media-error-box" style={{ marginBottom: 8 }}>
+                    <span>⚠️ {warn.upscaleWarning}</span>
+                  </div>
+                )}
+                {exportFormat === "project" && (
+                  <button
+                    type="button"
+                    className="button primary"
+                    style={{ marginBottom: 10 }}
+                    onClick={() => {
+                      const html = generateCompositionHtml(timeline);
+                      const blob = new Blob([html], {
+                        type: "text/html;charset=utf-8",
+                      });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement("a");
+                      a.href = url;
+                      a.download = `${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_composition.html`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    <Download size={14} /> 导出可读工程文件 (composition.html)
+                  </button>
+                )}
+              </>
+            );
+          })()}
 
           {/* Pre-Export Automated Safety & QC Gate */}
           <div
@@ -4607,6 +4703,134 @@ export function MotionStudio() {
             projectTitle={timeline.title}
             onRunSingleExportJob={handleRunBatchExportJob}
           />
+        </Modal>
+      )}
+
+      {showHomeHub && (
+        <div className="adudir-home-overlay">
+          <HomeHub
+            projects={
+              diskProjects.length > 0
+                ? diskProjects.map((p) => ({
+                    id: p.id,
+                    title: p.title,
+                    updatedAt: p.updatedAt,
+                    clipCount: 0,
+                    durationSec: p.durationSec,
+                  }))
+                : savedProjects.map((p) => ({
+                    id: p.id,
+                    title: p.timeline.title,
+                    updatedAt: p.updatedAt,
+                    clipCount: p.timeline.motionTrack.length,
+                    durationSec: p.timeline.durationSec,
+                  }))
+            }
+            onStartFromIdea={(idea) => {
+              setAiScriptInput(idea);
+              setShowHomeHub(false);
+              setShowAiEditModal(true);
+            }}
+            onNewBlankProject={() => {
+              handleNewBlankProject();
+              setShowHomeHub(false);
+            }}
+            onOpenProject={(id) => {
+              const found = savedProjects.find((p) => p.id === id);
+              if (found) {
+                commitTimeline(
+                  found.timeline,
+                  `打开项目：${found.timeline.title}`,
+                  true,
+                );
+              }
+              setShowHomeHub(false);
+            }}
+            onApplyTemplate={(tpl) => {
+              const builtPart = tpl.build(timeline.title);
+              const built: MotionTimeline = {
+                ...timeline,
+                width: builtPart.width,
+                height: builtPart.height,
+                theme: builtPart.theme,
+                motionTrack: builtPart.motionTrack,
+                subtitleTrack: builtPart.subtitleTrack,
+                durationSec: Math.max(
+                  2,
+                  ...builtPart.motionTrack.map((c) => c.end),
+                ),
+              };
+              commitTimeline(
+                built,
+                `从模板「${tpl.name}」新建工程（原模板只读保护）`,
+                true,
+              );
+              setSelectedId(built.motionTrack[0]?.id || "");
+              setCurrentTime(0);
+              setShowHomeHub(false);
+            }}
+            onImportFiles={(files) => {
+              const first = files[0];
+              if (first && first.type.startsWith("video/")) {
+                void handleAnalyzeLocalVideoFile(first);
+              }
+              setShowHomeHub(false);
+            }}
+            onEnterEditor={() => setShowHomeHub(false)}
+          />
+        </div>
+      )}
+
+      {showMobileModal && (
+        <Modal
+          title="移动端对话式创作预览 (Beta · FR-38~40)"
+          onClose={() => setShowMobileModal(false)}
+          className="studio-export-dialog"
+        >
+          <div className="mobile-companion-preview">
+            <div className="mobile-steps-row">
+              {["1 想法/素材", "2 整理内容", "3 查看草稿", "4 对话修改", "5 确认导出"].map(
+                (label, idx) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className={
+                      "director-prefill-pill" +
+                      (mobileDraftStep === idx ? " active" : "")
+                    }
+                    onClick={() => setMobileDraftStep(idx)}
+                  >
+                    {label}
+                  </button>
+                ),
+              )}
+            </div>
+            <p className="hint">
+              原片优先留在本地设备（FR-39）；无需专业时间线，对话中即可查看草稿、反馈修改并确认导出。
+            </p>
+            <div className="row" style={{ gap: 8 }}>
+              <input
+                type="text"
+                style={{ flex: 1 }}
+                placeholder="例如：用这些片段做一个 30 秒咖啡店 Vlog"
+                value={mobileIdea}
+                onChange={(e) => setMobileIdea(e.target.value)}
+              />
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  setMobileDraftStep((s) => Math.min(4, s + 1));
+                  if (mobileDraftStep >= 3) {
+                    setShowMobileModal(false);
+                    setShowRenderModal(true);
+                  }
+                }}
+              >
+                {mobileDraftStep >= 3 ? "确认导出 →" : "下一步 →"}
+              </button>
+            </div>
+          </div>
         </Modal>
       )}
 
