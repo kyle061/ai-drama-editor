@@ -611,6 +611,113 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     }
   }, 60000);
 
+  test("director ranks real subtitle candidates and applies only the selected complete source ranges", async () => {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-highlights-"));
+    const backend = await startBackend(directory);
+    try {
+      let mode = "valid";
+      let calls = 0;
+      const service = new MotionWorkspaceService(directory, path.resolve("public/workspace/timeline.json"), {
+        goBackend: backend.motion,
+        aiGateway: {
+          textTaskStatus: () => ({ ready: true, providerId: "fixture-provider", model: "fixture-ranker" }),
+          speechTaskStatus: () => ({ ready: false }),
+          transcribe: async () => ({ segments: [] }),
+          chat: async (_task, _system, input) => {
+            calls++;
+            expect(input).not.toContain(fixturePath);
+            expect(input).not.toContain("待校对台词");
+            const parsed = JSON.parse(input) as { candidates: Array<{ id: string; text: string }> };
+            const choices = parsed.candidates.filter(({ text }) => /反转|结论/.test(text)).reverse()
+              .map(({ id, text }, index) => ({
+                id: mode === "unknown" ? "invented" : id, score: 95 - index,
+                reason: text.includes("结论") ? "保留明确结论" : "保留关键反转",
+              }));
+            return JSON.stringify({ choices });
+          },
+        },
+      });
+      const imported = await service.importLocalMedia(fixturePath);
+      if (!imported.asset) throw new Error("Missing asset record");
+      const media = [
+        { id: "prefix", start: 0, end: 2, sourceStart: 0 },
+        { id: "range", start: 2, end: 9, sourceStart: 2 },
+        { id: "tail", start: 9, end: 12, sourceStart: 0 },
+      ].map((clip) => ({ ...clip, type: "video" as const, src: imported.url, opacity: 1 }));
+      const timeline = TimelineSchema.parse({
+        title: "语义字幕夹具", width: 1280, height: 720, durationSec: 12,
+        mediaTrack: media, audioTracks: media.map(createVideoOriginalAudio),
+        subtitleTrack: [
+          { id: "context", text: "介绍背景", start: 2.25, end: 3.65 },
+          { id: "vad", text: "[语音分段 #1] 待校对台词", start: 3.7, end: 4 },
+          { id: "twist", text: "关键反转发生在", start: 4.25, end: 4.8, words: [{ text: "反转", start: 4.5, end: 4.8 }] },
+          { id: "twist-end", text: "这里。", start: 4.8, end: 5.5 },
+          { id: "filler", text: "转场里的重复说明。", start: 6, end: 6.9 },
+          { id: "result", text: "结论是留下完整句段", start: 7, end: 8.3 },
+          { id: "after", text: "范围外台词保留", start: 10, end: 11 },
+        ],
+        canvasOverlays: [{ id: "tail-label", text: "范围外标签", start: 10, end: 11.5 }],
+      });
+      await service.writeTimeline(timeline);
+      const baseline = await service.readTimeline();
+      const scope = { scope: "clip" as const, targetClipId: "range" };
+
+      const readOnly = await service.handleDirectorChat({ ...scope, prompt: "分析高光片段" });
+      expect(readOnly).toMatchObject({ ok: true, noOp: true, highlights: { model: "fixture-ranker" } });
+      expect((await service.readTimeline()).tag).toBe(baseline.tag);
+      expect(await service.listAuditReceipts()).toMatchObject({ receipts: [] });
+
+      const clipped = await service.handleDirectorChat({
+        prompt: "分析字幕高光", scope: "range", rangeStart: 4.8, rangeEnd: 9,
+      });
+      expect(clipped).toMatchObject({ ok: false, batch: null });
+      expect(clipped.summary).toContain("连续台词");
+
+      mode = "unknown";
+      const unknown = await service.handleDirectorChat({ ...scope, prompt: "按字幕提取 3 秒内的高光" });
+      expect(unknown).toMatchObject({ ok: false, batch: null });
+      expect(unknown.summary).toContain("未登记");
+
+      mode = "valid";
+      const exact = await service.handleDirectorChat({ ...scope, prompt: "剪成 3 秒的高光" });
+      expect(exact).toMatchObject({ ok: true, noOp: true, batch: null });
+      expect(exact.summary).toContain("2.55 秒");
+
+      const result = await service.handleDirectorChat({ ...scope, prompt: "按字幕提取 3 秒内的高光" });
+      const batch = MepBatchRequestSchema.parse(JSON.parse(JSON.stringify(result.batch)));
+      const op = batch.ops[0];
+      if (op.op !== "keepSemanticHighlights") throw new Error("Missing highlight edit");
+      expect(op.selected.map(({ sourceStart }) => sourceStart)).toEqual([4.25, 7]);
+      const forged = { ...batch, ops: [{ ...op, model: "unverified-model" }] };
+      expect(await service.applyMep(forged, baseline.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      const bytes = await fsp.readFile(imported.asset.localPath);
+      await fsp.appendFile(imported.asset.localPath, "changed");
+      expect(await service.applyMep(batch, baseline.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      await fsp.writeFile(imported.asset.localPath, bytes);
+
+      const applied = await service.applyMep(batch, baseline.tag);
+      expect(applied.ok, applied.preview?.error).toBe(true);
+      const next = TimelineSchema.parse(applied.timeline);
+      expect(next.mediaTrack.map(({ sourceStart }) => sourceStart)).toEqual([0, 4.25, 7, 0]);
+      expect(next.subtitleTrack.map(({ id }) => id)).toEqual(["twist", "twist-end", "result", "after"]);
+      expect(next.subtitleTrack[0].words?.[0].start).toBe(2.25);
+      expect(next.canvasOverlays?.[0].start).toBeCloseTo(5.55, 4);
+      expect(next.durationSec).toBeCloseTo(7.55, 4);
+      expect(next.audioTracks.map(({ linkedMediaId }) => linkedMediaId)).toEqual(next.mediaTrack.map(({ id }) => id));
+      expect(applied.receipt?.changes[0].highlights?.model).toBe("fixture-ranker");
+      expect(applied.receipt?.changes[0].highlights?.selected.map(({ score }) => score)).toEqual([94, 95]);
+      expect(await service.applyMep(batch, baseline.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      if (!applied.receipt) throw new Error("Missing receipt");
+      expect(await service.rollbackAuditReceipt(applied.receipt.id)).toMatchObject({ ok: true });
+      expect(TimelineSchema.parse((await service.readTimeline()).timeline)).toEqual(timeline);
+      expect(await fsp.readFile(imported.asset.localPath)).toEqual(bytes);
+      expect(calls).toBe(4);
+    } finally {
+      backend.stop();
+      await fsp.rm(directory, { recursive: true, force: true });
+    }
+  }, 60000);
+
   test("voice activity produces the same time-based gain in preview and FFmpeg", async () => {
     const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-ducking-"));
     const backend = await startBackend(directory);

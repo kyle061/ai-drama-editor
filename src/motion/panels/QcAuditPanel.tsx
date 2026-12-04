@@ -233,9 +233,18 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                           className="row between"
                           style={{ gap: 6, alignItems: "center" }}
                         >
-                          <span>
+                          <div>
                             <code>{c.op}</code> {c.description}
-                          </span>
+                            {c.highlights && (
+                              <ul>
+                                {c.highlights.selected.map((segment) => (
+                                  <li key={segment.id}>
+                                    源视频 {segment.sourceStart.toFixed(2)}–{segment.sourceEnd.toFixed(2)} 秒 · {segment.reason}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
                           {onUndoSingleOp && (
                             <button
                               type="button"

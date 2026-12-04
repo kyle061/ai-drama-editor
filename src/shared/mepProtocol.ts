@@ -15,7 +15,8 @@ import {
   type TimelineIssue,
 } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
-import { computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
+import { HighlightSpanSchema, HighlightSelectionSchema, type HighlightSelection } from "./semanticHighlights.js";
+import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
 import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio } from "../motion/linkedAudio.js";
 import {
   magneticMoveAndJoin,
@@ -113,6 +114,16 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     id: z.string().min(1),
   }),
   z.object({
+    op: z.literal("keepSemanticHighlights"),
+    scope: HighlightSpanSchema,
+    selected: z.array(HighlightSelectionSchema).min(1),
+    provider: z.string().max(200),
+    model: z.string().max(200),
+    sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    expiresAt: z.number().int().positive(),
+    signature: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.object({
     op: z.literal("cutMeasuredPauses"),
     cuts: z.array(z.object({
       clipId: z.string().min(1),
@@ -179,6 +190,7 @@ export interface MepChangeEntry {
   op: MepOperation["op"];
   targetId?: string;
   atSec?: number;
+  highlights?: { selected: HighlightSelection[]; provider: string; model: string; sourceHashes: Record<string, string> };
   createdClipId?: string;
   description: string;
 }
@@ -510,6 +522,26 @@ export function previewMepBatch(
           });
           break;
         }
+        case "keepSemanticHighlights": {
+          assertUnlocked("media", "保留高光片段");
+          const result = computeHighlightCut(draft, op.scope, op.selected);
+          const next = result.nextTimeline;
+          if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            assertUnlocked("motion", "高光波纹剪辑");
+          }
+          if (JSON.stringify(draft.subtitleTrack) !== JSON.stringify(next.subtitleTrack)) {
+            assertUnlocked("subtitle", "高光波纹剪辑");
+          }
+          assertAudioEditAllowed(draft, next.audioTracks);
+          draft = next;
+          changes.push({
+            opIndex, op: op.op, atSec: op.scope.start,
+            description: `保留 ${op.selected.length} 个完整字幕高光片段`,
+            highlights: { selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes },
+          });
+          break;
+        }
         case "cutMeasuredPauses": {
           assertUnlocked("media", "去停顿与波纹衔接");
           const result = computeMeasuredPauseCut(draft, op.cuts);
@@ -812,6 +844,7 @@ export interface SingleUndoResult {
 const GLOBAL_STRUCTURAL_OPS = new Set<MepOperation["op"]>([
   "roughCut",
   "cutMeasuredPauses",
+  "keepSemanticHighlights",
   "packTracks",
   "autoAlign",
 ]);

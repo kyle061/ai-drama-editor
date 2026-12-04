@@ -7,6 +7,7 @@ import {
   type SubtitleCue,
 } from "../motion/schema.js";
 
+import type { HighlightSelection, HighlightSpan } from "./semanticHighlights.js";
 import { originalAudioMediaId, retimeLinkedAudio } from "../motion/linkedAudio.js";
 
 export interface AnnotatedTranscriptSegment {
@@ -187,12 +188,53 @@ export function computeMeasuredPauseCut(timeline: MotionTimeline, cuts: Measured
   return rippleCutTimeline(timeline, ranges, new Set(), 0, true);
 }
 
+export function computeHighlightCut(
+  timeline: MotionTimeline,
+  scope: HighlightSpan,
+  selected: HighlightSelection[],
+): RoughCutResult {
+  if (scope.start >= scope.end || scope.end > timeline.durationSec) {
+    throw new Error("高光选择超出当前工程范围。");
+  }
+  const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  const subtitles = new Map(timeline.subtitleTrack.map((cue) => [cue.id, cue]));
+  const cuts: RoughCutResult["cutRanges"] = [];
+  let cursor = scope.start;
+  for (const segment of selected) {
+    const clip = media.get(segment.clipId);
+    if (clip?.type !== "video" || segment.start < cursor || segment.start < clip.start ||
+        segment.end > scope.end || segment.end > clip.end || segment.end <= segment.start ||
+        Math.abs(segment.sourceStart - ((clip.sourceStart ?? 0) + segment.start - clip.start)) > 0.001 ||
+        Math.abs(segment.sourceEnd - ((clip.sourceStart ?? 0) + segment.end - clip.start)) > 0.001 ||
+        segment.cues.some((item) => {
+          const cue = subtitles.get(item.id);
+          return !cue || cue.start !== item.start || cue.end !== item.end ||
+            cue.start < segment.start || cue.end > segment.end || cue.text.trim() !== item.text;
+        })) {
+      throw new Error("高光的源时间或字幕已变化，请重新分析。");
+    }
+    if (segment.start > cursor) cuts.push({ start: cursor, end: segment.start, reason: "excluded" });
+    cursor = segment.end;
+  }
+  if (cursor < scope.end) cuts.push({ start: cursor, end: scope.end, reason: "excluded" });
+
+  const removed = new Set<string>();
+  for (const cue of timeline.subtitleTrack) {
+    const cut = cuts.find(({ start, end }) => start < cue.end && end > cue.start);
+    if (!cut) continue;
+    if (cue.start < cut.start || cue.end > cut.end) throw new Error("高光裁切会切断完整字幕。");
+    removed.add(cue.id);
+  }
+  return rippleCutTimeline(timeline, cuts, removed, removed.size, true, true);
+}
+
 function rippleCutTimeline(
   timeline: MotionTimeline,
   rawCuts: RoughCutResult["cutRanges"],
   excludedIds: ReadonlySet<string>,
   removedCount: number,
   measured = false,
+  highlight = false,
 ): RoughCutResult {
   const cutRanges = measured ? rawCuts : mergeRanges(rawCuts);
   const mapTime = (time: number) => mapTimestamp(time, cutRanges, measured ? 9 : 3);
@@ -293,20 +335,24 @@ function rippleCutTimeline(
     keptParts.forEach((part, partIdx) => {
       const start = mapTime(part.start);
       const end = mapTime(part.end);
-      if (measured) {
+      if (measured && !highlight) {
         if (end > start) nextVoiceAndSfx.push({ ...track, start, end });
         return;
       }
-      if (end - start < 0.08) return;
-      const sourceStart = Number(
-        (baseSourceStart + Math.max(0, part.start - track.start)).toFixed(3),
-      );
+      const duration = end - start;
+      if (duration <= 0 || (!highlight && duration < 0.08)) return;
+      const trimIn = Math.max(0, part.start - track.start);
+      const trimOut = Math.max(0, track.end - part.end);
+      const sourceStart = Number((baseSourceStart + trimIn).toFixed(highlight ? 9 : 3));
+      const fadeIn = Math.min(duration, Math.max(0, (track.fadeInSec ?? 0) - trimIn));
+      const fadeOut = Math.min(duration - fadeIn, Math.max(0, (track.fadeOutSec ?? 0) - trimOut));
       nextVoiceAndSfx.push({
         ...track,
         id: keptParts.length === 1 ? track.id : `${track.id}_cut${partIdx + 1}`,
         start,
         end,
         sourceStart,
+        ...(highlight ? { fadeInSec: fadeIn, fadeOutSec: fadeOut } : {}),
       });
     });
   }
@@ -334,6 +380,11 @@ function rippleCutTimeline(
   );
 
   const nextBgmTracks: AudioClip[] = bgmTracks.flatMap((track) => {
+    if (highlight) {
+      const start = mapTime(track.start);
+      const end = Math.min(mapTime(track.end), newDurationSec);
+      return end > start ? [{ ...track, start, end }] : [];
+    }
     if (measured) {
       const end = Math.min(track.end, newDurationSec);
       return end > track.start ? [{ ...track, end }] : [];

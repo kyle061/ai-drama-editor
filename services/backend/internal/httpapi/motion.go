@@ -118,6 +118,49 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, status, res)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/highlights/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.HighlightInput
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_input", "error": "高光素材信息无效"})
+			return
+		}
+		prepared, err := store.HighlightCandidates(r.Context(), req)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, prepared)
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/highlights/select", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.HighlightRankRequest
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_input", "error": "高光选择信息无效"})
+			return
+		}
+		selected, err := motion.SelectHighlights(req)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"selected": selected})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/highlights/verify", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_input", "error": "高光校验信息无效"})
+			return
+		}
+		if err := store.VerifyHighlightSources(r.Context(), req.SourceHashes); err != nil {
+			write(w, 409, map[string]string{"code": "motion_highlight_stale", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]bool{"ok": true})
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/audio/ducking", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Voices []motion.DuckingTrack `json:"voices"`

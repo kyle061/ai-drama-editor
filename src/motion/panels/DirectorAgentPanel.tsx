@@ -32,6 +32,8 @@ import {
   type MepPreviewResult,
 } from "../../shared/mepProtocol";
 
+import type { HighlightSelection } from "../../shared/semanticHighlights";
+
 interface ChatMessage {
   id: string;
   sender: "user" | "agent";
@@ -40,6 +42,7 @@ interface ChatMessage {
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
   source?: "本地规则" | "在线模型" | "原声检测";
+  highlights?: { selected: HighlightSelection[]; model: string };
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -192,12 +195,13 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }] : selectedTarget.clip.type === "video" ? [{
           label: "去除停顿",
           prompt: "去除选中片段内的长停顿并波纹衔接",
-        }] : []),
+        }, { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" }] : []),
       ];
     }
     if (scope === "range") {
       return [
         { label: "去除停顿", prompt: "去除范围内的长停顿并波纹衔接" },
+        { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
         {
           label: "修改字幕",
           prompt: `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`,
@@ -205,6 +209,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       ];
     }
     return [
+      { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
       {
         label: "去除停顿",
         prompt: "去除全部长停顿并波纹衔接",
@@ -269,6 +274,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         text: data.summary,
         batch: data.batch,
         preview: data.preview,
+        highlights: data.highlights,
         source: data.source === "measured-audio" ? "原声检测" : data.source === "local-planner" ? "本地规则" : "在线模型",
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
@@ -469,6 +475,31 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         {messages.map((msg) => (
           <div key={msg.id} className={`director-msg ${msg.sender}`}>
             <p>{msg.text}</p>
+            {msg.highlights && msg.highlights.selected.length > 0 && (
+              <details className="director-mep-card" open>
+                <summary>字幕高光{msg.highlights.model ? ` · ${msg.highlights.model}` : ""}</summary>
+                <ul className="director-mep-changes">
+                  {msg.highlights.selected.map((segment, index, selected) => {
+                    const operation = msg.batch?.ops[0];
+                    const time = operation?.op === "keepSemanticHighlights"
+                      ? operation.scope.start + selected.slice(0, index).reduce((sum, item) => sum + item.end - item.start, 0)
+                      : segment.start;
+                    return (
+                      <li key={segment.id}>
+                        <div>
+                          <strong>{segment.reason}</strong>
+                          <p>{segment.cues.map((cue) => cue.text).join(" ")}</p>
+                          <span className="mono">源视频 {segment.sourceStart.toFixed(2)}–{segment.sourceEnd.toFixed(2)} 秒 · {segment.score}/100</span>
+                        </div>
+                        <button type="button" className="icon-tiny" aria-label={`定位高光 ${index + 1}`} onClick={() => onSeek(time)}>
+                          <Crosshair size={12} />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            )}
             {msg.preview && msg.batch && (
               <div className={`director-mep-card ${msg.preview.ok ? "ok" : "err"}`}>
                 <div className="director-mep-head">

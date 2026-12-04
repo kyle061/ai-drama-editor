@@ -266,7 +266,7 @@ function containsSpan(bounds: EditSpan, span: EditSpan): boolean {
   return span.start >= bounds.start && span.end <= bounds.end && span.end > span.start;
 }
 
-function resolveDirectorEditBounds(
+export function resolveDirectorEditBounds(
   timeline: MotionTimeline,
   selection: DirectorEditSelection,
 ): EditSpan | undefined {
@@ -321,6 +321,9 @@ export function directorBatchScopeError(
       }
       case "removeClip":
         return !op.magnetic && Boolean(validTarget(op.track, op.id));
+      case "keepSemanticHighlights":
+        return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
+          containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));
       case "cutMeasuredPauses":
         return op.cuts.every((cut) => containsSpan(bounds, cut) &&
           (selection.scope !== "clip" || cut.clipId === selection.selectedClipId));

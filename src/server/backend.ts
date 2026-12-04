@@ -388,6 +388,17 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      prepareHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
+        request<import("../shared/semanticHighlights.js").HighlightContext>("/motion/highlights/prepare", input, 105000),
+      selectHighlights: (
+        candidates: import("../shared/semanticHighlights.js").HighlightCandidate[],
+        reply: string,
+        targetSec: number,
+      ) => request<{ selected: import("../shared/semanticHighlights.js").HighlightSelection[] }>(
+        "/motion/highlights/select", { candidates, reply, targetSec },
+      ),
+      verifyHighlightSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/highlights/verify", { sourceHashes }, 105000),
       prepareDucking: (voices: import("../motion/audioDucking.js").DuckingVoice[], signal?: AbortSignal) =>
         request<import("../motion/audioDucking.js").DuckingPlan>("/motion/audio/ducking", { voices }, 105000, signal),
       masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
