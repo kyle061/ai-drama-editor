@@ -30,7 +30,7 @@ import type {
   MepPreviewResult,
 } from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
-import type { SnapshotEntry } from "./versions";
+import type { SnapshotEntry, TalkingHeadSummary } from "./versions";
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
@@ -49,6 +49,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSeek,
   onApplyMepBatch,
   onInsertIntro,
+  onCreateTalkingHead,
   onAutoFixQc,
   onRunDeepMediaQc,
   deepQcBusy = false,
@@ -76,6 +77,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSeek?: (sec: number) => void;
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
+  onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
@@ -227,6 +229,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
             onInsertIntro={onInsertIntro}
+            onCreateTalkingHead={onCreateTalkingHead}
           />
         )}
         {tab === "props" &&

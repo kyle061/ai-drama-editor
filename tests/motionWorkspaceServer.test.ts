@@ -5,6 +5,36 @@ import path from "node:path";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 
 describe("desktop MotionWorkspaceService", () => {
+  test("saves a talking-head edit once and keeps authored captions, motion, and aspect", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-talking-head-"));
+    try {
+      const service = new MotionWorkspaceService(tmp, undefined);
+      const initial = await service.writeTimeline({
+        title: "现有讲稿", width: 1280, height: 720, fps: 24, durationSec: 7,
+        mediaTrack: [{ id: "still", type: "image", src: "/__motion/media/still.png", start: 0, end: 7 }],
+        subtitleTrack: [{ id: "manual", text: "已校对记录", start: 3, end: 4 }],
+        motionTrack: [{ id: "authored", component: "TitleHook", start: 5, end: 7, props: { title: "原有片尾" } }],
+      });
+      const { activeProjectId: projectId } = await service.listProjects();
+      const version = async () => ({ projectId, timelineTag: (await service.readTimeline()).tag });
+      const original = await version();
+      const applied = await service.createTalkingHead(original);
+      expect(applied).toMatchObject({ asrUsed: false, changed: true, captions: 0, effects: 1 });
+      expect(applied.timeline).toMatchObject({ width: 1280, height: 720, durationSec: 7, subtitleTrack: initial.timeline.subtitleTrack });
+      expect(applied.timeline.motionTrack[1]).toEqual(initial.timeline.motionTrack[0]);
+      await expect(service.createTalkingHead(original)).rejects.toThrow("已更新");
+      const after = await version();
+      const versions = await service.listSnapshots();
+      expect(await service.createTalkingHead(after)).toMatchObject({ changed: false });
+      expect(await version()).toEqual(after);
+      expect(await service.listSnapshots()).toEqual(versions);
+      await service.writeTimeline({ ...applied.timeline, lockedTracks: { subtitle: true } });
+      await expect(service.createTalkingHead(await version())).rejects.toThrow("解锁");
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("seeds timeline, saves snapshots, restores rollback, synthesizes SFX, and builds SRT storyboard", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "desktop-motion-"));
     const seed = path.resolve("public/workspace/timeline.json");

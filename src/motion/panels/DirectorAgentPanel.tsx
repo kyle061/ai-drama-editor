@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { MotionTimeline } from "../schema";
+import type { TalkingHeadSummary } from "../versions";
 import { copyText } from "../clipboard";
 import {
   DIRECTOR_AGENTS,
@@ -53,6 +54,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSeek,
   onApplyMepBatch,
   onInsertIntro,
+  onCreateTalkingHead,
 }: {
   timeline: MotionTimeline;
   revision: number;
@@ -61,6 +63,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
+  onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
@@ -82,7 +85,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [externalResult, setExternalResult] = useState("");
   const [copiedContext, setCopiedContext] = useState(false);
   const activeRequest = useRef(false);
-  const [stage, setStage] = useState<"planning" | "saving" | null>(null);
+  const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | null>(null);
   const [sendError, setSendError] = useState("");
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
@@ -213,6 +216,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       ];
     }
     return [
+      { label: "口播成片", prompt: "生成口播成片" },
       { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
       { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
       {
@@ -242,6 +246,20 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setSendError("");
     const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
+      if (/^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)[。！!]?$/.test(text) && onCreateTalkingHead) {
+        if (scope !== "whole") throw new Error("口播成片需要整条视频，请切换范围后发送。");
+        setStage("transcribing");
+        const result = await onCreateTalkingHead();
+        setPromptInput("");
+        setMessages((prev) => [...prev.slice(-14), userMsg, {
+          id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
+          source: result.asrUsed ? "在线模型" : "本地规则",
+          text: result.changed
+            ? `口播成片已保存。更新 ${result.captions} 条字幕，添加 ${result.effects} 个动效，可一次撤销。`
+            : "字幕和口播动效已就绪，工程无需重复修改。",
+        }]);
+        return;
+      }
       const intro = /^(?:在?开头\s*)?(?:插入|添加|加上?)(?:\s*(\d+(?:\.\d+)?)\s*秒(?:的)?)?\s*(?:科技(?:线条)?)?片头[。！!]?$/.exec(text);
       if (intro && onInsertIntro) {
         if (scope !== "whole") throw new Error("插入片头会移动整条视频，请选择整条视频。");
@@ -603,7 +621,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
       {stage && (
         <p className="motion-empty-tip" role="status">
-          {stage === "planning" ? "正在生成剪辑指令…" : "正在校验并保存改动…"}
+          {stage === "transcribing" ? "正在整理口播字幕和动效…"
+            : stage === "planning" ? "正在生成剪辑指令…" : "正在校验并保存改动…"}
         </p>
       )}
       {sendError && <p className="warning" role="alert">{sendError}</p>}

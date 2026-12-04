@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
-import { captionWordSpans } from "../motion/captionWords.js";
+import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
   applyMepBatch,
@@ -57,6 +57,7 @@ import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
 import type { MotionPackageMedia, MotionPackagePreview, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { composePhotoStory, type PhotoStoryInput, type PhotoStoryTiming } from "../shared/photoStory.js";
+import { instantiateTemplate } from "../shared/motionTemplates.js";
 
 export interface MotionProjectMeta {
   id: string;
@@ -701,6 +702,7 @@ export class MotionWorkspaceService {
   private readonly aiGateway?: MotionAiGatewayAdapter;
   private readonly goBackend?: MotionGoBackendAdapter;
   private readonly sourcePlanKey = crypto.randomBytes(32);
+  private readonly activeTalkingHeads = new Set<string>();
   private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -2448,7 +2450,7 @@ export class MotionWorkspaceService {
     clipStartOnTimeline?: number;
     seedText?: string[];
     wordTimings?: boolean;
-  }) {
+  }, expectedProjectId?: string) {
     const started = Date.now();
     await this.ensureInitialized();
     const localFile = await this.resolveLocalAssetFile(String(payload?.mediaSrc || ""));
@@ -2474,6 +2476,7 @@ export class MotionWorkspaceService {
         item.url === payload.mediaSrc && item.localPath === localFile && !item.missing && item.probe.hasAudio);
       if (!asset) throw new Error("请使用素材库内已登记的有声音视频。");
       const { activeProjectId } = await this.readProjectsIndex();
+      if (expectedProjectId && activeProjectId !== expectedProjectId) throw new Error("工程已切换，请重新发起转写。");
       const result = motionTranscriptSchema.parse(await this.aiGateway.transcribeMotion(
         activeProjectId, asset, language, payload.wordTimings === true,
       ));
@@ -3005,6 +3008,86 @@ export class MotionWorkspaceService {
     });
   }
 
+  async createTalkingHead(target: VersionTarget) {
+    if (this.activeTalkingHeads.has(target.projectId)) throw new Error("当前工程正在生成口播成片。");
+    this.activeTalkingHeads.add(target.projectId);
+    const started = Date.now();
+    const requireCurrent = async () => {
+      const saved = await this.readTimeline();
+      if (saved.tag !== target.timelineTag || (await this.readProjectsIndex()).activeProjectId !== target.projectId) {
+        throw new Error("工程在口播成片期间已更新，请重新查看后执行。");
+      }
+      return saved;
+    };
+    try {
+      const saved = await requireCurrent();
+      const base = TimelineSchema.parse(saved.timeline);
+      if (base.lockedTracks?.motion || base.lockedTracks?.subtitle) {
+        throw new Error("请先解锁动效和字幕轨，再生成口播成片。");
+      }
+      if (!base.mediaTrack.length) throw new Error("请先把口播视频或照片添加到时间线。");
+      const assets = new Map((await this.readAssetsIndex()).map((asset) => [asset.url, asset]));
+      const voices = base.audioTracks.filter((track) => track.role === "voice" && !track.muted && track.volume > 0);
+      const candidates = voices.length ? voices : base.mediaTrack.filter((clip) => clip.type === "video" &&
+        !base.audioTracks.some((track) => track.linkedMediaId === clip.id));
+      const speech = candidates.flatMap((clip) => {
+        const asset = assets.get(clip.src);
+        return asset?.probe.hasAudio && !asset.missing ? [{ clip, asset }] : [];
+      });
+      const verify = this.goBackend?.verifyBeatSources;
+      const recognized: SubtitleCue[] = [];
+      const hashes: Record<string, string> = {};
+      if (speech.length) {
+        if (!this.aiGateway?.transcribeMotion || !verify) throw new Error("本机语音识别服务未就绪。");
+        for (const { clip, asset } of speech) {
+          await requireCurrent();
+          const startSec = clip.sourceStart ?? 0;
+          const result = await this.transcribeMedia({
+            mediaSrc: clip.src, language: "auto", terminology: base.terminology,
+            startSec, endSec: startSec + (clip.end - clip.start),
+            clipStartOnTimeline: clip.start, wordTimings: true,
+          }, target.projectId);
+          if (result.source !== "model-gateway-asr") throw new Error("语音识别未返回可用字幕。");
+          hashes[asset.id] = result.sha256;
+          recognized.push(...result.segments);
+        }
+      }
+      const { cues, applied: captions } = mergeCaptionTranscription(base.subtitleTrack, recognized);
+      if (!cues.length) throw new Error("当前素材未识别到口播字幕。请检查声音或导入字幕后再试。");
+      const template = instantiateTemplate({ ...base, subtitleTrack: cues }, "viral-talking-head", undefined, false);
+      const occupied = new Set(base.motionTrack.map((clip) => clip.id));
+      const additions = template.motionTrack.filter((clip) => !occupied.has(clip.id) &&
+        !base.motionTrack.some((original) => clip.start < original.end && original.start < clip.end));
+      const next = TimelineSchema.parse({
+        ...base, subtitleTrack: cues, followCaptionWords: cues.some((cue) => captionWordSpans(cue).length) || base.followCaptionWords,
+        motionTrack: [...base.motionTrack, ...additions].sort((a, b) => a.start - b.start),
+      });
+      const result = { asrUsed: speech.length > 0, captions, effects: additions.length };
+      return await this.enqueueWrite(async () => {
+        await requireCurrent();
+        if (verify && speech.length) {
+          try {
+            await verify(hashes);
+          } catch {
+            throw new Error("转写素材已变化，请重新导入或链接后再试。");
+          }
+        }
+        const resolved = await this.resolveTimelineAnchors(next);
+        const issue = validateTimeline(resolved).issues.find((item) => item.severity === "error");
+        if (issue) throw new Error(issue.message);
+        await requireCurrent();
+        if (JSON.stringify(resolved) === JSON.stringify(base)) {
+          return { ...result, changed: false, timeline: base, mtimeMs: saved.mtimeMs };
+        }
+        const written = await this.writeResolvedTimeline(resolved, "自动完成口播字幕和包装");
+        await this.appendProvenance("edit", `生成口播成片（${captions} 条字幕，${additions.length} 个动效）`, Date.now() - started);
+        return { ...written, ...result, changed: true };
+      });
+    } finally {
+      this.activeTalkingHeads.delete(target.projectId);
+    }
+  }
+
   private async writePreparedTimeline(next: MotionTimeline, reason: string) {
     await this.ensureInitialized();
     return this.writeResolvedTimeline(await this.resolveTimelineAnchors(next), reason);
@@ -3413,6 +3496,11 @@ export class MotionWorkspaceService {
       const input = VersionTargetSchema.extend({ durationSec: z.number().min(1).max(10).default(3) })
         .strict().parse(await readBody(req));
       json(await this.insertIntro(input, input.durationSec));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/talking-head" && req.method === "POST") {
+      json(await this.createTalkingHead(VersionTargetSchema.strict().parse(await readBody(req))));
       return true;
     }
 

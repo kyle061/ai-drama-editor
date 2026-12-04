@@ -36,3 +36,21 @@ export function captionWordSpans(cue: SubtitleCue) {
 export function activeCaptionWord(spans: ReturnType<typeof captionWordSpans>, time: number) {
   return spans.find((span) => time >= span.start && time < span.end);
 }
+
+export function mergeCaptionTranscription(existing: SubtitleCue[], incoming: SubtitleCue[]) {
+  const cues = [...existing];
+  let applied = 0;
+  for (const cue of incoming) {
+    const at = cues.findIndex((item) => item.id === cue.id || (item.start < cue.end && cue.start < item.end));
+    if (at < 0) {
+      cues.push(cue);
+    } else {
+      const original = cues[at];
+      if (original.text !== cue.text || original.start !== cue.start || original.end !== cue.end ||
+          original.words?.length || !captionWordSpans(cue).length) continue;
+      cues[at] = { ...original, words: cue.words };
+    }
+    applied++;
+  }
+  return { cues: applied ? cues.sort((a, b) => a.start - b.start) : existing, applied };
+}

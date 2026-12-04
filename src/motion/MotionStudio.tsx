@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import type { ZodType } from "zod";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -71,7 +72,7 @@ import {
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
-import { captionWordSpans } from "./captionWords";
+import { mergeCaptionTranscription } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
 import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
 import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
@@ -84,6 +85,7 @@ import {
   RestoredVersionTimelineSchema,
   SavedVersionTimelineSchema,
   SnapshotMetaSchema,
+  TalkingHeadResultSchema,
   type SnapshotEntry,
   type VersionComparison,
   type VersionTarget,
@@ -1080,10 +1082,11 @@ export function MotionStudio() {
     await refreshSnapshots();
   }), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
 
-  const handleInsertIntro = useCallback(async (durationSec = 3) => {
+  const runSavedTimelineEdit = useCallback(async <T extends { timeline: MotionTimeline; mtimeMs: number; changed?: boolean }>(
+    route: string, parameters: Record<string, unknown>, schema: ZodType<T>, failure: string,
+  ) => {
     if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
     applyingProposalRef.current = true;
-    setInsertingIntro(true);
     setTimelineEditError("");
     try {
       const queued = pendingSaveRef.current;
@@ -1091,26 +1094,27 @@ export function MotionStudio() {
       else await saveDrainRef.current;
       const current = timelineRef.current;
       if (!current || !activeDiskProjectId || savedTimelineRef.current !== current) {
-        throw new Error("请先保存工程后再插入片头。");
+        throw new Error("请先保存工程后再执行编辑。");
       }
       const saved = await readVersionResponse(await fetch("/__motion/timeline", { cache: "no-store" }),
         SavedVersionTimelineSchema, "无法读取当前工程。");
       if (JSON.stringify(saved.timeline) !== JSON.stringify(TimelineSchema.parse(current))) {
-        throw new Error("工程已更新，请重新查看后插入片头。");
+        throw new Error("工程已更新，请重新查看后执行编辑。");
       }
-      const response = await fetch("/__motion/intro", {
+      const response = await fetch(route, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: activeDiskProjectId, timelineTag: saved.tag, durationSec }),
+        body: JSON.stringify({ projectId: activeDiskProjectId, timelineTag: saved.tag, ...parameters }),
       });
-      const result = await readVersionResponse(response, InsertIntroResultSchema, "无法插入片头。");
+      const result = await readVersionResponse(response, schema, failure);
+      if (result.changed === false) return result;
       timelineRef.current = result.timeline;
       savedTimelineRef.current = result.timeline;
       setTimeline(result.timeline);
       setHistory((history) => [...history.slice(-29), current]);
       setFuture([]);
       setExcludedCueIds([]);
-      setSelectedId(result.clipId);
+      setSelectedId(result.timeline.motionTrack[0]?.id || "");
       setCurrentTime(0);
       setPlaying(false);
       setSyncStatus("synced");
@@ -1121,12 +1125,25 @@ export function MotionStudio() {
         // The saved timeline remains authoritative.
       }
       void refreshSnapshots();
-      return result.durationSec;
+      return result;
     } finally {
       applyingProposalRef.current = false;
-      setInsertingIntro(false);
     }
   }, [activeDiskProjectId, flushPersistTimeline, refreshSnapshots]);
+
+  const handleInsertIntro = useCallback(async (durationSec = 3) => {
+    setInsertingIntro(true);
+    try {
+      const result = await runSavedTimelineEdit("/__motion/intro", { durationSec }, InsertIntroResultSchema, "无法插入片头。");
+      return result.durationSec;
+    } finally {
+      setInsertingIntro(false);
+    }
+  }, [runSavedTimelineEdit]);
+
+  const handleCreateTalkingHead = useCallback(() => runSavedTimelineEdit(
+    "/__motion/talking-head", {}, TalkingHeadResultSchema, "无法生成口播成片。",
+  ), [runSavedTimelineEdit]);
 
   const handleCompareVersion = (id: string) => withSavedVersion(async () => {
     setPlaying(false);
@@ -3424,23 +3441,9 @@ export function MotionStudio() {
                     if (timelineRef.current !== base || applyingProposalRef.current || base.lockedTracks?.subtitle) {
                       throw new Error("工程在转写期间已修改，请重新选择片段后复用转写结果。");
                     }
-                    const next = [...base.subtitleTrack];
-                    let applied = 0;
-                    for (const cue of cues) {
-                      const match = next.findIndex((item) => item.id === cue.id ||
-                        (item.start < cue.end && cue.start < item.end));
-                      if (match < 0) {
-                        next.push(cue);
-                      } else {
-                        const existing = next[match];
-                        if (existing.text !== cue.text || existing.start !== cue.start ||
-                            existing.end !== cue.end || existing.words?.length || !captionWordSpans(cue).length) continue;
-                        next[match] = { ...existing, words: cue.words };
-                      }
-                      applied++;
-                    }
+                    const { cues: next, applied } = mergeCaptionTranscription(base.subtitleTrack, cues);
                     if (applied) commitTimelineUpdater(
-                      (latest) => ({ ...latest, subtitleTrack: next.sort((a, b) => a.start - b.start) }),
+                      (latest) => ({ ...latest, subtitleTrack: next }),
                       "保存转写字幕",
                       true,
                     );
@@ -4117,6 +4120,7 @@ export function MotionStudio() {
               selectedClipId={selectedId}
               selectedOverlayId={selectedOverlay?.id}
               onInsertIntro={handleInsertIntro}
+              onCreateTalkingHead={handleCreateTalkingHead}
               overlayProperties={selectedOverlay && (
                 <CanvasOverlayProperties
                   key={selectedOverlay.id}

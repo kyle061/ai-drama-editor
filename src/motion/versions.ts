@@ -60,3 +60,11 @@ export const InsertIntroResultSchema = RestoredVersionTimelineSchema.extend({
   clipId: VersionIdSchema,
   durationSec: z.number().positive(),
 });
+
+export const TalkingHeadResultSchema = RestoredVersionTimelineSchema.extend({
+  changed: z.boolean(),
+  asrUsed: z.boolean(),
+  captions: z.number().int().nonnegative(),
+  effects: z.number().int().nonnegative(),
+});
+export type TalkingHeadSummary = Omit<z.infer<typeof TalkingHeadResultSchema>, "timeline" | "mtimeMs">;
