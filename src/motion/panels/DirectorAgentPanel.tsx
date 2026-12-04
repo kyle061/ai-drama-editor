@@ -964,6 +964,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       {/* Prompt Composer */}
       <form
         className="director-composer"
+        data-ai-target="mep-follow-origin"
         onSubmit={(e) => {
           e.preventDefault();
           void handleSend();

@@ -125,6 +125,8 @@ import {
   type AiVisualRun,
   type AiVisualStep,
 } from "./AiActionOverlay";
+import { mepFollowSteps, type MepFollowStep } from "./mepFollow";
+import { useMepFollow } from "./useMepFollow";
 import { CaptionsPanel } from "./panels/CaptionsPanel";
 import {
   MediaLibraryPanel,
@@ -668,6 +670,22 @@ export function MotionStudio() {
     aiTimersRef.current.push(finishTimer);
   };
   const [selectedId, setSelectedId] = useState("");
+  const locateMepFollow = useCallback((step: MepFollowStep) => {
+    setPlaying(false);
+    if (step.previewSec !== undefined) setCurrentTime(step.previewSec);
+    if (step.track === "motion" || step.track === "media") setSelectedId(step.targetId ?? "");
+  }, []);
+  const { current: editFollow, start: startEditFollow, stop: stopEditFollow, replay: replayEditFollow } = useMepFollow(
+    timeline, activeDiskProjectId, locateMepFollow,
+  );
+  const followStep = editFollow?.active ? editFollow.steps[editFollow.index] : undefined;
+  const followVisual = useMemo((): AiVisualStep | undefined => {
+    if (!followStep) return undefined;
+    const targetSelector = followStep.track === "canvas" ? ".motion-stage-frame"
+      : followStep.targetId ? `[data-ai-target="clip-${CSS.escape(followStep.targetId)}"]`
+        : '[data-ai-target="mep-follow-time"]';
+    return { targetSelector, badge: followStep.label, detail: followStep.description, color: followStep.color };
+  }, [followStep]);
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [versionSelection, setVersionSelection] = useState<{ id: string; projectId: string }>();
   const [versionError, setVersionError] = useState("");
@@ -1843,7 +1861,7 @@ export function MotionStudio() {
         const response = await fetch("/__motion/mep/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json", "If-Match": payload.tag,
-            ...(expected ? { "X-ClipForge-Project": expected.projectId } : {}) },
+            ...(activeDiskProjectId ? { "X-ClipForge-Project": activeDiskProjectId } : {}) },
           body: JSON.stringify(batch),
         });
         const data = await response.json();
@@ -1857,31 +1875,20 @@ export function MotionStudio() {
         setFuture([]);
         setTimeline(next);
         setRevision(data.revision);
-        if (data.receipt) {
-          setMepReceipts((previous) => [data.receipt, ...previous].slice(0, 40));
+        const receipt: MepAuditReceipt | undefined = data.receipt;
+        if (receipt) {
+          setMepReceipts((previous) => [receipt, ...previous].slice(0, 40));
+          startEditFollow(next, receipt.projectId ?? activeDiskProjectId, mepFollowSteps(receipt, next, batch.ops));
         }
         lastMtimeRef.current = data.mtimeMs || Date.now();
         setSyncStatus("synced");
         void refreshSnapshots();
-        const change = preview.changes[0];
-        if (change) {
-          const clip = [...next.motionTrack, ...next.mediaTrack, ...next.subtitleTrack]
-            .find((item) => item.id === change.targetId);
-          if (clip) {
-            setPlaying(false);
-            setSelectedId(clip.id);
-            setCurrentTime(clip.start);
-          } else if (change.atSec !== undefined) {
-            setPlaying(false);
-            setCurrentTime(change.atSec);
-          }
-        }
         return next;
       } finally {
         applyingProposalRef.current = false;
       }
     },
-    [activeDiskProjectId, revision],
+    [activeDiskProjectId, revision, startEditFollow],
   );
 
   const handleRollbackReceipt = async (id: string) => {
@@ -4217,6 +4224,11 @@ export function MotionStudio() {
             conflictIds={conflictIds}
             canUndo={history.length > 0}
             canRedo={future.length > 0}
+            editFollow={editFollow && {
+              step: editFollow.steps[editFollow.index], index: editFollow.index,
+              count: editFollow.steps.length, active: editFollow.active,
+              onStop: stopEditFollow, onReplay: replayEditFollow,
+            }}
             onSeek={(sec) => {
               setPlaying(false);
               setCurrentTime(Math.min(timeline.durationSec, Math.max(0, sec)));
@@ -4842,7 +4854,7 @@ export function MotionStudio() {
         </Suspense>
       )}
 
-      <AiActionOverlay run={aiVisualRun} />
+      <AiActionOverlay run={aiVisualRun} followStep={followVisual} />
     </div>
   );
 }

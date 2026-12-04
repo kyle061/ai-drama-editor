@@ -1,10 +1,12 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
+  type CSSProperties,
   type PointerEvent,
 } from "react";
 import {
@@ -38,6 +40,7 @@ import {
 } from "./schema";
 import { canvasOverlayLanes, type CanvasOverlayEdit } from "./canvasOverlayActions";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
+import type { FollowTrack, MepFollowStep } from "./mepFollow";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
 
@@ -66,6 +69,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   conflictIds,
   canUndo,
   canRedo,
+  editFollow,
   onSeek,
   onSelect,
   onSplitAt,
@@ -94,6 +98,14 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   conflictIds: Set<string>;
   canUndo: boolean;
   canRedo: boolean;
+  editFollow?: {
+    step: MepFollowStep;
+    index: number;
+    count: number;
+    active: boolean;
+    onStop: () => void;
+    onReplay: () => void;
+  };
   onSeek: (sec: number) => void;
   onSelect: (id: string) => void;
   onSplitAt: (clip: MotionClip, atSec: number) => void;
@@ -167,6 +179,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
   const dragIdRef = useRef("");
   const dragTrackRef = useRef<EditableTrack>("motion");
   const dragOffsetSecRef = useRef(0);
@@ -203,6 +216,30 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const totalSec = Math.max(8, timeline.durationSec + 1);
   const pps = (width / totalSec) * zoom;
   const canvasWidth = Math.max(width, totalSec * pps);
+  const followed = editFollow?.active ? editFollow.step : undefined;
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || followed?.atSec === undefined) return;
+    const x = followed.atSec * pps;
+    if (x < scroller.scrollLeft + 28 || x > scroller.scrollLeft + scroller.clientWidth - 28) {
+      scroller.scrollLeft = Math.max(0, x - scroller.clientWidth * 0.36);
+    }
+    const layout = layoutRef.current;
+    const selector = followed.targetId
+      ? `[data-ai-target="clip-${CSS.escape(followed.targetId)}"]`
+      : '[data-ai-target="mep-follow-time"]';
+    const lane = scroller.querySelector(selector)?.closest(".pro-lane")?.getBoundingClientRect();
+    if (!layout || !lane) return;
+    const viewport = layout.getBoundingClientRect();
+    if (lane.top < viewport.top) layout.scrollTop += lane.top - viewport.top;
+    else if (lane.bottom > viewport.bottom) layout.scrollTop += lane.bottom - viewport.bottom;
+  }, [followed, pps]);
+
+  const followMarker = (track: FollowTrack) => followed?.track === track && !followed.targetId && followed.atSec !== undefined ? (
+    <i className="mep-follow-position" data-ai-target="mep-follow-time" aria-hidden="true"
+      style={{ left: followed.atSec * pps, backgroundColor: followed.color }} />
+  ) : null;
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
   const selectedMedia = selectedClip
@@ -737,7 +774,21 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
         </div>
       </div>
 
-      <div className={"timeline-layout" + (overlayLanes.length ? " has-overlay-lanes" : "")}>
+      {editFollow && (
+        <div className="mep-follow-bar" data-active={editFollow.active}
+          style={{ "--mep-follow-color": editFollow.step.color } as CSSProperties}>
+          <div className="mep-follow-copy" role="status">
+            <span className="mep-follow-kind">{editFollow.step.label}</span>
+            <span className="mono">{editFollow.index + 1}/{editFollow.count}</span>
+            {editFollow.step.atSec !== undefined && <span className="mono">{formatSec(editFollow.step.atSec)}</span>}
+            <span className="mep-follow-description" title={editFollow.step.description}>{editFollow.step.description}</span>
+          </div>
+          <button type="button" className="button subtle small" onClick={editFollow.active ? editFollow.onStop : editFollow.onReplay}>
+            {editFollow.active ? "停止跟随" : "回放已保存的改动"}
+          </button>
+        </div>
+      )}
+      <div className="timeline-layout" ref={layoutRef}>
         <div className="track-labels">
           <div className="track-label-ruler">时间标尺</div>
           {overlayLanes.map((_, index) => (
@@ -1047,6 +1098,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 </button>
               ))}
 
+              {followMarker("motion")}
               {timeline.motionTrack.map((clip) => {
                 const activeTrim = trim?.id === clip.id ? trim : null;
                 const renderStart = activeTrim ? activeTrim.start : clip.start;
@@ -1390,6 +1442,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(sec);
               }}
             >
+              {followMarker("media")}
               {timeline.mediaTrack.length === 0 ? (
                 <span className="motion-empty-media-hint">
                   点击右上角「AI 智能剪辑」导入实拍视频，支持拖拽排序、边缘裁剪与剃刀剪开
@@ -1579,10 +1632,12 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(Math.max(0, (e.clientX - rect.left) / pps));
               }}
             >
+              {followMarker("subtitle")}
               {timeline.subtitleTrack.map((cue) => (
                 <button
                   type="button"
                   key={cue.id}
+                  data-ai-target={`clip-${cue.id}`}
                   className="timeline-cue"
                   title={cue.text}
                   style={{
@@ -1614,9 +1669,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(Math.max(0, (e.clientX - rect.left) / pps));
               }}
             >
+              {followMarker("audio")}
               {timeline.audioTracks.map((audio) => (
                 <div
                   key={audio.id}
+                  data-ai-target={`clip-${audio.id}`}
                   title={audio.linkedMediaId ? "视频原声 · 与素材联动" : undefined}
                   className="timeline-clip"
                   style={{

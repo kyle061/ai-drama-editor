@@ -401,6 +401,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: checked.data.id,
+            atSec: start,
             description: `新增 ${checked.data.component} 镜头「${checked.data.label || checked.data.id}」(${start}s–${end}s)`,
           });
           break;
@@ -471,6 +472,7 @@ export function previewMepBatch(
         }
         case "trimClip": {
           assertUnlocked(op.track, `裁剪片段 ${op.id}`);
+          const before = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           if (op.track === "media") {
             const res = trimMediaClip(draft, op.id, op.start, op.end, op.magnetic);
             if (!res) throw new Error(`裁剪视频片段失败: ${op.id}`);
@@ -480,10 +482,12 @@ export function previewMepBatch(
             if (!res) throw new Error(`裁剪动效镜头失败: ${op.id}`);
             draft = res;
           }
+          const trimmed = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: before?.start === op.start && before.end !== op.end ? trimmed?.end : trimmed?.start,
             description: `裁剪 ${op.id} 至 ${op.start.toFixed(2)}s–${op.end.toFixed(2)}s`,
           });
           break;
@@ -512,12 +516,14 @@ export function previewMepBatch(
             op: op.op,
             targetId: op.id,
             createdClipId,
+            atSec: op.atSec,
             description: `在 ${op.atSec.toFixed(2)}s 处分割 ${op.id}`,
           });
           break;
         }
         case "removeClip": {
           assertUnlocked(op.track, `删除片段 ${op.id}`);
+          const removed = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           if (op.track === "media") {
             if (!draft.mediaTrack.some((m) => m.id === op.id)) {
               throw new Error(`未找到视频片段: ${op.id}`);
@@ -533,6 +539,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: removed?.start,
             description: `删除${op.track === "media" ? "视频" : "动效"}片段 ${op.id}${op.magnetic ? "（磁力补位）" : ""}`,
           });
           break;
@@ -547,6 +554,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: op.cue.id,
+            atSec: op.cue.start,
             description: `添加字幕「${op.cue.text.slice(0, 18)}」(${op.cue.start}s–${op.cue.end}s)`,
           });
           break;
@@ -583,11 +591,13 @@ export function previewMepBatch(
         }
         case "removeSubtitle": {
           assertUnlocked("subtitle", `删除字幕 ${op.id}`);
+          const removed = draft.subtitleTrack.find((cue) => cue.id === op.id);
           draft.subtitleTrack = draft.subtitleTrack.filter((s) => s.id !== op.id);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: removed?.start,
             description: `删除字幕 ${op.id}`,
           });
           break;

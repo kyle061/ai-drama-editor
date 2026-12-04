@@ -26,6 +26,7 @@ import {
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../src/shared/motionQc";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 import { closeGapInTimeline } from "../src/motion/timelineActions";
+import { mepFollowSteps } from "../src/motion/mepFollow";
 // @ts-expect-error untyped ESM script
 import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
 // @ts-expect-error untyped ESM script
@@ -99,6 +100,33 @@ function baseTimeline(): MotionTimeline {
 }
 
 describe("ADu Director parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
+  it("locates a saved split by its actual right-hand clip and marks a removed cue at its old time", () => {
+    const timeline = TimelineSchema.parse({
+      ...baseTimeline(),
+      mediaTrack: [{ id: "video", type: "video", src: "/__motion/media/fixture.mp4", start: 3, end: 11, sourceStart: 1 }],
+      audioTracks: [{ id: "score", role: "bgm", src: "/__motion/bgm/warm-story?duration=10", start: 2, end: 10 }],
+    });
+    const ops = [
+      { op: "patchClip", id: "shot_01", props: { title: "开场新标题" } },
+      { op: "trimClip", track: "media", id: "video", start: 3, end: 9, magnetic: false },
+      { op: "splitClip", track: "media", id: "video", atSec: 6 },
+      { op: "removeSubtitle", id: "sub_2" },
+      { op: "setAudioVolume", id: "score", volume: 0.25 },
+    ] as const;
+    const { preview, receipt } = applyMepBatch(timeline, 3, {
+      baseRevision: 3, reason: "验证已保存改动的轨道位置", ops,
+    });
+    if (!receipt || !preview.nextTimeline) throw new Error(preview.error);
+    const steps = mepFollowSteps(receipt, preview.nextTimeline, [...ops]);
+    expect(steps.map(({ track, targetId, atSec }) => [track, targetId, atSec])).toEqual([
+      ["motion", "shot_01", 0],
+      ["media", undefined, 9],
+      ["media", preview.nextTimeline.mediaTrack[1].id, 6],
+      ["subtitle", undefined, 2.6],
+      ["audio", "score", 2],
+    ]);
+    expect(new Set(steps.map(({ color }) => color)).size).toBe(4);
+  });
   it("MEP protocol enforces optimistic baseRevision, validates edits, and produces audit receipts", () => {
     const tl = baseTimeline();
 
