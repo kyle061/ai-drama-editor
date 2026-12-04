@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { VersionTargetSchema } from "../motion/versions.js";
+import { describeMotionAppearanceChange } from "../motion/stylePreferences.js";
 import {
   MIN_CLIP_DURATION_SEC,
   BeatGridSchema,
@@ -438,11 +439,12 @@ export function previewMepBatch(
           }
           draft.motionTrack[idx] = checked.data;
           draft.durationSec = computeTimelineDurationSec(draft, draft.durationSec);
+          const styleChange = describeMotionAppearanceChange(prev, checked.data);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
-            description: `更新镜头「${checked.data.label || op.id}」(${checked.data.component})`,
+            description: `更新镜头「${checked.data.label || op.id}」${styleChange ? ` · ${styleChange}` : `(${checked.data.component})`}`,
           });
           break;
         }

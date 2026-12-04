@@ -672,6 +672,67 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     }
   }, 60000);
 
+  test("director personalizes a template within the selected range and can reuse the saved appearance", async () => {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "director-template-style-"));
+    const backend = await startBackend(directory);
+    try {
+      const service = new MotionWorkspaceService(directory, path.resolve("public/workspace/timeline.json"), {
+        goBackend: backend.motion,
+      });
+      const timeline = TimelineSchema.parse({
+        title: "第二期", durationSec: 9,
+        stylePreferences: { accentColor: "#64d2ff", fontFamily: "serif", animationSpeed: 0.8, strokeWidth: 2 },
+        motionTrack: [
+          { id: "intro", component: "TitleHook", start: 0, end: 2, props: { title: "新一期的标题" } },
+          { id: "flow", component: "TechFlowDiagram", start: 2, end: 5, props: {
+            headline: "原工程流程", nodes: [{ id: "a", title: "收音" }, { id: "b", title: "编辑" }],
+          } },
+          { id: "quote", component: "HighlightQuote", start: 5, end: 8, props: { quote: "范围外保留" } },
+        ],
+        subtitleTrack: [{ id: "caption", start: 0.5, end: 1.5, text: "我的字幕" }],
+      });
+      await service.writeTimeline(timeline);
+      const baseline = await service.readTimeline();
+      const args = { scope: "range" as const, rangeStart: 0, rangeEnd: 5 };
+      const prompt = "动效强调色换成黄色，字体换成等宽，线宽改为 5，节奏再快一点";
+      expect(await service.handleDirectorChat({ ...args, prompt, timeline: {
+        ...timeline, lockedTracks: { motion: true },
+      } })).toMatchObject({ ok: false, batch: null, summary: expect.stringContaining("锁定") });
+      expect(await service.handleDirectorChat({ ...args, prompt: "动效节奏改为 8 倍" }))
+        .toMatchObject({ ok: false, batch: null });
+      const plan = await service.handleDirectorChat({ ...args, prompt });
+      expect(plan).toMatchObject({ ok: true, source: "local-planner" });
+      const batch = MepBatchRequestSchema.parse(plan.batch);
+      expect(batch.ops).toHaveLength(2);
+      const applied = await service.applyMep(batch, baseline.tag);
+      expect(applied.ok, applied.preview?.error).toBe(true);
+      expect(applied.timeline?.motionTrack).toEqual([
+        expect.objectContaining({
+          start: 0, end: 2, props: expect.objectContaining({ title: "新一期的标题", accentColor: "#ffd60a", fontFamily: "mono", animationSpeed: 1.2 }),
+        }),
+        expect.objectContaining({
+          start: 2, end: 5, props: expect.objectContaining({ headline: "原工程流程", accentColor: "#ffd60a", fontFamily: "mono", animationSpeed: 1.2, strokeWidth: 5 }),
+        }),
+        timeline.motionTrack[2],
+      ]);
+      expect(applied.timeline?.subtitleTrack).toEqual(timeline.subtitleTrack);
+      expect(applied.timeline?.durationSec).toBe(timeline.durationSec);
+      expect(applied.receipt?.changes[1].description).toContain("线宽 3 → 5");
+      expect(await service.applyMep(batch, baseline.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      expect(await service.rollbackAuditReceipt(applied.receipt!.id)).toMatchObject({ ok: true });
+      expect((await service.readTimeline()).tag).toBe(baseline.tag);
+      const reused = await service.handleDirectorChat({ prompt: "照我的偏好来" });
+      expect(reused.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack.map((item) =>
+        expect.objectContaining({ props: expect.objectContaining({
+          accentColor: "#64d2ff", fontFamily: "serif", animationSpeed: 0.8,
+          ...(item.component === "TechFlowDiagram" ? { strokeWidth: 2 } : {}),
+        }) })));
+    } finally {
+      backend.stop();
+      await fsp.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("director measures scoped pauses, preserves protected cues and verifies the registered file before committing", async () => {
     const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "director-pauses-"));
     const backend = await startBackend(directory);

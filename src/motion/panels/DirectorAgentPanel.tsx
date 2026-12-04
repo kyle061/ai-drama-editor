@@ -259,6 +259,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       { label: "口播成片", prompt: onExportTalkingHead ? "生成口播成片并导出" : "生成口播成片" },
       { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
       { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
+      { label: "动效风格", prompt: "动效强调色换成青色，字体换成等宽，节奏再快一点" },
       {
         label: "查找停顿",
         prompt: "查找停顿",

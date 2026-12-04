@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasOverlay, MotionTimeline } from "../schema";
+import { MOTION_FONT_STACKS } from "../stylePreferences";
 import { getMotionFrame } from "../renderFrames";
 import { activeCaptionWord, captionWordSpans } from "../captionWords";
 import { getThemePalette } from "./easing";
@@ -140,8 +141,11 @@ export const MotionStage = React.memo(function MotionStage({
 
   const renderMotionComponent = () => {
     if (!activeMotion) return null;
-    const localTime = Math.max(0, currentTimeSec - activeMotion.start);
-    const duration = Math.max(0.1, activeMotion.end - activeMotion.start);
+    const sourceTime = Math.max(0, currentTimeSec - activeMotion.start);
+    // The flow diagram already uses its own animation clock for its paths and pulses.
+    const speed = activeMotion.component === "TechFlowDiagram" ? 1 : activeMotion.props.animationSpeed ?? 1;
+    const localTime = sourceTime * speed;
+    const duration = Math.max(0.1, activeMotion.end - activeMotion.start) * speed;
 
     switch (activeMotion.component) {
       case "TitleHook":
@@ -200,6 +204,7 @@ export const MotionStage = React.memo(function MotionStage({
           <PipOverlay
             clip={activeMotion}
             localTime={localTime}
+            sourceTime={sourceTime}
             duration={duration}
             theme={timeline.theme}
             scaleFactor={scaleFactor}
@@ -376,7 +381,11 @@ export const MotionStage = React.memo(function MotionStage({
         </div>
       )}
 
-      {renderMotionComponent()}
+      {activeMotion?.props.fontFamily && activeMotion.component !== "TechFlowDiagram" ? (
+        <div style={{ position: "absolute", inset: 0, fontFamily: MOTION_FONT_STACKS[activeMotion.props.fontFamily] }}>
+          {renderMotionComponent()}
+        </div>
+      ) : renderMotionComponent()}
       {activeOverlays.map((overlay) => {
           const ov = overlayDrag?.id === overlay.id
             ? { ...overlay, x: overlayDrag.x, y: overlayDrag.y } : overlay;

@@ -26,7 +26,7 @@ export function HighlightQuote({
   const { opacity } = enterExitEnvelope(localTime, duration, 0.35, 0.25);
 
   const revealRatio = easeOutCubic(
-    clamp01(localTime / Math.max(0.8, duration * 0.72)),
+    clamp01(localTime / Math.max(0.8, duration * 0.72 / (props.animationSpeed ?? 1))),
   );
   const chars = Array.from(props.quote);
   const litCharCount = Math.floor(chars.length * revealRatio);

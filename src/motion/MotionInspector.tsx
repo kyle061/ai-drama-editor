@@ -21,6 +21,7 @@ import {
   type TimelineIssue,
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
+import { MOTION_FONT_LABELS } from "./stylePreferences";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
 import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
@@ -61,6 +62,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onUndoSingleOp,
   onMarkIntentionalGap,
   onUpdateClip,
+  onRememberStyle,
   onAutoAlign,
   onCreateSnapshot,
   onCompareSnapshot,
@@ -92,6 +94,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
   onMarkIntentionalGap?: (gapId: string) => void;
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
+  onRememberStyle?: (clip: MotionClip) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
   onCompareSnapshot: (id: string) => void;
@@ -289,6 +292,39 @@ export const MotionInspector = React.memo(function MotionInspector({
                   </span>
                 </div>
               </div>
+
+              <section className="property-group">
+                <h3>动效样式</h3>
+                <div className="property-grid">
+                  <label>
+                    字体风格
+                    <select value={selectedClip.props.fontFamily ?? ""}
+                      disabled={timeline.lockedTracks?.motion}
+                      onChange={(event) => updateProps({ fontFamily: event.target.value || undefined })}>
+                      <option value="">模板默认</option>
+                      {Object.entries(MOTION_FONT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    动画倍速 <span>x</span>
+                    <input key={`${selectedClip.id}-${selectedClip.props.animationSpeed ?? 1}`} type="number"
+                      min={0.5} max={2.5} step={0.01} defaultValue={selectedClip.props.animationSpeed ?? 1}
+                      disabled={timeline.lockedTracks?.motion}
+                      onBlur={(event) => {
+                        const value = event.currentTarget.valueAsNumber;
+                        if (event.currentTarget.validity.valid && Number.isFinite(value)) {
+                          if (value !== (selectedClip.props.animationSpeed ?? 1)) updateProps({ animationSpeed: value });
+                        } else event.currentTarget.value = String(selectedClip.props.animationSpeed ?? 1);
+                      }}
+                    />
+                  </label>
+                </div>
+                {onRememberStyle && (
+                  <button type="button" className="button subtle small" onClick={() => onRememberStyle(selectedClip)}>
+                    记为工程偏好
+                  </button>
+                )}
+              </section>
 
               <section className="property-group">
                 <h3>镜头时间与标识</h3>
@@ -713,20 +749,6 @@ export const MotionInspector = React.memo(function MotionInspector({
                           <option value="bezier">柔光曲线 (bezier)</option>
                         </select>
                       </label>
-                      <label>
-                        字体风格
-                        <select
-                          value={selectedClip.props.fontFamily || "sf-pro"}
-                          onChange={(e) =>
-                            updateProps({ fontFamily: e.target.value })
-                          }
-                        >
-                          <option value="sf-pro">SF Pro 现代无衬线</option>
-                          <option value="pingfang">苹方中文</option>
-                          <option value="serif">思源宋体</option>
-                          <option value="mono">SF Mono 极客等宽</option>
-                        </select>
-                      </label>
                     </div>
                     <div className="property-grid">
                       <label>
@@ -742,24 +764,6 @@ export const MotionInspector = React.memo(function MotionInspector({
                             if (Number.isFinite(v)) {
                               updateProps({
                                 strokeWidth: Math.max(1.5, Math.min(6, v)),
-                              });
-                            }
-                          }}
-                        />
-                      </label>
-                      <label>
-                        动画倍速 <span>x</span>
-                        <input
-                          type="number"
-                          min={0.5}
-                          max={2.5}
-                          step={0.1}
-                          value={selectedClip.props.animationSpeed ?? 1}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (Number.isFinite(v)) {
-                              updateProps({
-                                animationSpeed: Math.max(0.5, Math.min(2.5, v)),
                               });
                             }
                           }}

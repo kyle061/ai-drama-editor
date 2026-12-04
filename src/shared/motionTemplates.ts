@@ -886,9 +886,10 @@ export function instantiateStyleTemplate(
   includeBgm = true,
 ): MotionTimeline {
   const appearance = blankStyleTimeline(style, style.title);
+  const bound = bindCatalogStyle(baseTimeline, appearance, baseTimeline.title.trim() || "未命名工程");
   return applyTemplateAppearance(
     baseTimeline,
-    includeBgm ? appearance : { ...appearance, audioTracks: [] },
+    includeBgm ? bound : { ...bound, audioTracks: [] },
   );
 }
 

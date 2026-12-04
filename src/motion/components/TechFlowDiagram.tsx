@@ -1,4 +1,5 @@
 import type { MotionClip, MotionTheme } from "../schema";
+import { MOTION_FONT_STACKS } from "../stylePreferences";
 import {
   clamp01,
   easeOutCubic,
@@ -8,14 +9,6 @@ import {
 } from "./easing";
 
 type TechFlowClip = Extract<MotionClip, { component: "TechFlowDiagram" }>;
-
-const FONT_STACKS: Record<string, string> = {
-  "sf-pro":
-    '"SF Pro Display", "SF Pro Text", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
-  pingfang: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
-  serif: '"Songti SC", "Noto Serif SC", Georgia, serif',
-  mono: '"SF Mono", ui-monospace, Menlo, Consolas, monospace',
-};
 
 const colorWash = (color: string, percent: number) =>
   `color-mix(in srgb, ${color} ${percent}%, transparent)`;
@@ -88,7 +81,7 @@ export function TechFlowDiagram({
         overflow: "hidden",
         opacity,
         color: palette.text,
-        fontFamily: FONT_STACKS[props.fontFamily || "sf-pro"],
+        fontFamily: MOTION_FONT_STACKS[props.fontFamily || "sf-pro"],
         background: light
           ? "linear-gradient(100deg, #f5f8f7e8 0%, #f5f8f7f4 65%, #eff5f0da 100%)"
           : "linear-gradient(100deg, #101619e6 0%, #101619f0 65%, #111819db 100%)",
@@ -346,7 +339,7 @@ export function TechFlowDiagram({
                 >
                   <div
                     style={{
-                      fontFamily: FONT_STACKS.mono,
+                      fontFamily: MOTION_FONT_STACKS.mono,
                       color: light
                         ? palette.text
                         : active

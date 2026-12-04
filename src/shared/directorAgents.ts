@@ -1,5 +1,7 @@
 import {
   MIN_CLIP_DURATION_SEC,
+  MotionAnimationSpeedSchema,
+  MotionStrokeWidthSchema,
   type MediaClip,
   type MotionClip,
   type MotionComponentType,
@@ -7,6 +9,7 @@ import {
   type MotionTimeline,
 } from "../motion/schema.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
+import { MOTION_FONT_LABELS, type MotionAppearance } from "../motion/stylePreferences.js";
 import { recommendBgmForTimeline } from "./bgmLibrary.js";
 import {
   MepBatchRequestSchema,
@@ -406,6 +409,57 @@ function findInlineRange(prompt: string): EditSpan | undefined {
     prompt.match(/(\d+(?:\.\d+)?)\s*(?:-|–|~|到|至)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)/i) ||
     prompt.match(/seconds?\s+(\d+(?:\.\d+)?)\s+(?:to|and|-)\s+(\d+(?:\.\d+)?)/i);
   return match ? { start: Number(match[1]), end: Number(match[2]) } : undefined;
+}
+
+const MOTION_ACCENTS = new Map([
+  ["蓝色", "#0a84ff"], ["青色", "#64d2ff"], ["绿色", "#30d158"],
+  ["黄色", "#ffd60a"], ["橙色", "#ff9f0a"], ["红色", "#ff453a"], ["紫色", "#bf5af2"],
+]);
+
+export function directorAppearance(command: string): {
+  appearance: MotionAppearance;
+  speedFactor?: number;
+  error?: string;
+} | undefined {
+  const appearance: MotionAppearance = {};
+  let speedFactor: number | undefined;
+  const clauses = command.split(/[，,、]/).map((item) => item.trim());
+  const edit = "(?:改为|改成|改|换成|换为|调到|调整为|设为|调为|用)";
+  const color = new RegExp("^(?:主色|配色|强调色|颜色)\\s*" + edit + "\\s*(#[0-9a-f]{6}|[\\u4e00-\\u9fa5]+)$", "i");
+  const font = new RegExp("^(?:字体|字形)\\s*" + edit + "\\s*(系统无衬线|苹方|衬线|等宽)(?:字体)?$");
+  const speed = new RegExp("^(?:动画倍速|动画速度|节奏)\\s*" + edit + "\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(?:倍|x|×)$", "i");
+  const width = new RegExp("^(?:线宽|线条宽度)\\s*" + edit + "\\s*([0-9]+(?:\\.[0-9]+)?)(?:\\s*(?:px|像素))?$", "i");
+  for (const raw of clauses) {
+    const clause = raw.replace(/^(?:把|将)?\s*(?:(?:整片|全部|所有|当前|选中的|所选|整体|模板)(?:的)?\s*)?(?:动效(?:的)?\s*)?/, "");
+    const tint = color.exec(clause)?.[1];
+    const family = font.exec(clause)?.[1];
+    const rate = speed.exec(clause)?.[1];
+    const stroke = width.exec(clause)?.[1];
+    const relative = /^(?:动画(?:速度)?|节奏)(?:再|调|变)?\s*(快|慢)(?:一点|一些|半拍)$/.exec(clause)?.[1];
+    if (tint) {
+      const chosen = tint.startsWith("#") ? tint.toLowerCase() : MOTION_ACCENTS.get(tint);
+      if (!chosen) return { appearance, error: "请输入六位颜色值，例如 #ff9f0a，或使用基础色名。" };
+      appearance.accentColor = chosen;
+    } else if (family) {
+      appearance.fontFamily = (Object.keys(MOTION_FONT_LABELS) as Array<keyof typeof MOTION_FONT_LABELS>)
+        .find((key) => MOTION_FONT_LABELS[key] === family);
+    } else if (rate) {
+      const parsed = MotionAnimationSpeedSchema.safeParse(Number(rate));
+      if (!parsed.success) return { appearance, error: "动效速度须在 0.5–2.5 倍之间。" };
+      appearance.animationSpeed = parsed.data;
+      speedFactor = undefined;
+    } else if (stroke) {
+      const parsed = MotionStrokeWidthSchema.safeParse(Number(stroke));
+      if (!parsed.success) return { appearance, error: "科技流程线宽须在 1.5–6 之间。" };
+      appearance.strokeWidth = parsed.data;
+    } else if (relative) {
+      speedFactor = relative === "快" ? 1.2 : 0.8;
+      delete appearance.animationSpeed;
+    } else {
+      return undefined;
+    }
+  }
+  return { appearance, speedFactor };
 }
 
 export function directorPauseRange(

@@ -78,7 +78,7 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { mergeCaptionTranscription } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
-import { preferredMotionProps, type WorkspacePreferences } from "./stylePreferences";
+import { motionAppearanceOf, preferredMotionProps, type WorkspacePreferences } from "./stylePreferences";
 import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
 import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
 import { applyCanvasOverlayEdit, type CanvasOverlayEdit } from "./canvasOverlayActions";
@@ -2459,6 +2459,8 @@ export function MotionStudio() {
   const workspaceStylePreferences = {
     accentColor: workspacePrefs.defaultAccentColor,
     fontFamily: workspacePrefs.defaultFontFamily,
+    animationSpeed: workspacePrefs.defaultAnimationSpeed,
+    strokeWidth: workspacePrefs.defaultStrokeWidth,
     notes: workspacePrefs.notes?.trim() || undefined,
   };
 
@@ -4179,6 +4181,16 @@ export function MotionStudio() {
                   setSelectedId(updated.id);
                 }
               }}
+              onRememberStyle={(clip) => {
+                const { accentColor, ...style } = motionAppearanceOf(clip.props);
+                commitTimelineUpdater((current) => ({
+                  ...current,
+                  stylePreferences: {
+                    ...current.stylePreferences, ...style,
+                    ...(accentColor && /^#[a-f\d]{6}$/i.test(accentColor) ? { accentColor } : {}),
+                  },
+                }), "记录所选动效样式");
+              }}
               onAutoAlign={() =>
                 commitTimelineUpdater(
                   (latest) => autoAlignTimeline(latest),
@@ -4806,6 +4818,8 @@ export function MotionStudio() {
                   defaultTheme: timeline.theme,
                   defaultAccentColor: timeline.stylePreferences?.accentColor ?? workspacePrefs.defaultAccentColor,
                   defaultFontFamily: timeline.stylePreferences?.fontFamily ?? workspacePrefs.defaultFontFamily,
+                  defaultAnimationSpeed: timeline.stylePreferences?.animationSpeed ?? workspacePrefs.defaultAnimationSpeed,
+                  defaultStrokeWidth: timeline.stylePreferences?.strokeWidth ?? workspacePrefs.defaultStrokeWidth,
                   notes: timeline.stylePreferences?.notes,
                 })}
               />

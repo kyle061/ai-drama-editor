@@ -13,6 +13,14 @@ export const MotionThemeSchema = z.enum([
 ]);
 export type MotionTheme = z.infer<typeof MotionThemeSchema>;
 
+export const MotionFontFamilySchema = z.enum(["sf-pro", "pingfang", "serif", "mono"]);
+export const MotionAnimationSpeedSchema = z.number().finite().min(0.5).max(2.5);
+export const MotionStrokeWidthSchema = z.number().finite().min(1.5).max(6);
+const motionAppearance = {
+  fontFamily: MotionFontFamilySchema.optional(),
+  animationSpeed: MotionAnimationSpeedSchema.optional(),
+};
+
 export const SfxNameSchema = z.enum(["whoosh", "pop", "ding", "tap", "swoosh"]);
 export type SfxName = z.infer<typeof SfxNameSchema>;
 
@@ -25,6 +33,7 @@ export const SfxAttachmentSchema = z.object({
 export type SfxAttachment = z.infer<typeof SfxAttachmentSchema>;
 
 export const TitleHookPropsSchema = z.object({
+  ...motionAppearance,
   title: z.string().min(1).max(60),
   subtitle: z.string().max(100).default(""),
   highlight: z.string().max(30).default(""),
@@ -37,6 +46,7 @@ export const TitleHookPropsSchema = z.object({
 });
 
 export const KeyPointCardPropsSchema = z.object({
+  ...motionAppearance,
   index: z.string().max(12).default("01"),
   title: z.string().min(1).max(60),
   description: z.string().max(180).default(""),
@@ -58,6 +68,7 @@ export const DataCounterMetricSchema = z.object({
 });
 
 export const DataCounterPropsSchema = z.object({
+  ...motionAppearance,
   headline: z.string().min(1).max(60),
   caption: z.string().max(100).default(""),
   accentColor: z.string().default("#30d158"),
@@ -73,6 +84,7 @@ export const SplitCompareSideSchema = z.object({
 });
 
 export const SplitComparePropsSchema = z.object({
+  ...motionAppearance,
   headline: z.string().max(50).default(""),
   direction: z.enum(["horizontal", "vertical"]).default("vertical"),
   before: SplitCompareSideSchema,
@@ -80,6 +92,7 @@ export const SplitComparePropsSchema = z.object({
 });
 
 export const HighlightQuotePropsSchema = z.object({
+  ...motionAppearance,
   quote: z.string().min(1).max(200),
   speaker: z.string().max(40).default(""),
   keywords: z.array(z.string().max(30)).default([]),
@@ -88,6 +101,7 @@ export const HighlightQuotePropsSchema = z.object({
 });
 
 export const PipOverlayPropsSchema = z.object({
+  ...motionAppearance,
   title: z.string().min(1).max(60),
   caption: z.string().max(120).default(""),
   mediaSrc: z.string().default(""),
@@ -121,8 +135,6 @@ export const TechFlowNodeSchema = z.object({
   accentColor: z.string().optional(),
 });
 
-const MotionFontFamilySchema = z.enum(["sf-pro", "pingfang", "serif", "mono"]);
-
 export const TechFlowDiagramPropsSchema = z.object({
   headline: z.string().min(1).max(50),
   highlightKeyword: z.string().max(24).default("").optional(),
@@ -133,8 +145,8 @@ export const TechFlowDiagramPropsSchema = z.object({
   fontFamily: MotionFontFamilySchema
     .default("sf-pro")
     .optional(),
-  strokeWidth: z.number().finite().min(1.5).max(6).default(3).optional(),
-  animationSpeed: z.number().finite().min(0.5).max(2.5).default(1).optional(),
+  strokeWidth: MotionStrokeWidthSchema.default(3).optional(),
+  animationSpeed: MotionAnimationSpeedSchema.default(1).optional(),
   showCornerMarks: z.boolean().default(true).optional(),
   showPulses: z.boolean().default(true).optional(),
   showGrid: z.boolean().default(true),
@@ -300,6 +312,8 @@ export const TimelineSchema = z.object({
   stylePreferences: z.object({
     accentColor: z.string().regex(/^#[a-f\d]{6}$/i).optional(),
     fontFamily: MotionFontFamilySchema.optional(),
+    animationSpeed: MotionAnimationSpeedSchema.optional(),
+    strokeWidth: MotionStrokeWidthSchema.optional(),
     notes: z.string().max(2000).optional(),
   }).optional(),
   hideMotionLayer: z.boolean().default(false).optional(),

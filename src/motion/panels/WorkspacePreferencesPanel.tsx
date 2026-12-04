@@ -1,30 +1,50 @@
 import type { MotionTheme } from "../schema";
-import type { ProjectStylePreferences, WorkspacePreferences } from "../stylePreferences";
+import { MOTION_FONT_LABELS, type ProjectStylePreferences, type WorkspacePreferences } from "../stylePreferences";
 
-function AppearanceFields({ accentLabel, fontLabel, style, onUpdate }: {
-  accentLabel: string;
-  fontLabel: string;
+function AppearanceFields({ prefix, style, onUpdate }: {
+  prefix: string;
   style?: ProjectStylePreferences;
   onUpdate: (patch: ProjectStylePreferences) => void;
 }) {
   return (
     <>
       <label>
-        {accentLabel}
+        {prefix}强调色
         <input type="color" value={style?.accentColor ?? "#0a84ff"}
           onChange={(event) => onUpdate({ accentColor: event.target.value })}
         />
       </label>
       <label>
-        {fontLabel}
+        {prefix}动效字体
         <select value={style?.fontFamily ?? "sf-pro"}
           onChange={(event) => onUpdate({ fontFamily: event.target.value as ProjectStylePreferences["fontFamily"] })}
         >
-          <option value="sf-pro">系统无衬线</option>
-          <option value="pingfang">苹方</option>
-          <option value="serif">衬线</option>
-          <option value="mono">等宽</option>
+          {Object.entries(MOTION_FONT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
+      </label>
+      <label>
+        {prefix}动效速度
+        <input key={style?.animationSpeed ?? 1} type="number" min={0.5} max={2.5} step={0.01}
+          defaultValue={style?.animationSpeed ?? 1}
+          onBlur={(event) => {
+            const value = event.currentTarget.valueAsNumber;
+            if (event.currentTarget.validity.valid && Number.isFinite(value)) {
+              if ((style?.animationSpeed ?? 1) !== value) onUpdate({ animationSpeed: value });
+            } else event.currentTarget.value = String(style?.animationSpeed ?? 1);
+          }}
+        />
+      </label>
+      <label>
+        {prefix}科技流程线宽
+        <input key={style?.strokeWidth ?? 3} type="number" min={1.5} max={6} step={0.01}
+          defaultValue={style?.strokeWidth ?? 3}
+          onBlur={(event) => {
+            const value = event.currentTarget.valueAsNumber;
+            if (event.currentTarget.validity.valid && Number.isFinite(value)) {
+              if ((style?.strokeWidth ?? 3) !== value) onUpdate({ strokeWidth: value });
+            } else event.currentTarget.value = String(style?.strokeWidth ?? 3);
+          }}
+        />
       </label>
     </>
   );
@@ -57,12 +77,16 @@ export default function WorkspacePreferencesPanel({
             </select>
           </label>
           <AppearanceFields
-            accentLabel="默认强调色"
-            fontLabel="默认动效字体"
-            style={{ accentColor: workspace.defaultAccentColor, fontFamily: workspace.defaultFontFamily }}
-            onUpdate={({ accentColor, fontFamily }) => onUpdateWorkspace({
+            prefix="默认"
+            style={{
+              accentColor: workspace.defaultAccentColor, fontFamily: workspace.defaultFontFamily,
+              animationSpeed: workspace.defaultAnimationSpeed, strokeWidth: workspace.defaultStrokeWidth,
+            }}
+            onUpdate={({ accentColor, fontFamily, animationSpeed, strokeWidth }) => onUpdateWorkspace({
               defaultAccentColor: accentColor ?? workspace.defaultAccentColor,
               defaultFontFamily: fontFamily ?? workspace.defaultFontFamily,
+              defaultAnimationSpeed: animationSpeed ?? workspace.defaultAnimationSpeed,
+              defaultStrokeWidth: strokeWidth ?? workspace.defaultStrokeWidth,
             })}
           />
         </div>
@@ -81,8 +105,7 @@ export default function WorkspacePreferencesPanel({
         <strong>当前工程</strong>
         <div className="property-grid">
           <AppearanceFields
-            accentLabel="工程强调色"
-            fontLabel="工程动效字体"
+            prefix="工程"
             style={project}
             onUpdate={onUpdateProject}
           />

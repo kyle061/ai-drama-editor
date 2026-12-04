@@ -58,6 +58,8 @@ function privateProject() {
           mediaSrc: "/__motion/media/private-picture.png",
           mediaType: "image",
           accentColor: "#abc123",
+          fontFamily: "serif",
+          animationSpeed: 1.8,
         },
       },
     ],
@@ -260,6 +262,10 @@ describe("template gallery", () => {
     expect(applied.subtitleTrack).toEqual(base.subtitleTrack);
     expect(applied.mediaTrack).toEqual(base.mediaTrack);
     expect(applied.audioTracks).toEqual(base.audioTracks);
+    expect(applied.motionTrack[0].props).toMatchObject({
+      title: "第二期", mediaType: "video", mediaSrc: base.mediaTrack[0].src,
+      accentColor: "#abc123", fontFamily: "serif", animationSpeed: 1.8,
+    });
     expect(applied.canvasOverlays).toHaveLength(3);
     expect(validateTimeline(applied)).toEqual({ valid: true, issues: [] });
   });

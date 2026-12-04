@@ -13,12 +13,14 @@ type PipOverlayClip = Extract<MotionClip, { component: "PipOverlay" }>;
 export function PipOverlay({
   clip,
   localTime,
+  sourceTime,
   duration,
   theme,
   scaleFactor,
 }: {
   clip: PipOverlayClip;
   localTime: number;
+  sourceTime: number;
   duration: number;
   theme: MotionTheme;
   scaleFactor: number;
@@ -32,7 +34,7 @@ export function PipOverlay({
   const zoomT = easeOutCubic(clamp01((localTime - 0.55) / 0.85));
   const zoomScale = 1 + (props.zoomFocus.scale - 1) * zoomT;
   const calloutReveal = easeOutCubic(clamp01((localTime - 0.7) / 0.4));
-  const videoTime = (props.mediaInSec ?? 0) + localTime;
+  const videoTime = (props.mediaInSec ?? 0) + sourceTime;
 
   useEffect(() => {
     const el = videoRef.current;

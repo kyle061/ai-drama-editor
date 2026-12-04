@@ -25,6 +25,7 @@ import {
 } from "../shared/mepProtocol.js";
 import {
   directorBatchScopeError,
+  directorAppearance,
   directorPauseRange,
   directorSelectionError,
   resolveDirectorEditBounds,
@@ -2240,33 +2241,41 @@ export class MotionWorkspaceService {
       if (!preview.ok) return { ...base, ok: false, summary: preview.error || "无法调整这段成片音量。" };
       return { ...base, ok: true, batch, preview, summary: preview.changes[0].description };
     }
-    if (/^(?:(?:按|照)(?:我的|(?:当前)?工程)?(?:风格)?偏好(?:来|调整动效)?|应用(?:当前)?工程偏好)$/.test(command)) {
+    const usePreferences = /^(?:(?:按|照)(?:我的|(?:当前)?工程)?(?:风格)?偏好(?:来|调整动效)?|应用(?:当前)?工程偏好)$/.test(command);
+    const style = usePreferences ? undefined : directorAppearance(command);
+    if (usePreferences || style) {
       const base = { source: "local-planner" as const, agentRole, batch: null, preview: null };
+      if (style?.error) return { ...base, ok: false, summary: style.error };
       const bounds = resolveDirectorEditBounds(timeline, selection);
       const effects = timeline.motionTrack.filter((item) => selection.scope === "whole" ||
         (selection.scope === "clip" ? item.id === selection.selectedClipId :
           bounds && item.start >= bounds.start && item.end <= bounds.end));
-      if (!timeline.stylePreferences) {
+      if (usePreferences && !timeline.stylePreferences) {
         return { ...base, ok: true, noOp: true, summary: "请先在「项目」中设置或应用工程偏好。" };
       }
       const ops: MepOperation[] = effects.flatMap((item) => {
-        const props = preferredMotionProps(item.props, timeline.stylePreferences);
+        const preferences = style?.appearance ?? timeline.stylePreferences;
+        const factor = style?.speedFactor;
+        const props = preferredMotionProps(item.props, factor ? {
+          ...preferences,
+          animationSpeed: Number(Math.max(0.5, Math.min(2.5, (item.props.animationSpeed ?? 1) * factor)).toFixed(2)),
+        } : preferences);
         return Object.keys(props).length ? [{ op: "patchClip", id: item.id, props }] : [];
       });
       if (!ops.length) {
-        return { ...base, ok: true, noOp: true, summary: "当前范围没有需要更新强调色或字体的动效。" };
+        return { ...base, ok: true, noOp: true, summary: "当前范围没有需要更新的动效样式。" };
       }
       const batch: MepBatchRequest = {
         protocolVersion: "mep/1.0", baseRevision: audit.revision, agentRole,
-        reason: "按工程偏好调整动效", ops,
+        reason: usePreferences ? "按工程偏好调整动效" : "按指令调整动效样式", ops,
       };
       const scopeError = directorBatchScopeError(timeline, selection, batch);
       if (scopeError) return { ...base, ok: false, summary: scopeError };
       const preview = previewMepBatch(timeline, audit.revision, batch);
-      if (!preview.ok) return { ...base, ok: false, summary: preview.error || "无法应用工程偏好。" };
+      if (!preview.ok) return { ...base, ok: false, summary: preview.error || "无法应用动效样式。" };
       return {
         ...base, ok: true, batch, preview,
-        summary: `已按工程偏好调整 ${ops.length} 个动效的颜色或字体，可一次撤销。`,
+        summary: `已${usePreferences ? "按工程偏好" : ""}调整 ${ops.length} 个动效的样式，可一次撤销。`,
       };
     }
     const repairPeak = /^(?:修复|降低)(?:实测)?(?:音频|音轨|声音)?(?:过高的)?峰值$/.test(command);
@@ -2459,7 +2468,7 @@ export class MotionWorkspaceService {
             "绑定动效和关联音效到字幕词时用 patchClip 的 wordAnchor:{phrase,offsetSec,cueId?}。cueId 必须为现有字幕 ID。",
             "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
             "clip 范围只支持修改选中片段及其时间内的字幕。range 范围只修改完全位于起止时间内的片段和字幕。局部裁剪与删除必须设置 magnetic:false。",
-            "仅在当前指令的范围内，参考 stylePreferences 的颜色、字体与风格清单，不扩大改动范围。",
+            "仅在当前指令的范围内，参考 stylePreferences 的颜色、字体、动画速度、科技流程线宽与风格清单。",
           ].join("\n");
           const userInput = JSON.stringify({
             instruction: textPrompt,
