@@ -32,7 +32,7 @@ import {
   type MepPreviewResult,
 } from "../../shared/mepProtocol";
 
-import type { HighlightSelection } from "../../shared/semanticHighlights";
+import type { HighlightReport } from "../../shared/semanticHighlights";
 
 interface ChatMessage {
   id: string;
@@ -42,7 +42,7 @@ interface ChatMessage {
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
   source?: "本地规则" | "在线模型" | "原声检测";
-  highlights?: { selected: HighlightSelection[]; model: string };
+  highlights?: HighlightReport;
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -195,13 +195,15 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }] : selectedTarget.clip.type === "video" ? [{
           label: "去除停顿",
           prompt: "去除选中片段内的长停顿并波纹衔接",
-        }, { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" }] : []),
+        }, { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
+        { label: "画面高光", prompt: "按画面提取 30 秒内的高光" }] : []),
       ];
     }
     if (scope === "range") {
       return [
         { label: "去除停顿", prompt: "去除范围内的长停顿并波纹衔接" },
         { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
+        { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
         {
           label: "修改字幕",
           prompt: `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`,
@@ -210,6 +212,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     }
     return [
       { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
+      { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
       {
         label: "去除停顿",
         prompt: "去除全部长停顿并波纹衔接",
@@ -475,9 +478,19 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         {messages.map((msg) => (
           <div key={msg.id} className={`director-msg ${msg.sender}`}>
             <p>{msg.text}</p>
-            {msg.highlights && msg.highlights.selected.length > 0 && (
+            {msg.highlights && (msg.highlights.selected.length > 0 || msg.highlights.coverage) && (
               <details className="director-mep-card" open>
-                <summary>字幕高光{msg.highlights.model ? ` · ${msg.highlights.model}` : ""}</summary>
+                <summary>
+                  {msg.highlights.coverage ? "画面高光" : "字幕高光"}
+                  {msg.highlights.model && " · " + msg.highlights.model}
+                </summary>
+                {msg.highlights.coverage && (
+                  <p>
+                    {msg.highlights.coverage.totalCandidates} 个候选，
+                    {msg.highlights.coverage.sampledCandidates} 个已抽样，每段 2 帧。
+                    {msg.highlights.coverage.sceneScanCapped && "画面切换检测达到上限。"}
+                  </p>
+                )}
                 <ul className="director-mep-changes">
                   {msg.highlights.selected.map((segment, index, selected) => {
                     const operation = msg.batch?.ops[0];
@@ -488,8 +501,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                       <li key={segment.id}>
                         <div>
                           <strong>{segment.reason}</strong>
-                          <p>{segment.cues.map((cue) => cue.text).join(" ")}</p>
+                          {!segment.frames && <p>{segment.cues.map((cue) => cue.text).join(" ")}</p>}
                           <span className="mono">源视频 {segment.sourceStart.toFixed(2)}–{segment.sourceEnd.toFixed(2)} 秒 · {segment.score}/100</span>
+                          {segment.frames && (
+                            <p className="mono">抽样位置 {segment.frames.map((frame) => (frame.sourceMs / 1000).toFixed(2)).join("、")} 秒</p>
+                          )}
                         </div>
                         <button type="button" className="icon-tiny" aria-label={`定位高光 ${index + 1}`} onClick={() => onSeek(time)}>
                           <Crosshair size={12} />

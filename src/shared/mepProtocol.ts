@@ -15,7 +15,7 @@ import {
   type TimelineIssue,
 } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
-import { HighlightSpanSchema, HighlightSelectionSchema, type HighlightSelection } from "./semanticHighlights.js";
+import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, type HighlightReport } from "./semanticHighlights.js";
 import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
 import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio } from "../motion/linkedAudio.js";
 import {
@@ -119,6 +119,8 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     selected: z.array(HighlightSelectionSchema).min(1),
     provider: z.string().max(200),
     model: z.string().max(200),
+    coverage: HighlightCoverageSchema.optional(),
+    usage: z.record(z.string(), z.number().int().nonnegative()).optional(),
     sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
     expiresAt: z.number().int().positive(),
     signature: z.string().regex(/^[a-f0-9]{64}$/),
@@ -190,7 +192,7 @@ export interface MepChangeEntry {
   op: MepOperation["op"];
   targetId?: string;
   atSec?: number;
-  highlights?: { selected: HighlightSelection[]; provider: string; model: string; sourceHashes: Record<string, string> };
+  highlights?: HighlightReport & { sourceHashes: Record<string, string> };
   createdClipId?: string;
   description: string;
 }
@@ -524,6 +526,10 @@ export function previewMepBatch(
         }
         case "keepSemanticHighlights": {
           assertUnlocked("media", "保留高光片段");
+          if (op.selected.some((segment) =>
+            op.coverage ? !segment.frames : !!segment.frames || segment.cues.length === 0)) {
+            throw new Error("高光缺少完整的采样或字幕依据。");
+          }
           const result = computeHighlightCut(draft, op.scope, op.selected);
           const next = result.nextTimeline;
           if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
@@ -537,8 +543,11 @@ export function previewMepBatch(
           draft = next;
           changes.push({
             opIndex, op: op.op, atSec: op.scope.start,
-            description: `保留 ${op.selected.length} 个完整字幕高光片段`,
-            highlights: { selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes },
+            description: `保留 ${op.selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段`,
+            highlights: {
+              selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes,
+              coverage: op.coverage, usage: op.usage,
+            },
           });
           break;
         }

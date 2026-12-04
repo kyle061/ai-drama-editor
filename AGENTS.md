@@ -31,6 +31,8 @@
 
 - 主编辑器连续对话复用原`input.editor`/`plan_editor_edit`/Go持久任务，使用可选conversation/inspectFrames/parentTaskId，不新增节点kind、队列、可编辑Store或EDL字段。Go读取当前工程和最多12轮本工程历史；完整回复严格解析message/proposal，问答proposal=null只读，剪辑建议仍经原PrepareAssistant/OperationPreview/confirm。模型失败暂停，由操作者显式重试/换服务，查看/重开/确认不重发。Python仅从Go传入且摘要匹配的本工程常规媒体抽取最多8张960px JPEG，经唯一Gateway的OpenAI/Anthropic/Gemini图片输入适配；每次发送复核文字与frames授权、analyze-video预算，保存源定位时间/图片SHA和真实回执。抽样不代表完整视频检查，不发送音频、不假称ASR/语义高光或模板成片已完成。旧同步ai-edit保留为高级工具，仍只依赖文字/字幕。详细合同见AI_WORKFLOW.md。
 
+- Motion Studio 导演的画面高光由 Go 读取已登记视频，测量源范围内场景切点，并抽样最多四个候选、每段两帧。TS 仅把 Go 返回的 JPEG 与无路径标签传给既有 Python Gateway，复核文字、关键帧授权和预算。保存时复用签名 MEP、源摘要复核和整批撤销。回执记录采样位置、图像摘要、覆盖候选、模型与真实用量。视觉抽样与字幕高光分别标记依据。
+
 - AI的keep允许同一原片段出现多个互不重叠的源范围；Go先对未分割字幕校验完整句边界，再复用原split/trim/delete/move编译成真实原子批次。派生片段ID由原片段与源范围稳定推导，重开方案不重发模型。锁定/必留、独立音轨、绝对时间字幕及声音渐变约束保持；不能通过先分割来绕过完整句校验。仍须整体OperationPreview确认，不新增EDL字段或第二个Store。
 
 - 主编辑器持久剪辑方案复用Go workflow的`input.editor`与`plan_editor_edit`；快照包含目标/功能、服务/模型、工程及源素材SHA-256。Python唯一Gateway请求完整文字回执，Go校验并保存，不另建队列或Project Store。已保存方案经私有detached prepare重建原OperationPreview，确认前再验源文件，确认不发模型；历史保留assistantTaskId。失败/在途暂停/重启不得自动重放，换服务或模型必须明确人工retry。后续M1.2已把对话字幕组合接到同一持久工作流，仍按兼容发布/显式开关启用；真实长素材验收未完成，不据此关闭整个R01。新工具先兼容发布，后启用默认入口。

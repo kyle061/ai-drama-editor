@@ -132,6 +132,20 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, prepared)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/highlights/visual", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.HighlightInput
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_input", "error": "画面高光素材信息无效"})
+			return
+		}
+		prepared, err := store.VisualHighlightCandidates(r.Context(), req)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_highlight_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, prepared)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/highlights/select", protect(func(w http.ResponseWriter, r *http.Request) {
 		var req motion.HighlightRankRequest
 		if err := decode(w, r, &req); err != nil {

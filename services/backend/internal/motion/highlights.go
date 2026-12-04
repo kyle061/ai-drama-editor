@@ -42,6 +42,7 @@ type HighlightCandidate struct {
 	SourceStart float64        `json:"sourceStart"`
 	SourceEnd   float64        `json:"sourceEnd"`
 	Cues        []HighlightCue `json:"cues"`
+	Frames      []VisualFrame  `json:"frames,omitempty"`
 }
 
 type HighlightContext struct {
@@ -66,29 +67,10 @@ func (s *Store) HighlightCandidates(ctx context.Context, input HighlightInput) (
 	if !input.Scope.valid() {
 		return result, errors.New("请输入有效的高光剪辑范围")
 	}
-	cues := append([]HighlightCue(nil), input.Cues...)
-	sort.SliceStable(cues, func(i, j int) bool { return cues[i].Start < cues[j].Start })
-	var candidates []HighlightCandidate
-	previousText := ""
-	for _, cue := range cues {
-		if cue.overlaps(input.Scope) && (!cue.valid() || cue.Start < input.Scope.Start || cue.End > input.Scope.End) {
-			return result, errors.New("选区边界穿过字幕，请将范围调整至完整句段")
-		}
-		cue.Text = strings.TrimSpace(cue.Text)
-		if !cue.valid() || cue.ID == "" || cue.Text == "" || strings.HasPrefix(cue.Text, "[语音分段 #") {
-			previousText = ""
-			continue
-		}
-		last := len(candidates) - 1
-		if last >= 0 && (cue.Start < candidates[last].End ||
-			(previousText != "" && cue.Start-candidates[last].End <= 0.3 && !endsHighlightSentence(previousText))) {
-			candidates[last].End = math.Max(candidates[last].End, cue.End)
-			candidates[last].Cues = append(candidates[last].Cues, cue)
-		} else {
-			candidates = append(candidates, HighlightCandidate{PauseRange: cue.PauseRange, Cues: []HighlightCue{cue}})
-		}
-		previousText = cue.Text
+	if err := validateHighlightCueBounds(input); err != nil {
+		return result, err
 	}
+	candidates := groupHighlightCues(input.Cues)
 
 	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
@@ -141,6 +123,40 @@ func (s *Store) HighlightCandidates(ctx context.Context, input HighlightInput) (
 		return result, errors.New("请先导入或转写校对字幕。高光片段需要与已登记视频对应的完整台词")
 	}
 	return result, nil
+}
+
+func validateHighlightCueBounds(input HighlightInput) error {
+	for _, cue := range input.Cues {
+		if cue.overlaps(input.Scope) && (!cue.valid() || cue.Start < input.Scope.Start || cue.End > input.Scope.End) {
+			return errors.New("选区边界穿过字幕，请将范围调整至完整句段")
+		}
+	}
+	return nil
+}
+
+func groupHighlightCues(input []HighlightCue) []HighlightCandidate {
+	cues := append([]HighlightCue(nil), input...)
+	sort.SliceStable(cues, func(i, j int) bool { return cues[i].Start < cues[j].Start })
+	var candidates []HighlightCandidate
+	previousText := ""
+	for _, cue := range cues {
+		cue.Text = strings.TrimSpace(cue.Text)
+		if !cue.valid() || cue.ID == "" || cue.Text == "" || strings.HasPrefix(cue.Text, "[语音分段 #") {
+			previousText = ""
+			continue
+		}
+		last := len(candidates) - 1
+		if last >= 0 && (cue.Start < candidates[last].End ||
+			(previousText != "" && cue.Start-candidates[last].End <= 0.3 && !endsHighlightSentence(previousText))) {
+			candidates[last].End = math.Max(candidates[last].End, cue.End)
+			candidates[last].Cues = append(candidates[last].Cues, cue)
+		} else {
+			candidates = append(candidates, HighlightCandidate{PauseRange: cue.PauseRange, Cues: []HighlightCue{cue}})
+		}
+		previousText = cue.Text
+	}
+
+	return candidates
 }
 
 func endsHighlightSentence(text string) bool {

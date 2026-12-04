@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +20,8 @@ import { duckingGain, duckingVoices } from "../src/motion/audioDucking";
 import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
 import { MepBatchRequestSchema } from "../src/shared/mepProtocol";
 import { startBackend } from "../src/server/backend";
+import { startServer } from "../src/server/main";
+import { withProviderPermissions } from "../src/core/permissions";
 import {
   exportEdlFromTimeline,
   exportSrtFromTimeline,
@@ -714,6 +717,128 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(calls).toBe(4);
     } finally {
       backend.stop();
+      await fsp.rm(directory, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("silent visual highlights send real labeled JPEGs through Python and commit the matched shot", async () => {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-visual-"));
+    const ffmpeg = resolveFfmpegPath();
+    const fixture = path.join(directory, "silent-scenes.mp4");
+    let calls = 0;
+    const sent: Array<{ candidateId: string; sha256: string }> = [];
+    const supplier = http.createServer(async (req, res) => {
+      try {
+        calls++;
+        expect(req.url).toBe("/v1/chat/completions");
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(Buffer.from(chunk));
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        expect(body.model).toBe("visual-fixture");
+        const blocks = body.messages[1].content;
+        expect(blocks[0].text).not.toContain("局部校对字幕");
+        expect(blocks[0].text).not.toContain(directory);
+        let bright = "";
+        const { createHash } = await import("node:crypto");
+        for (let n = 1; n < blocks.length; n += 2) {
+          const candidateId = blocks[n].text.match(/候选 (H\d+)/)?.[1];
+          const jpeg = Buffer.from(blocks[n + 1].image_url.url.split(",")[1], "base64");
+          const jpegFile = path.join(directory, "sample-" + calls + "-" + n + ".jpg");
+          await fsp.writeFile(jpegFile, jpeg);
+          const value = (await execFileAsync(ffmpeg, [
+            "-v", "error", "-i", jpegFile, "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "pipe:1",
+          ], { encoding: "buffer" })).stdout[0];
+          if (!candidateId) throw new Error("Missing sample label");
+          if (value > 200) bright = candidateId;
+          sent.push({ candidateId, sha256: createHash("sha256").update(jpeg).digest("hex") });
+        }
+        expect(bright).toBe("H002");
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({
+            choices: [{ id: bright, score: 94, reason: "两处采样都显示完整白色画面" }],
+          }) }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 200, completion_tokens: 21, total_tokens: 221 },
+        }));
+      } catch (err) {
+        res.statusCode = 422;
+        res.end(err instanceof Error ? err.message : "fixture error");
+      }
+    });
+    await new Promise<void>((resolve) => supplier.listen(0, "127.0.0.1", resolve));
+    let app: Awaited<ReturnType<typeof startServer>> | undefined;
+    try {
+      await execFileAsync(ffmpeg, [
+        "-v", "error",
+        "-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=2",
+        "-f", "lavfi", "-i", "color=c=white:s=320x180:r=24:d=2",
+        "-f", "lavfi", "-i", "color=c=black:s=320x180:r=24:d=2",
+        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", fixture,
+      ]);
+      app = await startServer({ port: 0, directory });
+      const service = app.motionWorkspace;
+      const imported = await service.importLocalMedia(fixture);
+      const timeline = TimelineSchema.parse({
+        title: "无声画面高光", width: 640, height: 360, fps: 24, durationSec: 5,
+        mediaTrack: [{ id: "scene", src: imported.url, type: "video", start: 0, end: 5, sourceStart: 0.25 }],
+        subtitleTrack: [{ id: "proof", text: "局部校对字幕", start: 2.0, end: 2.6 }],
+      });
+      await service.writeTimeline(timeline);
+      const original = await service.readTimeline();
+      const baseUrl = app.url;
+      const session = await fetch(baseUrl + "/api/session", { headers: { "X-Jingxu-Client": "desktop-v1" } });
+      const { token } = await session.json();
+      const config = structuredClone(app.store.settings);
+      const provider = config.providers.find((entry) => entry.id === "compatible")!;
+      provider.enabled = true;
+      provider.model = "visual-fixture";
+      provider.baseUrl = "http://127.0.0.1:" + (supplier.address() as { port: number }).port + "/v1";
+      config.assignments.plan = provider.id;
+      const configure = async (frames: boolean, budgetLimit: number | null = null) => {
+        config.budgetLimit = budgetLimit;
+        config.dataScope = withProviderPermissions(config.dataScope, {
+          compatible: { text: true, frames, audio: false, video: false },
+        });
+        const response = await fetch(baseUrl + "/api/settings", {
+          method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+          body: JSON.stringify(config),
+        });
+        expect(response.ok, await response.text()).toBe(true);
+      };
+      await configure(false);
+      const denied = await service.handleDirectorChat({ prompt: "分析画面高光" });
+      expect(denied.summary).toContain("关键帧");
+      expect(calls).toBe(0);
+      await configure(true, 10);
+      const budget = await service.handleDirectorChat({ prompt: "分析画面高光" });
+      expect(budget.summary).toContain("预算上限");
+      expect(calls).toBe(0);
+      await configure(true);
+      const analyzed = await service.handleDirectorChat({ prompt: "分析画面高光" });
+      expect(analyzed).toMatchObject({ ok: true, noOp: true, highlights: {
+        model: "visual-fixture", coverage: { totalCandidates: 3, sampledCandidates: 3 },
+      } });
+      expect(sent).toHaveLength(6);
+      expect((await service.readTimeline()).tag).toBe(original.tag);
+      expect((await service.listAuditReceipts()).receipts).toHaveLength(0);
+      const plan = await service.handleDirectorChat({ prompt: "按画面提取 2 秒内的高光" });
+      const batch = MepBatchRequestSchema.parse(plan.batch);
+      const op = batch.ops[0];
+      if (op.op !== "keepSemanticHighlights") throw new Error("Missing visual edit");
+      expect(op.coverage?.samples.flatMap((sample) => sample.frames.map((frame) => frame.sha256)))
+        .toEqual(sent.slice(6).map(({ sha256 }) => sha256));
+      expect(op.selected[0]).toMatchObject({ sourceStart: 2, sourceEnd: 4, id: "H002" });
+      const receipt = await service.applyMep(batch, original.tag);
+      expect(receipt.ok, receipt.preview?.error).toBe(true);
+      expect(receipt.timeline?.durationSec).toBe(2);
+      expect(receipt.timeline?.subtitleTrack[0]).toMatchObject({ id: "proof", start: 0.25 });
+      expect(receipt.receipt?.changes[0].highlights?.usage?.total_tokens).toBe(221);
+      expect(calls).toBe(2);
+    } finally {
+      app?.engine.shutdown();
+      if (app) await new Promise<void>((resolve) => app!.server.close(() => resolve()));
+      await new Promise<void>((resolve) => supplier.close(() => resolve()));
       await fsp.rm(directory, { recursive: true, force: true });
     }
   }, 60000);

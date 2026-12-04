@@ -240,6 +240,9 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                                 {c.highlights.selected.map((segment) => (
                                   <li key={segment.id}>
                                     源视频 {segment.sourceStart.toFixed(2)}–{segment.sourceEnd.toFixed(2)} 秒 · {segment.reason}
+                                    {segment.frames && (
+                                      <div>抽样位置 {segment.frames.map((frame) => (frame.sourceMs / 1000).toFixed(2)).join("、")} 秒</div>
+                                    )}
                                   </li>
                                 ))}
                               </ul>

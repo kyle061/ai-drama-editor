@@ -390,6 +390,8 @@ export async function startBackend(directory: string) {
         ),
       prepareHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
         request<import("../shared/semanticHighlights.js").HighlightContext>("/motion/highlights/prepare", input, 105000),
+      prepareVisualHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
+        request<import("../shared/semanticHighlights.js").VisualHighlightContext>("/motion/highlights/visual", input, 110000),
       selectHighlights: (
         candidates: import("../shared/semanticHighlights.js").HighlightCandidate[],
         reply: string,

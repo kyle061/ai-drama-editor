@@ -11,6 +11,7 @@ import type {
   ProviderDataKind,
 } from "../core/types.js";
 import type { AssistantInput } from "../core/assistant.js";
+import type { HighlightImage } from "../shared/semanticHighlights.js";
 import { providerPermissions } from "../core/permissions.js";
 import { startAIService } from "./aiService.js";
 import type { Store } from "./store.js";
@@ -305,6 +306,32 @@ export class ModelGateway {
       throw new AppError("empty_response", "模型没有返回有效文字");
     return text;
   }
+  async inspectHighlightFrames(system: string, input: string, images: HighlightImage[]): Promise<{
+    reply: string; provider: string; model: string; usage?: Record<string, number>;
+  }> {
+    const status = this.textTaskStatus("plan");
+    if (!status.ready) throw new AppError(status.code || "provider", status.message);
+    const provider = this.getProvider(status.providerId);
+    this.authorize(provider, "frames");
+    await this.permissionService?.authorize(provider.id, "text");
+    await this.permissionService?.authorize(provider.id, "frames");
+    const response = await this.request(provider, "text", { system, input, images, toolId: "editor-assist" });
+    const result = (await response.json()) as { text?: string; usage?: Record<string, unknown> };
+    if (typeof result.text !== "string" || !result.text.trim()) {
+      throw new AppError("empty_response", "画面高光模型没有返回有效内容");
+    }
+    const usage: Record<string, number> = {};
+    for (const [key, value] of Object.entries(result.usage ?? {})) {
+      if (/^[A-Za-z_]{2,40}$/.test(key) && typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+        usage[key] = value;
+      }
+    }
+    return {
+      reply: result.text, provider: provider.id, model: provider.model,
+      ...(Object.keys(usage).length ? { usage } : {}),
+    };
+  }
+
   async transcribe(
     projectId: string,
     assetId: string,
