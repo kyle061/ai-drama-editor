@@ -10,6 +10,10 @@ import {
   Upload,
 } from "lucide-react";
 import { MOTION_TEMPLATES, type MotionTemplatePreset } from "../../shared/motionTemplates";
+import {
+  buildTemplateConfirmCard,
+  type TemplateConfirmCard,
+} from "../../shared/aduDirectorP0";
 
 export interface HomeProjectSummary {
   id: string;
@@ -99,6 +103,11 @@ export function HomeHub({
   const [category, setCategory] = useState("口播");
   const [batchOffset, setBatchOffset] = useState(0);
   const [ideaInput, setIdeaInput] = useState("");
+  const [pendingIdea, setPendingIdea] = useState<string | null>(null);
+  const [confirmTemplate, setConfirmTemplate] = useState<{
+    preset: MotionTemplatePreset;
+    card: TemplateConfirmCard;
+  } | null>(null);
   const [dragActive, setDragActive] = useState(false);
 
   const visibleTemplates = useMemo(() => {
@@ -259,7 +268,12 @@ export function HomeHub({
                     key={tpl.id}
                     type="button"
                     className="adudir-tpl-card"
-                    onClick={() => onApplyTemplate(tpl)}
+                    onClick={() =>
+                      setConfirmTemplate({
+                        preset: tpl,
+                        card: buildTemplateConfirmCard(tpl),
+                      })
+                    }
                   >
                     <div className="row between">
                       <span className="badge">{tpl.category}</span>
@@ -293,6 +307,106 @@ export function HomeHub({
                 }
               }}
             >
+              {pendingIdea && (
+                <div
+                  className="row between wrap"
+                  data-testid="idea-prep-prompt"
+                  style={{
+                    gap: 8,
+                    padding: "10px 12px",
+                    marginBottom: 8,
+                    borderRadius: 10,
+                    background: "rgba(99, 102, 241, 0.14)",
+                    border: "1px solid rgba(99, 102, 241, 0.35)",
+                  }}
+                >
+                  <span className="small">
+                    <strong>已收到想法：</strong>「{pendingIdea}」— 请选择模板或新建空白工程进入剪辑台
+                  </span>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="button subtle small"
+                      onClick={() => {
+                        const idea = pendingIdea;
+                        setPendingIdea(null);
+                        onNewBlankProject();
+                        onStartFromIdea(idea);
+                      }}
+                    >
+                      新建空白工程
+                    </button>
+                    <button
+                      type="button"
+                      className="button primary small"
+                      onClick={() => {
+                        const topTpl = visibleTemplates[0] ?? MOTION_TEMPLATES[0];
+                        setConfirmTemplate({
+                          preset: topTpl,
+                          card: buildTemplateConfirmCard(topTpl),
+                        });
+                      }}
+                    >
+                      用推荐模板开工
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {confirmTemplate && (
+                <div
+                  data-testid="template-confirm-card"
+                  style={{
+                    padding: "12px 14px",
+                    marginBottom: 8,
+                    borderRadius: 10,
+                    background: "rgba(16, 185, 129, 0.10)",
+                    border: "1px solid rgba(16, 185, 129, 0.35)",
+                  }}
+                >
+                  <div className="row between wrap" style={{ gap: 8, marginBottom: 6 }}>
+                    <strong>.motion 模板确认卡 · {confirmTemplate.card.templateName}</strong>
+                    <span className="mono small">
+                      原模板只读哈希: {confirmTemplate.card.sourceHash}
+                    </span>
+                  </div>
+                  <div className="row wrap" style={{ gap: 12, fontSize: 12, marginBottom: 8 }}>
+                    <span>类型：{confirmTemplate.card.category}</span>
+                    <span>编号：{confirmTemplate.card.templateId}</span>
+                    <span>尺寸：{confirmTemplate.card.dimensions}</span>
+                    <span>来源：{confirmTemplate.card.source}</span>
+                    {confirmTemplate.card.needsUpdate && (
+                      <span>
+                        将先自动更新至 v{confirmTemplate.card.latestVersion}（约 {confirmTemplate.card.estimatedUpdateSec}s）
+                      </span>
+                    )}
+                  </div>
+                  <div className="row" style={{ gap: 8 }}>
+                    <button
+                      type="button"
+                      className="button primary small"
+                      onClick={() => {
+                        const { preset } = confirmTemplate;
+                        const idea = pendingIdea;
+                        setConfirmTemplate(null);
+                        setPendingIdea(null);
+                        onApplyTemplate(preset);
+                        if (idea) onStartFromIdea(idea);
+                      }}
+                    >
+                      确认并新建工程（不修改原模板）
+                    </button>
+                    <button
+                      type="button"
+                      className="button subtle small"
+                      onClick={() => setConfirmTemplate(null)}
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="row" style={{ gap: 8 }}>
                 <input
                   type="text"
@@ -301,7 +415,7 @@ export function HomeHub({
                   onChange={(e) => setIdeaInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && ideaInput.trim()) {
-                      onStartFromIdea(ideaInput.trim());
+                      setPendingIdea(ideaInput.trim());
                       setIdeaInput("");
                     }
                   }}
@@ -327,7 +441,7 @@ export function HomeHub({
                   disabled={!ideaInput.trim()}
                   onClick={() => {
                     if (!ideaInput.trim()) return;
-                    onStartFromIdea(ideaInput.trim());
+                    setPendingIdea(ideaInput.trim());
                     setIdeaInput("");
                   }}
                 >

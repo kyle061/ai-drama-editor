@@ -2839,6 +2839,18 @@ export function MotionStudio() {
           <button
             type="button"
             className="button subtle"
+            title="FR-05/FR-08 查看与手动创建版本记录"
+            onClick={() => {
+              commitTimeline(timeline, "手动创建版本记录", true);
+              void refreshSnapshots();
+            }}
+          >
+            版本记录
+          </button>
+
+          <button
+            type="button"
+            className="button subtle"
             title="FR-38~40 移动端对话式创作预览"
             onClick={() => setShowMobileModal(true)}
           >
@@ -3645,6 +3657,23 @@ export function MotionStudio() {
                       onClick={() => setPlaying((p) => !p)}
                     >
                       {playing ? <Pause size={14} /> : <Play size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-button"
+                      title="FR-09 全屏预览当前帧"
+                      aria-label="全屏预览"
+                      onClick={() => {
+                        const el = stageHostRef.current;
+                        if (!el) return;
+                        if (document.fullscreenElement) {
+                          void document.exitFullscreen?.();
+                        } else {
+                          void el.requestFullscreen?.();
+                        }
+                      }}
+                    >
+                      ⛶
                     </button>
                     <button
                       type="button"

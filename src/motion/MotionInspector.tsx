@@ -168,7 +168,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             aria-selected={tab === "chat"}
             onClick={() => setTab("chat")}
           >
-            AI 助手
+            阿杜
           </button>
         )}
         <button

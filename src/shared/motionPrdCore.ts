@@ -61,28 +61,60 @@ ${audioLines || "    <!-- empty audio track -->"}
 }
 
 /**
- * FR-28 / NFR-08: Generate a deterministic self-contained motion page implementing frame(t).
+ * FR-28 / NFR-08 / Chapter 12.4: Generate a deterministic self-contained motion page
+ * implementing both window.renderFrame(frame, inputs) (t = frame * den / num) and window.frame(t).
  */
 export function generateDeterministicPageHtml(
   clipId: string,
   component: string,
   props: Record<string, unknown>,
   durationSec: number,
+  fpsNum = 30,
+  fpsDen = 1,
 ): string {
   const serialized = JSON.stringify(props, null, 2);
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="UTF-8" /><title>${escapeHtml(clipId)} (${component})</title></head>
 <body>
-  <div id="stage" data-clip="${escapeHtml(clipId)}" data-component="${component}"></div>
+  <canvas id="stage" data-clip="${escapeHtml(clipId)}" data-component="${component}" width="1920" height="1080"></canvas>
   <script>
     const PROPS = ${serialized};
     const DURATION = ${durationSec.toFixed(3)};
+    const FPS_NUM = ${Math.max(1, fpsNum)};
+    const FPS_DEN = ${Math.max(1, fpsDen)};
+    function seededRandom(seed) {
+      let x = (Number(seed) || 1) | 0;
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      return ((x >>> 0) % 1000000) / 1000000;
+    }
     // NFR-08: Deterministic frame(t) contract — identical t always renders identical state
     window.frame = function frame(t) {
+      const seed = arguments.length > 1 && Number.isFinite(Number(arguments[1])) ? Number(arguments[1]) : 42;
       const clamped = Math.max(0, Math.min(DURATION, Number(t) || 0));
       const progress = DURATION > 0 ? clamped / DURATION : 0;
-      return { clipId: ${JSON.stringify(clipId)}, component: ${JSON.stringify(component)}, t: clamped, progress: Number(progress.toFixed(6)), props: PROPS };
+      return {
+        clipId: ${JSON.stringify(clipId)},
+        component: ${JSON.stringify(component)},
+        t: Number(clamped.toFixed(6)),
+        progress: Number(progress.toFixed(6)),
+        noise: seededRandom(seed + Math.round(clamped * 1000)),
+        props: PROPS,
+      };
+    };
+    // Chapter 12.4: html-canvas/1 deterministic runtime contract window.renderFrame(frame, inputs)
+    window.renderFrame = function renderFrame(frameIndex, inputs) {
+      const idx = Math.max(0, Math.floor(Number(frameIndex) || 0));
+      const den = inputs && Number(inputs.den) > 0 ? Number(inputs.den) : FPS_DEN;
+      const num = inputs && Number(inputs.num) > 0 ? Number(inputs.num) : FPS_NUM;
+      const t = (idx * den) / num;
+      const seed = inputs && Number.isFinite(Number(inputs.seed)) ? Number(inputs.seed) : 42;
+      return Object.assign(
+        { frame: idx, fpsNum: num, fpsDen: den, inputs: inputs || {} },
+        window.frame(t, seed),
+      );
     };
   </script>
 </body>
