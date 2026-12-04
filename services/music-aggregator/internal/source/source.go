@@ -52,7 +52,7 @@ func doGetJSON(ctx context.Context, client HTTPDoer, rawURL string, out any) err
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ADu-Director-MusicAggregator/1.0")
+	req.Header.Set("User-Agent", "ClipForge-MusicAggregator/1.0")
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

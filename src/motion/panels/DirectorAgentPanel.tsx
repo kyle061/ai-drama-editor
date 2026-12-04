@@ -455,7 +455,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         )}
       </div>
 
-      {/* 5 Specialized ADu Director Agents */}
+      {/* 5 Specialized ClipForge Agents */}
       <div className="director-agent-bar" role="tablist" aria-label="AI 导演团队角色">
         {DIRECTOR_AGENTS.map((agent) => (
           <button

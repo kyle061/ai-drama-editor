@@ -120,7 +120,7 @@ function parseTimestampQuery(q: string): number | null {
 }
 
 /**
- * Precision Shot / Subtitle / Timestamp / Color Locator (ADu Director parity).
+ * Precision Shot / Subtitle / Timestamp / Color Locator (ClipForge parity).
  */
 export function locateTimelineTargets(
   timeline: MotionTimeline,
@@ -305,7 +305,7 @@ function resolveTargetClip(
 }
 
 /**
- * Deterministic Natural-Language -> MEP Batch Planner for the 5 ADu Director Agents.
+ * Deterministic Natural-Language -> MEP Batch Planner for the 5 ClipForge Agents.
  * Always produces a reviewable, version-checked MEP batch before mutating any state.
  */
 export function planDirectorPrompt({

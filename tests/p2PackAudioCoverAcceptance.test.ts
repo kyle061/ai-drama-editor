@@ -61,18 +61,18 @@ describe("P2 字幕/配音/画面/封面（8 条验收标准：FR-06, FR-10, FR-
     const res1 = generateSubtitlesForAsset({
       assetId: "asset_talk_1",
       rawTranscript: "欢迎来到阿度导演。今天聊聊模版下载量如何破万。",
-      glossaryTerms: ["阿杜", "模板下载量"],
+      glossaryTerms: ["ClipForge", "模板下载量"],
     });
     expect(res1.languages).toEqual(["zh", "en"]);
     expect(res1.aiPolishWarning).toBeNull();
-    expect(res1.cues[0].text).toContain("阿杜");
+    expect(res1.cues[0].text).toContain("ClipForge");
     expect(res1.cues[1].text).toContain("模板下载量");
 
     // Second occurrence of the same asset shares cached recognition result
     const res2 = generateSubtitlesForAsset({
       assetId: "asset_talk_1",
       rawTranscript: "欢迎来到阿度导演。今天聊聊模版下载量如何破万。",
-      glossaryTerms: ["阿杜", "模板下载量"],
+      glossaryTerms: ["ClipForge", "模板下载量"],
       aiPolish: true,
     });
     expect(res2.reusedCache).toBe(true);

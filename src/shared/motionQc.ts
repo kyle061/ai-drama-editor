@@ -28,7 +28,7 @@ export interface TimelineQcReport {
 }
 
 /**
- * Deterministic Pre-Export Safety & Quality Control Scanner (ADu Director parity).
+ * Deterministic Pre-Export Safety & Quality Control Scanner (ClipForge parity).
  * Detects black-screen gaps, track overlaps, A/V sync overflow, clipping risk,
  * ephemeral blob: assets that would drop during FFmpeg export, and unreadable caption speed.
  */

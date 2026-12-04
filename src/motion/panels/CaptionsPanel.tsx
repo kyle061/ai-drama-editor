@@ -257,7 +257,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           type="text"
           className="captions-term-input"
           value={termDraft}
-          placeholder="人名/产品名术语表（顿号或逗号分隔，如：阿杜、模板下载量、FFmpeg）"
+          placeholder="人名/产品名术语表（顿号或逗号分隔，如：ClipForge、模板下载量、FFmpeg）"
           onChange={(e) => {
             setTermDraft(e.target.value);
             onUpdateCaptionOptions({

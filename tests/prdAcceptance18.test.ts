@@ -21,7 +21,7 @@ import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 function makeTimeline(): MotionTimeline {
   return {
     version: "1.0",
-    title: "ADu Director PRD 验收工程",
+    title: "ClipForge PRD 验收工程",
     width: 1920,
     height: 1080,
     fps: 30,
@@ -62,7 +62,7 @@ function makeTimeline(): MotionTimeline {
       },
     ],
     subtitleTrack: [
-      { id: "sub_1", start: 0, end: 3.5, text: "大家好，欢迎来到阿杜导演" },
+      { id: "sub_1", start: 0, end: 3.5, text: "大家好，欢迎来到ClipForge" },
       { id: "sub_2", start: 4.5, end: 8.0, text: "模板下载量已经破万" },
     ],
     motionTrack: [
@@ -94,7 +94,7 @@ function makeTimeline(): MotionTimeline {
   };
 }
 
-describe("ADu Director PRD 18 Acceptance Criteria Verification", () => {
+describe("ClipForge PRD 18 Acceptance Criteria Verification", () => {
   it("#3 FR-11 & #4 FR-12: plan-first preview does not mutate timeline; single-op undo reverts only target op", () => {
     const tl = makeTimeline();
     const beforeStr = JSON.stringify(tl);

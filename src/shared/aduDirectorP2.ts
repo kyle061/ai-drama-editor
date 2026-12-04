@@ -161,7 +161,7 @@ export type SubtitleLang = "zh" | "en" | "ja" | "ko" | "es" | "ru";
 export interface SubtitleGenerationOptions {
   assetId: string;
   rawTranscript: string;
-  glossaryTerms?: string[]; // e.g. ["阿杜", "模板下载量"]
+  glossaryTerms?: string[]; // e.g. ["ClipForge", "模板下载量"]
   languages?: SubtitleLang[]; // default ["zh", "en"]
   aiPolish?: boolean; // default false
 }
@@ -200,7 +200,7 @@ export function generateSubtitlesForAsset(
   let text = opts.rawTranscript;
   // Apply glossary normalization (e.g., phonetic errors -> exact glossary spelling)
   for (const term of opts.glossaryTerms || []) {
-    if (term === "阿杜") text = text.replace(/阿度|啊杜/g, "阿杜");
+    if (term === "ClipForge") text = text.replace(/阿度|啊杜|ClipForg/g, "ClipForge");
     if (term === "模板下载量") text = text.replace(/模版下载量|模板下栽量/g, "模板下载量");
   }
 

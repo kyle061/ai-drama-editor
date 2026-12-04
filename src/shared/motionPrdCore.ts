@@ -43,7 +43,7 @@ export function generateCompositionHtml(timeline: MotionTimeline): string {
   <meta name="motion-theme" content="${timeline.theme}" />
 </head>
 <body>
-  <!-- ADu Director / .motion Code-Driven Composition (FR-28 & NFR-08 Deterministic frame(t)) -->
+  <!-- ClipForge / .motion Code-Driven Composition (FR-28 & NFR-08 Deterministic frame(t)) -->
   <composition width="${timeline.width}" height="${timeline.height}" fps="${timeline.fps}" duration="${timeline.durationSec.toFixed(3)}">
     <track layer="2" name="motion-overlay">
 ${motionLines || "    <!-- empty motion track -->"}

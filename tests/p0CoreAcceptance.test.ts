@@ -78,7 +78,7 @@ describe("P0 核心出片闭环（12 条验收标准：FR-01~05, FR-07~09, FR-28
     expect(blank.title).toBe("空白咖啡店片");
   });
 
-  it("#5 FR-05: 剪辑台四区布局 + 顶栏三要素 + 已自动保存 + 属性/阿杜双标签 + 默认自动档位", () => {
+  it("#5 FR-05: 剪辑台四区布局 + 顶栏三要素 + 已自动保存 + 属性/AI 助手双标签 + 默认自动档位", () => {
     expect(DEFAULT_AI_SCOPE_TIER).toBe("自动");
     const studioSource = fs.readFileSync(
       path.resolve("src/motion/MotionStudio.tsx"),
@@ -91,7 +91,7 @@ describe("P0 核心出片闭环（12 条验收标准：FR-01~05, FR-07~09, FR-28
     expect(studioSource).toContain("已自动保存");
     expect(studioSource).toContain("版本记录");
     expect(studioSource + inspectorSource).toContain("属性");
-    expect(studioSource + inspectorSource).toContain("阿杜");
+    expect(studioSource + inspectorSource).toContain("AI 助手");
     expect(studioSource).toContain("导出");
   });
 

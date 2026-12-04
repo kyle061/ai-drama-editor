@@ -22,7 +22,7 @@ func NewAudiusSource(client HTTPDoer) *AudiusSource {
 	}
 	return &AudiusSource{
 		BaseURL: "https://api.audius.co",
-		AppName: "adu-director",
+		AppName: "clipforge",
 		Client:  client,
 	}
 }

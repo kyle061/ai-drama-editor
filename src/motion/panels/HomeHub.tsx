@@ -42,7 +42,7 @@ const TUTORIAL_SEASONS = [
       "08 字幕双语",
       "09 声音与配乐",
       "10 画面包装",
-      "11 让阿杜接手",
+      "11 让 ClipForge 助手接手",
     ],
   },
   {
@@ -133,7 +133,7 @@ export function HomeHub({
           <span className="brand-mark">
             <Clapperboard size={16} />
           </span>
-          <strong>ADu Director</strong>
+          <strong>ClipForge</strong>
           <span className="version-badge">LOCAL</span>
         </div>
 

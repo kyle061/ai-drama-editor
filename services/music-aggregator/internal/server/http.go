@@ -17,7 +17,7 @@ import (
 	"music-aggregator/internal/source"
 )
 
-// Server exposes the local REST API for ADu Director's music aggregation layer.
+// Server exposes the local REST API for ClipForge's music aggregation layer.
 type Server struct {
 	agg *aggregator.Aggregator
 	mux *http.ServeMux
@@ -215,7 +215,7 @@ func (s *Server) handleTimelineAdd(w http.ResponseWriter, r *http.Request) {
 		snap.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 	}
 	if snap.TermsVer == "" {
-		snap.TermsVer = "adu-director-v1"
+		snap.TermsVer = "clipforge-v1"
 	}
 
 	record := model.MotionMusicSnapshot{
