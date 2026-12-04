@@ -40,7 +40,8 @@ export const MotionStage = React.memo(function MotionStage({
   const palette = getThemePalette(timeline.theme);
   const scaleFactor = displayWidth / timeline.width;
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const playPendingRef = useRef(false);
+  const backdropVideoRef = useRef<HTMLVideoElement | null>(null);
+  const playPendingRef = useRef(new WeakSet<HTMLVideoElement>());
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
   const [overlayDrag, setOverlayDrag] = useState<{ id: string; x: number; y: number }>();
@@ -70,52 +71,51 @@ export const MotionStage = React.memo(function MotionStage({
       : 0;
 
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el || !activeMedia || activeMedia.type !== "video") return;
-
-    const applySeek = () => {
-      if (el.readyState < 1) return;
-      const clamped = Number.isFinite(el.duration) && el.duration > 0
-        ? Math.min(targetVideoTime, Math.max(0, el.duration - 0.02))
-        : targetVideoTime;
-      const drift = Math.abs(el.currentTime - clamped);
-      if (!playing) {
-        if (!el.paused) el.pause();
-        if (drift > 0.02) {
-          try {
-            el.currentTime = clamped;
-          } catch {
-            // ignore seek before decode ready
+    if (activeMedia?.type !== "video") return;
+    const syncVideo = (el: HTMLVideoElement) => {
+      const applySeek = () => {
+        if (el.readyState < 1) return;
+        const clamped = Number.isFinite(el.duration) && el.duration > 0
+          ? Math.min(targetVideoTime, Math.max(0, el.duration - 0.02))
+          : targetVideoTime;
+        const drift = Math.abs(el.currentTime - clamped);
+        if (!playing) {
+          if (!el.paused) el.pause();
+          if (drift > 0.02) {
+            try {
+              el.currentTime = clamped;
+            } catch {
+              // ignore seek before decode ready
+            }
+          }
+        } else {
+          el.playbackRate = playbackRate;
+          if (drift > 0.22) {
+            try {
+              el.currentTime = clamped;
+            } catch {
+              // ignore
+            }
+          }
+          if (el.paused && !playPendingRef.current.has(el)) {
+            playPendingRef.current.add(el);
+            void el
+              .play()
+              .catch(() => undefined)
+              .finally(() => {
+                playPendingRef.current.delete(el);
+              });
           }
         }
-      } else {
-        el.playbackRate = playbackRate;
-        if (drift > 0.22) {
-          try {
-            el.currentTime = clamped;
-          } catch {
-            // ignore
-          }
-        }
-        if (el.paused && !playPendingRef.current) {
-          playPendingRef.current = true;
-          void el
-            .play()
-            .catch(() => undefined)
-            .finally(() => {
-              playPendingRef.current = false;
-            });
-        }
-      }
-    };
+      };
 
-    if (el.readyState >= 1) {
-      applySeek();
-    } else {
-      el.addEventListener("loadedmetadata", applySeek, { once: true });
+      if (el.readyState >= 1) applySeek();
+      else el.addEventListener("loadedmetadata", applySeek, { once: true });
       return () => el.removeEventListener("loadedmetadata", applySeek);
-    }
-  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate]);
+    };
+    const cleanups = [videoRef.current, backdropVideoRef.current].flatMap((el) => el ? [syncVideo(el)] : []);
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate, timeline.aspectFitMode]);
 
   const subtitleTokens = useMemo(() => {
     if (!activeSub) return null;
@@ -138,6 +138,12 @@ export const MotionStage = React.memo(function MotionStage({
     [activeSub, timeline.followCaptionWords],
   );
   const activeWord = activeCaptionWord(wordSpans, currentTimeSec);
+  const foregroundFit = timeline.aspectFitMode === "contain" || timeline.aspectFitMode === "blur" ? "contain" : "cover";
+  const backdropStyle: React.CSSProperties = {
+    position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover",
+    filter: `blur(${Math.min(displayWidth, displayHeight) * 0.045}px) brightness(0.72)`,
+    transform: "scale(1.16)", pointerEvents: "none",
+  };
 
   const renderMotionComponent = () => {
     if (!activeMotion) return null;
@@ -353,18 +359,27 @@ export const MotionStage = React.memo(function MotionStage({
             background: "#000000",
           }}
         >
+          {timeline.aspectFitMode === "blur" && (activeMedia.type === "image" ? (
+            <img src={activeMedia.src} alt="" style={backdropStyle} aria-hidden="true" />
+          ) : (
+            <video ref={backdropVideoRef} key={`blur-${activeMedia.src}`} src={activeMedia.src}
+              muted playsInline preload="auto" style={backdropStyle} aria-hidden="true" />
+          ))}
           {activeMedia.type === "image" ? (
             <img
+              data-clipforge-media=""
               src={activeMedia.src}
               alt={activeMedia.label || ""}
               style={{
+                position: "relative",
                 width: "100%",
                 height: "100%",
-                objectFit: timeline.aspectFitMode === "contain" ? "contain" : "cover",
+                objectFit: foregroundFit,
               }}
             />
           ) : (
             <video
+              data-clipforge-media=""
               ref={videoRef}
               key={activeMedia.src}
               src={activeMedia.src}
@@ -372,9 +387,10 @@ export const MotionStage = React.memo(function MotionStage({
               playsInline
               preload="auto"
               style={{
+                position: "relative",
                 width: "100%",
                 height: "100%",
-                objectFit: timeline.aspectFitMode === "contain" ? "contain" : "cover",
+                objectFit: foregroundFit,
               }}
             />
           )}

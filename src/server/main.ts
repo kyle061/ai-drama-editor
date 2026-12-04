@@ -22,6 +22,7 @@ import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
 import { MotionWorkspaceService } from "./motionWorkspace.js";
+import { prepareMotionExport } from "../motion/exportSettings.js";
 import type { Project } from "../core/types.js";
 
 const root = path.resolve(
@@ -937,6 +938,7 @@ export async function startServer(
     engine,
     operations,
     motionWorkspace,
+    prepareMotionExport,
     masterMotionExport: backend.motion.masterExport,
     inspectMotionExport: backend.motion.inspectExport,
     prepareMotionMixFilter: backend.motion.prepareMixFilter,

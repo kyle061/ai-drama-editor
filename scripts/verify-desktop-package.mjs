@@ -325,7 +325,7 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
-    captionReviewFixture: await verifyCaptionReviewPackage({ base, log }),
+    captionReviewFixture: await verifyCaptionReviewPackage({ base, log, ffmpeg }),
     pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg }),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,

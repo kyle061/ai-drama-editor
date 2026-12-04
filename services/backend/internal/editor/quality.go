@@ -53,6 +53,7 @@ type ExportQualitySpec struct {
 	TargetLUFS   *float64          `json:"targetLufs,omitempty"`
 	CaptionCheck *CaptionCheckSpec `json:"captionCheck,omitempty"`
 	MixReview    bool              `json:"mixReview,omitempty"`
+	OmitAudio    bool              `json:"omitAudio,omitempty"`
 }
 
 var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:|freeze_end:)\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -143,8 +144,11 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 	if asset.Width != spec.Width || asset.Height != spec.Height {
 		add(QualityFinding{Code: "resolution_mismatch", Severity: "warning", Message: "成片尺寸与预期画幅不同，请核对导出规格"})
 	}
-	if !asset.HasAudio {
+	if !asset.HasAudio && !spec.OmitAudio {
 		add(QualityFinding{Code: "audio_missing", Severity: "warning", Message: "成片没有音轨；请确认是否为有意的无声视频"})
+	}
+	if asset.HasAudio && spec.OmitAudio {
+		add(QualityFinding{Code: "audio_unexpected", Severity: "warning", Message: "成片包含音轨，但导出时已关闭声音"})
 	}
 	// Stream diagnostic lines instead of retaining arbitrary FFmpeg logs or paths.
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "info", "-xerror", "-i", real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "blackdetect=d=0.5:pix_th=0.10:pic_th=0.98,freezedetect=n=-50dB:d=1", "-f", "null", "-")

@@ -323,7 +323,7 @@ export const TimelineSchema = z.object({
   audioDucking: z.boolean().optional(),
   mixGainRanges: MixGainRangesSchema.optional(),
   beatGrid: BeatGridSchema.optional(),
-  aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
+  aspectFitMode: z.enum(["cover", "contain", "blur"]).default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
   terminology: z.array(z.string()).optional(),

@@ -42,11 +42,13 @@ import {
   getDesktopBridge,
   type ExportAspect,
   type ExportFit,
+  type ExportResolution,
   type ProjectExportResult,
   type ProjectInspection,
   type RenderProgressPayload,
   type RenderQualityReport,
 } from "./desktopBridge";
+import { containedAreaFraction, prepareMotionExport } from "./exportSettings";
 import {
   MIN_CLIP_DURATION_SEC,
   autoAlignTimeline,
@@ -323,12 +325,19 @@ export function MotionStudio() {
   const [videoGoal, setVideoGoal] = useState("快节奏科技口播成片");
   const autoVideoBusyRef = useRef(false);
   const [analyzingVideo, setAnalyzingVideo] = useState(false);
-  const [exportResolution, setExportResolution] = useState<"720p" | "1080p" | "4k">("1080p");
+  const [exportResolution, setExportResolution] = useState<ExportResolution>("original");
   const [exportFormat, setExportFormat] = useState<"mp4" | "wav" | "gif">("mp4");
   const [exportLufsTarget, setExportLufsTarget] = useState<number>(-16);
   const [exportAspect, setExportAspect] = useState<ExportAspect>("original");
   const [exportFit, setExportFit] = useState<ExportFit>();
   const [exportFps, setExportFps] = useState<number>();
+  const [exportIncludeAudio, setExportIncludeAudio] = useState(true);
+  const [exportBurnIn, setExportBurnIn] = useState<boolean>();
+  const [exportPreviewAt, setExportPreviewAt] = useState<number>();
+  const exportPresentation = {
+    resolution: exportResolution, fps: exportFps, aspect: exportAspect, fit: exportFit,
+    lufsTarget: exportLufsTarget, includeAudio: exportIncludeAudio, burnInSubtitles: exportBurnIn,
+  };
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [batchModalOpened, setBatchModalOpened] = useState(false);
   const [deepQcReport, setDeepQcReport] = useState<TimelineQcReport | null>(null);
@@ -707,6 +716,13 @@ export function MotionStudio() {
   const [renderError, setRenderError] = useState("");
   const [coverError, setCoverError] = useState("");
   const [exportingCover, setExportingCover] = useState(false);
+  const [coverTitle, setCoverTitle] = useState("");
+  const [coverStyle, setCoverStyle] = useState<"clean" | "tech">("clean");
+  const [preparedCover, setPreparedCover] = useState<{ key: string; url: string }>();
+
+  useEffect(() => () => {
+    if (preparedCover) URL.revokeObjectURL(preparedCover.url);
+  }, [preparedCover]);
 
   const desktop = useMemo(() => getDesktopBridge(), []);
   const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender, mediaRevision);
@@ -1637,42 +1653,25 @@ export function MotionStudio() {
     setRenderOutputPath("");
     setRenderQuality(null);
     setRenderQualityError("");
-    const ext = exportFormat === "wav" ? "wav" : exportFormat === "gif" ? "gif" : "mp4";
-    const picked = await desktop.saveExportPath(
-      `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_${exportResolution}.${ext}`,
-    );
-    if (picked.canceled || !picked.filePath) return;
-    setRendering(true);
-    setRenderProgress({
-      frame: 0,
-      totalFrames: Math.ceil(current.durationSec * (exportFps ?? current.fps)),
-      percent: 0,
-      stage: `准备离屏渲染管线 (${exportResolution} · ${exportFormat.toUpperCase()})…`,
-    });
+    autoExportPending.current = true;
     try {
-      if (pendingSaveRef.current && saveTimerRef.current !== null) {
-        const { timeline: pending, reason } = pendingSaveRef.current;
-        await flushPersistTimeline(pending, reason);
-      } else {
-        await saveDrainRef.current;
-      }
-      if (savedTimelineRef.current !== timelineRef.current) {
-        const response = await fetch("/__motion/timeline");
-        const saved = response.ok ? await response.json() : null;
-        const parsed = TimelineSchema.safeParse(saved?.timeline);
-        if (!parsed.success ||
-            JSON.stringify(parsed.data) !== JSON.stringify(timelineRef.current)) {
-          throw new Error("当前工程尚未保存，请先保存再导出");
-        }
-      }
+      const target = await getSavedTimelineTarget();
+      if (current !== timelineRef.current) throw new Error("工程已更新，请按当前版本重新导出。");
+      const settings = prepareMotionExport(current, { ...exportPresentation, format: exportFormat });
+      const size = settings.format === "wav" ? "" : `_${settings.width}x${settings.height}`;
+      const picked = await desktop.saveExportPath(
+        `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "ClipForge"}${size}.${exportFormat}`,
+      );
+      if (picked.canceled || !picked.filePath) return;
+      setRendering(true);
+      setRenderProgress({
+        frame: 0, totalFrames: Math.ceil(current.durationSec * settings.timeline.fps),
+        percent: 0, stage: `正在准备 ${exportFormat.toUpperCase()} 导出…`,
+      });
       const result = await desktop.renderMp4({
-        outputPath: picked.filePath,
-        resolution: exportResolution,
-        fps: exportFps,
-        aspect: exportAspect,
-        fit: exportFit,
+        ...exportPresentation,
+        outputPath: picked.filePath, target,
         format: exportFormat,
-        lufsTarget: exportLufsTarget,
         inspect: exportFormat === "mp4",
       });
       if (result.canceled) {
@@ -1687,13 +1686,19 @@ export function MotionStudio() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             stage: "export",
-            summary: `导出 ${exportFormat.toUpperCase()} (${exportResolution} @ ${exportFps ?? current.fps}fps, ${exportLufsTarget} LUFS): ${result.outputPath}`,
+            summary: [
+              `导出 ${settings.format.toUpperCase()}`,
+              settings.format === "mp4" && `${settings.width}×${settings.height} @ ${settings.timeline.fps} fps`,
+              settings.includeAudio ? `目标 ${exportLufsTarget} LUFS` : "静音",
+              result.outputPath,
+            ].filter(Boolean).join(" · "),
           }),
         }).catch(() => undefined);
       }
     } catch (err) {
       setRenderError(err instanceof Error ? err.message : String(err));
     } finally {
+      autoExportPending.current = false;
       setRendering(false);
     }
   };
@@ -2190,9 +2195,7 @@ export function MotionStudio() {
     setRenderError("");
     try {
       target ??= await getSavedTimelineTarget();
-      const result = await desktop.renderProjectMp4(target, {
-        resolution: exportResolution, lufsTarget: exportLufsTarget,
-      });
+      const result = await desktop.renderProjectMp4(target, exportPresentation);
       if (!result.ok) throw new Error(result.canceled ? "已取消导出。" : "MP4 导出失败。");
       setRenderOutputPath(result.outputPath);
       setRenderQuality(result.quality ?? null);
@@ -2217,9 +2220,7 @@ export function MotionStudio() {
     try {
       const target = await getSavedTimelineTarget();
       const saved = timelineRef.current;
-      const result = await desktop.inspectProjectMp4(target, {
-        resolution: exportResolution, fps: exportFps, aspect: exportAspect, fit: exportFit, lufsTarget: exportLufsTarget,
-      });
+      const result = await desktop.inspectProjectMp4(target, exportPresentation);
       if (result.canceled) throw new Error("已取消试渲染。");
       if (saved !== timelineRef.current) throw new Error("工程已更新，请重新试渲染。");
       if (!result.ok || !result.quality?.decodable) throw new Error("未取得可解码的试渲染报告。");
@@ -2485,16 +2486,15 @@ export function MotionStudio() {
     void openDiskProject({ title: blank.title, timeline: blank });
   };
 
-  const handleExportCoverPng = useCallback(async (current: MotionTimeline, at: number) => {
+  const handlePrepareCover = async (current: MotionTimeline, at: number, width: number, height: number, key: string) => {
     setCoverError("");
     setExportingCover(true);
     try {
       const canvas = document.createElement("canvas");
-      canvas.width = current.width;
-      canvas.height = current.height;
+      canvas.width = width;
+      canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) throw new Error("无法创建封面画布。");
-      const { width, height } = canvas;
       const active = current.mediaTrack.find((clip) => at >= clip.start && at < clip.end);
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, width, height);
@@ -2510,19 +2510,30 @@ export function MotionStudio() {
           sourceWidth = picture.naturalWidth;
           sourceHeight = picture.naturalHeight;
         } else {
-          const video = document.querySelector<HTMLVideoElement>(".motion-export-preview video");
-          if (!video || video.readyState < 2 || video.seeking || video.getAttribute("src") !== active.src)
+          const video = document.querySelector<HTMLVideoElement>(".motion-export-preview video[data-clipforge-media]");
+          const expected = (active.sourceStart ?? 0) + at - active.start;
+          if (!video || video.readyState < 2 || video.seeking || video.getAttribute("src") !== active.src ||
+              Math.abs(video.currentTime - Math.min(expected, Math.max(0, video.duration - 0.02))) > 0.05)
             throw new Error("当前画面仍在解码，请在画面显示后再导出封面。");
           source = video;
           sourceWidth = video.videoWidth;
           sourceHeight = video.videoHeight;
         }
         if (!sourceWidth || !sourceHeight) throw new Error("当前素材无法读取。");
-        const fit = current.aspectFitMode === "contain" ? Math.min : Math.max;
-        const scale = fit(width / sourceWidth, height / sourceHeight);
-        const w = sourceWidth * scale;
-        const h = sourceHeight * scale;
-        ctx.drawImage(source, (width - w) / 2, (height - h) / 2, w, h);
+        const fill = Math.max(width / sourceWidth, height / sourceHeight);
+        const contain = Math.min(width / sourceWidth, height / sourceHeight);
+        const draw = (scale: number) => {
+          const w = sourceWidth * scale;
+          const h = sourceHeight * scale;
+          ctx.drawImage(source, (width - w) / 2, (height - h) / 2, w, h);
+        };
+        if (current.aspectFitMode === "blur") {
+          ctx.save();
+          ctx.filter = `blur(${Math.min(width, height) * 0.045}px) brightness(0.72)`;
+          draw(fill * 1.16);
+          ctx.restore();
+        }
+        draw(current.aspectFitMode === "cover" ? fill : contain);
       } else {
         const background = ctx.createLinearGradient(0, 0, width, height);
         background.addColorStop(0, "#0b0d14");
@@ -2535,21 +2546,29 @@ export function MotionStudio() {
       shade.addColorStop(1, "rgba(0,0,0,0.76)");
       ctx.fillStyle = shade;
       ctx.fillRect(0, height * .68, width, height * .32);
+      if (coverStyle === "tech") {
+        const unit = Math.min(width, height);
+        ctx.strokeStyle = current.stylePreferences?.accentColor ?? "#64d2ff";
+        ctx.lineWidth = Math.max(2, unit * 0.004);
+        ctx.beginPath();
+        ctx.moveTo(width * .07, height * .745);
+        ctx.lineTo(width * .15, height * .745);
+        ctx.lineTo(width * .17, height * .73);
+        ctx.lineTo(width * .93, height * .73);
+        ctx.stroke();
+      }
       ctx.fillStyle = "#fff";
       ctx.font = `700 ${Math.round(Math.min(width, height) * .055)}px -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.fillText(current.title, width * .07, height * .86, width * .86);
-      const seq = String(exportCounter).padStart(2, "0");
-      const link = document.createElement("a");
-      link.href = canvas.toDataURL("image/png");
-      link.download = `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "cover"}_${seq}.png`;
-      link.click();
-      setExportCounter((n) => n + 1);
+      ctx.fillText(coverTitle.trim() || current.title, width * .07, height * .86, width * .86);
+      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!png) throw new Error("无法生成封面 PNG。");
+      setPreparedCover({ key, url: URL.createObjectURL(png) });
     } catch (error) {
       setCoverError(error instanceof Error && error.name !== "EncodingError" ? error.message : "无法导出当前画面的封面。");
     } finally {
       setExportingCover(false);
     }
-  }, [exportCounter]);
+  };
 
   const handleAddMediaAssetToTimeline = useCallback(
     (asset: WorkspaceMediaAsset) => {
@@ -3062,21 +3081,23 @@ export function MotionStudio() {
 
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
-  const exportDimensions = {
-    original: [timeline.width, timeline.height],
-    "9:16": [1080, 1920],
-    "16:9": [1920, 1080],
-    "1:1": [1080, 1080],
-  } as const;
-  const [exportWidth, exportHeight] = exportDimensions[exportAspect];
-  const exportPreview = {
-    ...timeline,
-    width: exportWidth,
-    height: exportHeight,
-    aspectFitMode: exportFit ?? timeline.aspectFitMode ?? "cover",
-  } as const;
+  const { timeline: exportPreview, width: exportWidth, height: exportHeight } = prepareMotionExport(
+    timeline, { ...exportPresentation, format: exportFormat },
+  );
   const exportPreviewScale = Math.min(320 / exportWidth, 188 / exportHeight);
-  const exportPreviewTime = Math.min(currentTime, Math.max(0, timeline.durationSec - 1 / timeline.fps));
+  const exportPreviewLastFrame = (Math.ceil(timeline.durationSec * exportPreview.fps) - 1) / exportPreview.fps;
+  const exportPreviewTime = Math.min(exportPreviewAt ?? currentTime, exportPreviewLastFrame);
+  const previewMedia = timeline.mediaTrack.find((clip) => exportPreviewTime >= clip.start && exportPreviewTime < clip.end);
+  const previewAsset = mediaAssets.find((asset) => asset.src === previewMedia?.src);
+  const emptyArea = previewAsset?.width && previewAsset.height
+    ? Math.max(0, 1 - containedAreaFraction(previewAsset.width, previewAsset.height, exportWidth, exportHeight))
+    : 0;
+  const coverKey = JSON.stringify([
+    activeDiskProjectId, timeline.title, coverTitle, coverStyle, exportWidth, exportHeight, exportPreviewTime,
+    exportPreview.aspectFitMode, previewMedia?.src, previewMedia?.start, previewMedia?.sourceStart,
+    timeline.stylePreferences?.accentColor,
+  ]);
+  const coverResult = preparedCover?.key === coverKey ? preparedCover : undefined;
 
   return (
     <div
@@ -4415,7 +4436,14 @@ export function MotionStudio() {
       {showRenderModal && (
         <Modal
           title="导出与检查"
-          onClose={() => !rendering && setShowRenderModal(false)}
+          onClose={() => {
+            if (rendering || exportingCover) return;
+            setShowRenderModal(false);
+            setExportPreviewAt(undefined);
+            setPreparedCover(undefined);
+            setCoverTitle("");
+            setCoverError("");
+          }}
           className="studio-export-dialog"
         >
           <div className="motion-export-preview">
@@ -4424,7 +4452,16 @@ export function MotionStudio() {
               currentTimeSec={exportPreviewTime}
               displayWidth={Math.round(exportPreview.width * exportPreviewScale)}
               displayHeight={Math.round(exportPreview.height * exportPreviewScale)}
+              showSubtitles={exportPreview.burnInSubtitles}
             />
+          </div>
+          <div className="motion-export-scrub">
+            <input type="range" aria-label="导出预览位置" min={0} max={exportPreviewLastFrame}
+              step={1 / exportPreview.fps} value={exportPreviewTime} disabled={rendering || exportingCover}
+              onChange={(event) => setExportPreviewAt(Number(event.target.value))}
+            />
+            <span className="mono">{formatClock(exportPreviewTime)}</span>
+            {exportFormat === "mp4" && <span className="mono">{exportWidth}×{exportHeight} · {exportPreview.fps} fps</span>}
           </div>
           <div className="export-format-bar">
             <select
@@ -4437,6 +4474,7 @@ export function MotionStudio() {
               <option value="9:16">9:16 竖屏</option>
               <option value="16:9">16:9 横屏</option>
               <option value="1:1">1:1 方形</option>
+              <option value="4:5">4:5 竖图</option>
             </select>
             <select
               aria-label="导出画幅填充"
@@ -4446,6 +4484,7 @@ export function MotionStudio() {
             >
               <option value="cover">裁切铺满</option>
               <option value="contain">黑边留白</option>
+              <option value="blur">模糊背景</option>
             </select>
             <button
               type="button"
@@ -4476,14 +4515,6 @@ export function MotionStudio() {
             >
               <Code2 size={12} /> 导出 EDL 2.0
             </button>
-            <button
-              type="button"
-              className="button small"
-              disabled={exportingCover}
-              onClick={() => void handleExportCoverPng(exportPreview, exportPreviewTime)}
-            >
-              <Download size={12} /> {exportingCover ? "正在生成封面" : "导出封面 PNG"}
-            </button>
             <select
               aria-label="导出帧率"
               value={exportFps ?? ""}
@@ -4501,10 +4532,11 @@ export function MotionStudio() {
               disabled={rendering || !desktop}
               value={exportResolution}
               onChange={(e) =>
-                setExportResolution(e.target.value as "720p" | "1080p" | "4k")
+                setExportResolution(e.target.value as ExportResolution)
               }
               style={{ padding: "4px 8px", fontSize: 12 }}
             >
+              <option value="original">工程清晰度</option>
               <option value="720p">720p 轻量</option>
               <option value="1080p">1080p 全高清</option>
               <option value="4k">4K 超清</option>
@@ -4524,13 +4556,13 @@ export function MotionStudio() {
             </select>
             <select
               aria-label="发布响度预设"
-              disabled={rendering || !desktop}
+              disabled={rendering || !desktop || exportFormat === "gif" || (exportFormat === "mp4" && !exportIncludeAudio)}
               value={exportLufsTarget}
               onChange={(e) => setExportLufsTarget(Number(e.target.value))}
               style={{ padding: "4px 8px", fontSize: 12 }}
             >
-              <option value={-16}>B站 / YouTube / 播客 (-16 LUFS)</option>
-              <option value={-14}>抖音 / Reels / Shorts (-14 LUFS)</option>
+              <option value={-16}>通用成片 · −16 LUFS</option>
+              <option value={-14}>短视频 · −14 LUFS</option>
             </select>
             <button
               type="button"
@@ -4541,6 +4573,60 @@ export function MotionStudio() {
               {deepQcBusy ? "FFmpeg 检测中…" : "FFmpeg 深度质检"}
             </button>
           </div>
+          <div className="motion-export-options">
+            <label>
+              <input type="checkbox" checked={exportFormat === "wav" || (exportFormat === "mp4" && exportIncludeAudio)}
+                disabled={rendering || !desktop || exportFormat !== "mp4"}
+                onChange={(event) => setExportIncludeAudio(event.target.checked)}
+              />
+              包含声音
+            </label>
+            <label>
+              <input type="checkbox" checked={exportPreview.burnInSubtitles}
+                disabled={rendering || exportFormat === "wav"}
+                onChange={(event) => setExportBurnIn(event.target.checked)}
+              />
+              烧录字幕
+            </label>
+          </div>
+          {exportFormat !== "wav" && exportPreview.aspectFitMode === "contain" && emptyArea >= 0.25 && (
+            <p className="muted small">
+              当前素材约有 {Math.round(emptyArea * 100)}% 的画幅留黑。可选择「模糊背景」保留完整画面。
+            </p>
+          )}
+          {exportFormat === "mp4" && Math.min(exportWidth, exportHeight) > Math.min(timeline.width, timeline.height) && (
+            <p className="muted small">输出规格高于工程清晰度。放大画布会增加文件体积，素材细节保持原样。</p>
+          )}
+          <details className="motion-cover-designer">
+            <summary>设计封面</summary>
+            <div className="motion-export-options">
+              <label>
+                封面标题
+                <input value={coverTitle} maxLength={120} placeholder={timeline.title} disabled={exportingCover}
+                  onChange={(event) => setCoverTitle(event.target.value)} />
+              </label>
+              <label>
+                封面样式
+                <select value={coverStyle} disabled={exportingCover}
+                  onChange={(event) => setCoverStyle(event.target.value === "tech" ? "tech" : "clean")}>
+                  <option value="clean">简洁标题</option>
+                  <option value="tech">科技线条</option>
+                </select>
+              </label>
+              <button type="button" className="button small" disabled={rendering || exportingCover}
+                onClick={() => void handlePrepareCover(exportPreview, exportPreviewTime, exportWidth, exportHeight, coverKey)}>
+                {exportingCover ? "正在生成封面…" : "预览当前帧封面"}
+              </button>
+              {coverResult && (
+                <a className="button small" href={coverResult.url}
+                  download={`${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "ClipForge"}_${exportWidth}x${exportHeight}_${String(exportCounter).padStart(2, "0")}.png`}
+                  onClick={() => setExportCounter((n) => n + 1)}>
+                  <Download size={12} /> 下载封面 PNG
+                </a>
+              )}
+            </div>
+            {coverResult && <img className="motion-cover-preview" src={coverResult.url} alt="封面预览" />}
+          </details>
 
           {/* Pre-Export Automated Safety & QC Gate */}
           <div

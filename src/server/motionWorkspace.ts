@@ -3202,15 +3202,17 @@ export class MotionWorkspaceService {
     return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs, tag: motionTimelineTag(raw) };
   }
 
-  async readVisualRenderTimeline(target?: VersionTarget): Promise<MotionTimeline> {
+  async readVisualRenderTimeline(target?: VersionTarget, mode: "visual" | "audio" = "visual"): Promise<MotionTimeline> {
     const read = async () => {
       const saved = await this.readTimeline();
       if (target && (target.timelineTag !== saved.tag || target.projectId !== (await this.readProjectsIndex()).activeProjectId)) {
         throw new Error("工程已更新，请对当前版本重新下达指令。");
       }
       const parsed = TimelineSchema.parse(saved.timeline);
-      const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);
-      if (invalid && !parsed.hideMotionLayer) throw new Error(invalid.message);
+      if (mode === "visual" && !parsed.hideMotionLayer) {
+        const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);
+        if (invalid) throw new Error(invalid.message);
+      }
       return parsed;
     };
     return target ? this.enqueueWrite(read) : read();

@@ -2,9 +2,9 @@ import type { z } from "zod";
 import type { OpeningMusicPlanSchema } from "../shared/mepProtocol.js";
 import type { MotionTimeline } from "./schema.js";
 import type { VersionTarget } from "./versions.js";
+import type { MotionExportOptions } from "./exportSettings.js";
 
-export type ExportAspect = "original" | "9:16" | "16:9" | "1:1";
-export type ExportFit = "cover" | "contain";
+export type { ExportAspect, ExportFit, ExportResolution } from "./exportSettings.js";
 
 type RenderFrameWork = { reused: number; captured: number };
 
@@ -60,6 +60,7 @@ export interface RenderQualitySpec {
   fps: number;
   targetLufs?: number;
   mixReview?: boolean;
+  omitAudio?: boolean;
   captionCheck?: {
     requested: number;
     samples: Array<{ frame: number; cueId: string; box: [number, number, number, number]; textBoxes: number[][] | null }>;
@@ -90,29 +91,15 @@ export interface DesktopBridge {
     canceled: boolean;
     filePath?: string;
   }>;
-  renderMp4: (options: {
+  renderMp4: (options: MotionExportOptions & {
     outputPath: string;
-    resolution?: "720p" | "1080p" | "4k";
-    fps?: number;
-    aspect?: ExportAspect;
-    fit?: ExportFit;
-    format?: "mp4" | "wav" | "gif";
-    lufsTarget?: number;
+    target?: VersionTarget;
     inspect?: boolean;
   }) => Promise<RenderResult>;
-  renderProjectMp4: (target: VersionTarget, options: {
-    resolution: "720p" | "1080p" | "4k";
-    lufsTarget: number;
-    fps?: number;
+  renderProjectMp4: (target: VersionTarget, options: Omit<MotionExportOptions, "format"> & {
     queueId?: string;
   }) => Promise<RenderResult>;
-  inspectProjectMp4: (target: VersionTarget, options: {
-    resolution: "720p" | "1080p" | "4k";
-    fps?: number;
-    aspect?: ExportAspect;
-    fit?: ExportFit;
-    lufsTarget: number;
-  }) => Promise<RenderResult & { unresolvedDucking?: number }>;
+  inspectProjectMp4: (target: VersionTarget, options: Omit<MotionExportOptions, "format">) => Promise<RenderResult & { unresolvedDucking?: number }>;
   cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;
   onRenderProgress: (cb: (p: RenderProgressPayload) => void) => () => void;

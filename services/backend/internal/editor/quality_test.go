@@ -41,6 +41,17 @@ func TestQualityMeasuresRealBlackFreezeAndMissingAudio(t *testing.T) {
 			t.Fatal("missing actual finding", code, report)
 		}
 	}
+	silent, err := InspectRenderedMP4(context.Background(), file, ExportQualitySpec{
+		DurationMS: 2000, Width: 320, Height: 180, FPS: 30, OmitAudio: true,
+	})
+	if err != nil || !silent.Decodable || silent.HasAudio {
+		t.Fatal("intentional silent video did not decode", silent, err)
+	}
+	for _, finding := range silent.Findings {
+		if finding.Code == "audio_missing" || finding.Code == "audio_unexpected" {
+			t.Fatal("misclassified intentional silent video", finding)
+		}
+	}
 	after, _ := os.ReadFile(file)
 	if string(before) != string(after) {
 		t.Fatal("inspection changed video")
@@ -86,6 +97,13 @@ func TestQualityDoesNotInventBlackOrFreezeForMovingVideo(t *testing.T) {
 		if finding.Code != "resolution_mismatch" {
 			t.Fatal("invented quality problem", finding)
 		}
+	}
+	unexpected, err := InspectRenderedMP4(context.Background(), file, ExportQualitySpec{
+		DurationMS: 2000, Width: 320, Height: 180, FPS: 30, OmitAudio: true,
+	})
+	if err != nil || !unexpected.HasAudio || len(unexpected.Findings) != 1 ||
+		unexpected.Findings[0].Code != "audio_unexpected" {
+		t.Fatal("unexpected sound was missed", unexpected, err)
 	}
 	// Keep valid front-loaded metadata while damaging encoded packets. A probe
 	// alone must not be mistaken for complete playback/decoding acceptance.

@@ -370,7 +370,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         return;
       }
       const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
-      const exportOnly = /^(?:请\s*)?导出口播成片(?:\s*MP4)?[。！!]?$/.test(text);
+      const exportOnly = /^(?:请\s*)?导出(?:口播成片|当前(?:视频|成片)|这条(?:视频|成片)?)(?:\s*MP4)?[。！!]?$/.test(text);
       if ((talkingHead && onCreateTalkingHead) || exportOnly) {
         if (scope !== "whole") throw new Error("口播成片需要整条视频，请切换范围后发送。");
         let result: TalkingHeadSummary | undefined;

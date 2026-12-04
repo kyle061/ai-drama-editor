@@ -170,16 +170,6 @@ async function publishRenderedFile(stagedPath, requestedPath) {
   throw new Error("无法选择可用的导出文件名");
 }
 
-function scaleDimensionsForPreset(width, height, resolution) {
-  const shortSideTarget =
-    resolution === "720p" ? 720 : resolution === "4k" ? 2160 : 1080;
-  const curShort = Math.min(width, height) || 1080;
-  const ratio = shortSideTarget / curShort;
-  const outW = Math.max(320, Math.round((width * ratio) / 2) * 2);
-  const outH = Math.max(320, Math.round((height * ratio) / 2) * 2);
-  return { width: outW, height: outH };
-}
-
 function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, masterAudio, duckingFilter, mixFilter, videoInput }) {
   const filters = audioInputs.map((input, index) => {
     const chain = [];
@@ -316,37 +306,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   }
   const requestedPath = path.resolve(rawOutputPath);
   let outputPath = inspectOnly ? "" : resolveNonOverwritingPath(requestedPath);
-  const saved = pinnedTimeline ?? (options.format === "wav"
-    ? (await service.motionWorkspace.readTimeline()).timeline
-    : await service.motionWorkspace.readVisualRenderTimeline());
-  const dimensions = {
-    "9:16": [1080, 1920],
-    "16:9": [1920, 1080],
-    "1:1": [1080, 1080],
-  };
-  const [baseWidth, baseHeight] = Object.hasOwn(dimensions, options.aspect)
-    ? dimensions[options.aspect]
-    : [saved.width || 1080, saved.height || 1920];
-  const fps =
-    Number.isInteger(options.fps) && options.fps >= 15 && options.fps <= 120
-      ? options.fps
-      : saved.fps || 30;
-  const timeline = {
-    ...saved,
-    width: baseWidth,
-    height: baseHeight,
-    fps,
-    aspectFitMode:
-      options.fit === "contain" || options.fit === "cover"
-        ? options.fit
-        : saved.aspectFitMode,
-  };
-  const format = ["gif", "wav"].includes(options.format) ? options.format : "mp4";
-  const scaled = options.resolution
-    ? scaleDimensionsForPreset(baseWidth, baseHeight, options.resolution)
-    : { width: baseWidth, height: baseHeight };
-  const width = scaled.width;
-  const height = scaled.height;
+  const saved = pinnedTimeline ?? await service.motionWorkspace.readVisualRenderTimeline(
+    undefined, options.format === "wav" ? "audio" : "visual",
+  );
+  const { timeline, width, height, format, includeAudio } = service.prepareMotionExport(saved, options);
+  const { fps } = timeline;
   const requestedLufs = Number(options.lufsTarget);
   const lufsTarget = requestedLufs >= -30 && requestedLufs <= -6 ? requestedLufs : -16;
   const durationSec = Math.max(0.5, timeline.durationSec || 10);
@@ -374,7 +338,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
 
   // Prepare audio + SFX inputs (respecting muted + fadeInSec + fadeOutSec)
   const audioInputs = [];
-  for (const track of format === "gif" ? [] : timeline.audioTracks || []) {
+  for (const track of includeAudio ? timeline.audioTracks : []) {
     if (track.muted) continue;
     const workspace = service.motionWorkspace;
     let abs = await workspace.resolveLocalAssetFile(track.src);
@@ -398,7 +362,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
     });
   }
 
-  for (const clip of format === "gif" ? [] : timeline.motionTrack || []) {
+  for (const clip of includeAudio ? timeline.motionTrack : []) {
     if (!clip.sfx?.name) continue;
     const source = clip.sfx.src;
     const sfxFile = source && /^\/__motion\/(media|linked|sfx)\//.test(source)
@@ -469,7 +433,8 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   const renderToken = { ffmpeg: null, offscreen: null, master: new AbortController(), canceled: false };
   const inspect = (file) => service.inspectMotionExport(file, {
     durationMs: Number(encodedDuration) * 1000, width, height, fps,
-    targetLufs: lufsTarget,
+    targetLufs: includeAudio ? lufsTarget : undefined,
+    omitAudio: !includeAudio,
     captionCheck,
     mixReview: inspectOnly || undefined,
   }, renderToken.master.signal);
@@ -674,12 +639,13 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
       if (renderToken.canceled) throw new Error("RENDER_CANCELED");
     }
     if (stagingDir) {
-      if (pinnedTimeline) {
+      if (format === "mp4" && pinnedTimeline) {
         notify(totalFrames, inspectOnly ? "正在检查试渲染的画面和声音…" : "正在核验暂存 MP4…", true);
         quality = await inspect(path.join(stagingDir, stagedName));
         if (renderToken.canceled) throw new Error("RENDER_CANCELED");
         if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
-            (audioInputs.length > 0 && !quality.hasAudio) || quality.findings.some(({ code }) => code === "duration_mismatch"))) {
+            (audioInputs.length > 0 && !quality.hasAudio) || (!includeAudio && quality.hasAudio) ||
+            quality.findings.some(({ code }) => code === "duration_mismatch"))) {
           throw new Error("成片未通过解码或输出规格检查，请查看工程后重试导出。");
         }
       }
@@ -732,15 +698,15 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   return result;
 }
 
-async function readPinnedRenderTarget(target) {
+async function readPinnedRenderTarget(target, mode = "visual") {
   const workspace = service?.motionWorkspace;
   if (!workspace) throw new Error("桌面引擎尚未就绪");
   if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
       typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
     throw new Error("工程版本无效。");
   }
-  const timeline = await workspace.readVisualRenderTimeline(target);
-  if (!timeline.mediaTrack.length &&
+  const timeline = await workspace.readVisualRenderTimeline(target, mode);
+  if (mode === "visual" && !timeline.mediaTrack.length &&
       (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
     throw new Error("工程没有可渲染的画面。");
   }
@@ -822,7 +788,8 @@ function registerDesktopIpc() {
   ipcMain.handle("desktop:render-mp4", async (_event, options) => {
     const outputPath = options?.outputPath;
     if (!outputPath) throw new Error("未指定导出文件路径");
-    return renderOffscreenMp4(outputPath, options);
+    const pinned = options.target && await readPinnedRenderTarget(options.target, options.format === "wav" ? "audio" : "visual");
+    return renderOffscreenMp4(outputPath, options, pinned?.timeline);
   });
 
   ipcMain.handle("desktop:render-project-mp4", async (_event, target, options) => {
@@ -844,7 +811,7 @@ function registerDesktopIpc() {
       const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
       const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
       const result = await renderOffscreenMp4(requestedPath, {
-        resolution: options?.resolution, fps: options?.fps, lufsTarget: options?.lufsTarget, format: "mp4",
+        ...options, format: "mp4",
       }, timeline);
       if (result.ok) {
         await record("done", {
@@ -872,8 +839,7 @@ function registerDesktopIpc() {
     const blocker = report.findings.find(({ severity }) => severity === "blocker");
     if (blocker) throw new Error(blocker.detail);
     const result = await renderOffscreenMp4(path.join(app.getPath("temp"), "ClipForge-check.mp4"), {
-      resolution: options?.resolution, fps: options?.fps, aspect: options?.aspect,
-      fit: options?.fit, lufsTarget: options?.lufsTarget, format: "mp4",
+      ...options, format: "mp4",
     }, timeline, true);
     if (result.ok) {
       await workspace.readVisualRenderTimeline(target);

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function verifyCaptionReviewPackage({ base, log }) {
+export async function verifyCaptionReviewPackage({ base, log, ffmpeg }) {
   const deadline = Date.now() + 15000;
   let target;
   while (!target && Date.now() < deadline) {
@@ -52,9 +53,23 @@ export async function verifyCaptionReviewPackage({ base, log }) {
     assert.equal(result.opening.rejectedStale, true);
     assert.equal(result.opening.rejectedLocked, true);
     assert.equal(result.opening.restored, true, "Combined repair did not undo in one step");
+    const { portrait } = result;
+    assert(portrait.ok && portrait.quality.decodable, "4:5 export did not decode");
+    assert.deepEqual([portrait.quality.width, portrait.quality.height, portrait.quality.hasAudio], [720, 900, false]);
+    assert.equal(portrait.quality.findings.some(({ code }) => code === "audio_missing"), false);
+    assert.equal(result.portraitTagUnchanged, true, "Export options changed the source project");
+    const rgb = execFileSync(ffmpeg, [
+      "-v", "error", "-ss", "0.5", "-i", portrait.outputPath, "-frames:v", "1",
+      "-vf", "crop=720:160:0:720", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+    ]);
+    assert(rgb.length === 720 * 160 * 3 && rgb[2] > rgb[0] + 25, "Blurred picture padding is missing");
+    for (let i = 0; i < rgb.length; i += 3) {
+      assert(rgb[i] < 200 || rgb[i + 1] < 200 || rgb[i + 2] < 200, "White subtitle text remained in the silent export");
+    }
     return {
       scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true,
       mixBefore: result.mixBefore, mixWarningsAfter: 0, opening: result.opening,
+      portrait: { width: 720, height: 900, silent: true, blurredPadding: true, subtitleBurnIn: false },
     };
   } finally {
     socket.close();
@@ -180,8 +195,11 @@ async function reviewCaptionFixture() {
   const audit = await fetch("/__motion/mep/audit").then((response) => response.json());
   const rejectedLocked = (await apply(locked.tag, audit.revision)).status === 400 && (await read()).tag === locked.tag;
   await post("timeline", { timeline: baseline.timeline });
+  const portrait = await window.autoStudioDesktop.renderProjectMp4({ projectId, timelineTag: tag }, {
+    resolution: "720p", aspect: "4:5", fit: "blur", fps: 24, includeAudio: false, burnInSubtitles: false,
+  });
   return {
-    ...result, tagUnchanged, audioEditOnly,
+    ...result, tagUnchanged, audioEditOnly, portrait, portraitTagUnchanged: (await read()).tag === tag,
     mixBefore: { startMs: mix.startMs, endMs: mix.endMs, gainDb: mix.gainDb },
     mixWarningsAfter: after.quality.findings.filter((finding) =>
       finding.code === "audio_mix_jump" && finding.startMs < mix.endMs && finding.endMs > mix.startMs).length,
