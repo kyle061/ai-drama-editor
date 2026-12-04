@@ -464,9 +464,11 @@ func measureRoughCutPauses(ctx context.Context, file string, asset Asset, option
 
 func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions) ([]sourceInterval, error) {
 	filter := fmt.Sprintf("silencedetect=noise=%ddB:d=%s,ametadata=mode=print:file=-", options.ThresholdDB, f(float64(options.MinSilenceMS)/1000))
-	// Use the same first audio stream as the renderer. Output metadata is sparse
-	// and separate from all codec diagnostics. No network/playlist inputs.
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi", "-t", f((durationMS+1000)/1000), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "null", "-")
+	return scanQuietIntervals(ctx, cmd, durationMS, false)
+}
+
+func scanQuietIntervals(ctx context.Context, cmd *exec.Cmd, durationMS float64, includeTrailing bool) ([]sourceInterval, error) {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, errors.New("无法读取静音检测结果")
@@ -474,7 +476,7 @@ func detectAudioPauses(ctx context.Context, file string, durationMS float64, opt
 	if err := cmd.Start(); err != nil {
 		return nil, errors.New("无法启动本地静音检测")
 	}
-	spans, scanErr := parseAudioPauses(pipe, durationMS)
+	spans, scanErr := parseQuietIntervals(pipe, durationMS, includeTrailing)
 	if scanErr != nil {
 		_ = cmd.Process.Kill()
 	}
@@ -492,6 +494,10 @@ func detectAudioPauses(ctx context.Context, file string, durationMS float64, opt
 }
 
 func parseAudioPauses(source io.Reader, durationMS float64) ([]sourceInterval, error) {
+	return parseQuietIntervals(source, durationMS, false)
+}
+
+func parseQuietIntervals(source io.Reader, durationMS float64, includeTrailing bool) ([]sourceInterval, error) {
 	spans := []sourceInterval{}
 	scanner := bufio.NewScanner(source)
 	scanner.Buffer(make([]byte, 1024), 8<<10)
@@ -521,6 +527,8 @@ func parseAudioPauses(source io.Reader, durationMS float64) ([]sourceInterval, e
 	if err := scanner.Err(); err != nil {
 		return nil, errors.New("无法完整读取静音检测结果")
 	}
-	// A pending start at EOF is the trailing quiet region. It is preserved.
+	if includeTrailing && start >= 0 && start < durationMS {
+		spans = append(spans, sourceInterval{start, durationMS})
+	}
 	return spans, nil
 }

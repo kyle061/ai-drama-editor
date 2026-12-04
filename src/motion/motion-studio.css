@@ -954,6 +954,13 @@
   color: rgba(235, 235, 245, 0.75);
 }
 
+.motion-bgm-ducking {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
 .motion-bgm-list {
   display: flex;
   flex-direction: column;

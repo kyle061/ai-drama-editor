@@ -189,8 +189,15 @@ func (s *Store) pauseAssets() map[string]AssetRecord {
 
 func (s *Store) pauseFile(asset AssetRecord, expected string) (string, error) {
 	unavailable := errors.New("去停顿素材已变化或不可用，请重新导入或链接后再试")
+	if asset.Kind != "video" {
+		return "", unavailable
+	}
+	return s.registeredMediaFile(asset, expected, unavailable)
+}
+
+func (s *Store) registeredMediaFile(asset AssetRecord, expected string, unavailable error) (string, error) {
 	hash, hashErr := hex.DecodeString(expected)
-	if asset.Kind != "video" || asset.Missing || hashErr != nil || len(hash) != 32 ||
+	if asset.Missing || hashErr != nil || len(hash) != 32 ||
 		asset.SHA256 != expected || !filepath.IsAbs(asset.LocalPath) {
 		return "", unavailable
 	}

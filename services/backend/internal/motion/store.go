@@ -82,6 +82,7 @@ type Store struct {
 	timelinePath string
 	assetsPath   string
 	provPath     string
+	voiceScans   map[voiceScanKey]voiceScan
 }
 
 func Open(dataDir string) (*Store, error) {
@@ -97,6 +98,7 @@ func Open(dataDir string) (*Store, error) {
 		timelinePath: filepath.Join(base, "timeline.json"),
 		assetsPath:   filepath.Join(base, "assets.json"),
 		provPath:     filepath.Join(base, "provenance.json"),
+		voiceScans:   make(map[voiceScanKey]voiceScan),
 	}, nil
 }
 
@@ -362,7 +364,7 @@ func ValidateMepBatch(req MepValidateRequest) MepValidateResult {
 			if r := checkLock("subtitle", op.Op); r != nil {
 				return *r
 			}
-		case "setBgm", "setAudioVolume":
+		case "setBgm", "setAudioVolume", "setAudioDucking":
 			if r := checkLock("audio", op.Op); r != nil {
 				return *r
 			}

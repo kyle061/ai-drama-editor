@@ -1,3 +1,4 @@
+import { duckingGain, type DuckingPlan } from "./audioDucking";
 import type { AudioClip, SfxName } from "./schema";
 
 export class MotionAudioEngine {
@@ -112,6 +113,7 @@ export class MotionAudioEngine {
     playing: boolean,
     rate: number,
     muted: boolean,
+    ducking?: DuckingPlan,
   ) {
     if (typeof Audio === "undefined") return;
     const activeIds = new Set(tracks.map((t) => t.id));
@@ -125,13 +127,7 @@ export class MotionAudioEngine {
       }
     }
 
-    // Detect active voiceover at currentTimeSec to apply live preview ducking on BGM tracks
-    const voiceActive = tracks.some(
-      (t) =>
-        t.role === "voice" && !t.muted && t.volume > 0 &&
-        currentTimeSec >= t.start &&
-        currentTimeSec < t.end,
-    );
+    const musicGain = duckingGain(ducking, currentTimeSec);
 
     for (const track of tracks) {
       let el = this.trackElements.get(track.id);
@@ -149,17 +145,17 @@ export class MotionAudioEngine {
       }
 
       const baseVol = Math.min(1, Math.max(0, track.volume ?? 1));
-      const duckFactor = track.role === "bgm" && voiceActive ? 0.35 : 1;
+      const duckFactor = track.role === "bgm" ? musicGain : 1;
       const localElapsed = Math.max(0, currentTimeSec - track.start);
       const localRemain = Math.max(0, track.end - currentTimeSec);
       const fadeIn =
         track.fadeInSec && track.fadeInSec > 0
           ? Math.min(1, localElapsed / track.fadeInSec)
           : 1;
-      const fadeOut =
-        track.fadeOutSec && track.fadeOutSec > 0
-          ? Math.min(1, localRemain / track.fadeOutSec)
-          : 1;
+      const length = track.end - track.start;
+      const defaultFadeOut = track.role === "bgm" && length >= 1.5 ? Math.min(1.2, length * 0.15) : 0;
+      const fadeOutSec = track.fadeOutSec || defaultFadeOut;
+      const fadeOut = fadeOutSec > 0 && length > fadeOutSec ? Math.min(1, localRemain / fadeOutSec) : 1;
       el.muted = muted || Boolean(track.muted);
       el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut));
       el.playbackRate = rate;

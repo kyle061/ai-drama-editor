@@ -5,6 +5,8 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
+import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { TimelineSchema, type MotionTimeline } from "../motion/schema.js";
 import {
   applyMepBatch,
@@ -543,6 +545,7 @@ export interface MotionPauseResult {
 type MeasuredPauseOperation = Extract<MepOperation, { op: "cutMeasuredPauses" }>;
 
 export interface MotionGoBackendAdapter {
+  prepareDucking?(voices: DuckingVoice[], signal?: AbortSignal): Promise<DuckingPlan>;
   measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
   verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   syncProjectTimeline(projectId: string, timeline: MotionTimeline): Promise<unknown>;
@@ -888,6 +891,13 @@ export class MotionWorkspaceService {
         receipt: res.receipt,
       };
     });
+  }
+
+  async prepareTimelineDucking(timeline: MotionTimeline, signal?: AbortSignal): Promise<DuckingPlan | undefined> {
+    const voices = duckingVoices(timeline);
+    if (!voices.length) return undefined;
+    if (!this.goBackend?.prepareDucking) throw new Error("本机声音分析服务不可用");
+    return this.goBackend.prepareDucking(voices, signal);
   }
 
   async resolveLocalAssetFile(src: string): Promise<string | null> {
@@ -1593,6 +1603,26 @@ export class MotionWorkspaceService {
     const selectionError = directorSelectionError(timeline, selection);
     if (selectionError) {
       return { ok: false, summary: selectionError, agentRole, batch: null, preview: null };
+    }
+
+    const duckingCommand = textPrompt.replace(/^请\s*/, "").replace(/[。！!]+$/, "");
+    const enableDucking = /^(?:(?:开启|启用)(?:人声|对白|口播)(?:自动)?避让|降低(?:对白|人声|口播)期间(?:的)?(?:配乐|背景音乐|BGM))$/i.test(duckingCommand);
+    const disableDucking = /^(?:关闭|取消|禁用)(?:人声|对白|口播)(?:自动)?避让$/.test(duckingCommand);
+    if (enableDucking || disableDucking) {
+      const base = { source: "local-planner" as const, agentRole, batch: null, preview: null };
+      if (selection.scope !== "whole") {
+        return { ...base, ok: false, summary: "人声避让是全片混音设置，请选择整条视频。" };
+      }
+      if (enableDucking === (timeline.audioDucking !== false)) {
+        return { ...base, ok: true, noOp: true, summary: enableDucking ? "人声避让已开启。可在音乐面板查看检测区间。" : "人声避让已关闭。" };
+      }
+      const batch: MepBatchRequest = {
+        protocolVersion: "mep/1.0", baseRevision: audit.revision, agentRole,
+        reason: enableDucking ? "开启人声避让" : "关闭人声避让",
+        ops: [{ op: "setAudioDucking", enabled: enableDucking }],
+      };
+      const preview = previewMepBatch(timeline, audit.revision, batch);
+      return { ...base, ok: preview.ok, summary: preview.ok ? batch.reason : preview.error || "无法调整人声避让", batch, preview };
     }
 
     const pauseRequest = directorPauseRange(timeline, selection, textPrompt);
@@ -2816,6 +2846,22 @@ export class MotionWorkspaceService {
           String(body.filePath || ""),
         ),
       );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/audio/ducking" && req.method === "POST") {
+      const { voices } = z.object({ voices: z.array(DuckingVoiceSchema) }).parse(await readBody(req));
+      if (!this.goBackend?.prepareDucking) throw new Error("本机声音分析服务不可用");
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      res.once("close", abort);
+      try {
+        const { ranges, attackSec, releaseSec, gain, unresolved } =
+          await this.goBackend.prepareDucking(voices, controller.signal);
+        if (!controller.signal.aborted) json({ ranges, attackSec, releaseSec, gain, unresolved });
+      } finally {
+        res.off("close", abort);
+      }
       return true;
     }
 

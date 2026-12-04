@@ -283,6 +283,7 @@ export const TimelineSchema = z.object({
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
+  audioDucking: z.boolean().optional(),
   aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),

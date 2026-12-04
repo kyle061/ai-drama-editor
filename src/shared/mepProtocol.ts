@@ -146,6 +146,10 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     volume: z.number().finite().min(0).max(1.5).optional(),
   }),
   z.object({
+    op: z.literal("setAudioDucking"),
+    enabled: z.boolean(),
+  }),
+  z.object({
     op: z.literal("setAudioVolume"),
     id: z.string().min(1),
     volume: z.number().finite().min(0).max(2),
@@ -586,6 +590,12 @@ export function previewMepBatch(
           });
           break;
         }
+        case "setAudioDucking": {
+          assertUnlocked("audio", "调整人声避让");
+          draft.audioDucking = op.enabled;
+          changes.push({ opIndex, op: op.op, description: op.enabled ? "开启人声避让" : "关闭人声避让" });
+          break;
+        }
         case "setAudioVolume": {
           assertUnlocked("audio", `调整音轨音量 ${op.id}`);
           const idx = draft.audioTracks.findIndex((a) => a.id === op.id);
@@ -856,7 +866,8 @@ export function undoSingleMepOp(
       if (
         (change.op === "setTheme" && nc.op === "setTheme") ||
         (change.op === "setCanvas" && nc.op === "setCanvas") ||
-        (change.op === "setBgm" && nc.op === "setBgm")
+        (change.op === "setBgm" && nc.op === "setBgm") ||
+        (change.op === "setAudioDucking" && nc.op === "setAudioDucking")
       ) {
         return {
           ok: false,
@@ -880,7 +891,7 @@ export function undoSingleMepOp(
   if (["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) && locks?.subtitle) {
     return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
   }
-  if (["setBgm", "setAudioVolume"].includes(change.op) && locks?.audio) {
+  if (["setBgm", "setAudioVolume", "setAudioDucking"].includes(change.op) && locks?.audio) {
     return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
   }
 
@@ -978,6 +989,9 @@ export function undoSingleMepOp(
         ...draft.audioTracks.filter((a) => a.role !== "bgm"),
         ...before.audioTracks.filter((a) => a.role === "bgm"),
       ];
+      break;
+    case "setAudioDucking":
+      draft.audioDucking = before.audioDucking;
       break;
     case "setAudioVolume": {
       if (!tid) return { ok: false, error: "缺少目标音轨 ID" };

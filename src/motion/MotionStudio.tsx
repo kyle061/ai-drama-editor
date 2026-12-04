@@ -34,6 +34,7 @@ import {
   History,
   ChevronDown,
 } from "lucide-react";
+import { duckingVoices, type DuckingPlan } from "./audioDucking";
 import { MotionAudioEngine } from "./audioEngine";
 import {
   getDesktopBridge,
@@ -652,6 +653,35 @@ export function MotionStudio() {
   const [renderError, setRenderError] = useState("");
 
   const desktop = useMemo(() => getDesktopBridge(), []);
+  const duckingRequest = useMemo(
+    () => JSON.stringify({ voices: timeline ? duckingVoices(timeline) : [] }),
+    [timeline],
+  );
+  const [duckingResult, setDuckingResult] = useState<{ request: string; plan?: DuckingPlan; error?: string }>();
+  const currentDucking = duckingResult?.request === duckingRequest ? duckingResult : undefined;
+  useEffect(() => {
+    if (headlessRender || duckingRequest === '{"voices":[]}') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await fetch("/__motion/audio/ducking", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: duckingRequest,
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("暂时无法测量人声音轨");
+        const plan: DuckingPlan = await response.json();
+        if (!controller.signal.aborted) setDuckingResult({ request: duckingRequest, plan });
+      } catch {
+        if (!controller.signal.aborted) setDuckingResult({ request: duckingRequest, error: "暂时无法测量人声音轨" });
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [duckingRequest, headlessRender]);
   const audioRef = useRef<MotionAudioEngine | null>(null);
   const prevTimeRef = useRef<number>(currentTime);
   const currentTimeRef = useRef<number>(currentTime);
@@ -714,6 +744,7 @@ export function MotionStudio() {
       playing,
       rate,
       muted,
+      currentDucking?.plan,
     );
     if (playing && currentTime > prev && currentTime - prev < 0.3) {
       for (const clip of timeline.motionTrack) {
@@ -731,7 +762,7 @@ export function MotionStudio() {
         }
       }
     }
-  }, [currentTime, playing, rate, muted, timeline, headlessRender]);
+  }, [currentTime, playing, rate, muted, timeline, headlessRender, currentDucking]);
 
   // Listen to Electron render progress & native menu commands
   useEffect(() => {
@@ -2369,6 +2400,9 @@ export function MotionStudio() {
     currentTime < selectedClip.end - MIN_CLIP_DURATION_SEC;
 
   const activeBgm = timeline.audioTracks.find((a) => a.role === "bgm");
+  const bgmDuckingRanges = activeBgm
+    ? currentDucking?.plan?.ranges.filter((span) => span.start < activeBgm.end && span.end > activeBgm.start) ?? []
+    : [];
 
   const handleToggleCueExclude = (cueId: string, startSec: number) => {
     setCurrentTime(startSec);
@@ -3310,7 +3344,7 @@ export function MotionStudio() {
                         </button>
                       </div>
                       <label className="motion-bgm-vol">
-                        音量 {Math.round(activeBgm.volume * 100)}%（口播自动避让）
+                        音量 {Math.round(activeBgm.volume * 100)}%
                         <input
                           type="range"
                           min={0.05}
@@ -3333,6 +3367,48 @@ export function MotionStudio() {
                           }}
                         />
                       </label>
+                      <label className="motion-bgm-ducking">
+                        <input
+                          type="checkbox"
+                          checked={timeline.audioDucking !== false}
+                          disabled={timeline.lockedTracks?.audio}
+                          onChange={(event) => commitTimeline(
+                            { ...timeline, audioDucking: event.target.checked },
+                            event.target.checked ? "开启人声避让" : "关闭人声避让",
+                          )}
+                        />
+                        人声自动避让
+                      </label>
+                      {timeline.audioDucking !== false && duckingRequest !== '{"voices":[]}' && (
+                        <details className="motion-empty-tip">
+                          <summary>
+                            {currentDucking?.error ?? (currentDucking?.plan
+                              ? `人声避让 · ${bgmDuckingRanges.length} 处检测区间`
+                              : "正在测量人声音轨…")}
+                          </summary>
+                          {currentDucking?.plan ? (
+                            <>
+                              {currentDucking.plan.unresolved > 0 && (
+                                <p>有 {currentDucking.plan.unresolved} 段人声音轨无法测量，可在素材库重新导入。</p>
+                              )}
+                              {bgmDuckingRanges.map((span) => (
+                                <button
+                                  type="button"
+                                  className="button small"
+                                  key={span.start}
+                                  title="跳转到人声避让区间"
+                                  onClick={() => {
+                                    setPlaying(false);
+                                    setCurrentTime(Math.max(span.start, activeBgm.start));
+                                  }}
+                                >
+                                  {Math.max(span.start, activeBgm.start).toFixed(2)}–{Math.min(span.end, activeBgm.end).toFixed(2)} s
+                                </button>
+                              ))}
+                            </>
+                          ) : null}
+                        </details>
+                      )}
                     </div>
                   )}
 
@@ -4277,7 +4353,7 @@ export function MotionStudio() {
                   <Download size={14} />
                   {!qcReport.canExportSafely
                     ? "请先修复阻断质检项后再导出"
-                    : renderProgressIndeterminate
+                    : renderProgress && renderProgressIndeterminate
                       ? renderProgress.stage
                       : rendering
                         ? "正在离屏渲染与编码…"

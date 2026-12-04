@@ -118,6 +118,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, status, res)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/audio/ducking", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Voices []motion.DuckingTrack `json:"voices"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"code": "motion_ducking_input", "error": "无效的音轨避让请求"})
+			return
+		}
+		plan, err := store.PrepareDucking(r.Context(), body.Voices)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_ducking_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, plan)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/master-export", protect(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Path       string  `json:"path"`

@@ -388,6 +388,8 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      prepareDucking: (voices: import("../motion/audioDucking.js").DuckingVoice[], signal?: AbortSignal) =>
+        request<import("../motion/audioDucking.js").DuckingPlan>("/motion/audio/ducking", { voices }, 105000, signal),
       masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
         request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
       inspectExport: (path: string, spec: { durationMs: number; width: number; height: number; fps: number; targetLufs?: number }) =>

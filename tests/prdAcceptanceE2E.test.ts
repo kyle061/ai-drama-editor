@@ -15,6 +15,7 @@ import {
   moveClipWithLinkedSubtitles,
   trimClipWithLinkedSubtitles,
 } from "../src/motion/timelineActions";
+import { duckingGain, duckingVoices } from "../src/motion/audioDucking";
 import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
 import { MepBatchRequestSchema } from "../src/shared/mepProtocol";
 import { startBackend } from "../src/server/backend";
@@ -604,6 +605,70 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(await service.rollbackAuditReceipt(savedEdit.receipt.id)).toMatchObject({ ok: true });
       expect(TimelineSchema.parse((await service.readTimeline()).timeline)).toEqual(timeline);
       expect(await fsp.readFile(sourceFile)).toEqual(sourceBytes);
+    } finally {
+      backend.stop();
+      await fsp.rm(directory, { recursive: true, force: true });
+    }
+  }, 60000);
+
+  test("voice activity produces the same time-based gain in preview and FFmpeg", async () => {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-ducking-"));
+    const backend = await startBackend(directory);
+    try {
+      const ffmpeg = resolveFfmpegPath();
+      const voice = path.join(directory, "voice.wav");
+      await execFileAsync(ffmpeg, [
+        "-v", "error", "-f", "lavfi", "-i",
+        "aevalsrc=if(between(t\\,1\\,1.65)+between(t\\,2.8\\,3.6)\\,0.35\\,0)*sin(2*PI*500*t):s=48000",
+        "-t", "5", "-c:a", "pcm_s16le", voice,
+      ]);
+      const service = new MotionWorkspaceService(directory, path.resolve("public/workspace/timeline.json"), {
+        goBackend: backend.motion,
+      });
+      const asset = await service.importLocalMedia(voice);
+      const timeline = TimelineSchema.parse({
+        title: "人声音轨避让夹具", durationSec: 6,
+        audioTracks: [
+          { id: "voice", role: "voice", src: asset.url, start: 1, end: 5, sourceStart: 0.5, volume: 1 },
+          { id: "music", role: "bgm", src: "/__motion/bgm/tech-pulse?duration=6", start: 0, end: 6, volume: 0.3 },
+        ],
+      });
+      const plan = await service.prepareTimelineDucking(timeline);
+      expect(plan?.unresolved).toBe(0);
+      expect(plan?.ranges).toHaveLength(2);
+      expect(plan?.ranges[0].start).toBeCloseTo(1.5, 1);
+      expect(plan?.ranges[1].start).toBeCloseTo(3.3, 1);
+      expect(duckingGain(plan, 1.7)).toBeCloseTo(0.35, 4);
+      expect(duckingGain(plan, 2.7)).toBe(1);
+      expect(duckingGain(plan, 4.8)).toBe(1);
+
+      const music = path.join(directory, "filter.wav");
+      if (!plan?.filter) throw new Error("Expected an FFmpeg gain envelope");
+      await execFileAsync(ffmpeg, [
+        "-v", "error", "-f", "lavfi", "-i", "sine=f=220:r=48000", "-t", "6", "-af", plan.filter, "-c:a", "pcm_s16le", music,
+      ]);
+      const rms = async (start: number) => {
+        const { stdout } = await execFileAsync(ffmpeg, [
+          "-v", "error", "-ss", String(start), "-i", music, "-t", "0.15", "-f", "f32le", "pipe:1",
+        ], { encoding: "buffer" });
+        let sum = 0;
+        for (let byte = 0; byte < stdout.length; byte += 4) sum += stdout.readFloatLE(byte) ** 2;
+        return Math.sqrt(sum / (stdout.length / 4));
+      };
+      expect((await rms(1.7)) / (await rms(2.7))).toBeCloseTo(duckingGain(plan, 1.7), 2);
+      expect((await rms(3.55)) / (await rms(4.8))).toBeCloseTo(duckingGain(plan, 3.55), 2);
+      expect(await service.prepareTimelineDucking({ ...timeline, audioDucking: false })).toBeUndefined();
+      const absent = await backend.motion.prepareDucking([{ ...duckingVoices(timeline)[0], src: "/unknown.wav" }]);
+      expect(absent).toMatchObject({ unresolved: 1, ranges: [] });
+
+      await service.writeTimeline(timeline);
+      const active = await service.readTimeline();
+      const off = await service.handleDirectorChat({ prompt: "关闭人声避让" });
+      const saved = await service.applyMep(off.batch, active.tag);
+      expect(saved.timeline?.audioDucking).toBe(false);
+      const next = await service.readTimeline();
+      const on = await service.handleDirectorChat({ prompt: "降低对白期间配乐" });
+      expect((await service.applyMep(on.batch, next.tag)).timeline?.audioDucking).toBe(true);
     } finally {
       backend.stop();
       await fsp.rm(directory, { recursive: true, force: true });
