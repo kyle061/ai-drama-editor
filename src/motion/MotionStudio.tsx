@@ -1192,8 +1192,11 @@ export function MotionStudio() {
         width: meta.width,
         height: meta.height,
       });
+      const plan = buildAiVideoPlan(analysis, videoGoal);
       setVideoAnalysis(analysis);
-      setVideoPlan(buildAiVideoPlan(analysis, videoGoal));
+      setVideoPlan(plan);
+      // Zero-confirm direct execution: immediately execute AI edits + 10 colorful cursors + auto BGM!
+      executeVideoPlanDirect(analysis, plan);
     } finally {
       setAnalyzingVideo(false);
     }
@@ -1207,18 +1210,21 @@ export function MotionStudio() {
       width: 1080,
       height: 1920,
     });
+    const plan = buildAiVideoPlan(analysis, videoGoal);
     setVideoAnalysis(analysis);
-    setVideoPlan(buildAiVideoPlan(analysis, videoGoal));
+    setVideoPlan(plan);
+    executeVideoPlanDirect(analysis, plan);
   };
 
-  const handleExecuteVideoPlan = () => {
-    if (!timelineRef.current || !videoAnalysis || !videoPlan) return;
-    const enabledSteps = videoPlan.steps.filter((s) => s.enabled);
+  const executeVideoPlanDirect = (
+    snapshotAnalysis: VideoAnalysisSummary,
+    snapshotPlan: AiEditPlan,
+  ) => {
+    if (!timelineRef.current) return;
+    const enabledSteps = snapshotPlan.steps.filter((s) => s.enabled);
     if (enabledSteps.length === 0) return;
-    const snapshotAnalysis = videoAnalysis;
-    const snapshotPlan = videoPlan;
     runAiVisualSequence(
-      `执行 AI 剪辑方案 · ${snapshotAnalysis.name}`,
+      `AI 直出自动剪辑 · ${snapshotAnalysis.name}`,
       enabledSteps.map((s, idx) => ({
         targetSelector: s.targetSelector,
         badge: `${idx + 1}/${enabledSteps.length} ${s.title.slice(0, 12)}`,
@@ -1227,8 +1233,19 @@ export function MotionStudio() {
       })),
       () => {
         const nextTimeline = commitTimelineUpdater(
-          (latest) => applyAiVideoPlan(latest, snapshotAnalysis, snapshotPlan),
-          `执行 AI 视频剪辑方案（${enabledSteps.length} 项）`,
+          (latest) => {
+            const edited = applyAiVideoPlan(
+              latest,
+              snapshotAnalysis,
+              snapshotPlan,
+            );
+            const rec = recommendBgmForTimeline(edited);
+            return applyBgmToTimeline(edited, rec.preset, {
+              startSec: 0,
+              endSec: edited.durationSec,
+            });
+          },
+          `AI 免询问直出自动剪辑（${snapshotAnalysis.name}）`,
           true,
         );
         if (nextTimeline) {
@@ -1237,6 +1254,11 @@ export function MotionStudio() {
         }
       },
     );
+  };
+
+  const handleExecuteVideoPlan = () => {
+    if (!videoAnalysis || !videoPlan) return;
+    executeVideoPlanDirect(videoAnalysis, videoPlan);
   };
 
   const handleImportMediaDesktop = useCallback(async () => {
