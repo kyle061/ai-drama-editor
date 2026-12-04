@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { OpeningMusicPlanSchema } from "../shared/mepProtocol.js";
 import type { MotionTimeline } from "./schema.js";
 import type { VersionTarget } from "./versions.js";
 
@@ -38,7 +40,14 @@ export interface RenderQualityReport {
   durationMs: number;
   hasAudio: boolean;
   audio?: { integratedLufs: number | null; truePeakDbtp: number | null };
-  findings: Array<{ code: string; message: string; startMs?: number; endMs?: number; gainDb?: number }>;
+  findings: Array<{
+    code: string;
+    message: string;
+    startMs?: number;
+    endMs?: number;
+    gainDb?: number;
+    openingMusic?: z.infer<typeof OpeningMusicPlanSchema>;
+  }>;
   findingsTruncated: boolean;
   captionReview?: { requested: number; captured: number; scanned: number };
   scope: string;

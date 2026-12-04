@@ -993,6 +993,15 @@ export class MotionWorkspaceService {
       receipt.durationAfterSec = preview.durationAfterSec;
       receipt.projectId = projectId;
       const batch = MepBatchRequestSchema.parse(rawBatch);
+      if (batch.ops.some((op) => op.op === "addOpeningMusic") && (!timelineTag || !expectedProjectId)) {
+        return {
+          ok: false,
+          preview: {
+            ...preview, ok: false, conflict: true, nextRevision: audit.revision, nextTimeline: undefined,
+            error: "请从当前工程的试渲染报告添加片头配乐。",
+          },
+        };
+      }
       const sourcePlan = batch.ops.find((op) =>
         op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights" || op.op === "snapBeatCuts");
       if (sourcePlan) {

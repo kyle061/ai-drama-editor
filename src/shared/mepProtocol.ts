@@ -51,6 +51,17 @@ export type DirectorAgentRole = z.infer<typeof DirectorAgentRoleSchema>;
 
 const WordAnchorEditSchema = WordAnchorSchema.omit({ status: true });
 
+export const OpeningMusicPlanSchema = z.object({
+  presetId: z.string().min(1),
+  end: z.number().min(0.8).max(180),
+  sourceDurationSec: z.number().min(2).max(180),
+  volume: z.number().positive().max(1),
+  fadeInSec: z.number().positive().max(0.4),
+  fadeOutSec: z.number().positive().max(0.4),
+}).refine((plan) => plan.sourceDurationSec >= plan.end && plan.fadeInSec + plan.fadeOutSec < plan.end, {
+  message: "片头配乐的素材时长或淡入淡出设置无效",
+});
+
 export const MepOpSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("addClip"),
@@ -180,6 +191,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     presetId: z.string().min(1),
     volume: z.number().finite().min(0).max(1.5).optional(),
   }),
+  OpeningMusicPlanSchema.safeExtend({ op: z.literal("addOpeningMusic") }),
   z.object({
     op: z.literal("setAudioDucking"),
     enabled: z.boolean(),
@@ -706,6 +718,23 @@ export function previewMepBatch(
           });
           break;
         }
+        case "addOpeningMusic": {
+          assertUnlocked("audio", "添加片头配乐");
+          const preset = BGM_LIBRARY.find((item) => item.id === op.presetId);
+          if (!preset || op.end >= draft.durationSec) throw new Error("片头配乐超出工程时长或预设不可用");
+          const id = `bgm_opening_${currentRevision + 1}_${opIndex}`;
+          if (draft.audioTracks.some((item) => item.id === id)) throw new Error("片头配乐已存在");
+          draft.audioTracks.push({
+            id, src: `/__motion/bgm/${encodeURIComponent(preset.id)}?duration=${op.sourceDurationSec}`,
+            label: `片头配乐 · ${preset.name}`, role: "bgm", start: 0, end: op.end,
+            volume: op.volume, fadeInSec: op.fadeInSec, fadeOutSec: op.fadeOutSec, lufsTarget: -16,
+          });
+          changes.push({
+            opIndex, op: op.op, targetId: id, atSec: 0,
+            description: `0–${op.end} 秒已加入「${preset.name}」片头配乐`,
+          });
+          break;
+        }
         case "setAudioDucking": {
           assertUnlocked("audio", "调整人声避让");
           draft.audioDucking = op.enabled;
@@ -1001,7 +1030,8 @@ export function undoSingleMepOp(
       if (
         (change.op === "setTheme" && nc.op === "setTheme") ||
         (change.op === "setCanvas" && nc.op === "setCanvas") ||
-        (change.op === "setBgm" && nc.op === "setBgm") ||
+        (change.op === "setBgm" && (nc.op === "setBgm" || nc.op === "addOpeningMusic")) ||
+        (change.op === "addOpeningMusic" && nc.op === "setBgm") ||
         (change.op === "setAudioDucking" && nc.op === "setAudioDucking")
       ) {
         return {
@@ -1026,7 +1056,7 @@ export function undoSingleMepOp(
   if (["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) && locks?.subtitle) {
     return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
   }
-  if (["setBgm", "setAudioVolume", "setAudioDucking", "setMixGain"].includes(change.op) && locks?.audio) {
+  if (["setBgm", "addOpeningMusic", "setAudioVolume", "setAudioDucking", "setMixGain"].includes(change.op) && locks?.audio) {
     return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
   }
 
@@ -1125,6 +1155,13 @@ export function undoSingleMepOp(
         ...before.audioTracks.filter((a) => a.role === "bgm"),
       ];
       break;
+    case "addOpeningMusic": {
+      if (!tid || !draft.audioTracks.some((item) => item.id === tid)) {
+        return { ok: false, error: "该片头配乐已移除" };
+      }
+      draft.audioTracks = draft.audioTracks.filter((item) => item.id !== tid);
+      break;
+    }
     case "setAudioDucking":
       draft.audioDucking = before.audioDucking;
       break;

@@ -31,6 +31,7 @@ import {
   previewMepBatch,
   type DirectorAgentRole,
   type MepBatchRequest,
+  type MepOperation,
   type MepPreviewResult,
 } from "../../shared/mepProtocol";
 
@@ -50,6 +51,21 @@ interface ChatMessage {
   qcFindings?: QcFinding[];
   qcRecheck?: string;
   inspection?: ProjectInspection;
+}
+
+type InspectionFinding = ProjectInspection["quality"]["findings"][number];
+
+function audioRepairOp(finding: InspectionFinding, duration: number): MepOperation | undefined {
+  if (finding.code === "audio_quiet_opening" && finding.openingMusic) {
+    return { op: "addOpeningMusic", ...finding.openingMusic };
+  }
+  if (finding.code === "audio_mix_jump" &&
+      finding.startMs !== undefined && finding.endMs !== undefined && finding.gainDb !== undefined) {
+    return {
+      op: "setMixGain", start: finding.startMs / 1000,
+      end: Math.min(duration, finding.endMs / 1000), decibels: finding.gainDb,
+    };
+  }
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -285,10 +301,25 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const handleSend = async (command = promptInput) => {
     const text = command.trim();
     if (!text || activeRequest.current || selectionError) return;
+    const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
+    const addOpeningMusic = /^(?:请\s*)?(?:(?:给|为)片头(?:加上?|添加)配乐|片头(?:也)?(?:加上?|添加)配乐|(?:加上?|添加)片头配乐)[。！!]?$/;
+    const repairBoth = /^(?:请\s*)?(?:两项都改|同时添加配乐并降低偏响区间)[。！!]?$/;
+    const both = repairBoth.test(text);
+    if (both || addOpeningMusic.test(text)) {
+      const inspection = [...messages].reverse().find((message) => message.inspection)?.inspection;
+      const findings = inspection?.quality.findings.filter((finding) =>
+        finding.openingMusic || (both && finding.code === "audio_mix_jump" && finding.gainDb !== undefined));
+      if (!inspection || !findings?.some((finding) => finding.openingMusic) ||
+          (both && !findings.some((finding) => finding.code === "audio_mix_jump"))) {
+        setSendError("请先用试渲染自查定位要修复的音频问题。");
+        return;
+      }
+      await handleAudioRepair(inspection, findings, userMsg);
+      return;
+    }
     activeRequest.current = true;
     setStage("planning");
     setSendError("");
-    const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
       if (/^(?:请\s*)?(?:试渲染自查|渲染(?:并)?检查(?:整片|全片|成片))(?:[，,]\s*先别改)?[。！!]?$/.test(text)) {
         if (!onInspectProject) throw new Error("请在 ClipForge 桌面版试渲染。");
@@ -384,47 +415,48 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     }
   };
 
-  const handleMixRepair = async (
+  const handleAudioRepair = async (
     inspection: ProjectInspection,
-    finding: ProjectInspection["quality"]["findings"][number],
+    findings: InspectionFinding[],
+    userMessage?: ChatMessage,
   ) => {
-    if (activeRequest.current || !onInspectProject ||
-        finding.startMs === undefined || finding.endMs === undefined || finding.gainDb === undefined) return;
+    if (activeRequest.current || !onInspectProject) return;
+    const ops = findings.flatMap((finding) => audioRepairOp(finding, timeline.durationSec) ?? []);
+    if (!ops.length) return;
     activeRequest.current = true;
     setStage("saving");
     setSendError("");
-    const start = finding.startMs / 1000;
-    const end = Math.min(timeline.durationSec, finding.endMs / 1000);
     const batch: MepBatchRequest = {
-      protocolVersion: "mep/1.0", baseRevision: revision, agentRole: activeAgent,
-      reason: "按试渲染报告降低成片音量",
-      ops: [{ op: "setMixGain", start, end, decibels: finding.gainDb }],
+      protocolVersion: "mep/1.0", baseRevision: revision, agentRole: "qc",
+      reason: "按试渲染报告修复音频", ops,
     };
     try {
       const scopeError = directorBatchScopeError(timeline, selection, batch);
       if (scopeError) throw new Error(scopeError);
       const preview = previewMepBatch(timeline, revision, batch);
-      if (!preview.ok) throw new Error(preview.error || "无法调整这段成片音量。");
+      if (!preview.ok) throw new Error(preview.error || "无法应用音频修复。");
       await onApplyMepBatch(batch, preview, timeline, inspection.target);
       const response: ChatMessage = {
-        id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent, batch, preview,
-        source: "本地规则", text: `${preview.changes[0].description}。已保存，可一次撤销。`,
+        id: crypto.randomUUID(), sender: "agent", agentRole: "qc", batch, preview,
+        source: "本地规则", text: "音频修复已保存，可一次撤销。",
       };
-      setMessages((prev) => [...prev.slice(-14), response]);
+      if (userMessage) setPromptInput("");
+      setMessages((prev) => [...prev.slice(-14), ...(userMessage ? [userMessage] : []), response]);
       setStage("inspecting");
       try {
         const after = await onInspectProject();
-        const remaining = after.quality.findings.filter((entry) =>
-          entry.code === "audio_mix_jump" && (entry.startMs ?? Infinity) < end * 1000 && (entry.endMs ?? 0) > start * 1000);
+        const remaining = after.quality.findings.some((entry) => findings.some((before) =>
+          entry.code === before.code && (entry.startMs ?? Infinity) < (before.endMs ?? 0) &&
+          (entry.endMs ?? 0) > (before.startMs ?? Infinity)));
         setMessages((prev) => prev.map((message) => message.id === response.id ? {
           ...message, inspection: after,
-          qcRecheck: remaining.length ? "复查后该区间仍有音量差异，请定位试听。" : "复查后该区间没有音量突变提示。",
+          qcRecheck: remaining ? "复查仍有对应的音频提醒，请定位试听。" : "复查后，本次修复对应的音频提醒已消失。",
         } : message));
       } catch (cause) {
         setSendError(cause instanceof Error ? `复查未完成。${cause.message}` : "复查未完成。");
       }
     } catch (cause) {
-      setSendError(cause instanceof Error ? cause.message : "无法降低这段成片音量。");
+      setSendError(cause instanceof Error ? cause.message : "无法应用音频修复。");
     } finally {
       activeRequest.current = false;
       setStage(null);
@@ -674,6 +706,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 <ul className="director-mep-changes">
                   {msg.inspection.quality.findings.map((finding, i) => {
                     const start = finding.startMs;
+                    const repair = audioRepairOp(finding, timeline.durationSec);
                     return (
                       <li key={`${finding.code}-${start ?? i}`}>
                         <span>{finding.message}</span>
@@ -683,17 +716,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                             {finding.endMs !== undefined ? `–${(finding.endMs / 1000).toFixed(2)}` : ""} 秒
                           </button>
                         )}
-                        {finding.gainDb !== undefined && msg.inspection && (
+                        {(repair?.op === "addOpeningMusic" || repair?.op === "setMixGain") && (
                           <button type="button" className="button subtle small"
                             disabled={Boolean(stage || selectionError || timeline.lockedTracks?.audio)}
-                            onClick={() => void handleMixRepair(msg.inspection!, finding)}>
-                            降低 {-finding.gainDb} dB
+                            onClick={() => void handleAudioRepair(msg.inspection!, [finding])}>
+                            {repair.op === "addOpeningMusic" ? "添加片头配乐" : `降低 ${-repair.decibels} dB`}
                           </button>
                         )}
                       </li>
                     );
                   })}
                 </ul>
+                {msg.inspection.quality.findings.some((finding) => finding.openingMusic) &&
+                  msg.inspection.quality.findings.some((finding) => finding.code === "audio_mix_jump" && finding.gainDb !== undefined) && (
+                    <button type="button" className="button subtle small"
+                      disabled={Boolean(stage || selectionError || timeline.lockedTracks?.audio)}
+                      onClick={() => void handleAudioRepair(msg.inspection!, msg.inspection!.quality.findings.filter(
+                        (finding) => audioRepairOp(finding, timeline.durationSec),
+                      ))}>
+                      同时添加配乐并降低偏响区间
+                    </button>
+                  )}
               </details>
             )}
             {msg.qcFindings && msg.qcFindings.length > 0 && (

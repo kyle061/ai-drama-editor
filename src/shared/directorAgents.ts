@@ -331,6 +331,8 @@ export function directorBatchScopeError(
       }
       case "setMixGain":
         return containsSpan(bounds, op);
+      case "addOpeningMusic":
+        return containsSpan(bounds, { start: 0, end: op.end });
       case "keepSemanticHighlights":
         return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
           containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));

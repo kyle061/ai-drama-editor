@@ -19,12 +19,13 @@ import (
 
 // Quality findings are measurements or review candidates, never automatic edits.
 type QualityFinding struct {
-	Code     string   `json:"code"`
-	Severity string   `json:"severity"`
-	Message  string   `json:"message"`
-	StartMS  *float64 `json:"startMs,omitempty"`
-	EndMS    *float64 `json:"endMs,omitempty"`
-	GainDB   *float64 `json:"gainDb,omitempty"`
+	Code         string            `json:"code"`
+	Severity     string            `json:"severity"`
+	Message      string            `json:"message"`
+	StartMS      *float64          `json:"startMs,omitempty"`
+	EndMS        *float64          `json:"endMs,omitempty"`
+	GainDB       *float64          `json:"gainDb,omitempty"`
+	OpeningMusic *OpeningMusicPlan `json:"openingMusic,omitempty"`
 }
 type QualityReport struct {
 	Type               string                 `json:"type"`
@@ -244,6 +245,7 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 					Code: "audio_quiet_opening", Severity: "warning",
 					Message: "片头声音低于 −50 dBFS，随后才起声。请试听是否需要调整入场。",
 					StartMS: &start, EndMS: &end,
+					OpeningMusic: openingMusicPlan(end, spec),
 				})
 			}
 		}
