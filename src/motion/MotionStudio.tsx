@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -76,10 +78,10 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { mergeCaptionTranscription } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
+import { preferredMotionProps, type WorkspacePreferences } from "./stylePreferences";
 import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
 import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
 import { applyCanvasOverlayEdit, type CanvasOverlayEdit } from "./canvasOverlayActions";
-import { ProjectPackagesPanel } from "./panels/ProjectPackagesPanel";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
   readVersionResponse,
@@ -160,11 +162,10 @@ interface SavedProjectEntry {
   timeline: MotionTimeline;
 }
 
-interface WorkspacePreferences {
-  defaultTheme: MotionTheme;
-  defaultAccentColor: string;
-  defaultFontFamily: "sf-pro" | "pingfang" | "serif" | "mono";
-}
+const WorkspacePreferencesPanel = lazy(() => import("./panels/WorkspacePreferencesPanel"));
+const ProjectPackagesPanel = lazy(() => import("./panels/ProjectPackagesPanel").then(({ ProjectPackagesPanel }) => ({
+  default: ProjectPackagesPanel,
+})));
 
 const PROJECTS_STORAGE_KEY = "ai-motion-studio:projects-v1";
 const PREFS_STORAGE_KEY = "ai-motion-studio:prefs-v1";
@@ -1699,6 +1700,7 @@ export function MotionStudio() {
     const lastEnd = timeline.motionTrack.length
       ? Math.max(...timeline.motionTrack.map((c) => c.end))
       : 0;
+    const props = defaultPropsFor(type);
     const start = Number(lastEnd.toFixed(2));
     const end = Number((start + 3.5).toFixed(2));
     const newClip = {
@@ -1708,7 +1710,7 @@ export function MotionStudio() {
       end,
       component: type,
       sfx: { name: "pop" as const, offsetMs: 0, volume: 0.85 },
-      props: defaultPropsFor(type),
+      props: { ...props, ...preferredMotionProps(props, timeline.stylePreferences) },
     } as MotionClip;
     const next: MotionTimeline = {
       ...timeline,
@@ -2291,7 +2293,7 @@ export function MotionStudio() {
     }
   };
 
-  const handleSwitchDiskProject = useCallback(async (projectId: string) => {
+  const openDiskProject = useCallback(async (action: { id: string } | { title: string; timeline: MotionTimeline }) => {
     if (applyingProposalRef.current) return;
     applyingProposalRef.current = true;
     try {
@@ -2301,10 +2303,11 @@ export function MotionStudio() {
       if (savedTimelineRef.current !== timelineRef.current) {
         throw new Error("当前工程尚未保存，请先保存再切换工程。");
       }
-      const res = await fetch("/__motion/projects/switch", {
+      const endpoint = "id" in action ? "/__motion/projects/switch" : "/__motion/projects";
+      const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId }),
+        body: JSON.stringify(action),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "工程切换失败。");
@@ -2319,16 +2322,19 @@ export function MotionStudio() {
       setCurrentTime(0);
       setSyncStatus("synced");
       setSelectedId(next.motionTrack[0]?.id || next.mediaTrack[0]?.id || "");
-      setActiveDiskProjectId(projectId);
-      if (Number.isFinite(data.mtimeMs)) lastMtimeRef.current = data.mtimeMs;
+      setActiveDiskProjectId(data.index.activeProjectId);
+      lastMtimeRef.current = data.mtimeMs || Date.now();
       if (Array.isArray(data.index?.projects)) setDiskProjects(data.index.projects);
       setShowProjectsModal(false);
     } catch (error) {
       setProjectError(error instanceof Error ? error.message : "工程切换失败。");
+      setShowProjectsModal(true);
     } finally {
       applyingProposalRef.current = false;
     }
   }, [flushPersistTimeline]);
+
+  const handleSwitchDiskProject = useCallback((id: string) => openDiskProject({ id }), [openDiskProject]);
 
   const handleRunBatchExportJob = useCallback(
     async (job: BatchQueueJob): Promise<{ ok: boolean; error?: string }> => {
@@ -2526,8 +2532,14 @@ export function MotionStudio() {
     [],
   );
 
-  const handleNewBlankProject = useCallback(() => {
-    const blank: MotionTimeline = {
+  const workspaceStylePreferences = {
+    accentColor: workspacePrefs.defaultAccentColor,
+    fontFamily: workspacePrefs.defaultFontFamily,
+    notes: workspacePrefs.notes?.trim() || undefined,
+  };
+
+  const handleNewBlankProject = () => {
+    const blank = TimelineSchema.parse({
       version: "1.0",
       title: `未命名工程 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`,
       width: 1080,
@@ -2535,16 +2547,10 @@ export function MotionStudio() {
       fps: 30,
       durationSec: 10,
       theme: workspacePrefs.defaultTheme,
-      audioTracks: [],
-      mediaTrack: [],
-      subtitleTrack: [],
-      motionTrack: [],
-    };
-    commitTimeline(blank, "新建空白工程（继承工作区偏好）", true);
-    setRevision((r) => r + 1);
-    setSelectedId("");
-    setCurrentTime(0);
-  }, [commitTimeline, workspacePrefs]);
+      stylePreferences: workspaceStylePreferences,
+    });
+    void openDiskProject({ title: blank.title, timeline: blank });
+  };
 
   const handleExportCoverPng = useCallback(async (current: MotionTimeline, at: number) => {
     setCoverError("");
@@ -4751,7 +4757,7 @@ export function MotionStudio() {
 
       {showProjectsModal && (
         <Modal
-          title="项目列表与工作区偏好 (F01 / F12)"
+          title="项目与工作区偏好"
           onClose={() => setShowProjectsModal(false)}
           className="studio-export-dialog"
         >
@@ -4769,20 +4775,19 @@ export function MotionStudio() {
                 <button
                   type="button"
                   className="button primary small"
-                  onClick={() => {
-                    handleNewBlankProject();
-                    setShowProjectsModal(false);
-                  }}
+                  onClick={handleNewBlankProject}
                 >
                   <Plus size={12} /> 新建空白项目
                 </button>
               </div>
             </div>
-            <ProjectPackagesPanel
-              getSavedTarget={getSavedTimelineTarget}
-              onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
-              onOpen={(id) => void handleSwitchDiskProject(id)}
-            />
+            <Suspense fallback={null}>
+              <ProjectPackagesPanel
+                getSavedTarget={getSavedTimelineTarget}
+                onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
+                onOpen={(id) => void handleSwitchDiskProject(id)}
+              />
+            </Suspense>
             <div className="projects-list">
               {diskProjects.length > 0 &&
                 diskProjects.map((dp) => (
@@ -4832,39 +4837,29 @@ export function MotionStudio() {
                 </div>
               ))}
             </div>
-            <div className="workspace-prefs-card">
-              <strong>工作区全局偏好（新建项目自动继承，单项目可覆盖）</strong>
-              <div className="property-grid">
-                <label>
-                  默认主题
-                  <select
-                    value={workspacePrefs.defaultTheme}
-                    onChange={(e) =>
-                      handleUpdateWorkspacePrefs({
-                        defaultTheme: e.target.value as MotionTheme,
-                      })
-                    }
-                  >
-                    <option value="apple-pro-dark">Apple Pro Dark</option>
-                    <option value="midnight-cyan">Midnight Cyan</option>
-                    <option value="liquid-glass">Liquid Glass</option>
-                    <option value="editorial-light">Editorial Light</option>
-                  </select>
-                </label>
-                <label>
-                  默认强调色
-                  <input
-                    type="color"
-                    value={workspacePrefs.defaultAccentColor}
-                    onChange={(e) =>
-                      handleUpdateWorkspacePrefs({
-                        defaultAccentColor: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-              </div>
-            </div>
+            <Suspense fallback={<p role="status">正在加载偏好…</p>}>
+              <WorkspacePreferencesPanel
+                key={activeDiskProjectId}
+                project={timeline.stylePreferences}
+                workspace={workspacePrefs}
+                onUpdateWorkspace={handleUpdateWorkspacePrefs}
+                onUpdateProject={(patch) => commitTimelineUpdater((current) => ({
+                  ...current,
+                  stylePreferences: { ...current.stylePreferences, ...patch },
+                }), "更新工程偏好")}
+                onApplyWorkspace={() => commitTimelineUpdater((current) => ({
+                  ...current,
+                  theme: workspacePrefs.defaultTheme,
+                  stylePreferences: workspaceStylePreferences,
+                }), "应用工作区偏好")}
+                onPromoteProject={() => handleUpdateWorkspacePrefs({
+                  defaultTheme: timeline.theme,
+                  defaultAccentColor: timeline.stylePreferences?.accentColor ?? workspacePrefs.defaultAccentColor,
+                  defaultFontFamily: timeline.stylePreferences?.fontFamily ?? workspacePrefs.defaultFontFamily,
+                  notes: timeline.stylePreferences?.notes,
+                })}
+              />
+            </Suspense>
           </div>
         </Modal>
       )}

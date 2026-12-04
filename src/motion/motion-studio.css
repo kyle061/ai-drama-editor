@@ -2234,6 +2234,20 @@
   gap: 8px;
   font-size: 12px;
 }
+.workspace-prefs-card > label {
+  display: grid;
+  gap: 6px;
+}
+.workspace-prefs-card textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
 
 /* Motion workbench: use the same thin divider on the monitor and timeline. */
 .studio-workspace.motion-studio-app {

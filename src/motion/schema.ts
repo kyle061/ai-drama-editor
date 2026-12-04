@@ -120,6 +120,8 @@ export const TechFlowNodeSchema = z.object({
   accentColor: z.string().optional(),
 });
 
+const MotionFontFamilySchema = z.enum(["sf-pro", "pingfang", "serif", "mono"]);
+
 export const TechFlowDiagramPropsSchema = z.object({
   headline: z.string().min(1).max(50),
   highlightKeyword: z.string().max(24).default("").optional(),
@@ -127,8 +129,7 @@ export const TechFlowDiagramPropsSchema = z.object({
   lineStyle: z.enum(["circuit", "bezier"]).default("circuit"),
   accentColor: z.string().default("#0a84ff"),
   glowColor: z.string().default("#64d2ff"),
-  fontFamily: z
-    .enum(["sf-pro", "pingfang", "serif", "mono"])
+  fontFamily: MotionFontFamilySchema
     .default("sf-pro")
     .optional(),
   strokeWidth: z.number().finite().min(1.5).max(6).default(3).optional(),
@@ -295,6 +296,11 @@ export const TimelineSchema = z.object({
   fps: z.number().int().min(15).max(120).default(30),
   durationSec: z.number().finite().positive(),
   theme: MotionThemeSchema.default("apple-pro-dark"),
+  stylePreferences: z.object({
+    accentColor: z.string().regex(/^#[a-f\d]{6}$/i).optional(),
+    fontFamily: MotionFontFamilySchema.optional(),
+    notes: z.string().max(2000).optional(),
+  }).optional(),
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
   followCaptionWords: z.boolean().optional(),
