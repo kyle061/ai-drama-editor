@@ -388,6 +388,10 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      measurePauses: (payload: import("./motionWorkspace.js").MotionPauseRequest) =>
+        request<import("./motionWorkspace.js").MotionPauseResult>("/motion/pauses", payload, 120000),
+      verifyPauseSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/pauses/verify", { sourceHashes }, 120000),
       validateMep: (payload: {
         baseRevision: number;
         currentRevision: number;

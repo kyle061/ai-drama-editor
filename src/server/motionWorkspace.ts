@@ -8,14 +8,18 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { TimelineSchema, type MotionTimeline } from "../motion/schema.js";
 import {
   applyMepBatch,
+  MepBatchRequestSchema,
   buildMepContextForExternalAi,
   previewMepBatch,
   undoSingleMepOp,
   type DirectorAgentRole,
   type MepAuditReceipt,
+  type MepBatchRequest,
+  type MepOperation,
 } from "../shared/mepProtocol.js";
 import {
   directorBatchScopeError,
+  directorPauseRange,
   directorSelectionError,
   planDirectorPrompt,
   type ChatEditScope,
@@ -31,6 +35,9 @@ import {
   type MediaProbeInfo,
   type MediaSignalQcScan,
 } from "./motionMediaProbe.js";
+
+import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
+import { originalAudioMediaId } from "../motion/linkedAudio.js";
 
 export interface MotionProjectMeta {
   id: string;
@@ -516,7 +523,28 @@ export interface MotionAiGatewayAdapter {
   safeError?(e: unknown): string;
 }
 
+
+interface PauseSpan {
+  start: number;
+  end: number;
+}
+
+export interface MotionPauseRequest {
+  scope: PauseSpan;
+  clips: Array<PauseSpan & { id: string; assetId: string; sourceStart: number }>;
+  protected: PauseSpan[];
+}
+
+export interface MotionPauseResult {
+  cuts: MeasuredPauseCut[];
+  sourceHashes: Record<string, string>;
+}
+
+type MeasuredPauseOperation = Extract<MepOperation, { op: "cutMeasuredPauses" }>;
+
 export interface MotionGoBackendAdapter {
+  measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
+  verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   syncProjectTimeline(projectId: string, timeline: MotionTimeline): Promise<unknown>;
   validateMep(payload: {
     baseRevision: number;
@@ -549,6 +577,7 @@ export class MotionWorkspaceService {
   private readonly seedTimelinePath: string;
   private readonly aiGateway?: MotionAiGatewayAdapter;
   private readonly goBackend?: MotionGoBackendAdapter;
+  private readonly pausePlanKey = crypto.randomBytes(32);
   private writeChain: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -624,6 +653,20 @@ export class MotionWorkspaceService {
     const { timeline } = await this.readTimeline();
     const audit = await this.readAuditState();
     return previewMepBatch(timeline as MotionTimeline, audit.revision, rawBatch);
+  }
+
+  private pausePlanSignature(
+    projectId: string,
+    tag: string,
+    batch: MepBatchRequest,
+    plan: Omit<MeasuredPauseOperation, "signature">,
+  ): Buffer {
+    return crypto.createHmac("sha256", this.pausePlanKey).update(JSON.stringify([
+      projectId, tag, batch.baseRevision, batch.agentRole, batch.reason,
+      plan.cuts.map(({ clipId, start, end }) => [clipId, start, end]),
+      Object.entries(plan.sourceHashes).sort(([left], [right]) => left.localeCompare(right)),
+      plan.expiresAt,
+    ])).digest();
   }
 
   async applyMep(rawBatch: unknown, timelineTag?: string) {
@@ -707,6 +750,29 @@ export class MotionWorkspaceService {
       const { preview, receipt } = applyMepBatch(current, audit.revision, rawBatch);
       if (!preview.ok || !preview.nextTimeline || !receipt) {
         return { ok: false, preview };
+      }
+      const batch = MepBatchRequestSchema.parse(rawBatch);
+      const pausePlan = batch.ops.find((op) => op.op === "cutMeasuredPauses");
+      if (pausePlan) {
+        try {
+          const projectId = (await this.readProjectsIndex()).activeProjectId;
+          if (batch.ops.length !== 1 || !timelineTag || pausePlan.expiresAt <= Date.now() ||
+              !crypto.timingSafeEqual(
+                Buffer.from(pausePlan.signature, "hex"),
+                this.pausePlanSignature(projectId, timelineTag, batch, pausePlan),
+              ) || !this.goBackend?.verifyPauseSources) {
+            throw new Error("实测停顿方案已失效，请在导演对话中重新检测。");
+          }
+          await this.goBackend.verifyPauseSources(pausePlan.sourceHashes);
+        } catch (error) {
+          return {
+            ok: false,
+            preview: {
+              ...preview, ok: false, conflict: true, nextRevision: audit.revision, nextTimeline: undefined,
+              error: error instanceof Error ? error.message : "停顿素材校验失败。",
+            },
+          };
+        }
       }
       await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`);
       await this.atomicWriteFile(
@@ -1529,6 +1595,73 @@ export class MotionWorkspaceService {
       return { ok: false, summary: selectionError, agentRole, batch: null, preview: null };
     }
 
+    const pauseRequest = directorPauseRange(timeline, selection, textPrompt);
+    if (pauseRequest) {
+      const source = "measured-audio" as const;
+      const fail = (summary: string) => ({ ok: false, source, summary, agentRole, batch: null, preview: null });
+      if ("error" in pauseRequest) return fail(pauseRequest.error);
+      if (!this.goBackend?.measurePauses || !this.goBackend.verifyPauseSources) {
+        return fail("本机原声检测服务未就绪。");
+      }
+      const scope = pauseRequest.bounds;
+      const videos = timeline.mediaTrack.filter((clip) =>
+        clip.type === "video" && clip.start < scope.end && clip.end > scope.start &&
+        (selection.scope !== "clip" || clip.id === selection.selectedClipId));
+      if (videos.length === 0) return fail("当前范围没有可检测原声的视频。");
+      const projectId = (await this.readProjectsIndex()).activeProjectId;
+      const baseline = await this.readTimeline();
+      if (JSON.stringify(TimelineSchema.parse(baseline.timeline)) !== JSON.stringify(timeline) ||
+          projectId !== (await this.readProjectsIndex()).activeProjectId) {
+        return fail("当前工程尚未保存或已更新，请重新下达指令。");
+      }
+      try {
+        const assets = new Map((await this.readAssetsIndex()).map((record) => [record.url, record.id]));
+        const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+        const { cuts, sourceHashes } = await this.goBackend.measurePauses({
+          scope,
+          clips: videos.map((clip) => ({
+            id: clip.id,
+            assetId: assets.get(clip.src) ?? "",
+            start: clip.start,
+            end: clip.end,
+            sourceStart: clip.sourceStart ?? 0,
+          })),
+          protected: [
+            ...timeline.subtitleTrack,
+            ...timeline.audioTracks.filter((audio) => audio.role !== "bgm" && !originalAudioMediaId(audio, media)),
+          ].map(({ start, end }) => ({ start, end })),
+        });
+        if (cuts.length === 0) {
+          return {
+            ok: true, noOp: true, source, agentRole, batch: null, preview: null,
+            summary: "当前范围没有可移除的长停顿，时间线保持原样。",
+          };
+        }
+        const measured = { op: "cutMeasuredPauses" as const, cuts, sourceHashes, expiresAt: Date.now() + 120_000 };
+        const batch: MepBatchRequest = {
+          protocolVersion: "mep/1.0",
+          baseRevision: audit.revision,
+          agentRole,
+          reason: "移除指定范围内的实测停顿",
+          ops: [],
+        };
+        batch.ops.push({
+          ...measured,
+          signature: this.pausePlanSignature(projectId, baseline.tag, batch, measured).toString("hex"),
+        });
+        const scopeError = directorBatchScopeError(timeline, selection, batch);
+        if (scopeError) return fail(scopeError);
+        const preview = previewMepBatch(timeline, audit.revision, batch);
+        if (!preview.ok) return fail(preview.error || "实测停顿方案校验失败。");
+        return {
+          ok: true, source, agentRole, batch, preview,
+          summary: `测得 ${cuts.length} 处可移除的停顿，精简 ${Math.abs(preview.durationDeltaSec).toFixed(2)} 秒。后续画面、原声和字幕同步前移。`,
+        };
+      } catch (error) {
+        return fail(error instanceof Error ? error.message : "原声检测失败。");
+      }
+    }
+
     // F04: Delegate to live Python/FastAPI ModelGateway when a configured text model is ready
     if (this.aiGateway) {
       const status = this.aiGateway.textTaskStatus("plan");
@@ -1560,6 +1693,14 @@ export class MotionWorkspaceService {
             batch?: unknown;
           };
           const candidateBatch = parsed.batch ?? parsed;
+          const parsedBatch = MepBatchRequestSchema.safeParse(candidateBatch);
+          if (parsedBatch.success && parsedBatch.data.ops.some((op) => op.op === "cutMeasuredPauses" ||
+              (op.op === "roughCut" && op.trimLongPauses && timeline.mediaTrack.some((clip) => clip.type === "video")))) {
+            return {
+              ok: false, summary: "实拍素材去停顿需检测原声，请发送「去除长停顿」。",
+              agentRole, batch: null, preview: null,
+            };
+          }
           const scopeError = directorBatchScopeError(timeline, selection, candidateBatch);
           if (scopeError) {
             return { ok: false, summary: scopeError, agentRole, batch: null, preview: null };
@@ -1613,6 +1754,13 @@ export class MotionWorkspaceService {
       prompt: textPrompt,
       ...selection,
     });
+    if (plan.batch?.ops.some((op) => op.op === "roughCut" && op.trimLongPauses) &&
+        timeline.mediaTrack.some((clip) => clip.type === "video")) {
+      return {
+        ok: false, summary: "实拍素材去停顿需检测原声，请单独发送「去除长停顿」。",
+        agentRole, batch: null, preview: null,
+      };
+    }
     const preview = plan.preview;
     return {
       ok: Boolean(preview?.ok),

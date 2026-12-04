@@ -1427,6 +1427,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               {timeline.audioTracks.map((audio) => (
                 <div
                   key={audio.id}
+                  title={audio.linkedMediaId ? "视频原声 · 与素材联动" : undefined}
                   className="timeline-clip"
                   style={{
                     left: audio.start * pps,

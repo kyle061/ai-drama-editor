@@ -68,6 +68,7 @@ import {
 import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
+import { assertAudioEditAllowed, AudioTrackLockedError, createVideoOriginalAudio } from "./linkedAudio";
 import { Modal } from "../ui/Modal";
 import { copyText } from "./clipboard";
 import {
@@ -285,6 +286,7 @@ export function MotionStudio() {
   const [aiScriptInput, setAiScriptInput] = useState("");
   const [aiClipPrompt, setAiClipPrompt] = useState("");
   const [aiFeedback, setAiFeedback] = useState("");
+  const [timelineEditError, setTimelineEditError] = useState("");
   const [aiVisualRun, setAiVisualRun] = useState<AiVisualRun | null>(null);
   const [videoGoal, setVideoGoal] = useState("快节奏科技口播成片");
   const autoVideoBusyRef = useRef(false);
@@ -1013,8 +1015,17 @@ export function MotionStudio() {
     ): MotionTimeline | null => {
       const current = timelineRef.current;
       if (!current || applyingProposalRef.current) return null;
-      const next = updater(current);
-      if (!next) return null;
+      let next: MotionTimeline | null;
+      try {
+        next = updater(current);
+        if (!next || next === current) return null;
+        assertAudioEditAllowed(current, next.audioTracks);
+      } catch (error) {
+        if (!(error instanceof AudioTrackLockedError)) throw error;
+        setTimelineEditError(error.message);
+        return null;
+      }
+      setTimelineEditError("");
       timelineRef.current = next;
       setHistory((h) => [...h.slice(-29), current]);
       setFuture([]);
@@ -1322,7 +1333,8 @@ export function MotionStudio() {
     });
     if (!res.ok) return;
     const data = await res.json();
-    if (data.asset) mergeMediaAssets([workspaceMediaAsset(data.asset)]);
+    const asset = data.asset ? workspaceMediaAsset(data.asset) : undefined;
+    if (asset) mergeMediaAssets([asset]);
     const isAudio = /\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(data.name);
     if (isAudio) {
       commitTimelineUpdater((latest) => ({
@@ -1345,28 +1357,25 @@ export function MotionStudio() {
       const isImg = /\.(png|jpg|jpeg|webp)$/i.test(data.name);
       commitTimelineUpdater((latest) => {
         const insertAt = Number(Math.max(0, currentTimeRef.current).toFixed(3));
-        const end = Number(Math.max(insertAt + 4, Math.min(latest.durationSec, insertAt + 4)).toFixed(3));
-        const nextMedia: MediaClip[] = [
-          ...latest.mediaTrack,
-          {
-            id: `med_${Date.now()}`,
-            type: (isImg ? "image" : "video") as "image" | "video",
-            src: data.url,
-            label: String(data.name || "media").slice(0, 60),
-            start: insertAt,
-            end,
-            sourceStart: 0,
-            opacity: 1,
-          },
-        ];
-        return {
-          ...latest,
-          mediaTrack: nextMedia,
-          durationSec: computeTimelineDurationSec(
-            { ...latest, mediaTrack: nextMedia },
-            latest.durationSec,
-          ),
+        const duration = Math.max(MIN_CLIP_DURATION_SEC, asset?.durationSec ?? 4);
+        const clip: MediaClip = {
+          id: `med_${crypto.randomUUID()}`,
+          type: isImg ? "image" : "video",
+          src: data.url,
+          label: String(data.name || "media").slice(0, 60),
+          start: insertAt,
+          end: Number((insertAt + duration).toFixed(3)),
+          sourceStart: 0,
+          opacity: 1,
         };
+        const next = {
+          ...latest,
+          mediaTrack: [...latest.mediaTrack, clip],
+          audioTracks: clip.type === "video" && asset?.hasAudio
+            ? [...latest.audioTracks, createVideoOriginalAudio(clip)]
+            : latest.audioTracks,
+        };
+        return { ...next, durationSec: computeTimelineDurationSec(next, latest.durationSec) };
       }, `导入素材 ${data.name}`, true);
     }
   }, [desktop, commitTimelineUpdater, mergeMediaAssets]);
@@ -1651,6 +1660,9 @@ export function MotionStudio() {
             setPlaying(false);
             setSelectedId(clip.id);
             setCurrentTime(clip.start);
+          } else if (change.atSec !== undefined) {
+            setPlaying(false);
+            setCurrentTime(change.atSec);
           }
         }
       } finally {
@@ -1807,49 +1819,33 @@ export function MotionStudio() {
   const handleSnapToBeats = useCallback(async () => {
     const current = timelineRef.current;
     if (!current) return;
-    const bgmTrack =
-      current.audioTracks.find((a) => a.role === "bgm" && !a.muted) ||
-      current.audioTracks.find((a) => !a.muted);
+    const bgmTrack = current.audioTracks.find((track) => track.role === "bgm" && !track.muted);
     if (!bgmTrack) {
-      setAiFeedback("请先添加一条 BGM 或音频轨道再执行音乐节拍检测。");
+      setTimelineEditError("请先添加可用的背景音乐。");
       return;
     }
     try {
-      const res = await fetch("/__motion/audio/beats", {
+      const response = await fetch("/__motion/audio/beats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ src: bgmTrack.src }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        const beats: number[] = Array.isArray(data.beats) ? data.beats : [];
-        setBeatsSec(beats);
-        if (beats.length > 0) {
-          const snapped = snapTimelineCutsToBeats(current, beats, 0.3);
-          if (snapped.snappedCount > 0) {
-            commitTimeline(
-              snapped.timeline,
-              `按 ${data.bpm || 120} BPM 节拍对齐 ${snapped.snappedCount} 处切点`,
-              true,
-            );
-          }
-          setAiFeedback(
-            `已检测 ${data.bpm || "未知"} BPM（${beats.length} 个鼓点），对齐了 ${snapped.snappedCount} 处镜头切点`,
-          );
-          return;
-        }
-      }
-    } catch {
-      // Fallback: deterministic 120 BPM beat grid in browser preview mode
-    }
-    const syntheticBeats: number[] = [];
-    for (let t = 0.5; t < current.durationSec; t += 0.5) {
-      syntheticBeats.push(Number(t.toFixed(2)));
-    }
-    setBeatsSec(syntheticBeats);
-    const snapped = snapTimelineCutsToBeats(current, syntheticBeats, 0.25);
-    if (snapped.snappedCount > 0) {
-      commitTimeline(snapped.timeline, `按 120 BPM 节拍网格对齐 ${snapped.snappedCount} 处切点`, true);
+      if (!response.ok) throw new Error("音乐节拍检测失败，请检查素材。");
+      const data = await response.json();
+      const sourceStart = bgmTrack.sourceStart ?? 0;
+      const sourceBeats: unknown[] = Array.isArray(data.beats) ? data.beats : [];
+      const beats = sourceBeats
+        .filter((beat): beat is number => typeof beat === "number" && Number.isFinite(beat))
+        .map((beat) => bgmTrack.start + beat - sourceStart)
+        .filter((beat) => beat >= bgmTrack.start && beat < bgmTrack.end);
+      if (timelineRef.current !== current) throw new Error("检测期间工程已更新，请重新检测节拍。");
+      setBeatsSec(beats);
+      if (!beats.length) throw new Error("此配乐未检测到可用节拍。");
+      const snapped = snapTimelineCutsToBeats(current, beats, 0.3);
+      if (!snapped.snappedCount) throw new Error("已检测节拍，附近没有可以调整的切点。");
+      commitTimeline(snapped.timeline, `对齐 ${snapped.snappedCount} 处实测节拍`, true);
+    } catch (error) {
+      setTimelineEditError(error instanceof Error ? error.message : "节拍检测失败。");
     }
   }, [commitTimeline]);
 
@@ -2264,30 +2260,26 @@ export function MotionStudio() {
         const lastEnd = latest.mediaTrack.length
           ? Math.max(...latest.mediaTrack.map((m) => m.end))
           : 0;
-        const dur = Math.max(1, asset.durationSec ?? 4);
+        const dur = Math.max(MIN_CLIP_DURATION_SEC, asset.durationSec ?? 4);
         const start = Number(lastEnd.toFixed(3));
-        const end = Number((start + dur).toFixed(3));
-        const nextMedia: MediaClip[] = [
-          ...latest.mediaTrack,
-          {
-            id: `med_${Date.now().toString(36)}`,
-            type: asset.kind === "image" ? "image" : "video",
-            src: asset.src,
-            label: asset.name.slice(0, 60),
-            start,
-            end,
-            sourceStart: 0,
-            opacity: 1,
-          },
-        ];
-        return {
-          ...latest,
-          mediaTrack: nextMedia,
-          durationSec: computeTimelineDurationSec(
-            { ...latest, mediaTrack: nextMedia },
-            latest.durationSec,
-          ),
+        const clip: MediaClip = {
+          id: `med_${crypto.randomUUID()}`,
+          type: asset.kind === "image" ? "image" : "video",
+          src: asset.src,
+          label: asset.name.slice(0, 60),
+          start,
+          end: Number((start + dur).toFixed(3)),
+          sourceStart: 0,
+          opacity: 1,
         };
+        const next = {
+          ...latest,
+          mediaTrack: [...latest.mediaTrack, clip],
+          audioTracks: clip.type === "video" && asset.hasAudio
+            ? [...latest.audioTracks, createVideoOriginalAudio(clip)]
+            : latest.audioTracks,
+        };
+        return { ...next, durationSec: computeTimelineDurationSec(next, latest.durationSec) };
       }, `添加素材「${asset.name}」至时间线`, true);
     },
     [commitTimelineUpdater],
@@ -2647,18 +2639,7 @@ export function MotionStudio() {
             pauseThresholdSec: 0.8,
             maxPauseSec: 0.35,
           });
-          const packedMotion = packClipsSeamlessly(res.nextTimeline.motionTrack);
-          const packedMedia = packClipsSeamlessly(res.nextTimeline.mediaTrack);
-          return {
-            ...res.nextTimeline,
-            motionTrack: packedMotion,
-            mediaTrack: packedMedia,
-            durationSec: computeTimelineDurationSec({
-              ...res.nextTimeline,
-              motionTrack: packedMotion,
-              mediaTrack: packedMedia,
-            }),
-          };
+          return packAllTracks(res.nextTimeline);
         }, `AI 一键去语气词并无缝衔接（精简 ${preview.savedSec.toFixed(1)}s）`, true);
         setExcludedCueIds([]);
       },
@@ -3837,6 +3818,12 @@ export function MotionStudio() {
             />
           </div>
 
+          {timelineEditError && (
+            <div className="motion-edit-error" role="alert">
+              {timelineEditError}
+              <button className="button subtle small" type="button" onClick={() => setTimelineEditError("")}>关闭</button>
+            </div>
+          )}
           <MotionTimelineBar
             timeline={timeline}
             currentTimeSec={currentTime}

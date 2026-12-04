@@ -9,6 +9,8 @@ import {
   packClipsSeamlessly,
 } from "../shared/motionMagnetic.js";
 
+import { originalAudioMediaId, retimeUnlockedLinkedAudio } from "./linkedAudio.js";
+
 export function computeTimelineDurationSec(
   timeline: Pick<
     MotionTimeline,
@@ -154,23 +156,25 @@ export function trimMotionClip(
   };
 }
 
+function updateMediaTrack(
+  timeline: MotionTimeline,
+  mediaTrack: MediaClip[],
+  floor: number,
+  parts?: ReadonlyMap<string, readonly MediaClip[]>,
+): MotionTimeline {
+  const audioTracks = retimeUnlockedLinkedAudio(timeline, mediaTrack, parts);
+  const next = { ...timeline, mediaTrack, audioTracks };
+  return { ...next, durationSec: computeTimelineDurationSec(next, floor) };
+}
+
 export function packAllTracks(timeline: MotionTimeline): MotionTimeline {
-  const packedMotion = packClipsSeamlessly(
-    [...timeline.motionTrack].sort((a, b) => a.start - b.start),
-  );
-  const packedMedia = packClipsSeamlessly(
-    [...timeline.mediaTrack].sort((a, b) => a.start - b.start),
-  );
-  return {
-    ...timeline,
-    motionTrack: packedMotion,
-    mediaTrack: packedMedia,
-    durationSec: computeTimelineDurationSec({
-      ...timeline,
-      motionTrack: packedMotion,
-      mediaTrack: packedMedia,
-    }),
-  };
+  const motionTrack = timeline.lockedTracks?.motion
+    ? timeline.motionTrack
+    : packClipsSeamlessly([...timeline.motionTrack].sort((a, b) => a.start - b.start));
+  const mediaTrack = timeline.lockedTracks?.media
+    ? timeline.mediaTrack
+    : packClipsSeamlessly([...timeline.mediaTrack].sort((a, b) => a.start - b.start));
+  return updateMediaTrack({ ...timeline, motionTrack }, mediaTrack, 2);
 }
 
 export function moveMediaClip(
@@ -189,14 +193,7 @@ export function moveMediaClip(
         const start = Number(Math.max(0, newStart).toFixed(3));
         return { ...m, start, end: Number((start + dur).toFixed(3)) };
       });
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function trimMediaClip(
@@ -226,14 +223,7 @@ export function trimMediaClip(
   const nextMedia = magnetic
     ? packClipsSeamlessly([...updated].sort((a, b) => a.start - b.start))
     : updated;
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function splitMediaClip(
@@ -262,7 +252,7 @@ export function splitMediaClip(
   const nextMedia = timeline.mediaTrack.flatMap((m) =>
     m.id === media.id ? [left, right] : [m],
   );
-  return { ...timeline, mediaTrack: nextMedia };
+  return updateMediaTrack(timeline, nextMedia, timeline.durationSec, new Map([[media.id, [left, right]]]));
 }
 
 export function deleteMediaClip(
@@ -272,14 +262,7 @@ export function deleteMediaClip(
 ): MotionTimeline {
   const filtered = timeline.mediaTrack.filter((m) => m.id !== mediaId);
   const nextMedia = magnetic ? packClipsSeamlessly(filtered) : filtered;
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function updateMotionClipInTimeline(
@@ -372,6 +355,12 @@ export function closeGapInTimeline(
       : a,
   );
 
+  if (locks?.audio && adjustedAudio.some((audio, index) =>
+    audio.start !== timeline.audioTracks[index].start || audio.end !== timeline.audioTracks[index].end,
+  )) {
+    return { ok: false, error: "音频轨道已锁定。请解锁后再消除空隙。" };
+  }
+
   return {
     ok: true,
     shiftedSec: delta,
@@ -452,9 +441,10 @@ function shiftBoundNonBgmAudio(
   if (Math.abs(delta) < 0.001 && clampStart === undefined && clampEnd === undefined) {
     return timeline.audioTracks;
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   return timeline.audioTracks
     .map((a) => {
-      if (a.role === "bgm") return a;
+      if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return a;
       const midpoint = (a.start + a.end) / 2;
       const bound = midpoint >= oldStart - 0.05 && midpoint <= oldEnd + 0.05;
       if (!bound) return a;
@@ -508,8 +498,9 @@ export function moveClipWithLinkedSubtitles(
       error: "字幕轨道已锁定，开启「联动字幕」移动片段会导致音画与字幕失同步，已拒绝",
     };
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   const boundAudio = timeline.audioTracks.filter((a) => {
-    if (a.role === "bgm") return false;
+    if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return false;
     const mid = (a.start + a.end) / 2;
     return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
   });
@@ -596,8 +587,9 @@ export function trimClipWithLinkedSubtitles(
       error: "字幕轨道已锁定，开启「联动字幕」裁剪会触发字幕重排，已拒绝",
     };
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   const boundAudio = timeline.audioTracks.filter((a) => {
-    if (a.role === "bgm") return false;
+    if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return false;
     const mid = (a.start + a.end) / 2;
     return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
   });

@@ -24,6 +24,7 @@ export interface WorkspaceMediaAsset {
   height?: number;
   fps?: number;
   codec?: string;
+  hasAudio?: boolean;
   mode?: "copy" | "linked";
   deduplicated?: boolean;
   missing?: boolean;
@@ -44,6 +45,7 @@ export function workspaceMediaAsset(record: MotionAssetRecord): WorkspaceMediaAs
     height: probe.height || undefined,
     fps: probe.fps || undefined,
     codec: [probe.videoCodec, probe.audioCodec].filter(Boolean).join("/") || undefined,
+    hasAudio: probe.hasAudio,
     mode: record.mode,
     missing: record.missing,
     ext: /\.[^.]+$/.exec(record.name.toLowerCase())?.[0] || "",

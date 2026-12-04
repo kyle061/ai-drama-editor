@@ -2383,3 +2383,20 @@
 .motion-auto-video h3 { font-size: 16px; font-weight: 600; }
 .motion-auto-video .button { justify-self: start; cursor: pointer; }
 .motion-auto-video .button:has(input:disabled) { opacity: .55; cursor: progress; }
+
+.motion-edit-error {
+  position: absolute;
+  z-index: 9;
+  right: 16px;
+  bottom: 32px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+}

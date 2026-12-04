@@ -1,3 +1,4 @@
+import { createVideoOriginalAudio } from "../motion/linkedAudio.js";
 import {
   MIN_CLIP_DURATION_SEC,
   defaultPropsFor,
@@ -263,17 +264,7 @@ export function applyAiVideoPlan(
   );
 
   const nextAudio: AudioClip[] = analysis.hasAudio && hasRealMediaSrc
-    ? [...timeline.audioTracks, ...nextMediaTrack.map((clip): AudioClip => ({
-        id: `voice_${clip.id}`,
-        src: clip.src,
-        label: "视频原声",
-        role: "voice",
-        start: clip.start,
-        end: clip.end,
-        sourceStart: clip.sourceStart,
-        volume: 1,
-        lufsTarget: -16,
-      }))]
+    ? [...timeline.audioTracks, ...nextMediaTrack.map(createVideoOriginalAudio)]
     : timeline.audioTracks;
 
   // 4. Build or align motionTrack overlays

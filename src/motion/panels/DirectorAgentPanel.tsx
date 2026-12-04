@@ -39,7 +39,7 @@ interface ChatMessage {
   text: string;
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
-  source?: "本地规则" | "在线模型";
+  source?: "本地规则" | "在线模型" | "原声检测";
 }
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
@@ -189,19 +189,25 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         ...(track === "motion" ? [{
           label: "科技线条",
           prompt: "把选中的动效换成科技线条流程图",
+        }] : selectedTarget.clip.type === "video" ? [{
+          label: "去除停顿",
+          prompt: "去除选中片段内的长停顿并波纹衔接",
         }] : []),
       ];
     }
     if (scope === "range") {
-      return [{
-        label: "修改字幕",
-        prompt: `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`,
-      }];
+      return [
+        { label: "去除停顿", prompt: "去除范围内的长停顿并波纹衔接" },
+        {
+          label: "修改字幕",
+          prompt: `把 ${rangeStart}–${rangeEnd} 秒的字幕改为「修正后的精准口播文案」`,
+        },
+      ];
     }
     return [
       {
         label: "去除停顿",
-        prompt: "去除全部语气词和长停顿，并磁力无缝衔接",
+        prompt: "去除全部长停顿并波纹衔接",
       },
       {
         label: "修改字幕",
@@ -245,14 +251,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       if (!res.ok) {
         throw new Error(data?.error || data?.summary || `剪辑服务返回 ${res.status}`);
       }
-      if (!data?.ok || !data.batch || !data.preview?.ok || !data.preview.changes.length) {
-        throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
-      }
-      const scopeError = directorBatchScopeError(timeline, selection, data.batch);
-      if (scopeError) throw new Error(scopeError);
+      if (!data?.noOp) {
+        if (!data?.ok || !data.batch || !data.preview?.ok || !data.preview.changes.length) {
+          throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
+        }
+        const scopeError = directorBatchScopeError(timeline, selection, data.batch);
+        if (scopeError) throw new Error(scopeError);
 
-      setStage("saving");
-      await onApplyMepBatch(data.batch, data.preview, timeline);
+        setStage("saving");
+        await onApplyMepBatch(data.batch, data.preview, timeline);
+      }
       setPromptInput("");
       const agentMsg: ChatMessage = {
         id: crypto.randomUUID(),
@@ -261,7 +269,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         text: data.summary,
         batch: data.batch,
         preview: data.preview,
-        source: data.source === "local-planner" ? "本地规则" : "在线模型",
+        source: data.source === "measured-audio" ? "原声检测" : data.source === "local-planner" ? "本地规则" : "在线模型",
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
     } catch (error) {
@@ -482,7 +490,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         ?? timeline.subtitleTrack.find((cue) => cue.id === ch.targetId)
                         ?? (draft && resolveDirectorClipTarget(draft, ch.targetId)?.clip)
                         ?? draft?.subtitleTrack.find((cue) => cue.id === ch.targetId);
-                      const seekSec = op?.op === "splitClip" ? op.atSec : item?.start;
+                      const seekSec = op?.op === "splitClip" ? op.atSec : ch.atSec ?? item?.start;
                       return (
                         <li key={`${ch.opIndex}-${ch.op}`}>
                           <code>{ch.op}</code>

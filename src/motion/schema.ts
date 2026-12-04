@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { retimeUnlockedLinkedAudio } from "./linkedAudio.js";
 
 export const MIN_CLIP_DURATION_SEC = 0.25;
 
@@ -195,6 +196,7 @@ export type MotionClip = z.infer<typeof MotionClipSchema>;
 
 export const AudioClipSchema = z.object({
   id: z.string().min(1),
+  linkedMediaId: z.string().min(1).optional(),
   src: z.string().min(1),
   label: z.string().max(60).optional(),
   role: z.enum(["voice", "bgm", "sfx"]).default("voice"),
@@ -290,6 +292,23 @@ export const TimelineSchema = z.object({
   subtitleTrack: z.array(SubtitleCueSchema).default([]),
   motionTrack: z.array(MotionClipSchema).default([]),
   mediaTrack: z.array(MediaClipSchema).default([]),
+}).superRefine((timeline, context) => {
+  const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  const attached = new Set<string>();
+  for (const [index, audio] of timeline.audioTracks.entries()) {
+    if (!audio.linkedMediaId) continue;
+    const clip = media.get(audio.linkedMediaId);
+    if (clip?.type !== "video" || audio.role !== "voice" || attached.has(audio.linkedMediaId) ||
+        clip.src !== audio.src || clip.start !== audio.start || clip.end !== audio.end ||
+        (clip.sourceStart ?? 0) !== (audio.sourceStart ?? 0)) {
+      context.addIssue({
+        code: "custom",
+        path: ["audioTracks", index, "linkedMediaId"],
+        message: "原声必须对应同一视频的素材、源入点和时间范围。",
+      });
+    }
+    attached.add(audio.linkedMediaId);
+  }
 });
 export type MotionTimeline = z.infer<typeof TimelineSchema>;
 
@@ -583,14 +602,15 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     });
   };
 
-  const motionTrack = alignSequential(timeline.motionTrack);
-  const mediaTrack = alignSequential(timeline.mediaTrack);
+  const motionTrack = timeline.lockedTracks?.motion ? timeline.motionTrack : alignSequential(timeline.motionTrack);
+  const mediaTrack = timeline.lockedTracks?.media ? timeline.mediaTrack : alignSequential(timeline.mediaTrack);
+  const audioTracks = retimeUnlockedLinkedAudio(timeline, mediaTrack);
   const maxEnd = Math.max(
     timeline.durationSec,
     ...motionTrack.map((c) => c.end),
     ...mediaTrack.map((c) => c.end),
     ...timeline.subtitleTrack.map((c) => c.end),
-    ...(timeline.audioTracks || []).map((a) => a.end),
+    ...audioTracks.map((a) => a.end),
   );
 
   return {
@@ -598,5 +618,6 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     durationSec: Number(maxEnd.toFixed(3)),
     motionTrack,
     mediaTrack,
+    audioTracks,
   };
 }

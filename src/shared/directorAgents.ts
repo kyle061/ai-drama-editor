@@ -34,7 +34,7 @@ export const DIRECTOR_AGENTS: AgentPersona[] = [
     description: "统筹画面节奏、主题风格、BGM 情绪与全轨无缝衔接。",
     quickPrompts: [
       "切换到午夜青主题、匹配科技感 BGM 并磁力无缝衔接",
-      "把节奏压缩紧凑，去掉语气词和停顿并自动配乐",
+      "去除长停顿并波纹衔接",
       "在结尾追加一个金句总结镜头并自动对齐",
     ],
   },
@@ -45,7 +45,7 @@ export const DIRECTOR_AGENTS: AgentPersona[] = [
     color: "#bf5af2",
     description: "精炼口播台词、剔除冗余语气词、改写前 3 秒爆款钩子。",
     quickPrompts: [
-      "去掉全部口播语气词和长停顿",
+      "去除口播中的长停顿",
       "把开场标题改为「3分钟搞定AI视频剪辑」",
       "把最后一句金句改为「让AI管执行，你只管创意」",
     ],
@@ -321,6 +321,9 @@ export function directorBatchScopeError(
       }
       case "removeClip":
         return !op.magnetic && Boolean(validTarget(op.track, op.id));
+      case "cutMeasuredPauses":
+        return op.cuts.every((cut) => containsSpan(bounds, cut) &&
+          (selection.scope !== "clip" || cut.clipId === selection.selectedClipId));
       case "addSubtitle":
         return containsSpan(bounds, op.cue);
       case "patchSubtitle":
@@ -388,6 +391,30 @@ function findInlineRange(prompt: string): EditSpan | undefined {
     prompt.match(/(\d+(?:\.\d+)?)\s*(?:-|–|~|到|至)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)/i) ||
     prompt.match(/seconds?\s+(\d+(?:\.\d+)?)\s+(?:to|and|-)\s+(\d+(?:\.\d+)?)/i);
   return match ? { start: Number(match[1]), end: Number(match[2]) } : undefined;
+}
+
+export function directorPauseRange(
+  timeline: MotionTimeline,
+  selection: DirectorEditSelection,
+  prompt: string,
+): { bounds: EditSpan } | { error: string } | undefined {
+  const command = prompt.trim().replace(/[。！!]+$/, "");
+  const pause = "(?:长)?(?:停顿|静音)(?:段|区间)?";
+  const verb = "(?:去除|去掉|移除|删除|剪掉|剪除|剪去|缩短)";
+  const where = "(?:全部|所有|当前(?:选中)?片段(?:内的?)?|选中片段(?:内的?)?|选定范围(?:内的?)?|范围内(?:的)?|这段(?:里的?)?|口播(?:中的?)?|[0-9.]+\\s*(?:–|-|~|到|至)\\s*[0-9.]+\\s*(?:s|秒)(?:内的?|的)?)";
+  const ripple = "(?:[，,]?\\s*(?:并|然后)?\\s*(?:波纹衔接|磁力无缝衔接|无缝衔接|前移下游|自动补位))?";
+  const chinese = new RegExp(`^(?:请\\s*)?(?:${verb}\\s*(?:${where}\\s*)?${pause}|(?:把|将)\\s*(?:${where}\\s*)?${pause}\\s*${verb})${ripple}$`, "i");
+  const english = /^(?:please +)?(?:remove|cut|trim) +(?:all +)?(?:long +)?(?:pauses?|silence)(?: +in +(?:the +)?(?:selected clip|range))?$/i;
+  if (!chinese.test(command) && !english.test(command)) return undefined;
+  const bounds = selection.scope === "whole"
+    ? { start: 0, end: timeline.durationSec }
+    : resolveDirectorEditBounds(timeline, selection);
+  const inline = findInlineRange(command);
+  if (!bounds || (inline && !containsSpan(bounds, inline))) {
+    return { error: "指令中的时间超出当前作用范围。" };
+  }
+  const { start, end } = inline ?? bounds;
+  return { bounds: { start, end } };
 }
 
 const splitInstruction = /(?:在\s*)?(\d+(?:\.\d+)?)\s*(?:s|秒)(?:处)?\s*(?:剪开|切开|分割|split)/i;

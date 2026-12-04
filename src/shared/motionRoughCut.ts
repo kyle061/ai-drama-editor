@@ -7,6 +7,8 @@ import {
   type SubtitleCue,
 } from "../motion/schema.js";
 
+import { originalAudioMediaId, retimeLinkedAudio } from "../motion/linkedAudio.js";
+
 export interface AnnotatedTranscriptSegment {
   id: string;
   start: number;
@@ -84,6 +86,7 @@ function mergeRanges(
 function mapTimestamp(
   t: number,
   cuts: Array<{ start: number; end: number }>,
+  precision = 3,
 ): number {
   let removed = 0;
   for (const cut of cuts) {
@@ -95,7 +98,7 @@ function mapTimestamp(
       break;
     }
   }
-  return Number(Math.max(0, t - removed).toFixed(3));
+  return removed === 0 && precision > 3 ? t : Number(Math.max(0, t - removed).toFixed(precision));
 }
 
 function subtractCutRanges(
@@ -159,21 +162,55 @@ export function computeRoughCut(
     prevCueEnd = Math.max(prevCueEnd, cue.end);
   }
 
-  const cutRanges = mergeRanges(rawCuts);
+  return rippleCutTimeline(timeline, rawCuts, excludedIds, removedCount);
+}
+
+export interface MeasuredPauseCut {
+  clipId: string;
+  start: number;
+  end: number;
+}
+
+export function computeMeasuredPauseCut(timeline: MotionTimeline, cuts: MeasuredPauseCut[]): RoughCutResult {
+  const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  let previousEnd = -1;
+  const ranges = cuts.map(({ clipId, start, end }) => {
+    const clip = media.get(clipId);
+    if (clip?.type !== "video" || start <= clip.start || end >= clip.end ||
+        start < previousEnd || end <= start ||
+        timeline.subtitleTrack.some((cue) => cue.start < end && cue.end > start)) {
+      throw new Error("检测到的停顿与当前素材或字幕不匹配，请重新检测。");
+    }
+    previousEnd = end;
+    return { start, end, reason: "pause" as const };
+  });
+  return rippleCutTimeline(timeline, ranges, new Set(), 0, true);
+}
+
+function rippleCutTimeline(
+  timeline: MotionTimeline,
+  rawCuts: RoughCutResult["cutRanges"],
+  excludedIds: ReadonlySet<string>,
+  removedCount: number,
+  measured = false,
+): RoughCutResult {
+  const cutRanges = measured ? rawCuts : mergeRanges(rawCuts);
+  const mapTime = (time: number) => mapTimestamp(time, cutRanges, measured ? 9 : 3);
+  const sortedSubs = [...timeline.subtitleTrack].sort((a, b) => a.start - b.start);
   const nextSubtitles: SubtitleCue[] = [];
   for (const cue of sortedSubs) {
     if (excludedIds.has(cue.id)) continue;
-    const start = mapTimestamp(cue.start, cutRanges);
-    const end = mapTimestamp(cue.end, cutRanges);
-    if (end > start + 0.05) {
+    const start = mapTime(cue.start);
+    const end = mapTime(cue.end);
+    if (end > start + (measured ? 0 : 0.05)) {
       const mappedWords = cue.words
         ? cue.words
             .map((w) => ({
               ...w,
-              start: mapTimestamp(w.start, cutRanges),
-              end: mapTimestamp(w.end, cutRanges),
+              start: mapTime(w.start),
+              end: mapTime(w.end),
             }))
-            .filter((w) => w.end > w.start + 0.005)
+            .filter((w) => measured || w.end > w.start + 0.005)
         : undefined;
       nextSubtitles.push({
         ...cue,
@@ -190,8 +227,12 @@ export function computeRoughCut(
     (a, b) => a.start - b.start,
   );
   for (const clip of sortedClips) {
-    const mappedStart = mapTimestamp(clip.start, cutRanges);
-    const mappedEnd = mapTimestamp(clip.end, cutRanges);
+    const mappedStart = mapTime(clip.start);
+    const mappedEnd = mapTime(clip.end);
+    if (measured) {
+      if (mappedEnd > mappedStart) nextMotionTrack.push({ ...clip, start: mappedStart, end: mappedEnd });
+      continue;
+    }
     if (mappedEnd - mappedStart < MIN_CLIP_DURATION_SEC) continue;
     const start = Number(Math.max(cursor, mappedStart).toFixed(3));
     const end = Number(Math.max(start + MIN_CLIP_DURATION_SEC, mappedEnd).toFixed(3));
@@ -201,38 +242,48 @@ export function computeRoughCut(
 
   // Ripple mediaTrack around cutRanges while preserving exact sourceStart offsets
   const nextMediaTrack: MediaClip[] = [];
+  const mediaParts = new Map<string, MediaClip[]>();
   let mediaCursor = 0;
   const sortedMedia = [...(timeline.mediaTrack || [])].sort(
     (a, b) => a.start - b.start,
   );
   for (const clip of sortedMedia) {
     const keptParts = subtractCutRanges(clip.start, clip.end, cutRanges);
+    const children: MediaClip[] = [];
+    mediaParts.set(clip.id, children);
     const baseSourceStart = clip.sourceStart ?? 0;
     keptParts.forEach((part, partIdx) => {
-      const mappedStart = mapTimestamp(part.start, cutRanges);
-      const mappedEnd = mapTimestamp(part.end, cutRanges);
+      const mappedStart = mapTime(part.start);
+      const mappedEnd = mapTime(part.end);
       const dur = mappedEnd - mappedStart;
-      if (dur < MIN_CLIP_DURATION_SEC) return;
-      const start = Number(Math.max(mediaCursor, mappedStart).toFixed(3));
-      const end = Number((start + dur).toFixed(3));
+      if (!measured && dur < MIN_CLIP_DURATION_SEC - 0.000001) return;
+      const start = measured ? mappedStart : Number(Math.max(mediaCursor, mappedStart).toFixed(3));
+      const end = measured ? mappedEnd : Number((start + dur).toFixed(3));
       mediaCursor = end;
-      const sourceStart = Number(
-        (baseSourceStart + Math.max(0, part.start - clip.start)).toFixed(3),
-      );
-      nextMediaTrack.push({
+      const sourceStart = part.start === clip.start && measured
+        ? clip.sourceStart
+        : Number((baseSourceStart + Math.max(0, part.start - clip.start)).toFixed(measured ? 9 : 3));
+      const child = {
         ...clip,
         id: keptParts.length === 1 ? clip.id : `${clip.id}_cut${partIdx + 1}`,
         start,
         end,
         sourceStart,
-      });
+      };
+      children.push(child);
+      nextMediaTrack.push(child);
     });
   }
 
   // Ripple voice/sfx audio tracks around cutRanges; BGM tracks will be clamped to newDurationSec
-  const nextVoiceAndSfx: AudioClip[] = [];
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  const nextVoiceAndSfx = retimeLinkedAudio({
+    mediaTrack: timeline.mediaTrack,
+    audioTracks: timeline.audioTracks.filter((audio) => originalAudioMediaId(audio, mediaById)),
+  }, nextMediaTrack, mediaParts);
   const bgmTracks: AudioClip[] = [];
   for (const track of timeline.audioTracks || []) {
+    if (originalAudioMediaId(track, mediaById)) continue;
     if (track.role === "bgm") {
       bgmTracks.push(track);
       continue;
@@ -240,8 +291,12 @@ export function computeRoughCut(
     const keptParts = subtractCutRanges(track.start, track.end, cutRanges);
     const baseSourceStart = track.sourceStart ?? 0;
     keptParts.forEach((part, partIdx) => {
-      const start = mapTimestamp(part.start, cutRanges);
-      const end = mapTimestamp(part.end, cutRanges);
+      const start = mapTime(part.start);
+      const end = mapTime(part.end);
+      if (measured) {
+        if (end > start) nextVoiceAndSfx.push({ ...track, start, end });
+        return;
+      }
       if (end - start < 0.08) return;
       const sourceStart = Number(
         (baseSourceStart + Math.max(0, part.start - track.start)).toFixed(3),
@@ -256,20 +311,33 @@ export function computeRoughCut(
     });
   }
 
-  const originalDurationSec = Number((timeline.durationSec || 0).toFixed(3));
+  const nextOverlays = measured
+    ? timeline.canvasOverlays?.flatMap((overlay) => {
+        const start = mapTime(overlay.start);
+        const end = mapTime(overlay.end);
+        return end > start ? [{ ...overlay, start, end }] : [];
+      })
+    : timeline.canvasOverlays;
+
+  const originalDurationSec = measured ? timeline.durationSec : Number((timeline.durationSec || 0).toFixed(3));
   const totalCutSec = cutRanges.reduce((acc, r) => acc + (r.end - r.start), 0);
   const maxTrackEnd = Math.max(
-    1,
+    measured ? MIN_CLIP_DURATION_SEC : 1,
+    ...(measured ? (nextOverlays ?? []).map((overlay) => overlay.end) : []),
     ...nextMotionTrack.map((c) => c.end),
     ...nextMediaTrack.map((m) => m.end),
     ...nextSubtitles.map((s) => s.end),
     ...nextVoiceAndSfx.map((a) => a.end),
   );
   const newDurationSec = Number(
-    Math.max(maxTrackEnd, originalDurationSec - totalCutSec).toFixed(3),
+    Math.max(maxTrackEnd, originalDurationSec - totalCutSec).toFixed(measured ? 9 : 3),
   );
 
-  const nextBgmTracks: AudioClip[] = bgmTracks.map((track) => {
+  const nextBgmTracks: AudioClip[] = bgmTracks.flatMap((track) => {
+    if (measured) {
+      const end = Math.min(track.end, newDurationSec);
+      return end > track.start ? [{ ...track, end }] : [];
+    }
     const start = Math.min(track.start, Math.max(0, newDurationSec - 0.5));
     const end = Number(Math.max(start + 0.5, Math.min(track.end, newDurationSec)).toFixed(3));
     return { ...track, start: Number(start.toFixed(3)), end };
@@ -283,6 +351,7 @@ export function computeRoughCut(
     nextTimeline: {
       ...timeline,
       durationSec: newDurationSec,
+      ...(measured && nextOverlays ? { canvasOverlays: nextOverlays } : {}),
       subtitleTrack: nextSubtitles,
       motionTrack: nextMotionTrack,
       mediaTrack: nextMediaTrack,

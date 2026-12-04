@@ -128,7 +128,7 @@ export class MotionAudioEngine {
     // Detect active voiceover at currentTimeSec to apply live preview ducking on BGM tracks
     const voiceActive = tracks.some(
       (t) =>
-        t.role === "voice" &&
+        t.role === "voice" && !t.muted && t.volume > 0 &&
         currentTimeSec >= t.start &&
         currentTimeSec < t.end,
     );

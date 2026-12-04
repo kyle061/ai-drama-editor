@@ -3,6 +3,7 @@ package httpapi
 import (
 	"auto-studio/backend/internal/motion"
 	"encoding/json"
+	"errors"
 	"net/http"
 )
 
@@ -63,6 +64,37 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 			return
 		}
 		write(w, 200, map[string]any{"ok": true, "deduplicated": dup, "asset": saved})
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/pauses", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req motion.PauseRequest
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_pause_input", "error": "无效的停顿检测请求"})
+			return
+		}
+		result, err := store.PauseCuts(r.Context(), req)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_pause_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
+	mux.HandleFunc("POST /api/v1/motion/pauses/verify", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		err := decode(w, r, &req)
+		if err != nil {
+			err = errors.New("无效的去停顿素材校验请求")
+		} else {
+			err = store.VerifyPauseSources(r.Context(), req.SourceHashes)
+		}
+		if err != nil {
+			write(w, 409, map[string]string{"code": "motion_pause_stale", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]bool{"ok": true})
 	}))
 
 	mux.HandleFunc("POST /api/v1/motion/mep/validate", protect(func(w http.ResponseWriter, r *http.Request) {

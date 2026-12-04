@@ -28,14 +28,21 @@ import {
   normalizeOpenverseAudioResults,
   parseSrtTime,
 } from "../src/server/motionWorkspace";
-import { TimelineSchema, type MotionTimeline } from "../src/motion/schema";
+import { autoAlignTimeline, TimelineSchema, type MotionTimeline } from "../src/motion/schema";
 import {
   deleteMediaClip,
   deleteMotionClip,
+  moveClipWithLinkedSubtitles,
+  moveMediaClip,
+  packAllTracks,
   splitMediaClip,
   trimMediaClip,
   updateMotionClipInTimeline,
 } from "../src/motion/timelineActions";
+
+import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
+import { applyMepBatch, undoSingleMepOp } from "../src/shared/mepProtocol";
+import { snapTimelineCutsToBeats } from "../src/shared/beatDetector";
 
 // @ts-expect-error untyped ESM script
 import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
@@ -335,6 +342,64 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(executed.audioTracks.filter((track) => track.role === "voice").map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart }))).toEqual(
       executed.mediaTrack.map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart })),
     );
+  });
+
+  it("keeps original audio attached through edits and migrates existing automatic rough cuts", () => {
+    const video = { id: "vid_1_fixture", type: "video" as const, src: "/source.mp4", start: 0, end: 8, sourceStart: 2, opacity: 1 };
+    const legacy = createVideoOriginalAudio(video);
+    delete legacy.linkedMediaId;
+    const original = { ...legacy, volume: 0.7, fadeInSec: 0.5, fadeOutSec: 0.25 };
+    const narration = { ...legacy, id: "independent", label: "旁白" };
+    const timeline = { ...sampleTimeline(), mediaTrack: [video], audioTracks: [original, narration] };
+
+    const split = splitMediaClip(timeline, video, 3)!;
+    const [left, right] = split.mediaTrack;
+    expect(split.audioTracks).toEqual([
+      expect.objectContaining({ linkedMediaId: left.id, start: 0, end: 3, sourceStart: 2, volume: 0.7, fadeInSec: 0.5, fadeOutSec: 0 }),
+      expect.objectContaining({ linkedMediaId: right.id, start: 3, end: 8, sourceStart: 5, volume: 0.7, fadeInSec: 0, fadeOutSec: 0.25 }),
+      narration,
+    ]);
+    const trimmed = trimMediaClip(split, right.id, 4, 7, false)!;
+    expect(trimmed.audioTracks[1]).toMatchObject({ start: 4, end: 7, sourceStart: 6 });
+    const moved = moveClipWithLinkedSubtitles(trimmed, "media", right.id, 5, false);
+    expect(moved.ok && moved.timeline.audioTracks[1]).toMatchObject({ start: 5, end: 8, sourceStart: 6 });
+    const packed = packAllTracks(trimmed);
+    expect(packed.audioTracks[1]).toMatchObject({ start: 3, end: 6, sourceStart: 6 });
+    const removed = deleteMediaClip(packed, left.id, false);
+    expect(removed.audioTracks).toHaveLength(2);
+    expect(removed.audioTracks[0]).toMatchObject({ linkedMediaId: right.id, start: 3, sourceStart: 6 });
+    const ripple = deleteMediaClip(packed, left.id, true);
+    expect(ripple.audioTracks[0]).toMatchObject({ linkedMediaId: right.id, start: 0, end: 3, sourceStart: 6 });
+    expect(ripple.audioTracks[1]).toBe(narration);
+    expect(TimelineSchema.safeParse(ripple).success).toBe(true);
+    expect(TimelineSchema.safeParse({ ...ripple, mediaTrack: [] }).success).toBe(false);
+  });
+
+  it("validates audio locks and updates source ranges for ripple, beat snaps and MEP undo", () => {
+    const a = { id: "vid_a", type: "video" as const, src: "/source.mp4", start: 0, end: 4, sourceStart: 2, opacity: 1 };
+    const b = { ...a, id: "vid_b", start: 4, end: 8, sourceStart: 6 };
+    const timeline = { ...sampleTimeline(), mediaTrack: [a, b], audioTracks: [createVideoOriginalAudio(a), createVideoOriginalAudio(b)] };
+    const snapped = snapTimelineCutsToBeats(timeline, [4.18]).timeline;
+    expect(snapped.audioTracks[1]).toMatchObject({ start: 4.18, end: 8, sourceStart: 6.18 });
+    const overlap = moveMediaClip(timeline, b.id, 3, false);
+    expect(autoAlignTimeline(overlap).audioTracks[1]).toMatchObject({ start: 4, end: 8, sourceStart: 6 });
+    const rough = computeRoughCut(timeline, new Set(["sub_2"])).nextTimeline;
+    expect(TimelineSchema.safeParse(rough).success).toBe(true);
+    expect(rough.audioTracks.map((track) => track.linkedMediaId)).toEqual(rough.mediaTrack.map((clip) => clip.id));
+
+    const locked = { ...timeline, lockedTracks: { audio: true, media: false, motion: false, subtitle: false } };
+    expect(() => splitMediaClip(locked, a, 2)).toThrow(/音频轨道已锁定/);
+    expect(() => deleteMediaClip(locked, a.id, true)).toThrow(/音频轨道已锁定/);
+    const batch = { baseRevision: 1, reason: "split fixture", ops: [{ op: "splitClip", track: "media", id: a.id, atSec: 2 }] };
+    expect(applyMepBatch(locked, 1, batch).preview.ok).toBe(false);
+    const applied = applyMepBatch(timeline, 1, batch);
+    const next = applied.preview.nextTimeline!;
+    const receipt = applied.receipt!;
+    expect(next.audioTracks).toHaveLength(3);
+    const undone = undoSingleMepOp(next, 2, [receipt], receipt.id, 0);
+    expect(undone.ok).toBe(true);
+    expect(undone.timeline?.mediaTrack).toEqual(timeline.mediaTrack);
+    expect(undone.timeline?.audioTracks).toEqual(TimelineSchema.parse(timeline).audioTracks);
   });
 
   it("BGM library recommends matching music, auto-trims to timeline duration, and synthesizes valid WAV", async () => {

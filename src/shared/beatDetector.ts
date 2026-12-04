@@ -1,3 +1,4 @@
+import { retimeUnlockedLinkedAudio } from "../motion/linkedAudio.js";
 import type { MotionTimeline } from "../motion/schema.js";
 
 export interface BeatAnalysisResult {
@@ -110,7 +111,10 @@ export function snapTimelineCutsToBeats(
   };
 
   let snappedCount = 0;
-  const snapList = <T extends { start: number; end: number }>(items: T[]): T[] => {
+  const snapList = <T extends { start: number; end: number }>(
+    items: T[],
+    adjustRight?: (clip: T, nextStart: number) => boolean,
+  ): T[] => {
     const sorted = [...items].sort((a, b) => a.start - b.start);
     const out = sorted.map((c) => ({ ...c }));
     for (let i = 0; i < out.length - 1; i++) {
@@ -125,6 +129,7 @@ export function snapTimelineCutsToBeats(
           Math.abs(beat - a.end) > 0.005
         ) {
           const snapped = Number(beat.toFixed(3));
+          if (adjustRight && !adjustRight(b, snapped)) continue;
           a.end = snapped;
           b.start = snapped;
           snappedCount++;
@@ -139,7 +144,14 @@ export function snapTimelineCutsToBeats(
     : snapList(timeline.motionTrack);
   const nextMedia = timeline.lockedTracks?.media
     ? timeline.mediaTrack
-    : snapList(timeline.mediaTrack);
+    : snapList(timeline.mediaTrack, (right, nextStart) => {
+        if (right.type !== "video") return true;
+        const sourceStart = Number(((right.sourceStart ?? 0) + nextStart - right.start).toFixed(3));
+        if (sourceStart < 0) return false;
+        right.sourceStart = sourceStart;
+        return true;
+      });
+  const audioTracks = retimeUnlockedLinkedAudio(timeline, nextMedia);
 
   return {
     snappedCount,
@@ -147,6 +159,7 @@ export function snapTimelineCutsToBeats(
       ...timeline,
       motionTrack: nextMotion,
       mediaTrack: nextMedia,
+      audioTracks,
     },
   };
 }

@@ -179,20 +179,10 @@ func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options Rough
 			if err != nil {
 				return RoughCutResult{}, err
 			}
-			digest, err := roughCutHash(ctx, file, asset)
+			var digest string
+			measured, digest, err = measureRoughCutPauses(ctx, file, asset, options)
 			if err != nil {
 				return RoughCutResult{}, err
-			}
-			measured, err = detectAudioPauses(ctx, file, asset.DurationMS, options)
-			if err != nil {
-				return RoughCutResult{}, err
-			}
-			after, err := roughCutHash(ctx, file, asset)
-			if err != nil {
-				return RoughCutResult{}, err
-			}
-			if digest != after {
-				return RoughCutResult{}, errors.New("检测期间素材发生变化，请重新导入后再试")
 			}
 			pauses[asset.ID] = measured
 			digests[asset.ID] = digest
@@ -430,6 +420,46 @@ func (s *Renderer) VerifyRoughCutSources(ctx context.Context, p Project, sourceH
 func validRoughCutSourceHash(asset Asset, expected string) bool {
 	_, err := hex.DecodeString(expected)
 	return len(expected) == 64 && err == nil && asset.Status == "ready" && asset.Kind == "video" && asset.HasAudio && (asset.ContentSHA256 == "" || asset.ContentSHA256 == expected)
+}
+
+// PauseSpan is a measured interval in source time, expressed in milliseconds.
+type PauseSpan struct {
+	StartMS float64
+	EndMS   float64
+}
+
+// MeasureVideoPauses shares the original-audio detector with the editor rough cut.
+// Callers resolve and validate the video against their own asset registry first.
+func MeasureVideoPauses(ctx context.Context, file string, durationMS float64, expectedHash string, options RoughCutOptions) ([]PauseSpan, error) {
+	spans, _, err := measureRoughCutPauses(ctx, file, Asset{DurationMS: durationMS, ContentSHA256: expectedHash}, options)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]PauseSpan, 0, len(spans))
+	for _, span := range spans {
+		result = append(result, PauseSpan{StartMS: span.start, EndMS: span.end})
+	}
+	return result, nil
+}
+
+func VerifyVideoPauseSource(ctx context.Context, file string, expectedHash string) error {
+	_, err := roughCutHash(ctx, file, Asset{ContentSHA256: expectedHash})
+	return err
+}
+
+func measureRoughCutPauses(ctx context.Context, file string, asset Asset, options RoughCutOptions) ([]sourceInterval, string, error) {
+	before, err := roughCutHash(ctx, file, asset)
+	if err != nil {
+		return nil, "", err
+	}
+	spans, err := detectAudioPauses(ctx, file, asset.DurationMS, options)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := VerifyVideoPauseSource(ctx, file, before); err != nil {
+		return nil, "", err
+	}
+	return spans, before, nil
 }
 
 func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions) ([]sourceInterval, error) {

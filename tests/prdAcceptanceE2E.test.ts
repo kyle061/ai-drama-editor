@@ -15,6 +15,8 @@ import {
   moveClipWithLinkedSubtitles,
   trimClipWithLinkedSubtitles,
 } from "../src/motion/timelineActions";
+import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
+import { MepBatchRequestSchema } from "../src/shared/mepProtocol";
 import { startBackend } from "../src/server/backend";
 import {
   exportEdlFromTimeline,
@@ -519,6 +521,93 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(logs.some((l) => l.stage === "import")).toBe(true);
     expect(logs.some((l) => l.stage === "transcript")).toBe(true);
     expect(logs.some((l) => l.stage === "qc")).toBe(true);
+  }, 60000);
+
+  test("director measures scoped pauses, preserves protected cues and verifies the registered file before committing", async () => {
+    const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "director-pauses-"));
+    const backend = await startBackend(directory);
+    try {
+      const service = new MotionWorkspaceService(directory, path.resolve("public/workspace/timeline.json"), {
+        goBackend: backend.motion,
+      });
+      const imported = await service.importLocalMedia(fixturePath);
+      if (!imported.asset) throw new Error("Fixture did not create an asset record");
+      const sourceFile = imported.asset.localPath;
+      const sourceBytes = await fsp.readFile(sourceFile);
+      const media = [
+        { id: "before", start: 0, end: 6, sourceStart: 0 },
+        { id: "selected", start: 6, end: 12, sourceStart: 1 },
+        { id: "after", start: 12, end: 18, sourceStart: 0 },
+      ].map((clip) => ({ ...clip, type: "video" as const, src: imported.url, opacity: 1 }));
+      const timeline = TimelineSchema.parse({
+        title: "原声停顿夹具",
+        width: 1280,
+        height: 720,
+        durationSec: 18,
+        mediaTrack: media,
+        audioTracks: media.map(createVideoOriginalAudio),
+        subtitleTrack: [
+          { id: "protected", text: "保护跨停顿字幕", start: 3.3, end: 3.7 },
+          { id: "downstream", text: "后续整句保留", start: 12.1, end: 13.5, words: [{ text: "后续", start: 12.1, end: 12.5 }] },
+        ],
+        canvasOverlays: [{ id: "after-title", text: "下游标记", start: 12.3, end: 13.5 }],
+      });
+      await service.writeTimeline(timeline);
+      const saved = await service.readTimeline();
+      const selection = { scope: "range" as const, rangeStart: 0, rangeEnd: 10 };
+      const prompt = "去除范围内的长停顿并波纹衔接";
+      const proposal = await service.handleDirectorChat({ ...selection, prompt });
+      expect(proposal).toMatchObject({ ok: true, source: "measured-audio" });
+      const batch = MepBatchRequestSchema.parse(JSON.parse(JSON.stringify(proposal.batch)));
+      const op = batch.ops[0];
+      if (op.op !== "cutMeasuredPauses") throw new Error("Expected measured cuts");
+      expect(op.cuts).toHaveLength(1);
+      const cut = op.cuts[0];
+      expect(cut.clipId).toBe("selected");
+      expect(cut.start).toBeCloseTo(8.12, 1);
+      expect(cut.end).toBeCloseTo(9.08, 1);
+
+      const forged = { ...batch, ops: [{ ...op, cuts: [{ ...cut, start: cut.start + 0.04 }] }] };
+      expect(await service.applyMep(forged, saved.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      await fsp.appendFile(sourceFile, "changed");
+      expect(await service.applyMep(batch, saved.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      await fsp.writeFile(sourceFile, sourceBytes);
+      expect((await service.readTimeline()).tag).toBe(saved.tag);
+
+      await service.writeTimeline({ ...timeline, lockedTracks: { motion: false, media: false, audio: true, subtitle: false } });
+      expect(await service.applyMep(batch, saved.tag)).toMatchObject({ ok: false, preview: { conflict: true } });
+      const locked = await service.handleDirectorChat({ prompt: "去除长停顿", scope: "clip", targetClipId: "selected" });
+      expect(locked.ok).toBe(false);
+      expect(locked.summary).toContain("锁定");
+      expect((await service.listAuditReceipts()).receipts).toHaveLength(0);
+
+      await service.writeTimeline(timeline);
+      const current = await service.readTimeline();
+      const clean = await service.handleDirectorChat({ ...selection, prompt });
+      const savedEdit = await service.applyMep(clean.batch, current.tag);
+      expect(savedEdit.ok, savedEdit.preview?.error || clean.summary).toBe(true);
+      const result = TimelineSchema.parse(savedEdit.timeline);
+      const removed = cut.end - cut.start;
+      expect(result.durationSec).toBeCloseTo(18 - removed, 5);
+      expect(result.mediaTrack.map((clip) => clip.id)).toEqual(["before", "selected_cut1", "selected_cut2", "after"]);
+      expect(result.mediaTrack[2].sourceStart).toBeCloseTo(1 + cut.end - 6, 5);
+      expect(result.mediaTrack[3].start).toBeCloseTo(12 - removed, 5);
+      expect(result.mediaTrack[3].sourceStart).toBe(0);
+      expect(result.audioTracks.map((audio) => audio.linkedMediaId)).toEqual(result.mediaTrack.map((clip) => clip.id));
+      expect(result.subtitleTrack[0]).toEqual(timeline.subtitleTrack[0]);
+      expect(result.subtitleTrack[1].words?.[0].start).toBeCloseTo(12.1 - removed, 5);
+      expect(result.canvasOverlays?.[0].start).toBeCloseTo(12.3 - removed, 5);
+
+      expect(await service.handleDirectorChat({ ...selection, prompt })).toMatchObject({ ok: true, noOp: true });
+      expect((await service.listAuditReceipts()).receipts).toHaveLength(1);
+      if (!savedEdit.receipt) throw new Error("Missing edit receipt");
+      expect(await service.rollbackAuditReceipt(savedEdit.receipt.id)).toMatchObject({ ok: true });
+      expect(TimelineSchema.parse((await service.readTimeline()).timeline)).toEqual(timeline);
+      expect(await fsp.readFile(sourceFile)).toEqual(sourceBytes);
+    } finally {
+      backend.stop();
+      await fsp.rm(directory, { recursive: true, force: true });
+    }
   }, 60000);
 
   test("F03/F04/F05/F07 & Section 4 Go Backend: linked non-BGM audio, word-level trim SRT, image overlay, live ModelGateway delegation & real Go /api/v1/motion/* API", async () => {
