@@ -65,6 +65,7 @@ const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const delay = () => new Promise((resolve) => setTimeout(resolve, 200));
 try {
   let base;
+  let token;
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     if (launchError) throw launchError;
@@ -73,6 +74,7 @@ try {
       "Installed application exited during startup",
     );
     try {
+      let ports;
       if (process.platform === "win32") {
         const result = execFileSync(
           "powershell.exe",
@@ -80,7 +82,7 @@ try {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            `(Get-NetTCPConnection -State Listen -OwningProcess ${child.pid} -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -First 1 -ExpandProperty LocalPort)`,
+            `(Get-NetTCPConnection -State Listen -OwningProcess ${child.pid} -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -ExpandProperty LocalPort)`,
           ],
           {
             encoding: "utf8",
@@ -88,7 +90,7 @@ try {
             stdio: ["ignore", "pipe", "ignore"],
           },
         ).trim();
-        if (/^[0-9]+$/.test(result)) base = "http://127.0.0.1:" + result;
+        ports = result.split(/\r?\n/).filter((port) => /^[0-9]+$/.test(port));
       } else {
         const result = execFileSync(
           "lsof",
@@ -103,8 +105,21 @@ try {
           ],
           { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
         );
-        const match = result.match(/n127\.0\.0\.1:([0-9]+)/);
-        if (match) base = "http://127.0.0.1:" + match[1];
+        ports = [...result.matchAll(/n127\.0\.0\.1:([0-9]+)/g)].map((match) => match[1]);
+      }
+      for (const port of ports) {
+        const candidate = "http://127.0.0.1:" + port;
+        const session = await fetch(candidate + "/api/session", {
+          headers: { "X-Jingxu-Client": "desktop-v1" },
+          signal: AbortSignal.timeout(1500),
+        }).catch(() => null);
+        if (session?.ok && session.headers.get("content-type")?.includes("application/json")) {
+          const data = await session.json();
+          if (typeof data.token !== "string") continue;
+          base = candidate;
+          token = data.token;
+          break;
+        }
       }
     } catch {
       /* A listener may not yet exist; bounded startup polling only. */
@@ -112,12 +127,7 @@ try {
     if (base) break;
     await delay();
   }
-  assert(base, "Installed application did not start its local service");
-  const session = await fetch(base + "/api/session", {
-    headers: { "X-Jingxu-Client": "desktop-v1" },
-  });
-  assert.equal(session.status, 200);
-  const { token } = await session.json();
+  assert(base && token, "Installed application did not start its local service");
   async function call(route, body) {
     const response = await fetch(base + "/api" + route, {
       method: body === undefined ? "GET" : "POST",
