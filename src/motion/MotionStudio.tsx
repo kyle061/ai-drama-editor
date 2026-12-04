@@ -72,6 +72,7 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { captionWordSpans } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
+import { CustomMotionCodeEditor, type CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
 import { ProjectPackagesPanel } from "./panels/ProjectPackagesPanel";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
@@ -2064,6 +2065,34 @@ export function MotionStudio() {
     [commitTimelineUpdater],
   );
 
+  const [customMotionDraft, setCustomMotionDraft] = useState<CustomMotionDraft>();
+  const previewCustomMotion = useCallback((id: string, draft?: CustomMotionDraft) => {
+    setCustomMotionDraft((previous) => draft ?? (previous?.id === id ? undefined : previous));
+  }, []);
+  const stageTimeline = useMemo(() => {
+    if (!timeline || !customMotionDraft || !timeline.canvasOverlays) return timeline;
+    const item = timeline.canvasOverlays.find((overlay) => overlay.id === customMotionDraft.id);
+    if (!item || (item.code ?? "") !== customMotionDraft.base) return timeline;
+    return {
+      ...timeline,
+      canvasOverlays: timeline.canvasOverlays.map((overlay) =>
+        overlay.id === item.id ? { ...overlay, code: customMotionDraft.code } : overlay),
+    };
+  }, [customMotionDraft, timeline]);
+
+  const applyCustomMotion = useCallback((draft: CustomMotionDraft) => {
+    commitTimelineUpdater((latest) => {
+      const overlays = latest.canvasOverlays ?? [];
+      const item = overlays.find((overlay) => overlay.id === draft.id);
+      if (item?.type !== "customCode" || (item.code ?? "") !== draft.base) return null;
+      return {
+        ...latest,
+        canvasOverlays: overlays.map((overlay) =>
+          overlay.id === draft.id ? { ...overlay, code: draft.code } : overlay),
+      };
+    }, "应用自定义动效", true);
+  }, [commitTimelineUpdater]);
+
   const handleUpdateOverlay = useCallback(
     (overlayId: string, patch: Partial<CanvasOverlay>) => {
       commitTimelineUpdater(
@@ -3333,15 +3362,12 @@ export function MotionStudio() {
                               </select>
                             </div>
                             {ov.type === "customCode" && (
-                              <textarea
-                                rows={4}
-                                className="mono"
-                                style={{ fontSize: 10, marginTop: 4 }}
-                                value={ov.code || ""}
-                                onChange={(e) =>
-                                  handleUpdateOverlay(ov.id, { code: e.target.value })
-                                }
-                                spellCheck={false}
+                              <CustomMotionCodeEditor
+                                key={ov.code ?? ""}
+                                id={ov.id}
+                                value={ov.code ?? ""}
+                                onPreview={previewCustomMotion}
+                                onApply={applyCustomMotion}
                               />
                             )}
                           </div>
@@ -3873,7 +3899,7 @@ export function MotionStudio() {
                   <div className="motion-stage-frame">
                     <MotionStage
                       key={mediaRevision}
-                      timeline={timeline}
+                      timeline={stageTimeline ?? timeline}
                       currentTimeSec={currentTime}
                       displayWidth={stageSize.w}
                       displayHeight={stageSize.h}

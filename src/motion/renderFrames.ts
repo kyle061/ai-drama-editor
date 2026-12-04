@@ -1,3 +1,4 @@
+import { evaluateCustomMotionLayer } from "../shared/customMotionLayer.js";
 import type { MotionTimeline } from "./schema.js";
 import { activeCaptionWord, captionWordSpans } from "./captionWords.js";
 
@@ -110,11 +111,16 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
   }
   const overlayKeys = [];
   for (const item of overlays) {
-    if ((item.type === "customCode" && item.code) || !onlyColorValues(item)) return null;
+    if (!onlyColorValues(item)) return null;
+    const custom = evaluateCustomMotionLayer(item, time);
+    if (custom && !custom.ok) return null;
     const digest = item.type === "image" && item.imageSrc ? digests.get(item.imageSrc) : undefined;
     if (item.type === "image" && item.imageSrc && !digest) return null;
-    const { start, end, imageSrc, ...style } = item;
-    overlayKeys.push([style, digest, item.animation === "hold" ? null : [time - start, end - start]]);
+    const { start, end, imageSrc, code, ...style } = item;
+    overlayKeys.push([
+      style, digest,
+      custom?.value ?? (item.animation === "hold" ? null : [time - start, end - start]),
+    ]);
   }
   const spans = timeline.followCaptionWords && subtitle ? captionWordSpans(subtitle) : [];
   const word = activeCaptionWord(spans, time);

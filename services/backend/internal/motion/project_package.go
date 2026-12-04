@@ -126,8 +126,8 @@ func rewritePackageTimeline(raw json.RawMessage, resolve func(src, kind string) 
 				}
 			case "canvasOverlays":
 				code, _ := row["code"].(string)
-				if row["type"] == "customCode" || strings.TrimSpace(code) != "" {
-					return nil, errors.New("工程包暂不支持自定义代码图层")
+				if len(code) > 8000 || (row["type"] != "customCode" && strings.TrimSpace(code) != "") {
+					return nil, errors.New("工程包含有无效的动效代码字段")
 				}
 				if bg, _ := row["bgColor"].(string); bg != "" && !packageColor.MatchString(strings.TrimSpace(bg)) {
 					return nil, errors.New("工程包图层背景必须使用纯色")

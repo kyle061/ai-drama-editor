@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
+import { customMotionLayerIssues, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans } from "../motion/captionWords.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
@@ -1556,13 +1556,17 @@ export class MotionWorkspaceService {
           throw new Error("工程已更新，请重新载入后再打包。");
         }
         const versions: MotionPackageVersionTarget[] = [];
-        const timelines = [TimelineSchema.parse(saved.timeline)];
+        const timelines = [validatePortableTimeline(saved.timeline)];
         if (includeVersions) {
           const snapshots = (await this.listProjectSnapshots(projectId)).filter((version) => version.projectId === projectId);
           for (const snapshot of snapshots) {
             const version = await this.readSnapshot(snapshot.id, projectId);
             versions.push({ id: snapshot.id, tag: version.tag });
-            timelines.push(version.timeline);
+            try {
+              timelines.push(validatePortableTimeline(version.timeline));
+            } catch (error) {
+              throw new Error(`版本「${snapshot.reason}」无法打包：${error instanceof Error ? error.message : "无效的时间线"}`);
+            }
           }
         }
         const sources = new Set(timelines.flatMap((timeline) => [
@@ -2917,6 +2921,14 @@ export class MotionWorkspaceService {
     const raw = await fsp.readFile(this.timelinePath, "utf8");
     const stat = await fsp.stat(this.timelinePath);
     return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs, tag: motionTimelineTag(raw) };
+  }
+
+  async readVisualRenderTimeline(): Promise<MotionTimeline> {
+    const { timeline } = await this.readTimeline();
+    const parsed = TimelineSchema.parse(timeline);
+    const [invalid] = customMotionLayerIssues(parsed.canvasOverlays);
+    if (invalid && !parsed.hideMotionLayer) throw new Error(invalid.message);
+    return parsed;
   }
 
   async saveSnapshot(

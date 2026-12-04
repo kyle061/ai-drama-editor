@@ -10,7 +10,7 @@ import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
-import { evaluateCustomMotionFrame } from "../../shared/customMotionLayer";
+import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
 export const MotionStage = React.memo(function MotionStage({
   timeline,
@@ -368,20 +368,13 @@ export const MotionStage = React.memo(function MotionStage({
           let rotateDeg = 0;
           let text = ov.text;
 
-          if (ov.type === "customCode" && ov.code) {
-            const evalRes = evaluateCustomMotionFrame(ov.code, localT, dur, {
-              x: ov.x,
-              y: ov.y,
-              scale: ov.scale,
-              text: ov.text,
-            });
-            if (evalRes.ok) {
-              x = evalRes.value.x;
-              y = evalRes.value.y;
-              scale = evalRes.value.scale;
-              opacity = evalRes.value.opacity;
-              rotateDeg = evalRes.value.rotateDeg;
-              text = evalRes.value.text ?? ov.text;
+          const customFrame = evaluateCustomMotionLayer(ov, currentTimeSec);
+          if (customFrame) {
+            if (customFrame.ok) {
+              ({ x, y, scale, opacity, rotateDeg } = customFrame.value);
+              text = customFrame.value.text ?? ov.text;
+            } else {
+              text = "动效代码需要修正";
             }
           } else {
             if (ov.animation === "entrance") {
@@ -400,6 +393,7 @@ export const MotionStage = React.memo(function MotionStage({
           return (
             <div
               key={ov.id}
+              data-overlay-id={ov.id}
               onPointerDown={(e) => {
                 if (!onUpdateOverlay || editingOverlayId === ov.id) return;
                 e.stopPropagation();

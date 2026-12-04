@@ -41,6 +41,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",
+    "acorn": "8.19.0",
     "ajv": "^8.20.0",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",

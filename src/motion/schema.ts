@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { customMotionCodeError, MAX_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer.js";
 import { retimeUnlockedLinkedAudio } from "./linkedAudio.js";
 
 export const MIN_CLIP_DURATION_SEC = 0.25;
@@ -267,10 +268,9 @@ export const CanvasOverlaySchema = z.object({
   imageSrc: z.string().optional(),
   widthPx: z.number().finite().min(40).max(1200).optional(),
   /**
-   * F09: Optional pure JS expression/function body for deterministic frame(t, params) motion layers.
-   * Evaluated safely without DOM/network access to return { x, y, scale, opacity, rotateDeg, text? }.
+   * F09: A frame(t, params) expression or function in the supported motion syntax.
    */
-  code: z.string().max(2000).optional(),
+  code: z.string().max(MAX_CUSTOM_MOTION_CODE).optional(),
 });
 export type CanvasOverlay = z.infer<typeof CanvasOverlaySchema>;
 
@@ -333,7 +333,8 @@ export interface TimelineIssue {
     | "duration_overflow"
     | "track_overlap"
     | "duplicate_id"
-    | "missing_asset";
+    | "missing_asset"
+    | "invalid_motion_code";
   track:
     "global" | "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks";
   clipId?: string;
@@ -487,6 +488,22 @@ export function defaultPropsFor(
   }
 }
 
+export function customMotionLayerIssues(overlays: CanvasOverlay[] = []): TimelineIssue[] {
+  return overlays.flatMap((overlay) => {
+    if (overlay.type !== "customCode" || !overlay.code) return [];
+    const error = customMotionCodeError(overlay.code);
+    if (!error) return [];
+    return [{
+      severity: "error",
+      code: "invalid_motion_code",
+      track: "global",
+      clipId: overlay.id,
+      message: `「${overlay.label || overlay.text || overlay.id}」动效代码无法使用。${error}`,
+      suggestion: "在组件库中修正代码或移除该图层。",
+    }];
+  });
+}
+
 export function validateTimeline(
   input: unknown,
   options?: { existingAssets?: Set<string> },
@@ -506,7 +523,7 @@ export function validateTimeline(
   }
 
   const timeline = parsed.data;
-  const issues: TimelineIssue[] = [];
+  const issues = customMotionLayerIssues(timeline.canvasOverlays);
   const seenIds = new Set<string>();
 
   const checkTrack = <T extends { id: string; start: number; end: number }>(

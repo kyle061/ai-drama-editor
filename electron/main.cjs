@@ -244,7 +244,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   }
   const requestedPath = path.resolve(rawOutputPath);
   let outputPath = resolveNonOverwritingPath(requestedPath);
-  const { timeline: saved } = await service.motionWorkspace.readTimeline();
+  const saved = options.format === "wav"
+    ? (await service.motionWorkspace.readTimeline()).timeline
+    : await service.motionWorkspace.readVisualRenderTimeline();
   const dimensions = {
     "9:16": [1080, 1920],
     "16:9": [1920, 1080],

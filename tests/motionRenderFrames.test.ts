@@ -100,3 +100,27 @@ test("only pinned still-image bytes can qualify a media frame for reuse", async 
     URL.revokeObjectURL(pinned);
   }
 });
+
+test("frame reuse follows actual motion code output and switches at its frame boundary", () => {
+  vi.stubGlobal("CSS", { supports: () => true });
+  const timeline = TimelineSchema.parse({
+    title: "代码片头", durationSec: 3,
+    canvasOverlays: [{
+      id: "intro", type: "customCode", start: 0, end: 2,
+      code: "return { x: t < 1 ? 20 : 70, text: params.text };",
+    }],
+  });
+  const key = (t: number) => motionFrameSignature(timeline, t, new Map());
+  const earlier = key(.25);
+  const later = key(1.25);
+  const plain = key(2.5);
+  expect(earlier).not.toBeNull();
+  expect(later).not.toBe(earlier);
+  expect(key(.75)).toBe(earlier);
+  timeline.canvasOverlays![0].code = "return { x: t < 1 ? 20 : 85 };";
+  expect(key(.25)).toBe(earlier);
+  expect(key(1.25)).not.toBe(later);
+  expect(key(2.5)).toBe(plain);
+  timeline.canvasOverlays![0].code = "return { x: Math.random() };";
+  expect(key(.25)).toBeNull();
+});
