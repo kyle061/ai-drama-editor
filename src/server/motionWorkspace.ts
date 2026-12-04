@@ -7,7 +7,8 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { TimelineSchema, type BeatGrid, type MotionClip, type MotionTimeline } from "../motion/schema.js";
+import { TimelineSchema, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
+import { captionWordSpans } from "../motion/captionWords.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
   applyMepBatch,
@@ -534,8 +535,30 @@ export interface MotionAiGatewayAdapter {
       language?: string;
     }>;
   }>;
+  transcribeMotion?(projectId: string, asset: MotionAssetRecord, language: string, wordTimings: boolean): Promise<unknown>;
   safeError?(e: unknown): string;
 }
+
+const sourceWordSchema = z.object({
+  startMs: z.number().int().nonnegative(),
+  endMs: z.number().int().positive(),
+  text: z.string().min(1),
+});
+const motionTranscriptSchema = z.object({
+  sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+  durationSec: z.number().finite().positive(),
+  segments: z.array(sourceWordSchema.extend({ words: z.array(sourceWordSchema).max(200).optional() })).max(5000),
+  chunks: z.number().int().positive(),
+  cachedChunks: z.number().int().nonnegative(),
+});
+
+type MotionTranscriptEntry = {
+  sha256: string;
+  language: string;
+  durationSec: number;
+  source: string;
+  segments: Array<Omit<SubtitleCue, "id">>;
+};
 
 
 interface PauseSpan {
@@ -2252,6 +2275,7 @@ export class MotionWorkspaceService {
     endSec?: number;
     clipStartOnTimeline?: number;
     seedText?: string[];
+    wordTimings?: boolean;
   }) {
     const started = Date.now();
     await this.ensureInitialized();
@@ -2263,19 +2287,41 @@ export class MotionWorkspaceService {
     const terminology = Array.isArray(payload?.terminology)
       ? payload.terminology.map((t) => String(t).trim()).filter(Boolean)
       : [];
+    const normalizeTerms = (rawLine: string) => {
+      let normalized = rawLine;
+      for (const term of terminology) {
+        const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        normalized = normalized.replace(new RegExp(escaped, "gi"), term);
+      }
+      return normalized;
+    };
+    if (this.aiGateway?.transcribeMotion) {
+      const status = this.aiGateway.speechTaskStatus();
+      if (!status.ready) throw new Error(status.message || "请先配置有音频授权的语音识别服务。");
+      const asset = (await this.readAssetsIndex()).find((item) =>
+        item.url === payload.mediaSrc && item.localPath === localFile && !item.missing && item.probe.hasAudio);
+      if (!asset) throw new Error("请使用素材库内已登记的有声音视频。");
+      const { activeProjectId } = await this.readProjectsIndex();
+      const result = motionTranscriptSchema.parse(await this.aiGateway.transcribeMotion(
+        activeProjectId, asset, language, payload.wordTimings === true,
+      ));
+      if (result.sourceHash !== asset.sha256 || (await this.readProjectsIndex()).activeProjectId !== activeProjectId) {
+        throw new Error("工程或素材已变化，请重新发起转写。");
+      }
+      return this.motionTranscriptResult({
+        sha256: result.sourceHash, language, durationSec: result.durationSec, source: "model-gateway-asr",
+        segments: result.segments.map((item) => ({
+          start: item.startMs / 1000, end: item.endMs / 1000, text: normalizeTerms(item.text),
+          words: item.words?.map((word) => ({ start: word.startMs / 1000, end: word.endMs / 1000, text: word.text })),
+        })),
+      }, payload, result.cachedChunks === result.chunks, started);
+    }
     const sha256 = await computeFileSha256(localFile);
     const cacheKey = `${sha256}:${language}`;
 
     let cache: Record<
       string,
-      {
-        sha256: string;
-        language: string;
-        durationSec: number;
-        createdAt: string;
-        source: string;
-        segments: Array<{ start: number; end: number; text: string }>;
-      }
+      MotionTranscriptEntry & { createdAt: string }
     > = {};
     if (fs.existsSync(this.transcriptCachePath)) {
       try {
@@ -2294,15 +2340,6 @@ export class MotionWorkspaceService {
       if (!probe.ok || !probe.hasAudio) {
         throw new Error(probe.error || "素材不含音轨，无法转写");
       }
-
-      const normalizeTerms = (rawLine: string) => {
-        let normalized = rawLine;
-        for (const term of terminology) {
-          const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          normalized = normalized.replace(new RegExp(escaped, "gi"), term);
-        }
-        return normalized;
-      };
 
       // F05: Delegate to live Python/FastAPI Whisper ASR when speech provider is configured & ready
       let segments: Array<{ start: number; end: number; text: string }> | null = null;
@@ -2379,30 +2416,41 @@ export class MotionWorkspaceService {
       );
     }
 
-    // Map segments onto requested timeline range (supports repeated footage reuse!)
+    return this.motionTranscriptResult(entry, payload, cached, started);
+  }
+
+  private async motionTranscriptResult(entry: MotionTranscriptEntry, payload: {
+    startSec?: number; endSec?: number; clipStartOnTimeline?: number;
+  }, cached: boolean, started: number) {
     const srcStart = Math.max(0, Number(payload?.startSec ?? 0));
     const srcEnd =
       payload?.endSec !== undefined && Number.isFinite(Number(payload.endSec))
-        ? Number(payload.endSec)
+        ? Math.min(entry.durationSec, Number(payload.endSec))
         : entry.durationSec;
     const timelineOffset = Number(payload?.clipStartOnTimeline ?? 0);
+    const { sha256, language } = entry;
+    const mapTime = (time: number) => Number((timelineOffset + (time - srcStart)).toFixed(3));
 
-    const mappedCues = entry.segments
-      .filter((s) => s.end > srcStart + 0.05 && s.start < srcEnd - 0.05)
-      .map((s, idx) => {
-        const clampedStart = Math.max(srcStart, s.start);
-        const clampedEnd = Math.min(srcEnd, s.end);
-        return {
-          id: `asr_${sha256.slice(0, 6)}_${idx + 1}_${Math.round(timelineOffset * 10)}`,
-          start: Number((timelineOffset + (clampedStart - srcStart)).toFixed(3)),
-          end: Number((timelineOffset + (clampedEnd - srcStart)).toFixed(3)),
-          text: s.text,
-        };
-      });
+    const mappedCues = entry.segments.flatMap((segment, index) => {
+      const first = Math.max(srcStart, segment.start);
+      const last = Math.min(srcEnd, segment.end);
+      if (last <= first || mapTime(last) <= mapTime(first)) return [];
+      const id = `asr_${sha256.slice(0, 12)}_${index + 1}_${Math.round(srcStart * 1000)}_${Math.round(timelineOffset * 1000)}`;
+      const spans = captionWordSpans({ ...segment, id });
+      const retained = spans.filter((span) => mapTime(Math.min(span.end, last)) > mapTime(Math.max(span.start, first)));
+      if (spans.length > 0 && retained.length === 0) return [];
+      const text = retained.length === spans.length ? segment.text :
+        segment.text.slice(retained[0].from, retained[retained.length - 1].to);
+      const words = retained.map((span) => ({
+        start: mapTime(Math.max(span.start, first)), end: mapTime(Math.min(span.end, last)),
+        text: segment.words?.[span.wordIndex]?.text || segment.text.slice(span.from, span.to),
+      }));
+      return [{ id, start: mapTime(first), end: mapTime(last), text, ...(words.length ? { words } : {}) }];
+    });
 
     await this.appendProvenance(
       "transcript",
-      `${cached ? "命中指纹缓存复用" : "完成本地语音切分"}（${mappedCues.length} 段，语言 ${language}）`,
+      `${cached ? "复用转写缓存" : entry.source === "model-gateway-asr" ? "完成语音转写" : "完成本地语音切分"}（${mappedCues.length} 段，语言 ${language}）`,
       Date.now() - started,
       { sha256, cached },
     );
@@ -3399,7 +3447,17 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/transcribe" && req.method === "POST") {
-      const body = await readBody(req);
+      const body = z.object({
+        mediaSrc: z.string().min(1).max(4096),
+        language: z.string().regex(/^(?:auto|[a-z]{2,3}(?:-[a-z]{2,8})?)$/i).optional(),
+        terminology: z.array(z.string().max(120)).max(100).optional(),
+        startSec: z.number().finite().nonnegative().optional(),
+        endSec: z.number().finite().positive().optional(),
+        clipStartOnTimeline: z.number().finite().nonnegative().optional(),
+        seedText: z.array(z.string().max(2000)).max(500).optional(),
+        wordTimings: z.boolean().optional(),
+      }).refine((value) => value.endSec === undefined || value.endSec > (value.startSec ?? 0),
+        "转写结束时间必须晚于开始时间").parse(await readBody(req));
       json(await this.transcribeMedia(body));
       return true;
     }

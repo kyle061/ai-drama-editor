@@ -1,12 +1,13 @@
 import type { MotionTimeline } from "./schema.js";
+import { activeCaptionWord, captionWordSpans } from "./captionWords.js";
 
-export function getMotionFrame(timeline: MotionTimeline, time: number) {
+export function getMotionFrame(timeline: MotionTimeline, time: number, showSubtitles = true) {
   const visible = (item: { start: number; end: number }) =>
     time >= item.start && time < item.end;
   return {
     media: timeline.mediaTrack.find(visible),
     motion: timeline.hideMotionLayer ? undefined : timeline.motionTrack.find(visible),
-    subtitle: timeline.subtitleTrack.find(visible),
+    subtitle: showSubtitles ? timeline.subtitleTrack.find(visible) : undefined,
     overlays: timeline.hideMotionLayer ? [] : (timeline.canvasOverlays ?? []).filter(visible),
   };
 }
@@ -95,7 +96,7 @@ function onlyColorValues(value: object): boolean {
 }
 
 export function motionFrameSignature(timeline: MotionTimeline, time: number, digests: ReadonlyMap<string, string>) {
-  const { media, motion, overlays, subtitle } = getMotionFrame(timeline, time);
+  const { media, motion, overlays, subtitle } = getMotionFrame(timeline, time, timeline.burnInSubtitles !== false);
   if (media && (media.type === "video" || !digests.has(media.src))) return null;
   if (motion && !onlyColorValues(motion.props)) return null;
   let motionProps = motion?.props;
@@ -115,10 +116,16 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
     const { start, end, imageSrc, ...style } = item;
     overlayKeys.push([style, digest, item.animation === "hold" ? null : [time - start, end - start]]);
   }
+  const spans = timeline.followCaptionWords && subtitle ? captionWordSpans(subtitle) : [];
+  const word = activeCaptionWord(spans, time);
   return JSON.stringify([
     media && [digests.get(media.src), media.opacity],
     motion && [motion.component, motionProps, time - motion.start, motion.end - motion.start],
     overlayKeys,
-    subtitle && [subtitle.text, subtitle.highlightWords, timeline.showBilingualCaptions !== false && subtitle.translation],
+    subtitle && [
+      subtitle.text, spans.length ? undefined : subtitle.highlightWords,
+      timeline.showBilingualCaptions !== false && subtitle.translation,
+      word && [word.from, word.to],
+    ],
   ]);
 }

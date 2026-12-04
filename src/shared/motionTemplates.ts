@@ -923,6 +923,7 @@ function blankStyleTimeline(
     theme: parsed.theme,
     aspectFitMode: parsed.aspectFitMode,
     showBilingualCaptions: parsed.showBilingualCaptions,
+    followCaptionWords: parsed.followCaptionWords,
     burnInSubtitles: parsed.burnInSubtitles,
     mediaTrack: [],
     subtitleTrack: [],
@@ -1023,6 +1024,11 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
       aspectFitMode: timeline.aspectFitMode || "cover",
     },
     durationTicks: toTicks(timeline.durationSec),
+    captions: {
+      burnIn: timeline.burnInSubtitles !== false,
+      bilingual: timeline.showBilingualCaptions !== false,
+      followWords: timeline.followCaptionWords === true,
+    },
     tracks: {
       media: timeline.mediaTrack.map((m) => ({
         id: m.id,
@@ -1058,6 +1064,10 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
         startTicks: toTicks(s.start),
         endTicks: toTicks(s.end),
         text: s.text,
+        translation: s.translation,
+        words: s.words?.map((word) => ({
+          text: word.text, startTicks: toTicks(word.start), endTicks: toTicks(word.end),
+        })),
         highlightWords: s.highlightWords || [],
       })),
     },

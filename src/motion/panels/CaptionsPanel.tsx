@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { z } from "zod";
 import {
   AlertTriangle,
   Link2,
@@ -8,7 +9,9 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import type { MotionTimeline, SubtitleCue } from "../schema";
+import { SubtitleCueSchema, type MotionTimeline, type SubtitleCue } from "../schema";
+import { captionWordSpans } from "../captionWords";
+import { CaptionWordEditor } from "./CaptionWordEditor";
 import type {
   AnnotatedTranscriptSegment,
   RoughCutResult,
@@ -25,6 +28,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onSelectAllFillers,
   onApplyRoughCut,
   onUpdateSubtitles,
+  onApplyTranscription,
   onUpdateCaptionOptions,
   onRemapWordAnchors,
   onSeek,
@@ -38,10 +42,12 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onToggleCueExclude: (id: string, start: number) => void;
   onSelectAllFillers: () => void;
   onApplyRoughCut: () => void;
-  onUpdateSubtitles: (nextSubs: SubtitleCue[], reason: string) => void;
+  onUpdateSubtitles: (nextSubs: SubtitleCue[], reason: string, immediate?: boolean) => void;
+  onApplyTranscription: (base: MotionTimeline, cues: SubtitleCue[]) => number;
   onUpdateCaptionOptions: (patch: {
     showBilingualCaptions?: boolean;
     burnInSubtitles?: boolean;
+    followCaptionWords?: boolean;
     terminology?: string[];
   }) => void;
   onRemapWordAnchors: () => void;
@@ -57,24 +63,28 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [asrStatus, setAsrStatus] = useState<string>("");
 
   const transcribableSources = useMemo(() => {
-    const out: Array<{ label: string; src: string; start: number; end: number }> = [];
+    const out: Array<{ id: string; label: string; src: string; start: number; end: number; sourceStart: number }> = [];
     for (const m of timeline.mediaTrack) {
       if (m.type === "video") {
         out.push({
+          id: `media:${m.id}`,
           label: `视频 · ${m.label || m.id} (${m.start.toFixed(1)}–${m.end.toFixed(1)}s)`,
           src: m.src,
           start: m.start,
           end: m.end,
+          sourceStart: m.sourceStart ?? 0,
         });
       }
     }
     for (const a of timeline.audioTracks) {
-      if (a.role === "voice") {
+      if (a.role === "voice" && !a.linkedMediaId) {
         out.push({
+          id: `audio:${a.id}`,
           label: `人声 · ${a.label || a.id} (${a.start.toFixed(1)}–${a.end.toFixed(1)}s)`,
           src: a.src,
           start: a.start,
           end: a.end,
+          sourceStart: a.sourceStart ?? 0,
         });
       }
     }
@@ -82,12 +92,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   }, [timeline.mediaTrack, timeline.audioTracks]);
 
   const handleRunTranscribe = async () => {
-    const targetSrc = asrMediaSrc || transcribableSources[0]?.src || "";
-    if (!targetSrc) {
+    const matched = transcribableSources.find((s) => s.id === asrMediaSrc) ?? transcribableSources[0];
+    if (!matched) {
       setAsrStatus("请先导入并添加含人声的视频或音频素材到时间线。");
       return;
     }
-    const matched = transcribableSources.find((s) => s.src === targetSrc);
     setAsrBusy(true);
     setAsrStatus("");
     try {
@@ -95,34 +104,37 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          mediaSrc: targetSrc,
+          mediaSrc: matched.src,
           language: asrLang,
           terminology: timeline.terminology || [],
-          clipStartOnTimeline: matched?.start ?? 0,
+          startSec: matched.sourceStart,
+          endSec: matched.sourceStart + (matched.end - matched.start),
+          clipStartOnTimeline: matched.start,
+          wordTimings: timeline.followCaptionWords === true,
         }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        setAsrStatus(data.error || "转写失败，请检查素材是否已落盘");
+      const data: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const failure = z.object({ error: z.string() }).safeParse(data);
+        throw new Error(failure.success ? failure.data.error : "无法读取语音识别结果。");
+      }
+      const parsed = z.object({
+        ok: z.literal(true), cached: z.boolean(), source: z.literal("model-gateway-asr"),
+        segments: SubtitleCueSchema.array(),
+      }).safeParse(data);
+      if (!parsed.success) throw new Error("没有获得真实识别字幕。请检查语音识别服务。");
+      const nextCues = parsed.data.segments;
+      if (!nextCues.length) {
+        setAsrStatus("所选片段范围内没有识别到字幕。");
         return;
       }
-      const nextCues: SubtitleCue[] = (data.segments || []).map((s: any) => ({
-        id: s.id,
-        start: Number(s.start),
-        end: Number(s.end),
-        text: String(s.text),
-      }));
-      if (nextCues.length > 0) {
-        onUpdateSubtitles(
-          [...timeline.subtitleTrack, ...nextCues].sort((a, b) => a.start - b.start),
-          data.cached ? "命中指纹缓存复用转写字幕" : "音视频转写生成字幕",
-        );
-      }
-      setAsrStatus(
-        `${data.cached ? "⚡ 命中缓存 · " : ""}${data.statusMessage || `已生成 ${nextCues.length} 条字幕`}`,
-      );
-    } catch {
-      setAsrStatus("仅在本地桌面服务运行时可执行音频转写与指纹缓存");
+      const applied = onApplyTranscription(timeline, nextCues);
+      const timed = nextCues.filter((cue) => captionWordSpans(cue).length > 0).length;
+      const written = applied ? `已写入 ${applied} 条字幕` : "字幕轨已覆盖此范围";
+      setAsrStatus(`${parsed.data.cached ? "复用转写缓存 · " : ""}${written}${timeline.followCaptionWords
+        ? ` · ${timed ? `${timed} 条包含可用词时间` : "当前字幕只有可用的分句时间"}` : ""}`);
+    } catch (error) {
+      setAsrStatus(error instanceof Error ? error.message : "转写失败，请检查语音识别服务。");
     } finally {
       setAsrBusy(false);
     }
@@ -134,6 +146,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         ? {
             ...c,
             text,
+            words: captionWordSpans({ ...c, text }).length ? c.words : undefined,
             ...(c.translation ? { translationStale: true } : {}),
           }
         : c,
@@ -151,19 +164,24 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   };
 
   const handleSplitCue = (cue: SubtitleCue) => {
-    const midTime = Number(((cue.start + cue.end) / 2).toFixed(3));
+    const middle = (cue.start + cue.end) / 2;
+    const spans = captionWordSpans(cue);
+    const split = spans.slice(1).sort((a, b) => Math.abs(a.start - middle) - Math.abs(b.start - middle))[0];
+    const midTime = split?.start ?? Number(middle.toFixed(3));
     if (midTime <= cue.start + 0.1 || midTime >= cue.end - 0.1) return;
-    const midChar = Math.max(1, Math.floor(cue.text.length / 2));
+    const midChar = split?.from ?? Math.max(1, Math.floor(cue.text.length / 2));
     const left: SubtitleCue = {
       ...cue,
       end: midTime,
       text: cue.text.slice(0, midChar).trim() || cue.text,
+      words: split ? cue.words?.slice(0, split.wordIndex) : undefined,
     };
     const right: SubtitleCue = {
       ...cue,
       id: `${cue.id}_s${Date.now().toString(36).slice(-3)}`,
       start: midTime,
       text: cue.text.slice(midChar).trim() || cue.text,
+      words: split ? cue.words?.slice(split.wordIndex) : undefined,
       translation: undefined,
       translationStale: false,
     };
@@ -182,12 +200,14 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       ...curr,
       end: Math.max(curr.end, nextCue.end),
       text: `${curr.text} ${nextCue.text}`.trim(),
+      words: curr.words && nextCue.words ? [...curr.words, ...nextCue.words] : undefined,
       translation:
         curr.translation || nextCue.translation
           ? `${curr.translation || ""} ${nextCue.translation || ""}`.trim()
           : undefined,
       translationStale: Boolean(curr.translationStale || nextCue.translationStale),
     };
+    if (!captionWordSpans(merged).length) merged.words = undefined;
     const next = [
       ...sorted.slice(0, idx),
       merged,
@@ -242,6 +262,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             />
             <span>导出烧录</span>
           </label>
+          <label className="template-bgm-toggle">
+            <input type="checkbox" checked={timeline.followCaptionWords === true}
+              onChange={(event) => onUpdateCaptionOptions({ followCaptionWords: event.currentTarget.checked })} />
+            <span>逐词跟读</span>
+          </label>
           <button
             type="button"
             className="button subtle small"
@@ -283,12 +308,12 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             <select
               className="apple-select small"
               aria-label="选择转写素材"
-              value={asrMediaSrc || transcribableSources[0].src}
+              value={transcribableSources.some(({ id }) => id === asrMediaSrc) ? asrMediaSrc : transcribableSources[0].id}
               onChange={(e) => setAsrMediaSrc(e.target.value)}
               style={{ flex: 1, minWidth: 110 }}
             >
-              {transcribableSources.map((src, i) => (
-                <option key={`${src.src}-${i}`} value={src.src}>
+              {transcribableSources.map((src) => (
+                <option key={src.id} value={src.id}>
                   {src.label}
                 </option>
               ))}
@@ -297,7 +322,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           <button
             type="button"
             className="button subtle small"
-            disabled={asrBusy}
+            disabled={asrBusy || timeline.lockedTracks?.subtitle}
             onClick={() => void handleRunTranscribe()}
             title="按内容指纹缓存转写，相同素材重复出现在时间线上仅转写一次"
           >
@@ -305,7 +330,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           </button>
         </div>
         {asrStatus && (
-          <p className="motion-empty-tip" style={{ margin: "4px 0 0", fontSize: 11 }}>
+          <p className="motion-empty-tip" role="status" style={{ margin: "4px 0 0", fontSize: 12 }}>
             {asrStatus}
           </p>
         )}
@@ -386,6 +411,12 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
                     </span>
                   )}
                 </div>
+                <CaptionWordEditor cue={cue} locked={timeline.lockedTracks?.subtitle === true} onSeek={onSeek}
+                  onSave={(words) => onUpdateSubtitles(
+                    timeline.subtitleTrack.map((item) => item.id === cue.id ? { ...item, words } : item),
+                    "更新字幕词时间",
+                    true,
+                  )} />
               </div>
             ))
           )}

@@ -96,6 +96,8 @@ class GatewayRequest(BaseModel):
     projectId: str = Field(default="", max_length=128)
     assetId: str = Field(default="", max_length=128)
     language: str = Field(default="", max_length=12, pattern=r"^[a-z-]*$")
+    wordTimings: bool = False
+    motionSourceHash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     remoteId: str = Field(default="", max_length=1000)
     idempotencyKey: str = Field(default="", max_length=200)
     images: list[GatewayImage] = Field(default_factory=list, max_length=8)
@@ -121,7 +123,7 @@ class ModelGateway:
                     check["operation"] = "analyze-video"
                 elif request.action == "production":
                     check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image", "transcribe_audio":"transcribe-audio"}.get(request.toolId,"production-planning")
-                elif request.toolId == "editor-assist":
+                elif request.toolId in {"editor-assist", "motion-transcribe"}:
                     check["operation"] = "transcribe-audio" if kind == "audio" else "production-planning"
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
@@ -147,7 +149,7 @@ class ModelGateway:
 
     async def speech_chunk(self, request: GatewayRequest, audio: bytes) -> dict:
         base, headers = self.connection(request)
-        fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":"segment"}
+        fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":["segment","word"] if request.wordTimings else "segment"}
         if request.language:
             fields["language"] = request.language
         try:

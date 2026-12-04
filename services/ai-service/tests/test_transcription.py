@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import shutil
 from pathlib import Path
 import sys
 import wave
@@ -42,6 +43,51 @@ def audio_request(tmp_path, monkeypatch):
 
 async def granted(_request, kind):
     assert kind == "audio"
+
+
+def test_registered_motion_media_returns_measured_words_with_chunk_offsets(audio_request):
+    original = Path(audio_request.mediaPath)
+    workspace = original.parents[2]
+    motion = workspace / "motion-workspace"
+    media = motion / "media"
+    media.mkdir(parents=True)
+    copied = media / original.name
+    shutil.copyfile(original, copied)
+    digest = hashlib.sha256(copied.read_bytes()).hexdigest()
+    (motion / "assets.json").write_text(json.dumps([{
+        "id": "motion-audio", "kind": "audio", "mode": "copy",
+        "storedName": copied.name, "localPath": str(copied), "sha256": digest,
+    }]), encoding="utf-8")
+    request = audio_request.model_copy(update={
+        "toolId": "motion-transcribe", "assetId": "motion-audio", "mediaPath": str(copied),
+        "wordTimings": True, "motionSourceHash": digest,
+    })
+    calls = []
+
+    def supplier(req):
+        calls.append(req)
+        assert req.content.count(b'name="timestamp_granularities[]"') == 2
+        assert b"\r\nword\r\n" in req.content and b"\r\nsegment\r\n" in req.content
+        return httpx.Response(200, json={"language": "zh", "segments": [
+            {"start": .1, "end": .8, "text": "打开，打开"},
+        ], "words": [
+            {"start": .15, "end": .3, "word": "打开"},
+            {"start": .45, "end": .7, "word": "打开"},
+        ]})
+
+    gateway = ModelGateway(httpx.MockTransport(supplier), authorizer=granted)
+    first = asyncio.run(gateway.execute(request))
+    assert first["durationSec"] == 301
+    assert first["segments"][1]["words"][1] == {"startMs": 300450, "endMs": 300700, "text": "打开"}
+    repeat = asyncio.run(gateway.execute(request))
+    assert repeat["cachedChunks"] == 2 and len(calls) == 2
+    with pytest.raises(GatewayError, match="已登记"):
+        asyncio.run(gateway.execute(request.model_copy(update={"mediaPath": str(original)})))
+    with copied.open("ab") as changed:
+        changed.write(b"changed")
+    with pytest.raises(GatewayError, match="素材内容已变化"):
+        asyncio.run(gateway.execute(request))
+    assert len(calls) == 2
 
 
 def test_real_wav_preparation_timestamp_offsets_and_cache_resume(audio_request):

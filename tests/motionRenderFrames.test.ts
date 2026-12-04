@@ -1,8 +1,34 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { motionFrameSignature, prepareRenderImages } from "../src/motion/renderFrames";
 import { TimelineSchema } from "../src/motion/schema";
+import { activeCaptionWord, captionWordSpans } from "../src/motion/captionWords";
 
 afterEach(() => vi.unstubAllGlobals());
+
+test("timed captions distinguish repeated words and reuse frames within the same visible word", () => {
+  const timeline = TimelineSchema.parse({
+    title: "逐词字幕", durationSec: 3, followCaptionWords: true,
+    subtitleTrack: [{
+      id: "line", start: 0, end: 2, text: "打开，打开！", translation: "Open again.",
+      words: [{ text: "打开", start: .2, end: .6 }, { text: "打开", start: 1, end: 1.4 }],
+    }],
+  });
+  const cue = timeline.subtitleTrack[0];
+  const spans = captionWordSpans(cue);
+  expect(activeCaptionWord(spans, .2)?.from).toBe(0);
+  expect(activeCaptionWord(spans, .6)).toBeUndefined();
+  expect(activeCaptionWord(spans, 1)?.from).toBe(3);
+  const key = (time: number) => motionFrameSignature(timeline, time, new Map());
+  expect(key(.2)).toBe(key(.59));
+  expect(key(.2)).not.toBe(key(1));
+  expect(key(.6)).not.toBe(key(1));
+
+  expect(captionWordSpans({ ...cue, text: "打开，结束！" })).toEqual([]);
+  expect(captionWordSpans({ ...cue, words: [{ text: "打开", start: .2, end: .6 }] })).toEqual([]);
+  timeline.burnInSubtitles = false;
+  expect(key(.2)).toBe(key(1));
+  expect(key(.2)).toBe(key(2.5));
+});
 
 test("visual changes invalidate only frames where the edited layers are shown", () => {
   vi.stubGlobal("CSS", { supports: () => true });

@@ -292,6 +292,7 @@ export const TimelineSchema = z.object({
   theme: MotionThemeSchema.default("apple-pro-dark"),
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
+  followCaptionWords: z.boolean().optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
   audioDucking: z.boolean().optional(),
   beatGrid: BeatGridSchema.optional(),

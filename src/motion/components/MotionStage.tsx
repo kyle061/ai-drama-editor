@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasOverlay, MotionTimeline } from "../schema";
 import { getMotionFrame } from "../renderFrames";
+import { activeCaptionWord, captionWordSpans } from "../captionWords";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
 import { KeyPointCard } from "./KeyPointCard";
@@ -19,6 +20,7 @@ export const MotionStage = React.memo(function MotionStage({
   playing = false,
   playbackRate = 1,
   showSafeArea = false,
+  showSubtitles = true,
   onUpdateOverlay,
 }: {
   timeline: MotionTimeline;
@@ -28,6 +30,7 @@ export const MotionStage = React.memo(function MotionStage({
   playing?: boolean;
   playbackRate?: number;
   showSafeArea?: boolean;
+  showSubtitles?: boolean;
   onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
 }) {
   const palette = getThemePalette(timeline.theme);
@@ -43,7 +46,7 @@ export const MotionStage = React.memo(function MotionStage({
     motion: activeMotion,
     subtitle: activeSub,
     overlays: activeOverlays,
-  } = getMotionFrame(timeline, currentTimeSec);
+  } = getMotionFrame(timeline, currentTimeSec, showSubtitles);
 
   const targetVideoTime =
     activeMedia && activeMedia.type === "video"
@@ -118,6 +121,11 @@ export const MotionStage = React.memo(function MotionStage({
       highlighted: highlightSet.has(part),
     }));
   }, [activeSub?.id, activeSub?.text, activeSub?.highlightWords]);
+  const wordSpans = useMemo(
+    () => timeline.followCaptionWords && activeSub ? captionWordSpans(activeSub) : [],
+    [activeSub, timeline.followCaptionWords],
+  );
+  const activeWord = activeCaptionWord(wordSpans, currentTimeSec);
 
   const renderMotionComponent = () => {
     if (!activeMotion) return null;
@@ -230,7 +238,17 @@ export const MotionStage = React.memo(function MotionStage({
             boxShadow: `0 ${10 * scaleFactor}px ${28 * scaleFactor}px rgba(0,0,0,0.45)`,
           }}
         >
-          {subtitleTokens.map((token, idx) =>
+          {wordSpans.length > 0 ? (
+            activeWord ? (
+              <>
+                {activeSub.text.slice(0, activeWord.from)}
+                <span data-caption-word="active" style={{ color: "#64d2ff" }}>
+                  {activeSub.text.slice(activeWord.from, activeWord.to)}
+                </span>
+                {activeSub.text.slice(activeWord.to)}
+              </>
+            ) : activeSub.text
+          ) : subtitleTokens.map((token, idx) =>
             token.highlighted ? (
               <span
                 key={idx}

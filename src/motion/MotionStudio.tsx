@@ -70,6 +70,7 @@ import {
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
+import { captionWordSpans } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
@@ -2541,6 +2542,7 @@ export function MotionStudio() {
           displayWidth={injectedRender ? window.innerWidth : timeline.width}
           displayHeight={injectedRender ? window.innerHeight : timeline.height}
           playing={false}
+          showSubtitles={timeline.burnInSubtitles !== false}
         />
       </div>
     );
@@ -3332,12 +3334,39 @@ export function MotionStudio() {
                   onToggleCueExclude={handleToggleCueExclude}
                   onSelectAllFillers={handleSelectAllFillers}
                   onApplyRoughCut={handleApplyRoughCut}
-                  onUpdateSubtitles={(nextSubs, reason) =>
+                  onUpdateSubtitles={(nextSubs, reason, immediate) =>
                     commitTimelineUpdater(
-                      (latest) => ({ ...latest, subtitleTrack: nextSubs }),
+                      (latest) => latest.lockedTracks?.subtitle ? null : { ...latest, subtitleTrack: nextSubs },
                       reason,
+                      immediate,
                     )
                   }
+                  onApplyTranscription={(base, cues) => {
+                    if (timelineRef.current !== base || applyingProposalRef.current || base.lockedTracks?.subtitle) {
+                      throw new Error("工程在转写期间已修改，请重新选择片段后复用转写结果。");
+                    }
+                    const next = [...base.subtitleTrack];
+                    let applied = 0;
+                    for (const cue of cues) {
+                      const match = next.findIndex((item) => item.id === cue.id ||
+                        (item.start < cue.end && cue.start < item.end));
+                      if (match < 0) {
+                        next.push(cue);
+                      } else {
+                        const existing = next[match];
+                        if (existing.text !== cue.text || existing.start !== cue.start ||
+                            existing.end !== cue.end || existing.words?.length || !captionWordSpans(cue).length) continue;
+                        next[match] = { ...existing, words: cue.words };
+                      }
+                      applied++;
+                    }
+                    if (applied) commitTimelineUpdater(
+                      (latest) => ({ ...latest, subtitleTrack: next.sort((a, b) => a.start - b.start) }),
+                      "保存转写字幕",
+                      true,
+                    );
+                    return applied;
+                  }}
                   onUpdateCaptionOptions={(patch) =>
                     commitTimelineUpdater(
                       (latest) => ({ ...latest, ...patch }),
