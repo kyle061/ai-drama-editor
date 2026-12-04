@@ -61,6 +61,11 @@ export function useMotionPreviewAudio({
   }, [enabled]);
 
   useEffect(() => {
+    const sources = timeline?.motionTrack.flatMap(({ sfx }) => sfx?.src ? [sfx.src] : []);
+    if (enabled && sources?.length) void audio.current?.preloadSfx([], sources);
+  }, [enabled, timeline]);
+
+  useEffect(() => {
     const prior = previousTime.current;
     previousTime.current = time;
     if (!enabled || !timeline || !audio.current) return;
@@ -70,7 +75,7 @@ export function useMotionPreviewAudio({
       if (!clip.sfx) continue;
       const triggerAt = Math.max(0, clip.start + (clip.sfx.offsetMs || 0) / 1000);
       if (triggerAt >= prior && triggerAt < time) {
-        audio.current.playSfx(clip.sfx.name, clip.sfx.volume ?? 0.85, muted);
+        audio.current.playSfx(clip.sfx.name, clip.sfx.volume ?? 0.85, muted, clip.sfx.src);
       }
     }
   }, [ducking, enabled, muted, playing, rate, time, timeline]);

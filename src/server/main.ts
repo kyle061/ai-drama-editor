@@ -961,6 +961,7 @@ async function sendFile(
     ".js": "text/javascript",
     ".css": "text/css",
     ".json": "application/json",
+    ".zip": "application/zip",
     ".svg": "image/svg+xml",
     ".jpg": "image/jpeg",
     ".png": "image/png",

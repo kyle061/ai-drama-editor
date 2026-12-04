@@ -15,6 +15,42 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		return
 	}
 
+	mux.HandleFunc("POST /api/v1/motion/packages/{action}", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			ID        string            `json:"id"`
+			ProjectID string            `json:"projectId,omitempty"`
+			Tag       string            `json:"tag,omitempty"`
+			Builtins  map[string]string `json:"builtins,omitempty"`
+			Digest    string            `json:"digest,omitempty"`
+		}
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_package_input", "error": "工程包请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 165*time.Second)
+		defer cancel()
+		var value any
+		var err error
+		switch r.PathValue("action") {
+		case "export":
+			var title string
+			title, err = store.ExportPackage(ctx, input.ID, input.ProjectID, input.Tag, input.Builtins)
+			value = map[string]string{"title": title}
+		case "preview":
+			value, err = store.PreviewPackage(ctx, input.ID)
+		case "import":
+			value, err = store.ImportPackage(ctx, input.ID, input.Digest)
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_package", "error": err.Error()})
+			return
+		}
+		write(w, 200, value)
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/projects", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, store.ListProjects())
 	}))

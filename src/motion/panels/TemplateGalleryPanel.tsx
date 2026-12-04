@@ -243,7 +243,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
             className="button small"
             onClick={handleExportMotionFile}
           >
-            <Download size={12} /> 导出工程
+            <Download size={12} /> 导出时间线 JSON
           </button>
           <button
             type="button"

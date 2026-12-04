@@ -323,7 +323,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
 
   for (const clip of format === "gif" ? [] : timeline.motionTrack || []) {
     if (!clip.sfx?.name) continue;
-    const sfxFile = await service.motionWorkspace.ensureSfx(clip.sfx.name);
+    const source = clip.sfx.src;
+    const sfxFile = source && /^\/__motion\/(media|linked|sfx)\//.test(source)
+      ? await service.motionWorkspace.resolveLocalAssetFile(source)
+      : await service.motionWorkspace.ensureSfx(clip.sfx.name);
+    if (!sfxFile) throw new Error(`找不到动效音效「${clip.label || clip.id}」`);
     if (fs.existsSync(sfxFile)) {
       audioInputs.push({
         file: sfxFile,

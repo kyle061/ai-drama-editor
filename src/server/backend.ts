@@ -1,5 +1,7 @@
 // Temporary transport/lifecycle adapter while the existing editor service is
 // migrated. Configuration rules and persistence belong exclusively to Go.
+import type { MotionProjectMeta } from "./motionWorkspace.js";
+import type { MotionPackageMedia } from "../shared/motionProjectPackage.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -386,6 +388,16 @@ export async function startBackend(directory: string) {
         120000,
       ),
     motion: {
+      exportProjectPackage: (input: { id: string; projectId: string; tag: string; builtins: Record<string, string> }) =>
+        request<{ title: string }>("/motion/packages/export", input, 175000),
+      previewProjectPackage: (id: string, signal: AbortSignal) =>
+        request<{ media: MotionPackageMedia[]; timeline: unknown; digest: string }>(
+          "/motion/packages/preview", { id }, 175000, signal,
+        ),
+      importProjectPackage: (id: string, digest: string) =>
+        request<{ project: MotionProjectMeta; index: { activeProjectId: string; projects: MotionProjectMeta[] } }>(
+          "/motion/packages/import", { id, digest }, 175000,
+        ),
       listProjects: () => request<{ activeProjectId: string; projects: unknown[] }>("/motion/projects"),
       syncProjectTimeline: (projectId: string, timeline: unknown) =>
         request<{ ok: boolean; project: unknown }>(

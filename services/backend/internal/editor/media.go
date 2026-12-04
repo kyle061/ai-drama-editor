@@ -115,6 +115,40 @@ func probeWithInputOptions(ctx context.Context, file, name string, inputOptions 
 	a.Fingerprint, err = json.Marshal(map[string]any{"size": stat.Size(), "mtimeMs": float64(stat.ModTime().UnixNano()) / 1e6})
 	return a, err
 }
+
+// ProbePortableMedia inspects a staged package asset with local, container-only
+// demuxers and translates the existing probe to the Motion asset record.
+func ProbePortableMedia(ctx context.Context, file, kind string) (json.RawMessage, error) {
+	format := map[string]string{
+		".mp4": "mov", ".mov": "mov", ".m4a": "mov", ".mkv": "matroska,webm", ".webm": "matroska,webm",
+		".avi": "avi", ".wav": "wav", ".mp3": "mp3", ".aac": "aac", ".ogg": "ogg", ".flac": "flac",
+		".png": "png_pipe", ".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe", ".webp": "webp_pipe",
+	}[filepath.Ext(file)]
+	if format == "" {
+		return nil, errors.New("工程包素材格式不受支持")
+	}
+	asset, err := probeWithInputOptions(ctx, file, filepath.Base(file),
+		"-protocol_whitelist", "file", "-format_whitelist", format)
+	if err != nil || (kind == "audio" && !asset.HasAudio) ||
+		(kind != "audio" && (asset.Width <= 0 || asset.Height <= 0 || asset.Kind != kind)) {
+		return nil, errors.New("素材内容与声明的媒体格式不一致或无法读取")
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	duration := asset.DurationMS / 1000
+	if kind == "image" {
+		duration = 0
+	}
+	return json.Marshal(map[string]any{
+		"ok": true, "sizeBytes": info.Size(), "formatName": format, "durationSec": duration,
+		"width": asset.Width, "height": asset.Height, "fps": asset.FPS,
+		"videoCodec": strings.ToUpper(asset.VideoCodec), "audioCodec": strings.ToUpper(asset.AudioCodec),
+		"hasVideo": asset.Width > 0, "hasAudio": asset.HasAudio, "sampleRate": asset.SampleRate, "channels": 0,
+	})
+}
+
 func (s *Store) Import(projectID, file string) (Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

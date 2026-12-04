@@ -72,6 +72,7 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { captionWordSpans } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
+import { ProjectPackagesPanel } from "./panels/ProjectPackagesPanel";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
   readVersionResponse,
@@ -744,19 +745,25 @@ export function MotionStudio() {
     };
   }, [desktop, headlessRender]);
 
+  const refreshMediaAssets = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const response = await fetch("/__motion/assets", { signal });
+      if (!response.ok) return;
+      const { assets } = await response.json();
+      if (!signal?.aborted && Array.isArray(assets)) {
+        mergeMediaAssets(assets.map(workspaceMediaAsset));
+      }
+    } catch {
+      // Keep the current library if the workspace is unreachable.
+    }
+  }, [mergeMediaAssets]);
+
   useEffect(() => {
     if (headlessRender) return;
     const controller = new AbortController();
-    void fetch("/__motion/assets", { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const { assets } = await response.json();
-        if (!controller.signal.aborted && Array.isArray(assets)) {
-          mergeMediaAssets(assets.map(workspaceMediaAsset));
-        }
-      }).catch(() => undefined);
+    void refreshMediaAssets(controller.signal);
     return () => controller.abort();
-  }, [headlessRender, mergeMediaAssets]);
+  }, [headlessRender, refreshMediaAssets]);
 
   // Load timeline.json + snapshots
   useEffect(() => {
@@ -2087,6 +2094,23 @@ export function MotionStudio() {
   useEffect(() => {
     if (!headlessRender) void refreshDiskProjects();
   }, [headlessRender, refreshDiskProjects]);
+
+  const getSavedPackageTag = async (): Promise<string> => {
+    if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
+    const queued = pendingSaveRef.current;
+    if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+    else await saveDrainRef.current;
+    const saved = savedTimelineRef.current;
+    if (!saved || saved !== timelineRef.current) throw new Error("请先保存工程再打包。");
+    const res = await fetch("/__motion/timeline", { cache: "no-store" });
+    if (!res.ok) throw new Error("无法读取已保存的工程。");
+    const data = await res.json();
+    if (JSON.stringify(TimelineSchema.parse(data.timeline)) !== JSON.stringify(saved) ||
+        typeof data.tag !== "string" || saved !== timelineRef.current) {
+      throw new Error("工程已更新，请重新载入后再打包。");
+    }
+    return data.tag;
+  };
 
   const handleSwitchDiskProject = useCallback(async (projectId: string) => {
     if (applyingProposalRef.current) return;
@@ -4595,6 +4619,11 @@ export function MotionStudio() {
                 </button>
               </div>
             </div>
+            <ProjectPackagesPanel
+              getSavedTag={getSavedPackageTag}
+              onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
+              onOpen={(id) => void handleSwitchDiskProject(id)}
+            />
             <div className="projects-list">
               {diskProjects.length > 0 &&
                 diskProjects.map((dp) => (

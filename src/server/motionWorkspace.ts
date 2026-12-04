@@ -5,9 +5,10 @@ import fsp from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { TimelineSchema, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
+import { TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans } from "../motion/captionWords.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
@@ -54,6 +55,7 @@ import {
 
 import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
+import type { MotionPackageMedia, MotionPackagePreview } from "../shared/motionProjectPackage.js";
 import { composePhotoStory, type PhotoStoryInput, type PhotoStoryTiming } from "../shared/photoStory.js";
 
 export interface MotionProjectMeta {
@@ -636,6 +638,13 @@ const photoStoryInput = z.object({
 }).strict();
 
 export interface MotionGoBackendAdapter {
+  exportProjectPackage?(input: { id: string; projectId: string; tag: string; builtins: Record<string, string> }): Promise<{ title: string }>;
+  previewProjectPackage?(id: string, signal: AbortSignal): Promise<{
+    media: MotionPackageMedia[]; timeline: unknown; digest: string;
+  }>;
+  importProjectPackage?(id: string, digest: string): Promise<{
+    project: MotionProjectMeta; index: { activeProjectId: string; projects: MotionProjectMeta[] };
+  }>;
   preparePhotoStory?(input: { photoIds: string[]; musicKey: string; fps: number }): Promise<PhotoStoryTiming>;
   detectBeats?(sourceKey: string): Promise<BeatAnalysisResult>;
   prepareBeatCuts?(input: MotionBeatInput): Promise<MotionBeatPlan>;
@@ -1491,6 +1500,125 @@ export class MotionWorkspaceService {
     return this.readProjectsIndex();
   }
 
+  private packageDir(id: string) {
+    if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("工程包编号无效。");
+    return path.join(this.baseDir, ".project-packages", id);
+  }
+
+  private async discardPackageStage(stage: string) {
+    const marker = await fsp.stat(path.join(stage, "committing")).catch(() => undefined);
+    if (!marker) await fsp.rm(stage, { recursive: true, force: true });
+  }
+
+  private async createPackageStage() {
+    await this.ensureInitialized();
+    const id = crypto.randomBytes(16).toString("hex");
+    const stage = this.packageDir(id);
+    const root = path.dirname(stage);
+    await fsp.mkdir(root, { recursive: true, mode: 0o700 });
+    const entries = await fsp.readdir(root, { withFileTypes: true });
+    let active = 0;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^[0-9a-f]{32}$/.test(entry.name)) continue;
+      const item = path.join(root, entry.name);
+      const stat = await fsp.stat(item).catch(() => null);
+      if (!stat) continue;
+      if (Date.now() - stat.mtimeMs > 30 * 60 * 1000) {
+        await this.discardPackageStage(item);
+      } else {
+        active++;
+      }
+    }
+    if (active >= 8) throw new Error("待处理工程包过多，请完成或取消其他导入后再试。");
+    await fsp.mkdir(stage, { mode: 0o700 });
+    return { id, stage };
+  }
+
+  private async prepareProjectPackage(tag?: string) {
+    const pack = this.goBackend?.exportProjectPackage;
+    if (!pack) throw new Error("本机工程打包服务未就绪。");
+    const { id, stage } = await this.createPackageStage();
+    try {
+      const result = await this.enqueueWrite(async () => {
+        const saved = await this.readTimeline();
+        if (tag !== saved.tag) throw new Error("工程已更新，请重新载入后再打包。");
+        const timeline = TimelineSchema.parse(saved.timeline);
+        const sources = new Set([
+          ...timeline.audioTracks.map((audio) => audio.src),
+          timeline.beatGrid?.src,
+          ...timeline.motionTrack.map(({ sfx }) => sfx && (sfx.src || `/__motion/sfx/${sfx.name}.wav`)),
+        ]);
+        const builtins: Record<string, string> = {};
+        for (const src of sources) {
+          if (!src || !/^\/__motion\/(bgm|sfx)\//.test(src)) continue;
+          const file = await this.resolveLocalAssetFile(src);
+          if (file) builtins[src] = path.basename(file);
+        }
+        return pack({ id, projectId: (await this.readProjectsIndex()).activeProjectId, tag, builtins });
+      });
+      await fsp.utimes(stage, new Date(), new Date());
+      return { id, ...result };
+    } catch (error) {
+      await fsp.rm(stage, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  private async previewProjectPackage(req: IncomingMessage, res: ServerResponse): Promise<MotionPackagePreview> {
+    const preview = this.goBackend?.previewProjectPackage;
+    if (!preview) throw new Error("本机工程包导入服务未就绪。");
+    const bytes = Number(req.headers["content-length"]);
+    const maxBytes = 2 * 1024 ** 3;
+    if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > maxBytes) {
+      throw new Error("请选择 2 GB 以内的工程包。");
+    }
+    const { id, stage } = await this.createPackageStage();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    res.once("close", abort);
+    try {
+      await pipeline(req, fs.createWriteStream(path.join(stage, "upload.zip"), { flags: "wx", mode: 0o600 }));
+      const result = await preview(id, controller.signal);
+      const timeline = TimelineSchema.parse(result.timeline);
+      const invalid = validateTimeline(timeline).issues.find((issue) => issue.severity === "error");
+      if (invalid) throw new Error(invalid.message);
+      const { projects } = await this.readProjectsIndex();
+      await fsp.writeFile(path.join(stage, "approved"), result.digest, { flag: "wx", mode: 0o600 });
+      await fsp.unlink(path.join(stage, "upload.zip"));
+      return {
+        id,
+        title: timeline.title,
+        width: timeline.width,
+        height: timeline.height,
+        fps: timeline.fps,
+        durationSec: timeline.durationSec,
+        nameConflict: projects.some(({ title }) => title.toLowerCase() === timeline.title.toLowerCase()),
+        media: result.media,
+      };
+    } catch (error) {
+      await fsp.rm(stage, { recursive: true, force: true });
+      throw error;
+    } finally {
+      res.off("close", abort);
+    }
+  }
+
+  private async importProjectPackage(id: string) {
+    const commit = this.goBackend?.importProjectPackage;
+    if (!commit) throw new Error("本机工程包导入服务未就绪。");
+    const stage = this.packageDir(id);
+    return this.enqueueWrite(async () => {
+      const index = await this.readProjectsIndex();
+      const existing = index.projects.find((project) => project.id === "proj_package_" + id);
+      if (existing) return { project: existing, index };
+      const digest = await fsp.readFile(path.join(stage, "approved"), "utf8")
+        .catch(() => { throw new Error("工程包预览已过期，请重新选择文件。"); });
+      const result = await commit(id, digest);
+      await fsp.rm(stage, { recursive: true, force: true });
+      return result;
+    });
+  }
+
   async createPhotoStory(input: PhotoStoryInput, timelineTag?: string) {
     if (!timelineTag) throw new Error("请先读取工作台，再创建照片工程。");
     const prepare = this.goBackend?.preparePhotoStory;
@@ -1690,60 +1818,62 @@ export class MotionWorkspaceService {
   }
 
   async linkReadOnlyFolder(folderPath: string) {
-    await this.ensureInitialized();
-    const absDir = path.resolve(String(folderPath || ""));
-    const stat = await fsp.stat(absDir).catch(() => null);
-    if (!stat || !stat.isDirectory()) {
-      throw new Error("所选文件夹不存在或不可访问");
-    }
-    const entries = await fsp.readdir(absDir);
-    const existing = await this.readAssetsIndex();
-    const added: MotionAssetRecord[] = [];
-    const errors: Array<{ file: string; error: string }> = [];
-
-    for (const entry of entries) {
-      const fullPath = path.join(absDir, entry);
-      const ext = path.extname(entry).toLowerCase();
-      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
-      const fstat = await fsp.stat(fullPath).catch(() => null);
-      if (!fstat || !fstat.isFile()) continue;
-
-      const probe = await probeMediaFile(fullPath);
-      if (!probe.ok) {
-        errors.push({ file: entry, error: probe.error || "媒体损坏" });
-        continue;
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const absDir = path.resolve(String(folderPath || ""));
+      const stat = await fsp.stat(absDir).catch(() => null);
+      if (!stat || !stat.isDirectory()) {
+        throw new Error("所选文件夹不存在或不可访问");
       }
-      const sha256 = await computeFileSha256(fullPath);
-      const already = existing.find(
-        (a) => a.mode === "linked" && a.localPath === fullPath,
+      const entries = await fsp.readdir(absDir);
+      const existing = await this.readAssetsIndex();
+      const added: MotionAssetRecord[] = [];
+      const errors: Array<{ file: string; error: string }> = [];
+
+      for (const entry of entries) {
+        const fullPath = path.join(absDir, entry);
+        const ext = path.extname(entry).toLowerCase();
+        if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
+        const fstat = await fsp.stat(fullPath).catch(() => null);
+        if (!fstat || !fstat.isFile()) continue;
+
+        const probe = await probeMediaFile(fullPath);
+        if (!probe.ok) {
+          errors.push({ file: entry, error: probe.error || "媒体损坏" });
+          continue;
+        }
+        const sha256 = await computeFileSha256(fullPath);
+        const already = existing.find(
+          (a) => a.mode === "linked" && a.localPath === fullPath,
+        );
+        if (already) {
+          added.push(already);
+          continue;
+        }
+        const id = `lnk_${crypto.randomBytes(4).toString("hex")}`;
+        const record: MotionAssetRecord = {
+          id,
+          name: entry,
+          storedName: entry,
+          sha256,
+          mode: "linked",
+          kind: this.inferAssetKind(ext, probe),
+          localPath: fullPath,
+          url: `/__motion/linked/${id}`,
+          probe,
+          addedAt: new Date().toISOString(),
+        };
+        existing.unshift(record);
+        added.push(record);
+      }
+
+      await this.writeAssetsIndex(existing);
+      await this.appendProvenance(
+        "import",
+        `只读链接文件夹「${path.basename(absDir)}」：成功 ${added.length} 项，失败 ${errors.length} 项`,
       );
-      if (already) {
-        added.push(already);
-        continue;
-      }
-      const id = `lnk_${crypto.randomBytes(4).toString("hex")}`;
-      const record: MotionAssetRecord = {
-        id,
-        name: entry,
-        storedName: entry,
-        sha256,
-        mode: "linked",
-        kind: this.inferAssetKind(ext, probe),
-        localPath: fullPath,
-        url: `/__motion/linked/${id}`,
-        probe,
-        addedAt: new Date().toISOString(),
-      };
-      existing.unshift(record);
-      added.push(record);
-    }
-
-    await this.writeAssetsIndex(existing);
-    await this.appendProvenance(
-      "import",
-      `只读链接文件夹「${path.basename(absDir)}」：成功 ${added.length} 项，失败 ${errors.length} 项`,
-    );
-    return { ok: true, linked: added, errors };
+      return { ok: true, linked: added, errors };
+    });
   }
 
   async relinkAsset(assetId: string, newFilePath: string) {
@@ -1778,84 +1908,86 @@ export class MotionWorkspaceService {
   }
 
   async uploadMediaBase64(payload: { name: string; dataBase64: string }) {
-    await this.ensureInitialized();
-    const rawName = String(payload?.name || "").trim();
-    if (!rawName) throw new Error("缺少文件名");
-    const ext = path.extname(rawName).toLowerCase();
-    if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-      throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
-    }
-    const base64Body = String(payload?.dataBase64 || "").replace(/^data:[^;]+;base64,/, "");
-    const buf = Buffer.from(base64Body, "base64");
-    if (buf.length === 0 || buf.length > 64 * 1024 * 1024) {
-      throw new Error("上传文件为空或超过单次上传 64MB 限制");
-    }
-    const tmpPath = path.join(
-      this.mediaDir,
-      `.upload_${process.pid}_${crypto.randomUUID()}${ext}`,
-    );
-    await fsp.writeFile(tmpPath, buf);
-    try {
-      const probe = await probeMediaFile(tmpPath);
-      if (!probe.ok) {
-        throw new Error(probe.error || "文件损坏或不受支持，已拒绝导入");
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const rawName = String(payload?.name || "").trim();
+      if (!rawName) throw new Error("缺少文件名");
+      const ext = path.extname(rawName).toLowerCase();
+      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+        throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
       }
-      const sha256 = await computeFileSha256(tmpPath);
-      const assets = await this.readAssetsIndex();
-      const dup = assets.find(
-        (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
+      const base64Body = String(payload?.dataBase64 || "").replace(/^data:[^;]+;base64,/, "");
+      const buf = Buffer.from(base64Body, "base64");
+      if (buf.length === 0 || buf.length > 64 * 1024 * 1024) {
+        throw new Error("上传文件为空或超过单次上传 64MB 限制");
+      }
+      const tmpPath = path.join(
+        this.mediaDir,
+        `.upload_${process.pid}_${crypto.randomUUID()}${ext}`,
       );
-      if (dup) {
-        await fsp.unlink(tmpPath).catch(() => undefined);
+      await fsp.writeFile(tmpPath, buf);
+      try {
+        const probe = await probeMediaFile(tmpPath);
+        if (!probe.ok) {
+          throw new Error(probe.error || "文件损坏或不受支持，已拒绝导入");
+        }
+        const sha256 = await computeFileSha256(tmpPath);
+        const assets = await this.readAssetsIndex();
+        const dup = assets.find(
+          (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
+        );
+        if (dup) {
+          await fsp.unlink(tmpPath).catch(() => undefined);
+          return {
+            ok: true,
+            deduplicated: true,
+            storedName: dup.storedName,
+            name: dup.name,
+            url: dup.url,
+            localPath: dup.localPath,
+            sha256,
+            probe: dup.probe,
+            asset: dup,
+          };
+        }
+        const base = path
+          .basename(rawName, ext)
+          .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
+          .slice(0, 60);
+        const storedName = `${base}_${Date.now()}${ext}`;
+        const dest = path.join(this.mediaDir, storedName);
+        await fsp.rename(tmpPath, dest);
+        const record: MotionAssetRecord = {
+          id: `ast_${crypto.randomBytes(4).toString("hex")}`,
+          name: rawName,
+          storedName,
+          sha256,
+          mode: "copy",
+          kind: this.inferAssetKind(ext, probe),
+          localPath: dest,
+          url: `/__motion/media/${encodeURIComponent(storedName)}`,
+          probe,
+          addedAt: new Date().toISOString(),
+        };
+        assets.unshift(record);
+        await this.writeAssetsIndex(assets);
+        await this.appendProvenance("import", `复制导入素材「${rawName}」(${probe.videoCodec || probe.audioCodec || ext})`);
         return {
           ok: true,
-          deduplicated: true,
-          storedName: dup.storedName,
-          name: dup.name,
-          url: dup.url,
-          localPath: dup.localPath,
+          deduplicated: false,
+          storedName,
+          name: rawName,
+          url: record.url,
+          localPath: dest,
           sha256,
-          probe: dup.probe,
-          asset: dup,
+          probe,
+          asset: record,
         };
+      } catch (err) {
+        await fsp.unlink(tmpPath).catch(() => undefined);
+        throw err;
       }
-      const base = path
-        .basename(rawName, ext)
-        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
-        .slice(0, 60);
-      const storedName = `${base}_${Date.now()}${ext}`;
-      const dest = path.join(this.mediaDir, storedName);
-      await fsp.rename(tmpPath, dest);
-      const record: MotionAssetRecord = {
-        id: `ast_${crypto.randomBytes(4).toString("hex")}`,
-        name: rawName,
-        storedName,
-        sha256,
-        mode: "copy",
-        kind: this.inferAssetKind(ext, probe),
-        localPath: dest,
-        url: `/__motion/media/${encodeURIComponent(storedName)}`,
-        probe,
-        addedAt: new Date().toISOString(),
-      };
-      assets.unshift(record);
-      await this.writeAssetsIndex(assets);
-      await this.appendProvenance("import", `复制导入素材「${rawName}」(${probe.videoCodec || probe.audioCodec || ext})`);
-      return {
-        ok: true,
-        deduplicated: false,
-        storedName,
-        name: rawName,
-        url: record.url,
-        localPath: dest,
-        sha256,
-        probe,
-        asset: record,
-      };
-    } catch (err) {
-      await fsp.unlink(tmpPath).catch(() => undefined);
-      throw err;
-    }
+    });
   }
 
   async handleDirectorChat(payload: {
@@ -2902,77 +3034,79 @@ export class MotionWorkspaceService {
   }
 
   async importLocalMedia(filePath: string) {
-    await this.ensureInitialized();
-    if (!filePath || typeof filePath !== "string") {
-      throw new Error("未指定媒体文件路径");
-    }
-    const abs = path.resolve(filePath);
-    const ext = path.extname(abs).toLowerCase();
-    if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-      throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
-    }
-    const stat = await fsp.stat(abs);
-    if (!stat.isFile()) throw new Error("所选媒体文件不存在");
-    if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
-      throw new Error("媒体文件为空或超出大小限制");
-    }
-    const probe = await probeMediaFile(abs);
-    if (!probe.ok) {
-      throw new Error(probe.error || "媒体文件损坏或不受支持，已拒绝导入");
-    }
-    const sha256 = await computeFileSha256(abs);
-    const assets = await this.readAssetsIndex();
-    const existingDup = assets.find(
-      (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
-    );
-    if (existingDup) {
-      return {
-        storedName: existingDup.storedName,
-        name: existingDup.name,
-        url: existingDup.url,
-        localPath: existingDup.localPath,
-        sha256,
-        probe: existingDup.probe,
-        deduplicated: true,
-        asset: existingDup,
-      };
-    }
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      if (!filePath || typeof filePath !== "string") {
+        throw new Error("未指定媒体文件路径");
+      }
+      const abs = path.resolve(filePath);
+      const ext = path.extname(abs).toLowerCase();
+      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+        throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+      }
+      const stat = await fsp.stat(abs);
+      if (!stat.isFile()) throw new Error("所选媒体文件不存在");
+      if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
+        throw new Error("媒体文件为空或超出大小限制");
+      }
+      const probe = await probeMediaFile(abs);
+      if (!probe.ok) {
+        throw new Error(probe.error || "媒体文件损坏或不受支持，已拒绝导入");
+      }
+      const sha256 = await computeFileSha256(abs);
+      const assets = await this.readAssetsIndex();
+      const existingDup = assets.find(
+        (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
+      );
+      if (existingDup) {
+        return {
+          storedName: existingDup.storedName,
+          name: existingDup.name,
+          url: existingDup.url,
+          localPath: existingDup.localPath,
+          sha256,
+          probe: existingDup.probe,
+          deduplicated: true,
+          asset: existingDup,
+        };
+      }
 
-    const base = path
-      .basename(abs, ext)
-      .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
-      .slice(0, 60);
-    const storedName = `${base}_${Date.now()}${ext}`;
-    const dest = path.join(this.mediaDir, storedName);
-    await fsp.copyFile(abs, dest);
-    const record: MotionAssetRecord = {
-      id: `ast_${crypto.randomBytes(4).toString("hex")}`,
-      name: path.basename(abs),
-      storedName,
-      sha256,
-      mode: "copy",
-      kind: this.inferAssetKind(ext, probe),
-      localPath: dest,
-      url: `/__motion/media/${encodeURIComponent(storedName)}`,
-      probe,
-      addedAt: new Date().toISOString(),
-    };
-    assets.unshift(record);
-    await this.writeAssetsIndex(assets);
-    await this.appendProvenance(
-      "import",
-      `复制导入「${record.name}」(${probe.videoCodec || probe.audioCodec || ext})`,
-    );
-    return {
-      storedName,
-      name: path.basename(abs),
-      url: record.url,
-      localPath: dest,
-      sha256,
-      probe,
-      deduplicated: false,
-      asset: record,
-    };
+      const base = path
+        .basename(abs, ext)
+        .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
+        .slice(0, 60);
+      const storedName = `${base}_${Date.now()}${ext}`;
+      const dest = path.join(this.mediaDir, storedName);
+      await fsp.copyFile(abs, dest);
+      const record: MotionAssetRecord = {
+        id: `ast_${crypto.randomBytes(4).toString("hex")}`,
+        name: path.basename(abs),
+        storedName,
+        sha256,
+        mode: "copy",
+        kind: this.inferAssetKind(ext, probe),
+        localPath: dest,
+        url: `/__motion/media/${encodeURIComponent(storedName)}`,
+        probe,
+        addedAt: new Date().toISOString(),
+      };
+      assets.unshift(record);
+      await this.writeAssetsIndex(assets);
+      await this.appendProvenance(
+        "import",
+        `复制导入「${record.name}」(${probe.videoCodec || probe.audioCodec || ext})`,
+      );
+      return {
+        storedName,
+        name: path.basename(abs),
+        url: record.url,
+        localPath: dest,
+        sha256,
+        probe,
+        deduplicated: false,
+        asset: record,
+      };
+    });
   }
 
   async buildFromSrt(srtText: string, title?: string) {
@@ -3327,6 +3461,46 @@ export class MotionWorkspaceService {
             : -16,
         }),
       );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/project-packages/export" && req.method === "POST") {
+      json(await this.prepareProjectPackage(req.headers["if-match"]));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/project-packages/preview" && req.method === "POST") {
+      json(await this.previewProjectPackage(req, res));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/project-packages/import" && req.method === "POST") {
+      const { id } = z.object({ id: z.string() }).strict().parse(await readBody(req));
+      json(await this.importProjectPackage(id));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/project-packages/discard" && req.method === "POST") {
+      const { id } = z.object({ id: z.string() }).strict().parse(await readBody(req));
+      await this.enqueueWrite(() => this.discardPackageStage(this.packageDir(id)));
+      json({ ok: true });
+      return true;
+    }
+
+    if (url.pathname.startsWith("/__motion/project-packages/download/") && req.method === "GET") {
+      const id = url.pathname.slice("/__motion/project-packages/download/".length);
+      const stage = this.packageDir(id);
+      const file = path.join(stage, "export.zip");
+      await fsp.access(file);
+      res.setHeader("Cache-Control", "no-store");
+      const title = [...(url.searchParams.get("title") || "project")].slice(0, 120).join("");
+      const filename = encodeURIComponent(title + ".motion.zip").replace(/['()*]/g, (char) => "%" + char.charCodeAt(0).toString(16));
+      res.setHeader("Content-Disposition", "attachment; filename=project.motion.zip; filename*=UTF-8''" + filename);
+      try {
+        await sendFileFn(req, res, file, false);
+      } finally {
+        await fsp.rm(stage, { recursive: true, force: true });
+      }
       return true;
     }
 

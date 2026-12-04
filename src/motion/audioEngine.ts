@@ -1,6 +1,10 @@
 import { duckingGain, type DuckingPlan } from "./audioDucking";
 import type { AudioClip, SfxName } from "./schema";
 
+function isWorkspaceSfx(src: string | undefined): src is string {
+  return !!src && /^\/__motion\/(media|linked|sfx)\//.test(src);
+}
+
 export class MotionAudioEngine {
   private ctx: AudioContext | null = null;
   private sfxBuffers = new Map<string, AudioBuffer>();
@@ -23,35 +27,38 @@ export class MotionAudioEngine {
     return this.ctx;
   }
 
-  async preloadSfx(names: SfxName[]) {
+  async preloadSfx(names: SfxName[], sourceUrls: string[] = []) {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    for (const name of names) {
-      if (this.sfxBuffers.has(name) || this.loadingSfx.has(name)) continue;
-      this.loadingSfx.add(name);
-      const urls = [`/__motion/sfx/${name}.wav`, `/workspace/sfx/${name}.wav`];
+    const sources = [
+      ...names.map((name) => [name, [`/__motion/sfx/${name}.wav`, `/workspace/sfx/${name}.wav`]] as const),
+      ...sourceUrls.filter(isWorkspaceSfx).map((src) => [src, [src]] as const),
+    ];
+    await Promise.all(sources.map(async ([key, urls]) => {
+      if (this.sfxBuffers.has(key) || this.loadingSfx.has(key)) return;
+      this.loadingSfx.add(key);
       for (const url of urls) {
         try {
           const res = await fetch(url);
           if (!res.ok) continue;
-          const arr = await res.arrayBuffer();
-          const decoded = await ctx.decodeAudioData(arr.slice(0));
-          this.sfxBuffers.set(name, decoded);
+          const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
+          this.sfxBuffers.set(key, decoded);
           break;
         } catch {
-          // try next url
+          // Allow the next built-in location or a later retry.
         }
       }
-      this.loadingSfx.delete(name);
-    }
+      this.loadingSfx.delete(key);
+    }));
   }
 
-  playSfx(name: SfxName, volume = 0.85, muted = false) {
+  playSfx(name: SfxName, volume = 0.85, muted = false, sourceUrl?: string) {
     if (muted || volume <= 0) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const buffer = this.sfxBuffers.get(name);
+    const source = isWorkspaceSfx(sourceUrl) ? sourceUrl : undefined;
+    const buffer = this.sfxBuffers.get(source ?? name);
     if (buffer) {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
@@ -66,6 +73,8 @@ export class MotionAudioEngine {
       src.start();
       return;
     }
+
+    if (source) return;
 
     // Procedural instant fallback if WAV hasn't finished decoding
     const now = ctx.currentTime;

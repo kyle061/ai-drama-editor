@@ -91,7 +91,7 @@ func Open(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Store{
+	store := &Store{
 		baseDir:      base,
 		projectsDir:  projDir,
 		indexPath:    filepath.Join(projDir, "index.json"),
@@ -99,7 +99,11 @@ func Open(dataDir string) (*Store, error) {
 		assetsPath:   filepath.Join(base, "assets.json"),
 		provPath:     filepath.Join(base, "provenance.json"),
 		voiceScans:   make(map[voiceScanKey]voiceScan),
-	}, nil
+	}
+	if err := store.recoverPackageImports(); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 func randomHex(n int) string {
