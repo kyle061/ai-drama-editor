@@ -207,7 +207,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
               maxLength={40}
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              placeholder="输入要显示在开场的标题"
+              placeholder={timeline.title}
             />
           </label>
           <label className="template-bgm-toggle">
@@ -444,16 +444,12 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                   }
                   onClick={() => {
                     try {
-                      showReview({
-                        kind: "template",
-                        name: tpl.name,
-                        timeline: instantiateTemplate(
-                          timeline,
-                          tpl.id,
-                          topic,
-                          includeBgm,
-                        ),
-                      });
+                      const next = instantiateTemplate(timeline, tpl.id, topic, includeBgm);
+                      const issue = validateTimeline(next).issues.find((entry) => entry.severity === "error");
+                      if (issue) throw new Error(issue.message);
+                      onApplyTemplate(next, tpl.name);
+                      setImportError("");
+                      setPreviewTplId(null);
                     } catch (error) {
                       setImportError(
                         error instanceof Error ? error.message : "模板不可用。",
@@ -461,7 +457,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                     }
                   }}
                 >
-                  <Sparkles size={12} /> 查看套用方案
+                  <Sparkles size={12} /> 套用模板
                 </button>
               </div>
               {tpl.id === PHOTO_STORY_TEMPLATE && (

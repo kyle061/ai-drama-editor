@@ -1,4 +1,5 @@
 import {
+  MIN_CLIP_DURATION_SEC,
   TimelineSchema,
   defaultPropsFor,
   validateTimeline,
@@ -9,6 +10,7 @@ import {
   type MotionTimeline,
   type SubtitleCue,
 } from "../motion/schema.js";
+import { captionWordSpans } from "../motion/captionWords.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 
 export interface MotionTemplatePreset {
@@ -40,7 +42,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
     theme: "apple-pro-dark",
     bgmPresetId: "cyber-drift",
     durationSec: 13.5,
-    description: "前 3 秒高冲击大字开场 + 双要点卡片 + 数据佐证 + 金句收尾，专为竖屏完播率设计。",
+    description: "用工程标题开场，将口播字幕的实测词时间用于要点动效。",
     tags: ["9:16", "高完播", "口播通用"],
     accentColor: "#ff375f",
     build: (topic = "AI 自动剪辑效率翻倍") => ({
@@ -634,11 +636,55 @@ export function instantiateTemplate(
   includeBgm = true,
 ): MotionTimeline {
   const tpl = findTemplate(templateId);
-  const example = buildTemplatePreview(tpl, topic);
+  const title = topic?.trim() || baseTimeline.title;
+  const example = buildTemplatePreview(tpl, title);
+  const style = tpl.id === "viral-talking-head" ? bindTalkingHead(baseTimeline, example, title) : example;
   const preset = BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId);
   const appearance =
-    includeBgm && preset ? applyBgmToTimeline(example, preset) : example;
+    includeBgm && preset ? applyBgmToTimeline(style, preset) : style;
   return applyTemplateAppearance(baseTimeline, appearance);
+}
+
+function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: string): MotionTimeline {
+  const [opener, card] = style.motionTrack;
+  if (opener?.component !== "TitleHook" || card?.component !== "KeyPointCard") {
+    throw new Error("口播模板缺少片头或要点样式。");
+  }
+  const wordMarks = project.subtitleTrack.flatMap((cue) => {
+    const words = captionWordSpans(cue).map((word) => ({
+      start: word.start,
+      phrase: cue.text.slice(word.from, word.to),
+    })).filter(({ start, phrase }) => start >= MIN_CLIP_DURATION_SEC &&
+      Math.min(cue.end, project.durationSec) - start >= MIN_CLIP_DURATION_SEC && phrase.length <= 40 &&
+      cue.text.indexOf(phrase) === cue.text.lastIndexOf(phrase));
+    const marked = words.find(({ phrase }) => cue.highlightWords?.includes(phrase));
+    const keyword = marked ?? words.sort((a, b) => b.phrase.length - a.phrase.length)[0];
+    return keyword ? [{ cue, ...keyword }] : [];
+  }).sort((a, b) => a.start - b.start);
+
+  const end = Math.min(opener.end, project.durationSec, wordMarks[0]?.start ?? Infinity);
+  const motionTrack: MotionClip[] = [{
+    ...opener,
+    sfx: project.lockedTracks?.audio ? undefined : opener.sfx,
+    label: "口播片头",
+    end,
+    props: { ...opener.props, title: title.trim().slice(0, 60) || "未命名工程", badge: "", subtitle: "", highlight: "", shake: false },
+  }];
+  for (const [index, { cue, phrase, start }] of wordMarks.entries()) {
+    const stop = Math.min(cue.end, project.durationSec, start + 1.5, wordMarks[index + 1]?.start ?? Infinity);
+    if (stop - start < MIN_CLIP_DURATION_SEC) continue;
+    motionTrack.push({
+      ...card,
+      sfx: project.lockedTracks?.audio ? undefined : card.sfx,
+      id: `${card.id}_${cue.id}`,
+      label: "口播要点",
+      start,
+      end: stop,
+      wordAnchor: { cueId: cue.id, phrase, offsetSec: 0, status: "word" },
+      props: { ...card.props, index: "", title: phrase, description: "" },
+    });
+  }
+  return { ...style, durationSec: project.durationSec, motionTrack, subtitleTrack: [] };
 }
 
 /** Use an imported style through the same apply path as a built-in template. */

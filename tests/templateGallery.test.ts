@@ -83,6 +83,37 @@ function privateProject() {
 }
 
 describe("template gallery", () => {
+  it("uses an episode's title and actual timed words when applying the talking-head template", () => {
+    const first = TimelineSchema.parse({
+      title: "海边灯塔", durationSec: 8,
+      subtitleTrack: [{
+        id: "line_1", text: "看灯塔亮起", start: 1, end: 3, highlightWords: ["灯塔"],
+        words: [
+          { text: "看", start: 1, end: 1.25 },
+          { text: "灯塔", start: 1.5, end: 2 },
+          { text: "亮起", start: 2, end: 3 },
+        ],
+      }],
+    });
+    const second = TimelineSchema.parse({ title: "城市夜游", durationSec: 2, subtitleTrack: [] });
+    const applied = instantiateTemplate(first, "viral-talking-head", undefined, false);
+    expect(applied.durationSec).toBe(8);
+    expect(applied.subtitleTrack).toEqual(first.subtitleTrack);
+    expect(applied.motionTrack).toEqual([
+      expect.objectContaining({ end: 1.5, props: expect.objectContaining({ title: "海边灯塔", badge: "", subtitle: "" }) }),
+      expect.objectContaining({ start: 1.5, end: 3, props: expect.objectContaining({ title: "灯塔" }),
+        wordAnchor: { cueId: "line_1", phrase: "灯塔", offsetSec: 0, status: "word" } }),
+    ]);
+    expect(validateTimeline(applied).valid).toBe(true);
+    const next = instantiateTemplate(second, "viral-talking-head", undefined, false);
+    expect(next.durationSec).toBe(2);
+    expect(next.subtitleTrack).toEqual([]);
+    expect(next.motionTrack).toEqual([
+      expect.objectContaining({ end: 2, props: expect.objectContaining({ title: "城市夜游" }) }),
+    ]);
+    expect(JSON.stringify(next)).not.toMatch(/海边灯塔|黄金开场|返工成本/);
+  });
+
   it("plays a standalone template then preserves the project when applied", () => {
     const base = privateProject();
     const before = structuredClone(base);
