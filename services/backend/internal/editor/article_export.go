@@ -127,7 +127,7 @@ func articleExportAssets(p Project) map[string]bool {
 	return required
 }
 
-func renderArticle(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string)) (string, error) {
+func renderArticle(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string), photos *photoRenderSession) (string, error) {
 	required := articleExportAssets(p)
 	for _, asset := range p.Assets {
 		if !required[asset.ID] {
@@ -140,5 +140,5 @@ func renderArticle(ctx context.Context, p Project, doc edl.Edl, progress func(fl
 	}
 	return renderDocument(ctx, p, doc, func(value float64, phase string) {
 		progress(value*.92, phase)
-	})
+	}, photos)
 }

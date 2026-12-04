@@ -102,8 +102,10 @@ func assColor(color string) string {
 	return fmt.Sprintf("&H%02X%s%s%s", 255-alpha, strings.ToUpper(color[5:7]), strings.ToUpper(color[3:5]), strings.ToUpper(color[1:3]))
 }
 
+func assTime(ms float64) int64 { return int64(math.Round(ms / 10)) }
+
 func assStamp(ms float64) string {
-	n := int64(math.Round(ms / 10))
+	n := assTime(ms)
 	return fmt.Sprintf("%d:%02d:%02d.%02d", n/360000, (n/6000)%60, (n/100)%60, n%100)
 }
 
@@ -147,10 +149,12 @@ func escapeASSText(text string) string {
 	return strings.ReplaceAll(text, "}", "\\}")
 }
 
-func subtitleASS(doc edl.Edl) (string, error) {
-	var head, events strings.Builder
-	w, h := doc.Project.Resolution.Width, doc.Project.Resolution.Height
-	fmt.Fprintf(&head, "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n", w, h)
+type timedASSCue struct {
+	edl.EdlSubtitle
+	start, stop float64
+}
+
+func timedASSCues(doc edl.Edl) ([]timedASSCue, error) {
 	clips := map[string]edl.EdlClip{}
 	end := 0.0
 	for _, track := range doc.Tracks {
@@ -161,17 +165,13 @@ func subtitleASS(doc edl.Edl) (string, error) {
 			}
 		}
 	}
-	captionLayer := 0
-	if slices.ContainsFunc(doc.Subtitles, func(cue edl.EdlSubtitle) bool { return isTechFlow(cue.Style) }) {
-		// Dialogue remains readable even when centered over a flow page.
-		captionLayer = 5
-	}
-	for i, cue := range doc.Subtitles {
+	cues := make([]timedASSCue, 0, len(doc.Subtitles))
+	for _, cue := range doc.Subtitles {
 		start := 0.0
 		if cue.ClipId != nil {
 			clip, ok := clips[*cue.ClipId]
 			if !ok {
-				return "", errors.New("字幕关联片段不存在")
+				return nil, errors.New("字幕关联片段不存在")
 			}
 			start = millis(clip.TimelineStart + cue.OffsetTicks)
 		} else if cue.AbsoluteStart != nil {
@@ -181,6 +181,33 @@ func subtitleASS(doc edl.Edl) (string, error) {
 		if start >= stop || strings.TrimSpace(cue.Text) == "" {
 			continue
 		}
+		cues = append(cues, timedASSCue{cue, start, stop})
+	}
+	return cues, nil
+}
+
+func assCaptionLayer(doc edl.Edl) int {
+	if slices.ContainsFunc(doc.Subtitles, func(cue edl.EdlSubtitle) bool { return isTechFlow(cue.Style) }) {
+		// Dialogue remains readable even when centered over a flow page.
+		return 5
+	}
+	return 0
+}
+
+func subtitleASS(doc edl.Edl) (string, error) {
+	cues, err := timedASSCues(doc)
+	if err != nil {
+		return "", err
+	}
+	return formatSubtitleASS(doc, cues, assCaptionLayer(doc))
+}
+
+func formatSubtitleASS(doc edl.Edl, cues []timedASSCue, captionLayer int) (string, error) {
+	var head, events strings.Builder
+	w, h := doc.Project.Resolution.Width, doc.Project.Resolution.Height
+	fmt.Fprintf(&head, "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n", w, h)
+	for i, cue := range cues {
+		start, stop := cue.start, cue.stop
 		style := defaultCueStyle()
 		if cue.Style != nil {
 			style = *cue.Style
@@ -218,25 +245,34 @@ func subtitleASS(doc edl.Edl) (string, error) {
 	return head.String() + "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + events.String(), nil
 }
 
+func exportSubtitleCues(doc edl.Edl) []edl.EdlSubtitle {
+	if doc.Render.SubtitleMode != nil && *doc.Render.SubtitleMode == "burn-in" {
+		return doc.Subtitles
+	}
+	var titles []edl.EdlSubtitle
+	for _, cue := range doc.Subtitles {
+		if isVisualCue(cue.Style) {
+			titles = append(titles, cue)
+		}
+	}
+	return titles
+}
+
 func subtitleFilter(doc edl.Edl, directory string) (string, error) {
-	if doc.Render.SubtitleMode == nil || *doc.Render.SubtitleMode != "burn-in" {
-		titles := []edl.EdlSubtitle{}
-		for _, cue := range doc.Subtitles {
-			if isVisualCue(cue.Style) {
-				titles = append(titles, cue)
-			}
-		}
-		if len(titles) == 0 {
-			return "", nil
-		}
-		doc.Subtitles = titles
+	doc.Subtitles = exportSubtitleCues(doc)
+	if len(doc.Subtitles) == 0 && (doc.Render.SubtitleMode == nil || *doc.Render.SubtitleMode != "burn-in") {
+		return "", nil
 	}
 	text, err := subtitleASS(doc)
 	if err != nil {
 		return "", err
 	}
+	return writeASSFilter(text, directory)
+}
+
+func writeASSFilter(text, directory string) (string, error) {
 	file := filepath.Join(directory, "captions.ass")
-	if err = os.WriteFile(file, []byte(text), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(text), 0600); err != nil {
 		return "", err
 	}
 	// Escaping both the filter-value and filter-graph layers keeps local paths
@@ -294,7 +330,7 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 		return s.previewLayers(ctx, p, doc, request, temp, w, h)
 	}
 	args := []string{"-hide_banner", "-loglevel", "error"}
-	filter := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*0.5:(ih-oh)*0.5,setsar=1", w, h, w, h)
+	filter := coverVideoFilter(w, h, .5, .5)
 	found := false
 	for _, c := range p.Clips {
 		if c.Track != "video" || request.AtMS < c.TimelineInMS || request.AtMS >= c.TimelineInMS+c.Duration() {
@@ -307,7 +343,7 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 				}
 				args = append(args, "-i", a.Path)
 				found = true
-				filter = fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*%s:(ih-oh)*%s,setsar=1", w, h, w, h, f(c.CropX), f(c.CropY))
+				filter = coverVideoFilter(w, h, c.CropX, c.CropY)
 				if c.TransitionIn != nil {
 					gain := math.Min(1, (request.AtMS-c.TimelineInMS)/c.TransitionIn.DurationMS)
 					filter += fmt.Sprintf(",lutrgb=r=val*%s:g=val*%s:b=val*%s", f(gain), f(gain), f(gain))

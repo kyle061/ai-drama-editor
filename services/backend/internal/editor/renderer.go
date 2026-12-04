@@ -52,6 +52,7 @@ type Renderer struct {
 	active    map[string]string
 	closed    bool
 	wg        sync.WaitGroup
+	photos    photoSegmentCache
 }
 
 var renderIdentifier = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
@@ -219,10 +220,11 @@ func (s *Renderer) Start(request RenderRequest) (RenderJob, error) {
 		var output, qualityError string
 		var quality *QualityReport
 		encoded := false
+		photos := photoRenderSession{cache: &s.photos, checkedArticle: owned.Article != nil}
 		if owned.Article == nil {
-			output, err = renderDocument(ctx, p, doc, progress)
+			output, err = renderDocument(ctx, p, doc, progress, &photos)
 		} else {
-			output, err = renderArticle(ctx, p, doc, progress)
+			output, err = renderArticle(ctx, p, doc, progress, &photos)
 			if err == nil && ctx.Err() == nil {
 				encoded = true
 				progress(94, "检查已编码成片")
@@ -255,7 +257,11 @@ func (s *Renderer) Start(request RenderRequest) (RenderJob, error) {
 		} else if err != nil {
 			entry.job.State, entry.job.Phase, entry.job.Error = "failed", "导出失败", err.Error()
 		} else {
-			entry.job.State, entry.job.Phase, entry.job.Progress, entry.job.OutputPath = "completed", "导出完成", 100, output
+			phase := "导出完成"
+			if photos.reused+photos.drawn > 0 {
+				phase += " · " + photos.summary()
+			}
+			entry.job.State, entry.job.Phase, entry.job.Progress, entry.job.OutputPath = "completed", phase, 100, output
 			entry.job.Quality, entry.job.QualityError = quality, qualityError
 		}
 		entry.cancel = nil
