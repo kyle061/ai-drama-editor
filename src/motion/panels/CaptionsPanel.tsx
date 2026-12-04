@@ -52,6 +52,8 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     (timeline.terminology || []).join(", "),
   );
   const [asrLang, setAsrLang] = useState("zh-CN");
+  // FR-17: AI Polish defaults to unchecked (checking may alter wording from original speech)
+  const [aiPolish, setAiPolish] = useState(false);
   const [asrMediaSrc, setAsrMediaSrc] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrStatus, setAsrStatus] = useState<string>("");
@@ -255,17 +257,30 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           type="text"
           className="captions-term-input"
           value={termDraft}
-          placeholder="专业术语/专有名词表（逗号分隔，如：破万, MEP, FFmpeg）"
+          placeholder="人名/产品名术语表（顿号或逗号分隔，如：ClipForge、模板下载量、FFmpeg）"
           onChange={(e) => {
             setTermDraft(e.target.value);
             onUpdateCaptionOptions({
               terminology: e.target.value
-                .split(/[,，]/)
+                .split(/[,，、]/)
                 .map((s) => s.trim())
                 .filter(Boolean),
             });
           }}
         />
+        <label className="captions-check" style={{ marginTop: 4 }}>
+          <input
+            type="checkbox"
+            checked={aiPolish}
+            onChange={(e) => setAiPolish(e.target.checked)}
+          />
+          <span>AI 润色（默认不勾选）</span>
+        </label>
+        {aiPolish && (
+          <p className="hint" style={{ color: "#ffd60a", margin: "2px 0 0" }}>
+            提示：开启 AI 润色可能改写口播说法，导致字幕与原话不完全一致。
+          </p>
+        )}
         {/* F05: Local/Cached ASR Transcription Launcher */}
         <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
           <select

@@ -181,22 +181,33 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
       if (
-        e.metaKey ||
-        e.ctrlKey ||
-        e.altKey ||
-        /INPUT|TEXTAREA|SELECT|BUTTON/.test(
-          (e.target as HTMLElement)?.tagName || "",
-        ) ||
-        (e.target as HTMLElement)?.isContentEditable
+        /INPUT|TEXTAREA|SELECT|BUTTON/.test(targetEl?.tagName || "") ||
+        targetEl?.isContentEditable
       )
         return;
+      // FR-07: Command+B / Ctrl+B splits the selected clip at the playhead
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        const clip = timeline.motionTrack.find((c) => c.id === selectedId);
+        if (
+          clip &&
+          currentTimeSec > clip.start + 0.15 &&
+          currentTimeSec < clip.end - 0.15
+        ) {
+          notify(`Command+B 已分割 · ${formatSec(currentTimeSec)}`);
+          onSplitAt(clip, currentTimeSec);
+        }
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key.toLowerCase() === "v") setTool("select");
       if (e.key.toLowerCase() === "b") setTool("blade");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [timeline.motionTrack, selectedId, currentTimeSec, onSplitAt]);
 
   const totalSec = Math.max(8, timeline.durationSec + 1);
   const pps = (width / totalSec) * zoom;

@@ -7,6 +7,10 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TimelineSchema, type MotionTimeline } from "../motion/schema.js";
 import {
+  generateCompositionHtml,
+  generateDeterministicPageHtml,
+} from "../shared/motionPrdCore.js";
+import {
   applyMepBatch,
   buildMepContextForExternalAi,
   previewMepBatch,
@@ -2103,10 +2107,55 @@ export class MotionWorkspaceService {
         this.timelinePath,
         JSON.stringify(validated.data, null, 2) + "\n",
       );
+      await this.syncCodeProjectFiles(validated.data);
       await this.syncActiveProjectTimeline(validated.data);
       const stat = await fsp.stat(this.timelinePath);
       return { ok: true, mtimeMs: stat.mtimeMs };
     });
+  }
+
+  /**
+   * FR-28 / NFR-08: Mirror readable text-based project structure
+   * (motion.json + composition.html + pages/*.html + assets/) without mutating source files.
+   */
+  async syncCodeProjectFiles(timeline: any) {
+    const pagesDir = path.join(this.baseDir, "pages");
+    const assetsDir = path.join(this.baseDir, "assets");
+    await fsp.mkdir(pagesDir, { recursive: true });
+    await fsp.mkdir(assetsDir, { recursive: true });
+
+    const manifest = {
+      format: "adudir-motion/1.0",
+      title: timeline.title,
+      width: timeline.width,
+      height: timeline.height,
+      fps: timeline.fps,
+      durationSec: timeline.durationSec,
+      theme: timeline.theme,
+      entry: "composition.html",
+      updatedAt: new Date().toISOString(),
+    };
+    await this.atomicWriteFile(
+      path.join(this.baseDir, "motion.json"),
+      JSON.stringify(manifest, null, 2) + "\n",
+    );
+    await this.atomicWriteFile(
+      path.join(this.baseDir, "composition.html"),
+      generateCompositionHtml(timeline),
+    );
+    for (const clip of timeline.motionTrack || []) {
+      const safeId = String(clip.id || "clip").replace(/[^a-zA-Z0-9_-]/g, "_");
+      const dur = Math.max(0.1, (clip.end || 0) - (clip.start || 0));
+      await this.atomicWriteFile(
+        path.join(pagesDir, `${safeId}.html`),
+        generateDeterministicPageHtml(
+          clip.id,
+          clip.component,
+          clip.props || {},
+          dur,
+        ),
+      );
+    }
   }
 
   async listSnapshots(): Promise<MotionSnapshotMeta[]> {

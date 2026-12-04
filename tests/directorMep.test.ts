@@ -34,7 +34,7 @@ import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
 function baseTimeline(): MotionTimeline {
   return {
     version: "1.0",
-    title: "ADu Director 功能验证工程",
+    title: "ClipForge 功能验证工程",
     width: 1080,
     height: 1920,
     fps: 30,
@@ -88,7 +88,7 @@ function baseTimeline(): MotionTimeline {
         component: "HighlightQuote",
         props: {
           quote: "让 AI 管执行，你只管表达",
-          speaker: "ADu Studio",
+          speaker: "ClipForge Studio",
           keywords: ["表达"],
           accentColor: "#ffd60a",
           fontSize: 44,
@@ -98,7 +98,7 @@ function baseTimeline(): MotionTimeline {
   };
 }
 
-describe("ADu Director parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
+describe("ClipForge parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
   it("MEP protocol enforces optimistic baseRevision, validates edits, and produces audit receipts", () => {
     const tl = baseTimeline();
 
@@ -248,7 +248,7 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
   });
 
   it("MotionWorkspaceService persists MEP audit receipts, enforces conflict checks, rolls back cleanly, and runs MCP QC", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "adu-director-srv-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clipforge-srv-"));
     const seed = path.join(tmp, "seed.json");
     fs.writeFileSync(seed, JSON.stringify(baseTimeline(), null, 2));
 

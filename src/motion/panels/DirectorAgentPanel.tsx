@@ -20,8 +20,13 @@ import {
   locateTimelineTargets,
   planDirectorPrompt,
   type AgentPersona,
+  type ChatEditGear,
   type ChatEditScope,
 } from "../../shared/directorAgents";
+import {
+  buildUnifiedDiff,
+  generateCompositionHtml,
+} from "../../shared/motionPrdCore";
 import {
   buildMepContextForExternalAi,
   previewMepBatch,
@@ -57,6 +62,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
+  // FR-11: Plan-first confirmation by default (users can reply "好" or click 确认应用, or toggle ⚡直出)
+  const [autoExecute, setAutoExecute] = useState(false);
+  // FR-05 / FR-34: Four-level edit gear (小改 / 一段 / 整级 / 自动, default 自动)
+  const [gear, setGear] = useState<ChatEditGear>("auto");
+  const [diffMsgId, setDiffMsgId] = useState<string | null>(null);
   const [scope, setScope] = useState<ChatEditScope>("whole");
   const [rangeStart, setRangeStart] = useState(2);
   const [rangeEnd, setRangeEnd] = useState(5);
@@ -67,7 +77,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       id: "welcome",
       sender: "agent",
       agentRole: "director",
-      text: "选择作用范围（整条视频 / 选中片段 / 时间区间），用一句话描述修改；方案将先预演差异并定位到时间线，确认后才写入并可随时撤销。",
+      text: "已开启「免询问直出执行」模式：直接说一句话或点下方快捷动作，AI 会自动分析并在时间轴上直接执行（带 10 彩色光标与流光动画），每步自动记入审计回执、随时可一键撤销。",
     },
   ]);
   const [showExternalMep, setShowExternalMep] = useState(false);
@@ -203,12 +213,36 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         label: "科技线条",
         prompt: `${scopePrefix}应用科技线条流程图并切换午夜青主题与科技 BGM`,
       },
+      {
+        label: "自动配乐",
+        prompt: `${scopePrefix}根据当前视频节奏自动匹配免版权 BGM 并裁剪对齐时长`,
+      },
+      {
+        label: "无缝衔接",
+        prompt: `${scopePrefix}磁力消除全部空隙并将所有短片首尾无缝衔接`,
+      },
     ];
   }, [scope, rangeStart, rangeEnd, selectedClip]);
 
   const handleSend = async (raw?: string) => {
     const text = (raw ?? promptInput).trim();
     if (!text || sending) return;
+
+    // FR-11: Replying "好" / "确认" approves the most recent pending proposal
+    if (/^(好|好的|确认|同意|执行|ok|yes)[。！!]?$/i.test(text)) {
+      const pending = [...messages]
+        .reverse()
+        .find((m) => m.sender === "agent" && m.batch && m.preview?.ok && !m.applied);
+      if (pending && pending.batch && pending.preview) {
+        setPromptInput("");
+        onApproveMepBatch(pending.batch, pending.preview);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === pending.id ? { ...m, applied: true } : m)),
+        );
+        return;
+      }
+    }
+
     setSending(true);
     setSendError(null);
     const userMsg: ChatMessage = {
@@ -267,6 +301,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           prompt: text,
           selectedClipId,
           scope,
+          gear,
           rangeStartSec: rangeStart,
           rangeEndSec: rangeEnd,
         });
@@ -281,6 +316,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       if (typeof focusSec === "number") {
         onSeek(focusSec);
       }
+      const shouldAutoApply =
+        autoExecute && Boolean(plannedBatch && plannedPreview?.ok);
+      if (shouldAutoApply && plannedBatch && plannedPreview) {
+        onApproveMepBatch(plannedBatch, plannedPreview);
+      }
       const agentMsg: ChatMessage = {
         id: `a_${Date.now() + 1}`,
         sender: "agent",
@@ -288,7 +328,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         text: plannedReply,
         batch: plannedBatch,
         preview: plannedPreview,
-        applied: false,
+        applied: shouldAutoApply,
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
     } finally {
@@ -415,7 +455,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         )}
       </div>
 
-      {/* 5 Specialized ADu Director Agents */}
+      {/* 5 Specialized ClipForge Agents */}
       <div className="director-agent-bar" role="tablist" aria-label="AI 导演团队角色">
         {DIRECTOR_AGENTS.map((agent) => (
           <button
@@ -501,15 +541,60 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         )}
       </div>
 
-      {/* Editable Prefill Action Chips (F04: prefills input so user can edit before sending) */}
+      {/* Quick Action Chips: Direct Zero-Confirm Execute when autoExecute is ON */}
       <div className="director-prefill-row">
+        <button
+          type="button"
+          className={
+            "director-prefill-pill" + (autoExecute ? " active" : "")
+          }
+          title={
+            autoExecute
+              ? "当前：免询问直接执行（点击切换为先预览再确认）"
+              : "当前：先预览再确认（点击切换为免询问直接执行）"
+          }
+          onClick={() => setAutoExecute((v) => !v)}
+          style={
+            autoExecute
+              ? {
+                  borderColor: "#30d158",
+                  background: "rgba(48, 209, 88, 0.16)",
+                  color: "#7ee787",
+                }
+              : undefined
+          }
+        >
+          {autoExecute ? "⚡ 直出执行" : "👁 方案先行"}
+        </button>
+        <select
+          aria-label="对话修改档位"
+          title="FR-34 对话修改档位：小改 / 一段 / 整级 / 自动（默认自动）"
+          value={gear}
+          onChange={(e) => setGear(e.target.value as ChatEditGear)}
+          style={{ fontSize: 11, padding: "2px 6px", borderRadius: 999 }}
+        >
+          <option value="auto">档位：自动</option>
+          <option value="small">档位：小改</option>
+          <option value="segment">档位：一段</option>
+          <option value="whole">档位：整级</option>
+        </select>
         {prefillActions.map((act) => (
           <button
             key={act.label}
             type="button"
             className="director-prefill-pill"
-            title="预填指令到输入框，可修改后再发送"
-            onClick={() => setPromptInput(act.prompt)}
+            title={
+              autoExecute
+                ? "点击立即免询问直接执行"
+                : "预填指令到输入框，可修改后再发送"
+            }
+            onClick={() => {
+              if (autoExecute) {
+                void handleSend(act.prompt);
+              } else {
+                setPromptInput(act.prompt);
+              }
+            }}
           >
             <Sparkles size={11} />
             {act.label}
@@ -544,30 +629,59 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                   </ul>
                 )}
                 {msg.preview.ok && (
-                  <div className="director-mep-actions">
-                    {msg.applied ? (
-                      <span className="director-mep-applied">
-                        <CheckCircle2 size={13} /> 已原子执行并记录审计回执
-                      </span>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          className="button subtle small"
-                          onClick={() => handleCancelProposal(msg.id)}
-                        >
-                          取消
-                        </button>
-                        <button
-                          type="button"
-                          className="button primary small"
-                          onClick={() => handleApproveMessage(msg)}
-                        >
-                          <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
-                        </button>
-                      </>
+                  <>
+                    <div className="director-mep-actions">
+                      <button
+                        type="button"
+                        className="button subtle small"
+                        onClick={() =>
+                          setDiffMsgId((cur) => (cur === msg.id ? null : msg.id))
+                        }
+                      >
+                        <Code2 size={12} /> {diffMsgId === msg.id ? "收起 Diff" : "看改动 Diff"}
+                      </button>
+                      {msg.applied ? (
+                        <span className="director-mep-applied">
+                          <CheckCircle2 size={13} /> 已原子执行并记录审计回执
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="button subtle small"
+                            onClick={() => handleCancelProposal(msg.id)}
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            className="button primary small"
+                            onClick={() => handleApproveMessage(msg)}
+                          >
+                            <Play size={12} /> 确认应用 ({msg.batch.ops.length} 步)
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {diffMsgId === msg.id && msg.preview.nextTimeline && (
+                      <pre className="director-code-diff mono">
+                        {buildUnifiedDiff(
+                          generateCompositionHtml(timeline),
+                          generateCompositionHtml(msg.preview.nextTimeline),
+                        )
+                          .filter((l) => l.kind !== "context")
+                          .slice(0, 24)
+                          .map((line, idx) => (
+                            <div
+                              key={idx}
+                              className={`diff-line ${line.kind}`}
+                            >
+                              {line.prefix} {line.text}
+                            </div>
+                          ))}
+                      </pre>
                     )}
-                  </div>
+                  </>
                 )}
               </div>
             )}

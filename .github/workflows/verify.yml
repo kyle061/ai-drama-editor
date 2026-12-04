@@ -34,6 +34,11 @@ jobs:
       - run: npm run protocol:generate && git diff --exit-code -- packages/edl/src services/backend/internal/edl/types_generated.go services/backend/internal/edl/schema.json services/ai-service/app/edl_types.py
       - run: npm run test
       - run: npm run test:go
+      - name: Verify music aggregator
+        working-directory: services/music-aggregator
+        run: |
+          go test -v -race ./...
+          go build -o "$RUNNER_TEMP/music-aggregator" ./cmd/aggregator
       - run: npm run test:python
       - run: python -m unittest discover -s infra/server/tests -v
       - run: sh infra/server/package.sh

@@ -1062,7 +1062,7 @@
 }
 
 
-/* ========== ADu Director Parity: AI Director, Locator, Templates, QC & Audit ========== */
+/* ========== ClipForge Parity: AI Director, Locator, Templates, QC & Audit ========== */
 .director-panel,
 .template-gallery-panel,
 .qc-audit-panel {
@@ -2205,4 +2205,257 @@
   flex-direction: column;
   gap: 8px;
   font-size: 12px;
+}
+
+/* FR-01~04 HomeHub Portal + FR-29 Code Diff + FR-38~40 Mobile Companion */
+.adudir-home-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: #0a0b0f;
+  display: flex;
+}
+
+.adudir-home {
+  display: grid;
+  grid-template-columns: 248px 1fr;
+  width: 100%;
+  height: 100%;
+  color: #f5f5f7;
+}
+
+.adudir-home-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 14px;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(18, 20, 26, 0.96);
+}
+
+.adudir-home-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 18px;
+}
+
+.adudir-home-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(235, 235, 245, 0.78);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.adudir-home-menu button.active,
+.adudir-home-menu button:hover {
+  background: rgba(10, 132, 255, 0.16);
+  border-color: rgba(10, 132, 255, 0.35);
+  color: #ffffff;
+}
+
+.adudir-home-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+}
+
+.adudir-home-project-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.03);
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.adudir-home-project-item span {
+  font-size: 11px;
+  color: rgba(235, 235, 245, 0.55);
+}
+
+.adudir-home-main {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 28px 34px;
+  overflow-y: auto;
+}
+
+.adudir-steps-banner h1 {
+  margin: 0 0 14px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.adudir-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.adudir-step-card {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.adudir-step-card span {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  color: #64d2ff;
+  margin-bottom: 4px;
+}
+
+.adudir-step-card strong {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 4px;
+}
+
+.adudir-step-card p {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.65);
+}
+
+.adudir-tpl-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.adudir-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.adudir-tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.adudir-tpl-card:hover {
+  border-color: rgba(10, 132, 255, 0.5);
+  background: rgba(10, 132, 255, 0.08);
+}
+
+.adudir-tpl-card p {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.65);
+  line-height: 1.4;
+}
+
+.adudir-tpl-cta {
+  margin-top: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #64d2ff;
+}
+
+.adudir-idea-composer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1.5px dashed rgba(100, 210, 255, 0.35);
+}
+
+.adudir-idea-composer.drag-active {
+  border-color: #0a84ff;
+  background: rgba(10, 132, 255, 0.14);
+}
+
+.adudir-idea-composer input[type="text"] {
+  flex: 1;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font-size: 13px;
+}
+
+.adudir-tutorial-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.adudir-tutorial-card {
+  padding: 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.adudir-tutorial-card ul {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  color: rgba(235, 235, 245, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.director-code-diff {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 10.5px;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.director-code-diff .diff-line.removed {
+  color: #ff6961;
+  background: rgba(255, 69, 58, 0.12);
+}
+
+.director-code-diff .diff-line.added {
+  color: #7ee787;
+  background: rgba(48, 209, 88, 0.12);
+}
+
+.mobile-companion-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mobile-steps-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }

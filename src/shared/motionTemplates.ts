@@ -190,7 +190,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
           props: {
             ...defaultPropsFor("HighlightQuote"),
             quote: "好工具不是替代创作者，而是让每个想法都能以代码级精度落地。",
-            speaker: "ADu / Motion Studio",
+            speaker: "ClipForge / Motion Studio",
             keywords: ["代码级精度"],
           },
         } as MotionClip,

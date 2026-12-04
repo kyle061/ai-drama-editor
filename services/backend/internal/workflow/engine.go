@@ -627,11 +627,16 @@ type nodeResult struct {
 }
 
 func (e *Engine) run(ctx context.Context, id string, x *execution) {
+	finishLocked := func() {
+		if e.active[id] == x {
+			delete(e.active, id)
+			close(x.done)
+			_ = e.kick()
+		}
+	}
 	defer func() {
 		e.mu.Lock()
-		delete(e.active, id)
-		close(x.done)
-		_ = e.kick()
+		finishLocked()
 		e.mu.Unlock()
 		x.cancel()
 	}()
@@ -746,7 +751,7 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			}(i)
 		}
 		failed := false
-		for range ready {
+		for completed := range ready {
 			result := <-results
 			e.mu.Lock()
 			current := copyValue(e.tasks[id])
@@ -794,12 +799,16 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				cancel()
 				failed = true
 			}
+			if failed && completed == len(ready)-1 {
+				// Make a completed failure retryable before readers see its final state.
+				cancel()
+				finishLocked()
+				e.mu.Unlock()
+				return
+			}
 			e.mu.Unlock()
 		}
 		cancel()
-		if failed {
-			return
-		}
 	}
 }
 func (e *Engine) Close() {

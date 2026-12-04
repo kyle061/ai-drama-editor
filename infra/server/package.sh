@@ -7,11 +7,18 @@ mkdir -p .tools/server-release/bin
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 node scripts/go.mjs build -trimpath -o "$PWD/.tools/server-release/bin/auto-studio-backend" ./cmd/server
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 node scripts/go.mjs build -trimpath -o "$PWD/.tools/server-release/bin/auto-studio-access" ./cmd/access-gateway
 python3 - <<'PY'
-import json, pathlib, subprocess, tarfile
+import json, os, pathlib, subprocess, tarfile
 root = pathlib.Path.cwd()
 output = root / '.tools/server-release'
 revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-if subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip():
+changes = subprocess.check_output(['git', 'status', '--porcelain'], text=True).strip()
+if os.environ.get('GITHUB_ACTIONS') == 'true':
+    expected = os.environ.get('GITHUB_SHA')
+    if revision != expected:
+        raise SystemExit(f'Cannot package HEAD {revision}: expected GitHub revision {expected}')
+    if changes:
+        raise SystemExit(f'Cannot publish a server archive from a modified checkout:\n{changes}')
+elif changes:
     revision += '+worktree'
 (output / 'REVISION').write_text(revision + '\n')
 (root / 'dist/ui/release.json').write_text(json.dumps({'revision': revision}) + '\n')
