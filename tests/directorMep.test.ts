@@ -100,6 +100,35 @@ function baseTimeline(): MotionTimeline {
 }
 
 describe("ADu Director parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
+  it("closes one picture gap while preserving downstream source times and protecting occupied ranges", () => {
+    const timeline = TimelineSchema.parse({
+      ...baseTimeline(), durationSec: 5, motionTrack: [],
+      mediaTrack: [
+        { id: "head", type: "video", src: "/__motion/media/head.mp4", start: 0, end: 2 },
+        { id: "tail", type: "video", src: "/__motion/media/tail.mp4", start: 2.4, end: 5, sourceStart: 1.25 },
+      ],
+      audioTracks: [
+        { id: "tail-voice", linkedMediaId: "tail", src: "/__motion/media/tail.mp4", start: 2.4, end: 5, sourceStart: 1.25 },
+        { id: "bed", role: "bgm", src: "/__motion/media/bed.wav", start: 0, end: 5, fadeOutSec: .4 },
+      ],
+      subtitleTrack: [{ id: "caption", text: "开场", start: 2.5, end: 2.9, words: [{ text: "开场", start: 2.5, end: 2.9 }] }],
+      mixGainRanges: [{ start: 2.6, end: 2.8, decibels: -4 }],
+    });
+    const result = closeGapInTimeline(timeline, 2, 2.4, "media");
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.timeline.durationSec).toBe(4.6);
+    expect(result.timeline.mediaTrack[1]).toMatchObject({ id: "tail", start: 2, end: 4.6, sourceStart: 1.25 });
+    expect(result.timeline.audioTracks[0]).toMatchObject({ linkedMediaId: "tail", start: 2, end: 4.6, sourceStart: 1.25 });
+    expect(result.timeline.audioTracks[1]).toMatchObject({ start: 0, end: 4.6, fadeOutSec: .4 });
+    expect(result.timeline.subtitleTrack[0].words).toEqual([{ text: "开场", start: 2.1, end: 2.5 }]);
+    expect(result.timeline.mixGainRanges).toEqual([{ start: 2.2, end: 2.4, decibels: -4 }]);
+    expect(TimelineSchema.safeParse(result.timeline).success).toBe(true);
+    expect(closeGapInTimeline(timeline, 2.1, 2.4, "media").ok).toBe(false);
+    expect(closeGapInTimeline(TimelineSchema.parse({ ...timeline, lockedTracks: { audio: true } }), 2, 2.4, "media").ok).toBe(false);
+    expect(closeGapInTimeline({ ...timeline, subtitleTrack: [{ id: "overlap", text: "保留此句", start: 1.8, end: 2.2 }] }, 2, 2.4, "media").ok).toBe(false);
+  });
+
   it("locates a saved split by its actual right-hand clip and marks a removed cue at its old time", () => {
     const timeline = TimelineSchema.parse({
       ...baseTimeline(),

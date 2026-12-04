@@ -120,6 +120,7 @@ import {
   trimClipWithLinkedSubtitles,
   trimMediaClip,
   trimMotionClip,
+  type TimelineGapTrack,
   updateMotionClipInTimeline,
 } from "./timelineActions";
 import {
@@ -1762,12 +1763,17 @@ export function MotionStudio() {
       if (!current) return;
       if (
         document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]') ||
-        /INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY/.test(
-          (e.target as HTMLElement)?.tagName || "",
-        ) ||
+        /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName || "") ||
         (e.target as HTMLElement)?.isContentEditable
       )
         return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if (/^(BUTTON|SUMMARY)$/.test((e.target as HTMLElement)?.tagName || "")) return;
       if (e.code === "Space") {
         e.preventDefault();
         setPlaying((p) => !p);
@@ -1781,10 +1787,6 @@ export function MotionStudio() {
         setCurrentTime((t) =>
           Math.min(current.durationSec, t + 1 / current.fps),
         );
-      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) handleRedo();
-        else handleUndo();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2405,12 +2407,12 @@ export function MotionStudio() {
   );
 
   const handleCloseGap = useCallback(
-    (gapStart: number, gapEnd: number) => {
+    (gapStart: number, gapEnd: number, track: TimelineGapTrack) => {
       const current = timelineRef.current;
       if (!current) return;
-      const res = closeGapInTimeline(current, gapStart, gapEnd);
+      const res = closeGapInTimeline(current, gapStart, gapEnd, track);
       if (!res.ok) {
-        setAiFeedback(res.error);
+        setTimelineEditError(res.error);
         return;
       }
       commitTimeline(

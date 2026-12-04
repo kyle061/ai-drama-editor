@@ -42,6 +42,7 @@ import { canvasOverlayLanes, type CanvasOverlayEdit } from "./canvasOverlayActio
 import { computeMagneticSnap } from "../shared/motionMagnetic";
 import type { FollowTrack, MepFollowStep } from "./mepFollow";
 import { MEDIA_LIBRARY_DRAG } from "./panels/MediaLibraryPanel";
+import { timelineGaps, type TimelineGapTrack } from "./timelineActions";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
 
@@ -145,7 +146,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
   onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
   onPackClips?: () => void;
-  onCloseGap?: (gapStart: number, gapEnd: number) => void;
+  onCloseGap?: (gapStart: number, gapEnd: number, track: TimelineGapTrack) => void;
   onSnapToBeats?: () => void;
   scanningBeats?: boolean;
   beatsSec?: number[];
@@ -159,6 +160,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const [snap, setSnap] = useState(true);
   const [linkSubtitles, setLinkSubtitles] = useState(true);
   const [tool, setTool] = useState<"select" | "blade">("select");
+  const [selectedGap, setSelectedGap] = useState<{ start: number; end: number; track: MotionTimeline["mediaTrack"] } | null>(null);
   const [intent, setIntent] = useState<"split" | "duplicate" | "delete" | null>(
     null,
   );
@@ -292,6 +294,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   ) : null;
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
+  const activeGap = !selectedId && selectedGap?.track === timeline.mediaTrack ? selectedGap : null;
   const selectedMedia = selectedClip
     ? undefined
     : timeline.mediaTrack.find((c) => c.id === selectedId);
@@ -307,7 +310,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     Boolean(
       editableMedia && onSplitMediaAt && canSplitAt(editableMedia, currentTimeSec),
     ) || Boolean(editableOverlay && canSplitAt(editableOverlay, currentTimeSec));
-  const canDelete = Boolean(editableClip || (editableMedia && onDeleteMedia) || editableOverlay);
+  const canDelete = Boolean(editableClip || (editableMedia && onDeleteMedia) || editableOverlay ||
+    (activeGap && onCloseGap && !timeline.lockedTracks?.media));
   const canDuplicate = Boolean(editableClip || editableOverlay);
 
   const splitSelection = useCallback(() => {
@@ -321,10 +325,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   }, [currentTimeSec, editableClip, editableMedia, editableOverlay, onEditOverlay, onSplitAt, onSplitMediaAt]);
 
   const deleteSelection = useCallback(() => {
-    if (editableClip) onDelete(editableClip.id, false);
+    if (activeGap && !timeline.lockedTracks?.media) onCloseGap?.(activeGap.start, activeGap.end, "media");
+    else if (editableClip) onDelete(editableClip.id, false);
     else if (editableMedia) onDeleteMedia?.(editableMedia.id, false);
     else if (editableOverlay) onEditOverlay(editableOverlay, { type: "delete" });
-  }, [editableClip, editableMedia, editableOverlay, onDelete, onDeleteMedia, onEditOverlay]);
+  }, [activeGap, editableClip, editableMedia, editableOverlay, onCloseGap, onDelete, onDeleteMedia, onEditOverlay, timeline.lockedTracks?.media]);
 
   const selectionActions = useRef({
     canDelete,
@@ -400,19 +405,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     [totalSec, rulerStep, pps],
   );
 
-  // Detect explicit gaps >= 0.2s on motionTrack so user can click a gap to ripple-close it (F03)
-  const motionGaps = useMemo(() => {
-    const sorted = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
-    const out: Array<{ start: number; end: number }> = [];
-    let cursor = 0;
-    for (const c of sorted) {
-      if (c.start - cursor >= 0.2) {
-        out.push({ start: Number(cursor.toFixed(3)), end: Number(c.start.toFixed(3)) });
-      }
-      cursor = Math.max(cursor, c.end);
-    }
-    return out;
-  }, [timeline.motionTrack]);
+  const motionGaps = useMemo(() => timelineGaps(timeline.motionTrack, 0.2), [timeline.motionTrack]);
+  const mediaGaps = useMemo(() => timelineGaps(timeline.mediaTrack, MIN_CLIP_DURATION_SEC), [timeline.mediaTrack]);
 
   const snapTime = (rawSec: number, excludeId?: string, includeOverlays = false) => {
     const clamped = Math.max(0, rawSec);
@@ -700,8 +694,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               onMouseEnter={() => canDelete && setIntent("delete")}
               onMouseLeave={() => setIntent(null)}
               onClick={deleteSelection}
-              title="删除选中片段并保留空隙（Delete）"
-              aria-label="删除选中片段"
+              title={activeGap ? "补齐选中空隙（Delete）" : "删除选中片段并保留空隙（Delete）"}
+              aria-label={activeGap ? "补齐选中空隙" : "删除选中片段"}
               aria-keyshortcuts="Delete Backspace"
             >
               <Trash2 />
@@ -1141,7 +1135,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       notify("动效轨道已锁定，无法消除空隙");
                       return;
                     }
-                    onCloseGap?.(gap.start, gap.end);
+                    onCloseGap?.(gap.start, gap.end, "motion");
                   }}
                 >
                   <span>× {(gap.end - gap.start).toFixed(1)}s</span>
@@ -1487,6 +1481,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const sec = Math.max(0, (e.clientX - rect.left) / pps);
+                setSelectedGap(null);
                 if (tool === "blade" && hoverMedia && onSplitMediaAt) {
                   notify(`已剪开视频 · ${formatSec(sec)}`);
                   onSplitMediaAt(hoverMedia, sec);
@@ -1497,6 +1492,30 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             >
               {followMarker("media")}
               {libraryDropMarker("media")}
+              {mediaGaps.map((gap) => {
+                const duration = gap.end - gap.start;
+                const label = `画面空隙 ${Number(duration.toFixed(2))} 秒`;
+                return (
+                  <button
+                    key={`${gap.start}-${gap.end}`}
+                    type="button"
+                    className="timeline-gap-block media-gap-block"
+                    aria-label={label}
+                    aria-pressed={activeGap?.start === gap.start}
+                    aria-keyshortcuts="Delete Backspace"
+                    title={`${label}，选中后按 Delete 补齐`}
+                    style={{ left: gap.start * pps, width: Math.max(2, duration * pps) }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect("");
+                      setSelectedGap({ ...gap, track: timeline.mediaTrack });
+                      onSeek(gap.start);
+                    }}
+                  >
+                    {duration * pps >= 40 ? `${Number(duration.toFixed(2))}s` : null}
+                  </button>
+                );
+              })}
               {timeline.mediaTrack.length === 0 ? (
                 <span className="motion-empty-media-hint">
                   从素材库拖入视频或图片

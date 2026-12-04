@@ -2127,6 +2127,19 @@
   border-color: #ffd60a;
 }
 
+.media-gap-block {
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.media-gap-block[aria-pressed="true"] {
+  color: var(--text);
+  border: 1px solid var(--accent);
+  background: rgba(10, 132, 255, 0.22);
+}
+
 .captions-panel {
   display: flex;
   flex-direction: column;
