@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { customMotionCodeError, MAX_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer.js";
 import { retimeUnlockedLinkedAudio } from "./linkedAudio.js";
+import { MixGainRangesSchema } from "./mixGain.js";
 
 export const MIN_CLIP_DURATION_SEC = 0.25;
 
@@ -306,6 +307,7 @@ export const TimelineSchema = z.object({
   followCaptionWords: z.boolean().optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
   audioDucking: z.boolean().optional(),
+  mixGainRanges: MixGainRangesSchema.optional(),
   beatGrid: BeatGridSchema.optional(),
   aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),

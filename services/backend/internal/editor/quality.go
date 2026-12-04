@@ -24,6 +24,7 @@ type QualityFinding struct {
 	Message  string   `json:"message"`
 	StartMS  *float64 `json:"startMs,omitempty"`
 	EndMS    *float64 `json:"endMs,omitempty"`
+	GainDB   *float64 `json:"gainDb,omitempty"`
 }
 type QualityReport struct {
 	Type               string                 `json:"type"`
@@ -50,6 +51,7 @@ type ExportQualitySpec struct {
 	FPS          float64           `json:"fps"`
 	TargetLUFS   *float64          `json:"targetLufs,omitempty"`
 	CaptionCheck *CaptionCheckSpec `json:"captionCheck,omitempty"`
+	MixReview    bool              `json:"mixReview,omitempty"`
 }
 
 var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:|freeze_end:)\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -243,6 +245,11 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 					Message: "片头声音低于 −50 dBFS，随后才起声。请试听是否需要调整入场。",
 					StartMS: &start, EndMS: &end,
 				})
+			}
+		}
+		if spec.MixReview {
+			for _, finding := range mixBalanceFindings(audio, math.Min(asset.DurationMS, spec.DurationMS)) {
+				add(finding)
 			}
 		}
 	}

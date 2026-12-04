@@ -7,6 +7,7 @@ function isWorkspaceSfx(src: string | undefined): src is string {
 
 export class MotionAudioEngine {
   private ctx: AudioContext | null = null;
+  private sfxOutput: GainNode | null = null;
   private sfxBuffers = new Map<string, AudioBuffer>();
   private loadingSfx = new Set<string>();
   private trackElements = new Map<string, HTMLAudioElement>();
@@ -19,7 +20,11 @@ export class MotionAudioEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
-      if (AudioCtx) this.ctx = new AudioCtx();
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+        this.sfxOutput = this.ctx.createGain();
+        this.sfxOutput.connect(this.ctx.destination);
+      }
     }
     if (this.ctx && this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => undefined);
@@ -65,7 +70,7 @@ export class MotionAudioEngine {
       const gain = ctx.createGain();
       gain.gain.value = Math.min(1.5, Math.max(0, volume));
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxOutput ?? ctx.destination);
       src.onended = () => {
         src.disconnect();
         gain.disconnect();
@@ -107,7 +112,7 @@ export class MotionAudioEngine {
     gain.gain.setValueAtTime(Math.min(0.45, volume * 0.4), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxOutput ?? ctx.destination);
     osc.onended = () => {
       osc.disconnect();
       gain.disconnect();
@@ -123,8 +128,10 @@ export class MotionAudioEngine {
     rate: number,
     muted: boolean,
     ducking?: DuckingPlan,
+    mixGain = 1,
   ) {
     if (typeof Audio === "undefined") return;
+    if (this.sfxOutput) this.sfxOutput.gain.value = muted ? 0 : mixGain;
     const activeIds = new Set(tracks.map((t) => t.id));
     for (const [id, el] of this.trackElements) {
       if (!activeIds.has(id)) {
@@ -166,7 +173,7 @@ export class MotionAudioEngine {
       const fadeOutSec = track.fadeOutSec || defaultFadeOut;
       const fadeOut = fadeOutSec > 0 && length > fadeOutSec ? Math.min(1, localRemain / fadeOutSec) : 1;
       el.muted = muted || Boolean(track.muted);
-      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut));
+      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut * mixGain));
       el.playbackRate = rate;
 
       const inRange =
@@ -229,6 +236,7 @@ export class MotionAudioEngine {
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
+      this.sfxOutput = null;
     }
   }
 }

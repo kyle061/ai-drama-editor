@@ -17,6 +17,7 @@ import {
   type TimelineIssue,
 } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
+import { MixGainRangeSchema, MixGainRangesSchema, mixGainRangeKey } from "../motion/mixGain.js";
 import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, type HighlightReport } from "./semanticHighlights.js";
 import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
 import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio, retimeUnlockedLinkedAudio } from "../motion/linkedAudio.js";
@@ -188,6 +189,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     id: z.string().min(1),
     volume: z.number().finite().min(0).max(2),
   }),
+  MixGainRangeSchema.safeExtend({ op: z.literal("setMixGain") }),
   z.object({
     op: z.literal("packTracks"),
   }),
@@ -726,6 +728,22 @@ export function previewMepBatch(
           });
           break;
         }
+        case "setMixGain": {
+          assertUnlocked("audio", "调整区间混音");
+          if (op.decibels < 0 && op.end > draft.durationSec) throw new Error("音量区间超出成片时长");
+          const targetId = mixGainRangeKey(op);
+          const ranges = (draft.mixGainRanges ?? []).filter((span) => mixGainRangeKey(span) !== targetId);
+          if (op.decibels < 0) ranges.push({ start: op.start, end: op.end, decibels: op.decibels });
+          if (ranges.length === (draft.mixGainRanges ?? []).length && op.decibels === 0) {
+            throw new Error("该时间范围没有已保存的混音调整");
+          }
+          draft.mixGainRanges = ranges.length ? MixGainRangesSchema.parse(ranges.sort((a, b) => a.start - b.start)) : undefined;
+          changes.push({
+            opIndex, op: op.op, targetId, atSec: op.start,
+            description: `${op.start}–${op.end} 秒成片音量${op.decibels === 0 ? "恢复" : `降低 ${-op.decibels} dB`}`,
+          });
+          break;
+        }
         case "packTracks": {
           if (draft.motionTrack.length > 0) assertUnlocked("motion", "磁力无缝衔接");
           if (draft.mediaTrack.length > 0) assertUnlocked("media", "磁力无缝衔接");
@@ -1008,7 +1026,7 @@ export function undoSingleMepOp(
   if (["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) && locks?.subtitle) {
     return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
   }
-  if (["setBgm", "setAudioVolume", "setAudioDucking"].includes(change.op) && locks?.audio) {
+  if (["setBgm", "setAudioVolume", "setAudioDucking", "setMixGain"].includes(change.op) && locks?.audio) {
     return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
   }
 
@@ -1110,6 +1128,14 @@ export function undoSingleMepOp(
     case "setAudioDucking":
       draft.audioDucking = before.audioDucking;
       break;
+    case "setMixGain": {
+      if (!tid) return { ok: false, error: "缺少成片音量区间" };
+      const restored = before.mixGainRanges?.find((span) => mixGainRangeKey(span) === tid);
+      const ranges = (draft.mixGainRanges ?? []).filter((span) => mixGainRangeKey(span) !== tid);
+      if (restored) ranges.push(restored);
+      draft.mixGainRanges = ranges.length ? ranges.sort((a, b) => a.start - b.start) : undefined;
+      break;
+    }
     case "setAudioVolume": {
       if (!tid) return { ok: false, error: "缺少目标音轨 ID" };
       const origAudio = before.audioTracks.find((a) => a.id === tid);

@@ -79,7 +79,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   mepReceipts?: MepAuditReceipt[];
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
-  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<MotionTimeline>;
+  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;

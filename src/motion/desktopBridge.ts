@@ -38,7 +38,7 @@ export interface RenderQualityReport {
   durationMs: number;
   hasAudio: boolean;
   audio?: { integratedLufs: number | null; truePeakDbtp: number | null };
-  findings: Array<{ code: string; message: string; startMs?: number; endMs?: number }>;
+  findings: Array<{ code: string; message: string; startMs?: number; endMs?: number; gainDb?: number }>;
   findingsTruncated: boolean;
   captionReview?: { requested: number; captured: number; scanned: number };
   scope: string;
@@ -50,6 +50,7 @@ export interface RenderQualitySpec {
   height: number;
   fps: number;
   targetLufs?: number;
+  mixReview?: boolean;
   captionCheck?: {
     requested: number;
     samples: Array<{ frame: number; cueId: string; box: [number, number, number, number]; textBoxes: number[][] | null }>;
@@ -57,6 +58,7 @@ export interface RenderQualitySpec {
 }
 
 export interface ProjectInspection {
+  target: VersionTarget;
   quality: RenderQualityReport;
   unresolvedDucking: number;
 }

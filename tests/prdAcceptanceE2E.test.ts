@@ -636,6 +636,31 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(await svc.rollbackAuditReceipt(applied.receipt.id)).toMatchObject({ ok: true });
       expect(TimelineSchema.parse((await svc.readTimeline()).timeline)).toEqual(timeline);
 
+      const mixRequest = {
+        prompt: "把 1.5–3 秒成片音量降低 6 dB", scope: "range" as const, rangeStart: 1.5, rangeEnd: 3,
+      };
+      expect(await svc.handleDirectorChat({ ...mixRequest, rangeStart: 2 })).toMatchObject({ ok: false });
+      expect(await svc.handleDirectorChat({
+        ...mixRequest, timeline: { ...timeline, lockedTracks: { audio: true } },
+      })).toMatchObject({ ok: false, batch: null });
+      const mixBatch = await svc.handleDirectorChat(mixRequest);
+      expect(mixBatch).toMatchObject({ ok: true });
+      const { tag } = await svc.readTimeline();
+      const { activeProjectId } = await svc.listProjects();
+      expect(await svc.applyMep(mixBatch.batch, tag, "other-project")).toMatchObject({ ok: false, preview: { conflict: true } });
+      const mixed = await svc.applyMep(mixBatch.batch, tag, activeProjectId);
+      expect(mixed).toMatchObject({ ok: true, timeline: {
+        mixGainRanges: [{ start: 1.5, end: 3, decibels: -6 }],
+        mediaTrack: timeline.mediaTrack,
+        audioTracks: timeline.audioTracks,
+      } });
+      expect(await svc.handleDirectorChat({
+        prompt: "把 2–4 秒成片音量降低 8 dB", scope: "whole",
+      })).toMatchObject({ ok: false });
+      if (!mixed.receipt) throw new Error("Mixed audio adjustment receipt missing");
+      expect(await svc.undoSingleReceiptOp(mixed.receipt.id, 0)).toMatchObject({ ok: true });
+      expect(TimelineSchema.parse((await svc.readTimeline()).timeline)).toEqual(timeline);
+
       const ignored = await svc.handleDirectorChat({
         prompt: "出片自查", scope: "clip", targetClipId: clip.id,
         timeline: { ...timeline, ignoredQcGapIds: ["qc_ff_black_trimmed_6"] },

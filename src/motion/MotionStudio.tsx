@@ -1816,7 +1816,7 @@ export function MotionStudio() {
   }, [timeline]);
 
   const handleApplyMepBatch = useCallback(
-    async (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => {
+    async (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => {
       const current = timelineRef.current;
       if (current !== sourceTimeline || batch.baseRevision !== revision || !preview.ok) {
         throw new Error("工程已更新，请重新生成并检查方案。");
@@ -1837,9 +1837,13 @@ export function MotionStudio() {
             JSON.stringify(base.data) !== JSON.stringify(TimelineSchema.parse(current))) {
           throw new Error("工程已变化或尚未保存，请重新下达指令。");
         }
+        if (expected && (expected.projectId !== activeDiskProjectId || expected.timelineTag !== payload.tag)) {
+          throw new Error("试渲染报告对应较早的工程版本，请重新自查。");
+        }
         const response = await fetch("/__motion/mep/apply", {
           method: "POST",
-          headers: { "Content-Type": "application/json", "If-Match": payload.tag },
+          headers: { "Content-Type": "application/json", "If-Match": payload.tag,
+            ...(expected ? { "X-ClipForge-Project": expected.projectId } : {}) },
           body: JSON.stringify(batch),
         });
         const data = await response.json();
@@ -1877,7 +1881,7 @@ export function MotionStudio() {
         applyingProposalRef.current = false;
       }
     },
-    [revision],
+    [activeDiskProjectId, revision],
   );
 
   const handleRollbackReceipt = async (id: string) => {
@@ -2212,7 +2216,7 @@ export function MotionStudio() {
       if (result.canceled) throw new Error("已取消试渲染。");
       if (saved !== timelineRef.current) throw new Error("工程已更新，请重新试渲染。");
       if (!result.ok || !result.quality?.decodable) throw new Error("未取得可解码的试渲染报告。");
-      return { quality: result.quality, unresolvedDucking: result.unresolvedDucking ?? 0 };
+      return { target, quality: result.quality, unresolvedDucking: result.unresolvedDucking ?? 0 };
     } catch (error) {
       const message = error instanceof Error
         ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
@@ -3579,6 +3583,29 @@ export function MotionStudio() {
                     </div>
                   )}
 
+                  {!!timeline.mixGainRanges?.length && (
+                    <div className="motion-bgm-active" aria-label="成片音量区间">
+                      <strong>区间混音</strong>
+                      {timeline.mixGainRanges.map(({ start, end, decibels }) => (
+                        <div key={start} className="row between wrap">
+                          <button type="button" className="button subtle small mono" onClick={() => {
+                            setPlaying(false);
+                            setCurrentTime(Math.min(start, timeline.durationSec));
+                          }}>
+                            {start}–{end} 秒 · {decibels} dB
+                          </button>
+                          <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                            onClick={() => commitTimelineUpdater((current) => {
+                              if (current.lockedTracks?.audio) return current;
+                              const ranges = current.mixGainRanges?.filter((span) => span.start !== start);
+                              return { ...current, mixGainRanges: ranges?.length ? ranges : undefined };
+                            }, "恢复区间混音")}>
+                            恢复音量
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {activeBgm && (
                     <div className="motion-bgm-active">
                       <div className="row between">

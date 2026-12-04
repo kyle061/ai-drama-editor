@@ -329,6 +329,8 @@ export function directorBatchScopeError(
         const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
         return originalAudioMediaId(audio, media) === selection.selectedClipId;
       }
+      case "setMixGain":
+        return containsSpan(bounds, op);
       case "keepSemanticHighlights":
         return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
           containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));

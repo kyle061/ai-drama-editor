@@ -941,6 +941,7 @@ export async function startServer(
     motionWorkspace,
     masterMotionExport: backend.motion.masterExport,
     inspectMotionExport: backend.motion.inspectExport,
+    prepareMotionMixFilter: backend.motion.prepareMixFilter,
   };
 }
 

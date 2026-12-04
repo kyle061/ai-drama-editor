@@ -43,7 +43,10 @@ export async function verifyCaptionReviewPackage({ base, log }) {
     const collisions = result.quality.findings.filter((finding) => finding.code === "caption_text_overlap");
     assert.deepEqual(collisions.map((finding) => finding.startMs), [500], "Wrong caption collision time");
     assert.equal(result.tagUnchanged, true, "Caption review modified the editable project");
-    return { scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true };
+    assert.deepEqual(result.mixBefore, { startMs: 1500, endMs: 3000, gainDb: -12 });
+    assert.equal(result.mixWarningsAfter, 0, "Range mix output remains imbalanced");
+    assert.equal(result.audioEditOnly, true, "Range repair modified other project settings");
+    return { scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true, mixBefore: result.mixBefore, mixWarningsAfter: 0 };
   } finally {
     socket.close();
   }
@@ -74,24 +77,80 @@ async function reviewCaptionFixture() {
   };
   const covered = await artifact(329);
   const clear = await artifact(78);
+  const rate = 16000;
+  const duration = 4.5;
+  const frames = rate * duration;
+  const wav = new Uint8Array(44 + frames * 2);
+  const header = new DataView(wav.buffer);
+  for (const [offset, label] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]]) {
+    wav.set(new TextEncoder().encode(label), offset);
+  }
+  header.setUint32(4, wav.length - 8, true);
+  header.setUint32(16, 16, true);
+  header.setUint16(20, 1, true);
+  header.setUint16(22, 1, true);
+  header.setUint32(24, rate, true);
+  header.setUint32(28, rate * 2, true);
+  header.setUint16(32, 2, true);
+  header.setUint16(34, 16, true);
+  header.setUint32(40, frames * 2, true);
+  for (let frame = 0; frame < frames; frame++) {
+    const time = frame / rate;
+    const amplitude = time >= 1.5 && time < 3 ? 0.48 : 0.12;
+    header.setInt16(44 + frame * 2, Math.round(32767 * amplitude * Math.sin(2 * Math.PI * 440 * time)), true);
+  }
+  const audio = (await post("upload-media", {
+    name: "mix-contrast-fixture.wav",
+    dataBase64: await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(new Blob([wav], { type: "audio/wav" }));
+    }),
+  })).url;
   const read = () => fetch("/__motion/timeline").then((response) => response.json());
   const { timeline } = await read();
   await post("timeline", { timeline: {
-    ...timeline, title: "Caption review fixture", width: 1280, height: 720, durationSec: 2, fps: 24,
-    motionTrack: [], canvasOverlays: [], audioTracks: [], burnInSubtitles: true,
+    ...timeline, title: "Caption and mix review fixture", width: 1280, height: 720, durationSec: duration, fps: 24,
+    motionTrack: [], canvasOverlays: [], burnInSubtitles: true,
+    audioTracks: [{ id: "fixture-mix", src: audio, role: "sfx", start: 0, end: duration }],
     mediaTrack: [
       { id: "fixture-covered", type: "image", src: covered, start: 0, end: 1 },
-      { id: "fixture-clear", type: "image", src: clear, start: 1, end: 2 },
+      { id: "fixture-clear", type: "image", src: clear, start: 1, end: duration },
     ],
     subtitleTrack: [
       { id: "fixture-caption-1", text: "A caption must leave important text visible", start: 0, end: 1 },
       { id: "fixture-caption-2", text: "A caption must leave important text visible", start: 1, end: 2 },
     ],
   } });
-  const { tag } = await read();
+  const baseline = await read();
+  const { tag } = baseline;
   const { activeProjectId: projectId } = await fetch("/__motion/projects").then((response) => response.json());
   const result = await window.autoStudioDesktop.inspectProjectMp4({ projectId, timelineTag: tag }, {
     resolution: "720p", lufsTarget: -16,
   });
-  return { ...result, tagUnchanged: tag === (await read()).tag };
+  const tagUnchanged = tag === (await read()).tag;
+  const mix = result.quality?.findings.find((entry) => entry.code === "audio_mix_jump");
+  if (!mix) throw new Error("Missing measured mix jump");
+  const { revision } = await fetch("/__motion/mep/audit").then((response) => response.json());
+  const applied = await fetch("/__motion/mep/apply", {
+    method: "POST", headers: { "Content-Type": "application/json", "If-Match": tag, "X-ClipForge-Project": projectId },
+    body: JSON.stringify({
+      protocolVersion: "mep/1.0", baseRevision: revision, reason: "Balance fixture",
+      ops: [{ op: "setMixGain", start: mix.startMs / 1000, end: mix.endMs / 1000, decibels: mix.gainDb }],
+    }),
+  });
+  if (!applied.ok) throw new Error("Measured mix repair could not be saved");
+  const edited = await read();
+  const { mixGainRanges, ...untouched } = edited.timeline;
+  const audioEditOnly = JSON.stringify(untouched) === JSON.stringify(baseline.timeline) && mixGainRanges?.length === 1;
+  const after = await window.autoStudioDesktop.inspectProjectMp4({ projectId, timelineTag: edited.tag }, {
+    resolution: "720p", lufsTarget: -16,
+  });
+  if (!after.ok || !after.quality?.decodable) throw new Error("Unable to remeasure repaired mix");
+  return {
+    ...result, tagUnchanged, audioEditOnly,
+    mixBefore: { startMs: mix.startMs, endMs: mix.endMs, gainDb: mix.gainDb },
+    mixWarningsAfter: after.quality.findings.filter((finding) => finding.code === "audio_mix_jump").length,
+  };
 }

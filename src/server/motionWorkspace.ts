@@ -903,13 +903,15 @@ export class MotionWorkspaceService {
     return crypto.createHmac("sha256", this.sourcePlanKey).update(JSON.stringify([projectId, tag, canonical])).digest();
   }
 
-  async applyMep(rawBatch: unknown, timelineTag?: string) {
+  async applyMep(rawBatch: unknown, timelineTag?: string, expectedProjectId?: string) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const raw = await fsp.readFile(this.timelinePath, "utf8");
       const current = TimelineSchema.parse(JSON.parse(raw));
       const audit = await this.readAuditState();
-      if (timelineTag !== undefined && timelineTag !== motionTimelineTag(raw)) {
+      const { activeProjectId: projectId } = await this.readProjectsIndex();
+      if ((timelineTag !== undefined && timelineTag !== motionTimelineTag(raw)) ||
+          (expectedProjectId !== undefined && expectedProjectId !== projectId)) {
         return {
           ok: false,
           preview: {
@@ -989,7 +991,6 @@ export class MotionWorkspaceService {
       }
       receipt.changes = preview.changes;
       receipt.durationAfterSec = preview.durationAfterSec;
-      const { activeProjectId: projectId } = await this.readProjectsIndex();
       receipt.projectId = projectId;
       const batch = MepBatchRequestSchema.parse(rawBatch);
       const sourcePlan = batch.ops.find((op) =>
@@ -2203,6 +2204,28 @@ export class MotionWorkspaceService {
     }
 
     const command = textPrompt.replace(/^请\s*/, "").replace(/[。！!]+$/, "");
+    const lowerMix = /^(?:把|将)?\s*(\d+(?:\.\d+)?)\s*(?:–|—|-|到|至)\s*(\d+(?:\.\d+)?)\s*秒(?:的)?\s*(?:成片音量|混音)(?:降低|调低)\s*(\d+(?:\.\d+)?)\s*(?:dB|分贝)$/i.exec(command);
+    const restoreMix = /^恢复\s*(\d+(?:\.\d+)?)\s*(?:–|—|-|到|至)\s*(\d+(?:\.\d+)?)\s*秒(?:的)?\s*(?:成片音量|混音)$/.exec(command);
+    if (lowerMix || restoreMix) {
+      const match = lowerMix ?? restoreMix!;
+      const base = { source: "local-planner" as const, agentRole, batch: null, preview: null };
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const decibels = lowerMix ? -Number(lowerMix[3]) : 0;
+      if (lowerMix && (decibels >= 0 || decibels < -12)) {
+        return { ...base, ok: false, summary: "请输入大于 0、且不超过 12 dB 的降低量。" };
+      }
+      const batch: MepBatchRequest = {
+        protocolVersion: "mep/1.0", baseRevision: audit.revision, agentRole,
+        reason: restoreMix ? "恢复指定区间的成片音量" : "降低指定区间的成片音量",
+        ops: [{ op: "setMixGain", start, end, decibels }],
+      };
+      const scopeError = directorBatchScopeError(timeline, selection, batch);
+      if (scopeError) return { ...base, ok: false, summary: scopeError };
+      const preview = previewMepBatch(timeline, audit.revision, batch);
+      if (!preview.ok) return { ...base, ok: false, summary: preview.error || "无法调整这段成片音量。" };
+      return { ...base, ok: true, batch, preview, summary: preview.changes[0].description };
+    }
     if (/^(?:(?:按|照)(?:我的|(?:当前)?工程)?(?:风格)?偏好(?:来|调整动效)?|应用(?:当前)?工程偏好)$/.test(command)) {
       const base = { source: "local-planner" as const, agentRole, batch: null, preview: null };
       const bounds = resolveDirectorEditBounds(timeline, selection);
@@ -3819,7 +3842,8 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/mep/apply" && req.method === "POST") {
       const body = await readBody(req);
-      const result = await this.applyMep(body, req.headers["if-match"]);
+      const projectId = req.headers["x-clipforge-project"];
+      const result = await this.applyMep(body, req.headers["if-match"], typeof projectId === "string" ? projectId : undefined);
       json(result, result.ok ? 200 : result.preview?.conflict ? 409 : 400);
       return true;
     }

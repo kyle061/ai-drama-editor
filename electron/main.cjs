@@ -180,7 +180,7 @@ function scaleDimensionsForPreset(width, height, resolution) {
   return { width: outW, height: outH };
 }
 
-function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, masterAudio, duckingFilter, videoInput }) {
+function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, masterAudio, duckingFilter, mixFilter, videoInput }) {
   const filters = audioInputs.map((input, index) => {
     const chain = [];
     const sourceStart = input.sourceStart ?? 0;
@@ -214,7 +214,7 @@ function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, mas
   const master = masterAudio
     ? `aresample=48000,apad=whole_dur=${encodedDuration},atrim=duration=${encodedDuration}`
     : `loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11`;
-  filters.push(`${mix}${master}[aout]`);
+  filters.push(`${mix}${mixFilter ? mixFilter + "," : ""}${master}[aout]`);
   return filters.join(";\n");
 }
 
@@ -471,6 +471,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
     durationMs: Number(encodedDuration) * 1000, width, height, fps,
     targetLufs: lufsTarget,
     captionCheck,
+    mixReview: inspectOnly || undefined,
   }, renderToken.master.signal);
   try {
     if (activeRender) throw new Error("已有视频正在导出");
@@ -482,10 +483,13 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
         notify(0, "正在测量人声音轨的避让区间…", false, true);
       }
       const plan = await service.motionWorkspace.prepareTimelineDucking(timeline, renderToken.master.signal);
+      const mixFilter = timeline.mixGainRanges?.length
+        ? (await service.prepareMotionMixFilter(timeline.mixGainRanges, renderToken.master.signal)).filter
+        : undefined;
       if (renderToken.canceled) throw new Error("RENDER_CANCELED");
       unresolvedDucking = plan?.unresolved ?? 0;
       const filters = buildDesktopAudioFilter(audioInputs, {
-        encodedDuration, lufsTarget, masterAudio, duckingFilter: plan?.filter, videoInput: encodeVideo,
+        encodedDuration, lufsTarget, masterAudio, duckingFilter: plan?.filter, mixFilter, videoInput: encodeVideo,
       });
       const scriptPath = path.join(stagingDir, "audio.ffmpeg");
       await fsp.writeFile(scriptPath, filters, "utf8");

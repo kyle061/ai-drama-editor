@@ -70,7 +70,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   selectedClipId: string;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
-  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<MotionTimeline>;
+  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
@@ -384,6 +384,53 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     }
   };
 
+  const handleMixRepair = async (
+    inspection: ProjectInspection,
+    finding: ProjectInspection["quality"]["findings"][number],
+  ) => {
+    if (activeRequest.current || !onInspectProject ||
+        finding.startMs === undefined || finding.endMs === undefined || finding.gainDb === undefined) return;
+    activeRequest.current = true;
+    setStage("saving");
+    setSendError("");
+    const start = finding.startMs / 1000;
+    const end = Math.min(timeline.durationSec, finding.endMs / 1000);
+    const batch: MepBatchRequest = {
+      protocolVersion: "mep/1.0", baseRevision: revision, agentRole: activeAgent,
+      reason: "按试渲染报告降低成片音量",
+      ops: [{ op: "setMixGain", start, end, decibels: finding.gainDb }],
+    };
+    try {
+      const scopeError = directorBatchScopeError(timeline, selection, batch);
+      if (scopeError) throw new Error(scopeError);
+      const preview = previewMepBatch(timeline, revision, batch);
+      if (!preview.ok) throw new Error(preview.error || "无法调整这段成片音量。");
+      await onApplyMepBatch(batch, preview, timeline, inspection.target);
+      const response: ChatMessage = {
+        id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent, batch, preview,
+        source: "本地规则", text: `${preview.changes[0].description}。已保存，可一次撤销。`,
+      };
+      setMessages((prev) => [...prev.slice(-14), response]);
+      setStage("inspecting");
+      try {
+        const after = await onInspectProject();
+        const remaining = after.quality.findings.filter((entry) =>
+          entry.code === "audio_mix_jump" && (entry.startMs ?? Infinity) < end * 1000 && (entry.endMs ?? 0) > start * 1000);
+        setMessages((prev) => prev.map((message) => message.id === response.id ? {
+          ...message, inspection: after,
+          qcRecheck: remaining.length ? "复查后该区间仍有音量差异，请定位试听。" : "复查后该区间没有音量突变提示。",
+        } : message));
+      } catch (cause) {
+        setSendError(cause instanceof Error ? `复查未完成。${cause.message}` : "复查未完成。");
+      }
+    } catch (cause) {
+      setSendError(cause instanceof Error ? cause.message : "无法降低这段成片音量。");
+    } finally {
+      activeRequest.current = false;
+      setStage(null);
+    }
+  };
+
   const handleCopyExternalContext = async () => {
     const { prompt } = buildMepContextForExternalAi(timeline, revision);
     const ok = await copyText(prompt);
@@ -632,7 +679,15 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         <span>{finding.message}</span>
                         {start !== undefined && (
                           <button type="button" className="button subtle small mono" onClick={() => onSeek(start / 1000)}>
-                            {(start / 1000).toFixed(2)} 秒
+                            {(start / 1000).toFixed(2)}
+                            {finding.endMs !== undefined ? `–${(finding.endMs / 1000).toFixed(2)}` : ""} 秒
+                          </button>
+                        )}
+                        {finding.gainDb !== undefined && msg.inspection && (
+                          <button type="button" className="button subtle small"
+                            disabled={Boolean(stage || selectionError || timeline.lockedTracks?.audio)}
+                            onClick={() => void handleMixRepair(msg.inspection!, finding)}>
+                            降低 {-finding.gainDb} dB
                           </button>
                         )}
                       </li>

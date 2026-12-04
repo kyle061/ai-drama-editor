@@ -34,6 +34,7 @@ type audioScan struct {
 	ranges        []audioRange
 	truncated     bool
 	firstSignalMS *float64
+	mixLevels     []mixLevelRange
 }
 
 const openingQuietAmplitude = 0.00316227766 // −50 dBFS
@@ -58,6 +59,9 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 	var frame, active int64
 	active = -1
 	var peak, sum float64
+	windowFrames := int64(rate / 4)
+	nextWindow := windowFrames
+	var previousEnergy float64
 	add := func(start, end int64) {
 		s, e := float64(start)*1000/float64(rate), float64(end)*1000/float64(rate)
 		if len(result.ranges) > 0 && s-result.ranges[len(result.ranges)-1].end <= 100 {
@@ -107,6 +111,14 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 				active = -1
 			}
 			frame++
+			if frame == nextWindow {
+				start := float64(frame-windowFrames) * 1000 / float64(rate)
+				end := float64(frame) * 1000 / float64(rate)
+				energy := (sum - previousEnergy) / float64(windowFrames*int64(channels))
+				result.mixLevels = appendMixWindow(result.mixLevels, start, end, energy)
+				previousEnergy = sum
+				nextWindow += windowFrames
+			}
 		}
 		if readErr == io.EOF || readErr == io.ErrUnexpectedEOF {
 			break

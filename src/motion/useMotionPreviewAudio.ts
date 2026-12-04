@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { duckingVoices, type DuckingPlan } from "./audioDucking";
 import { MotionAudioEngine } from "./audioEngine";
+import { mixGainAt } from "./mixGain";
 import type { MotionTimeline } from "./schema";
 
 export function useMotionDucking(timeline: MotionTimeline | null, enabled: boolean, mediaRevision = 0) {
@@ -70,7 +71,7 @@ export function useMotionPreviewAudio({
     const prior = previousTime.current;
     previousTime.current = time;
     if (!enabled || !timeline || !audio.current) return;
-    audio.current.syncTracks(timeline.audioTracks, time, playing, rate, muted, ducking);
+    audio.current.syncTracks(timeline.audioTracks, time, playing, rate, muted, ducking, mixGainAt(timeline.mixGainRanges, time));
     if (!playing || time <= prior || time - prior >= 0.3) return;
     for (const clip of timeline.motionTrack) {
       if (!clip.sfx) continue;
