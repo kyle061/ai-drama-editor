@@ -616,6 +616,13 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 {msg.inspection.unresolvedDucking > 0 && (
                   <p>{msg.inspection.unresolvedDucking} 条人声音轨未能测量避让区间。</p>
                 )}
+                {msg.inspection.quality.captionReview && (
+                  <p>
+                    字幕遮挡抽查 {msg.inspection.quality.captionReview.scanned} / {msg.inspection.quality.captionReview.requested} 帧
+                    {msg.inspection.quality.captionReview.scanned < msg.inspection.quality.captionReview.requested &&
+                      "。有些画面未取得本机文字识别结果。"}
+                  </p>
+                )}
                 {msg.inspection.quality.findingsTruncated && <p>已显示前 100 项提醒。</p>}
                 <ul className="director-mep-changes">
                   {msg.inspection.quality.findings.map((finding, i) => {

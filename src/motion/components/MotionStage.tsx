@@ -235,6 +235,7 @@ export const MotionStage = React.memo(function MotionStage({
         }}
       >
         <div
+          data-clipforge-caption={activeSub.id}
           style={{
             padding: `${12 * scaleFactor}px ${22 * scaleFactor}px`,
             borderRadius: 16 * scaleFactor,

@@ -238,6 +238,54 @@ function rememberMotionFrame(key, png) {
   motionFrameCacheBytes += png.length;
 }
 
+function captionInspectionFrames(timeline, totalFrames) {
+  if (timeline.burnInSubtitles === false) return new Set();
+  const frames = new Set();
+  for (const cue of timeline.subtitleTrack) {
+    const start = Math.max(0, Math.ceil(cue.start * timeline.fps));
+    const end = Math.min(totalFrames, Math.ceil(cue.end * timeline.fps));
+    if (end <= start) continue;
+    const count = Math.min(32, Math.ceil((end - start) / (timeline.fps * 3)));
+    for (let i = 0; i < count; i++) {
+      frames.add(start + Math.floor((i + 0.5) * (end - start) / count));
+    }
+  }
+  if (frames.size <= 32) return frames;
+  const ordered = [...frames].sort((a, b) => a - b);
+  return new Set(Array.from({ length: 32 }, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 31)]));
+}
+
+async function captureCaptionCheck(offscreen, stageDir, frame) {
+  const contents = offscreen.webContents;
+  const caption = await contents.executeJavaScript(`(async () => {
+    const stage = document.querySelector('[data-motion-stage="true"]');
+    const pill = stage?.querySelector('[data-clipforge-caption]');
+    if (!pill) return null;
+    const bounds = stage.getBoundingClientRect();
+    const rect = pill.getBoundingClientRect();
+    pill.style.visibility = 'hidden';
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { cueId: pill.dataset.clipforgeCaption, box: [
+      (rect.x - bounds.x) / bounds.width, (rect.y - bounds.y) / bounds.height,
+      rect.width / bounds.width, rect.height / bounds.height,
+    ] };
+  })()`);
+  if (!caption) return null;
+  try {
+    const image = await contents.capturePage();
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 1080 / Math.max(width, height));
+    const sample = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image;
+    const file = path.join(stageDir, `caption-${frame}.jpg`);
+    await fsp.writeFile(file, sample.toJPEG(86));
+    return { ...caption, frame };
+  } finally {
+    if (!contents.isDestroyed()) {
+      await contents.executeJavaScript(`document.querySelector('[data-clipforge-caption]')?.style.removeProperty('visibility')`);
+    }
+  }
+}
+
 async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
@@ -282,6 +330,8 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   const totalFrames = encodeVideo ? Math.max(1, Math.ceil(durationSec * fps)) : 0;
   const encodedDuration = (totalFrames / fps).toFixed(6);
   const frameWork = format === "mp4" ? { reused: 0, captured: 0 } : undefined;
+  const captionFrames = inspectOnly ? captionInspectionFrames(timeline, totalFrames) : new Set();
+  const captionCheck = captionFrames.size > 0 ? { requested: captionFrames.size, samples: [] } : undefined;
 
   const notify = (frame, stage, checking = false, indeterminate = checking) => {
     if (window && !window.isDestroyed()) {
@@ -395,6 +445,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   const inspect = (file) => service.inspectMotionExport(file, {
     durationMs: Number(encodedDuration) * 1000, width, height, fps,
     targetLufs: lufsTarget,
+    captionCheck,
   }, renderToken.master.signal);
   try {
     if (activeRender) throw new Error("已有视频正在导出");
@@ -506,8 +557,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
         }
         const signature = keys[offset];
         const key = signature && createHash("sha256").update(signature).digest("hex");
+        const checkCaption = captionFrames.has(i);
         let png = key && getCachedMotionFrame(key);
-        if (png) {
+        if (png && !checkCaption) {
           frameWork.reused++;
         } else {
           // Leave any previously mounted video before entering an uncached shot.
@@ -563,6 +615,10 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
           lastCapturedFrame = i;
           if (frameWork) frameWork.captured++;
           if (key && ready) rememberMotionFrame(key, png);
+          if (checkCaption) {
+            const sample = await captureCaptionCheck(offscreen, stagingDir, i).catch(() => null);
+            if (sample) captionCheck.samples.push(sample);
+          }
         }
         if (renderToken.canceled) throw new Error("RENDER_CANCELED");
         await new Promise((resolve, reject) => {

@@ -26,28 +26,30 @@ type QualityFinding struct {
 	EndMS    *float64 `json:"endMs,omitempty"`
 }
 type QualityReport struct {
-	Type               string           `json:"type"`
-	JobID              string           `json:"jobId"`
-	File               string           `json:"file"`
-	SHA256             string           `json:"sha256"`
-	DurationMS         float64          `json:"durationMs"`
-	ExpectedDurationMS float64          `json:"expectedDurationMs"`
-	Width              int              `json:"width"`
-	Height             int              `json:"height"`
-	HasAudio           bool             `json:"hasAudio"`
-	Audio              *AudioQuality    `json:"audio,omitempty"`
-	Decodable          bool             `json:"decodable"`
-	Findings           []QualityFinding `json:"findings"`
-	FindingsTruncated  bool             `json:"findingsTruncated"`
-	Scope              string           `json:"scope"`
+	Type               string                 `json:"type"`
+	JobID              string                 `json:"jobId"`
+	File               string                 `json:"file"`
+	SHA256             string                 `json:"sha256"`
+	DurationMS         float64                `json:"durationMs"`
+	ExpectedDurationMS float64                `json:"expectedDurationMs"`
+	Width              int                    `json:"width"`
+	Height             int                    `json:"height"`
+	HasAudio           bool                   `json:"hasAudio"`
+	Audio              *AudioQuality          `json:"audio,omitempty"`
+	Decodable          bool                   `json:"decodable"`
+	Findings           []QualityFinding       `json:"findings"`
+	FindingsTruncated  bool                   `json:"findingsTruncated"`
+	CaptionReview      *CaptionReviewCoverage `json:"captionReview,omitempty"`
+	Scope              string                 `json:"scope"`
 }
 
 type ExportQualitySpec struct {
-	DurationMS float64  `json:"durationMs"`
-	Width      int      `json:"width"`
-	Height     int      `json:"height"`
-	FPS        float64  `json:"fps"`
-	TargetLUFS *float64 `json:"targetLufs,omitempty"`
+	DurationMS   float64           `json:"durationMs"`
+	Width        int               `json:"width"`
+	Height       int               `json:"height"`
+	FPS          float64           `json:"fps"`
+	TargetLUFS   *float64          `json:"targetLufs,omitempty"`
+	CaptionCheck *CaptionCheckSpec `json:"captionCheck,omitempty"`
 }
 
 var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:|freeze_end:)\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -242,6 +244,14 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 					StartMS: &start, EndMS: &end,
 				})
 			}
+		}
+	}
+	if spec.CaptionCheck != nil {
+		coverage, findings := reviewCaptionSamples(ctx, real, spec)
+		report.CaptionReview = &coverage
+		report.Scope = "检查完整解码、时长、画幅、黑场、冻结、音频峰值和响度，并抽查烧录字幕的安全区和画面文字遮挡。候选需定位复核。语音同步和内容语义单独检查。"
+		for _, finding := range findings {
+			add(finding)
 		}
 	}
 	after, err := qualityHash(ctx, real)

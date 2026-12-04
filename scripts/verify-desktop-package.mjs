@@ -21,6 +21,7 @@ import { verifyAdminPackage } from "./verify-admin-package.mjs";
 import { verifyEditorConversationPackage } from "./verify-editor-conversation-package.mjs";
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
+import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -44,7 +45,7 @@ const directory = await fs.mkdtemp(
 );
 const log = path.join(directory, "application.log");
 const fd = openSync(log, "w");
-const child = spawn(executable, ["--disable-gpu"], {
+const child = spawn(executable, ["--disable-gpu", "--remote-debugging-port=0"], {
   env: {
     ...process.env,
     AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
@@ -313,6 +314,7 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    captionReviewFixture: await verifyCaptionReviewPackage({ base, log }),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,
       context: () => ({ base, token }),

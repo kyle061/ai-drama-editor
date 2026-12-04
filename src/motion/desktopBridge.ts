@@ -40,7 +40,20 @@ export interface RenderQualityReport {
   audio?: { integratedLufs: number | null; truePeakDbtp: number | null };
   findings: Array<{ code: string; message: string; startMs?: number; endMs?: number }>;
   findingsTruncated: boolean;
+  captionReview?: { requested: number; captured: number; scanned: number };
   scope: string;
+}
+
+export interface RenderQualitySpec {
+  durationMs: number;
+  width: number;
+  height: number;
+  fps: number;
+  targetLufs?: number;
+  captionCheck?: {
+    requested: number;
+    samples: Array<{ frame: number; cueId: string; box: [number, number, number, number] }>;
+  };
 }
 
 export interface ProjectInspection {
