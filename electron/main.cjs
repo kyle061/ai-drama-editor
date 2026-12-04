@@ -736,24 +736,47 @@ function registerDesktopIpc() {
   });
 
   ipcMain.handle("desktop:render-project-mp4", async (_event, target, options) => {
-    const { workspace, timeline } = await readPinnedRenderTarget(target);
-    const report = await workspace.runQc(timeline, { deepMediaScan: false });
-    const blocker = report.findings.find(({ severity }) => severity === "blocker");
-    if (blocker) throw new Error(blocker.detail);
-    const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
-    const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
-    const result = await renderOffscreenMp4(requestedPath, {
-      resolution: options?.resolution, lufsTarget: options?.lufsTarget, format: "mp4",
-    }, timeline);
-    if (result.ok) {
-      await workspace.appendProvenance("export", "自动导出口播 MP4", undefined, {
-        timelineTag: target.timelineTag, file: path.basename(result.outputPath), sha256: result.quality?.sha256,
+    const started = Date.now();
+    const queueId = typeof options?.queueId === "string" && /^job_[a-f0-9-]{36}$/.test(options.queueId) ? options.queueId : undefined;
+    const record = (state, detail) => {
+      if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId)) return;
+      const summary = state === "done" ? (queueId ? "批量导出 MP4" : "自动导出口播 MP4")
+        : state === "canceled" ? "已取消 MP4 导出" : "MP4 导出失败";
+      return service?.motionWorkspace?.appendProvenance("export", summary, Date.now() - started, {
+        timelineTag: target.timelineTag, queueId, state, ...detail,
       }, target.projectId);
+    };
+    try {
+      const { workspace, timeline } = await readPinnedRenderTarget(target);
+      const report = await workspace.runQc(timeline, { deepMediaScan: false });
+      const blocker = report.findings.find(({ severity }) => severity === "blocker");
+      if (blocker) throw new Error(blocker.detail);
+      const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
+      const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
+      const result = await renderOffscreenMp4(requestedPath, {
+        resolution: options?.resolution, fps: options?.fps, lufsTarget: options?.lufsTarget, format: "mp4",
+      }, timeline);
+      if (result.ok) {
+        await record("done", {
+          file: path.basename(result.outputPath), sha256: result.quality?.sha256,
+          width: result.quality?.width, height: result.quality?.height,
+          fps: Number.isInteger(options?.fps) ? options.fps : timeline.fps,
+          captions: timeline.subtitleTrack.length,
+          media: timeline.mediaTrack.length,
+          findings: result.quality?.findings.length,
+        });
+      } else if (result.canceled) {
+        await record("canceled");
+      }
+      return result;
+    } catch (error) {
+      await record("failed", { error: error instanceof Error ? error.message.slice(0, 200) : "导出异常" });
+      throw error;
     }
-    return result;
   });
 
   ipcMain.handle("desktop:inspect-project-mp4", async (_event, target, options) => {
+    const started = Date.now();
     const { workspace, timeline } = await readPinnedRenderTarget(target);
     const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: true });
     const blocker = report.findings.find(({ severity }) => severity === "blocker");
@@ -762,7 +785,12 @@ function registerDesktopIpc() {
       resolution: options?.resolution, fps: options?.fps, aspect: options?.aspect,
       fit: options?.fit, lufsTarget: options?.lufsTarget, format: "mp4",
     }, timeline, true);
-    if (result.ok) await workspace.readVisualRenderTimeline(target);
+    if (result.ok) {
+      await workspace.readVisualRenderTimeline(target);
+      await workspace.appendProvenance("qc", "试渲染自查完成", Date.now() - started, {
+        timelineTag: target.timelineTag, findings: result.quality?.findings.length,
+      }, target.projectId);
+    }
     return result;
   });
 

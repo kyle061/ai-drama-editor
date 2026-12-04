@@ -1,345 +1,202 @@
-import React, { useEffect, useRef, useState } from "react";
-import {
-  CheckCircle2,
-  Clock,
-  Layers,
-  Play,
-  Plus,
-  RotateCcw,
-  Square,
-  XCircle,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { getDesktopBridge, type RenderProgressPayload } from "../desktopBridge";
+import type { VersionTarget } from "../versions";
+import { Modal } from "../../ui/Modal";
 
 export interface BatchQueueJob {
   id: string;
   title: string;
+  target: VersionTarget;
   format: "mp4" | "srt" | "edl";
   resolution: "720p" | "1080p" | "4k";
   fps: 24 | 30 | 60;
   status: "queued" | "running" | "done" | "failed" | "canceled";
-  progress: number;
   error?: string;
-  startedAt?: string;
-  finishedAt?: string;
+  outputPath?: string;
 }
 
-export interface ProvenanceRecord {
+interface ProvenanceRecord {
   id: string;
   timestamp: string;
   projectId: string;
-  stage: string;
   summary: string;
   durationMs?: number;
+  meta?: {
+    state?: string;
+    file?: string;
+    error?: string;
+    findings?: number;
+  };
 }
 
-export const BatchWorkflowPanel = React.memo(function BatchWorkflowPanel({
-  projectTitle,
-  onRunSingleExportJob,
+export function BatchWorkflowPanel({
+  open, onClose, projectTitle, projectId, getSavedTarget, onRunSingleExportJob, renderProgress,
 }: {
+  open: boolean;
+  onClose: () => void;
   projectTitle: string;
-  onRunSingleExportJob: (job: BatchQueueJob) => Promise<{ ok: boolean; error?: string }>;
+  projectId: string;
+  getSavedTarget: () => Promise<VersionTarget>;
+  onRunSingleExportJob: (job: BatchQueueJob) => Promise<{ canceled?: boolean; outputPath?: string }>;
+  renderProgress: RenderProgressPayload | null;
 }) {
-  const [concurrency, setConcurrency] = useState<number>(2);
+  const desktop = getDesktopBridge();
   const [jobs, setJobs] = useState<BatchQueueJob[]>([]);
   const [logs, setLogs] = useState<ProvenanceRecord[]>([]);
-  const [newFormat, setNewFormat] = useState<BatchQueueJob["format"]>("mp4");
-  const [newRes, setNewRes] = useState<BatchQueueJob["resolution"]>("1080p");
-  const [newFps, setNewFps] = useState<BatchQueueJob["fps"]>(30);
-  const canceledRef = useRef<Set<string>>(new Set());
-  const activeCountRef = useRef(0);
-
-  const loadProvenance = async () => {
-    try {
-      const res = await fetch("/__motion/provenance");
-      if (!res.ok) return;
-      const data = await res.json();
-      if (Array.isArray(data.logs)) setLogs(data.logs);
-    } catch {
-      // offline mode
-    }
-  };
+  const [enabled, setEnabled] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState("");
+  const [logRefresh, setLogRefresh] = useState(0);
+  const [format, setFormat] = useState<BatchQueueJob["format"]>(desktop ? "mp4" : "srt");
+  const [resolution, setResolution] = useState<BatchQueueJob["resolution"]>("1080p");
+  const [fps, setFps] = useState<BatchQueueJob["fps"]>(30);
+  const active = useRef<string | null>(null);
 
   useEffect(() => {
-    void loadProvenance();
-  }, []);
+    if (!open) return;
+    const controller = new AbortController();
+    void fetch("/__motion/provenance", { signal: controller.signal })
+      .then(async (res) => {
+        if (!res.ok) throw new Error("无法读取生产记录。");
+        const data = await res.json();
+        if (!controller.signal.aborted) setLogs(Array.isArray(data.logs) ? data.logs : []);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError("无法读取生产记录。");
+      });
+    return () => controller.abort();
+  }, [open, logRefresh]);
 
-  const addJob = () => {
-    const job: BatchQueueJob = {
-      id: `job_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 4)}`,
-      title: `${projectTitle} (${newRes} · ${newFps}fps · ${newFormat.toUpperCase()})`,
-      format: newFormat,
-      resolution: newRes,
-      fps: newFps,
-      status: "queued",
-      progress: 0,
+  useEffect(() => {
+    if (!enabled || active.current) return;
+    const job = jobs.find((item) => item.status === "queued");
+    if (!job) {
+      setEnabled(false);
+      return;
+    }
+    active.current = job.id;
+    const update = (patch: Partial<BatchQueueJob>) => setJobs((previous) =>
+      previous.map((item) => item.id === job.id ? { ...item, ...patch } : item));
+    update({ status: "running", error: undefined });
+    const finish = (patch: Partial<BatchQueueJob>) => {
+      active.current = null;
+      update(patch);
+      setLogRefresh((previous) => previous + 1);
     };
-    setJobs((prev) => [job, ...prev]);
-  };
+    void onRunSingleExportJob(job).then((result) => {
+      finish({ status: result.canceled ? "canceled" : "done", outputPath: result.outputPath });
+    }).catch((cause: unknown) => {
+      finish({ status: "failed", error: cause instanceof Error ? cause.message : "导出失败。" });
+    });
+  }, [enabled, jobs, onRunSingleExportJob]);
 
-  const pumpQueue = (currentJobs: BatchQueueJob[]) => {
-    const limit = Math.max(1, Math.min(4, concurrency));
-    const queued = currentJobs.filter((j) => j.status === "queued");
-    for (const job of queued) {
-      if (activeCountRef.current >= limit) break;
-      activeCountRef.current++;
-      canceledRef.current.delete(job.id);
-      setJobs((prev) =>
-        prev.map((x) =>
-          x.id === job.id
-            ? {
-                ...x,
-                status: "running",
-                progress: 25,
-                error: undefined,
-                startedAt: new Date().toISOString(),
-              }
-            : x,
-        ),
-      );
-
-      void (async () => {
-        try {
-          const result = await onRunSingleExportJob(job);
-          if (canceledRef.current.has(job.id)) {
-            setJobs((prev) =>
-              prev.map((x) =>
-                x.id === job.id ? { ...x, status: "canceled", progress: 0 } : x,
-              ),
-            );
-          } else if (result.ok) {
-            setJobs((prev) =>
-              prev.map((x) =>
-                x.id === job.id
-                  ? {
-                      ...x,
-                      status: "done",
-                      progress: 100,
-                      finishedAt: new Date().toISOString(),
-                    }
-                  : x,
-              ),
-            );
-            void loadProvenance();
-          } else {
-            setJobs((prev) =>
-              prev.map((x) =>
-                x.id === job.id
-                  ? {
-                      ...x,
-                      status: "failed",
-                      error: result.error || "导出任务执行失败",
-                    }
-                  : x,
-              ),
-            );
-          }
-        } catch (err) {
-          setJobs((prev) =>
-            prev.map((x) =>
-              x.id === job.id
-                ? {
-                    ...x,
-                    status: "failed",
-                    error: err instanceof Error ? err.message : "任务异常",
-                  }
-                : x,
-            ),
-          );
-        } finally {
-          activeCountRef.current = Math.max(0, activeCountRef.current - 1);
-          setJobs((latest) => {
-            setTimeout(() => pumpQueue(latest), 0);
-            return latest;
-          });
-        }
-      })();
+  const addJob = async () => {
+    if (adding) return;
+    setAdding(true);
+    setError("");
+    try {
+      const target = await getSavedTarget();
+      const title = format === "mp4" ? `${projectTitle} · ${resolution} · ${fps} fps` : projectTitle;
+      setJobs((previous) => [...previous, {
+        id: `job_${crypto.randomUUID()}`, title, target, format, resolution, fps, status: "queued",
+      }]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法锁定要导出的工程版本。");
+    } finally {
+      setAdding(false);
     }
   };
 
-  const cancelJob = (id: string) => {
-    canceledRef.current.add(id);
-    setJobs((prev) =>
-      prev.map((j) =>
-        j.id === id && (j.status === "queued" || j.status === "running")
-          ? { ...j, status: "canceled", progress: 0 }
-          : j,
-      ),
-    );
-  };
-
-  const retryJob = (id: string) => {
-    setJobs((prev) => {
-      const next = prev.map((j) =>
-        j.id === id
-          ? { ...j, status: "queued" as const, progress: 0, error: undefined }
-          : j,
-      );
-      setTimeout(() => pumpQueue(next), 0);
-      return next;
-    });
-  };
-
+  if (!open) return null;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      {/* Batch Queue Section (F12 P2) */}
-      <div className="captions-options-box">
-        <div className="row between" style={{ marginBottom: 6 }}>
-          <strong style={{ fontSize: 13 }}>
-            <Layers size={13} style={{ verticalAlign: -2 }} /> 批量渲染与导出队列
-          </strong>
-          <label className="row" style={{ gap: 6, fontSize: 12 }}>
-            <span>并发上限</span>
-            <select
-              className="apple-select small"
-              value={concurrency}
-              onChange={(e) => setConcurrency(Number(e.target.value) || 1)}
-            >
-              <option value={1}>1 路并发</option>
-              <option value={2}>2 路并发</option>
-              <option value={3}>3 路并发</option>
-              <option value={4}>4 路并发</option>
+    <Modal title="批量导出与制作记录" onClose={onClose} className="studio-export-dialog">
+      <div className="projects-modal-body">
+        {error && <p role="alert" className="warning">{error}</p>}
+        <section className="captions-options-box" aria-label="导出队列">
+          <div className="row wrap" style={{ gap: 8 }}>
+            <select className="apple-select small" aria-label="批量导出格式" value={format}
+              onChange={(event) => setFormat(event.target.value as BatchQueueJob["format"])}>
+              {desktop && <option value="mp4">MP4 成片</option>}
+              <option value="srt">SRT 字幕</option>
+              <option value="edl">EDL 2.0 工程</option>
             </select>
-          </label>
-        </div>
-        <div className="row wrap" style={{ gap: 6 }}>
-          <select
-            className="apple-select small"
-            value={newFormat}
-            onChange={(e) => setNewFormat(e.target.value as BatchQueueJob["format"])}
-          >
-            <option value="mp4">MP4 成片</option>
-            <option value="srt">SRT 字幕</option>
-            <option value="edl">EDL 2.0 工程</option>
-          </select>
-          <select
-            className="apple-select small"
-            value={newRes}
-            onChange={(e) => setNewRes(e.target.value as BatchQueueJob["resolution"])}
-          >
-            <option value="720p">720p</option>
-            <option value="1080p">1080p</option>
-            <option value="4k">4K</option>
-          </select>
-          <select
-            className="apple-select small"
-            value={newFps}
-            onChange={(e) => setNewFps(Number(e.target.value) as BatchQueueJob["fps"])}
-          >
-            <option value={24}>24 fps</option>
-            <option value={30}>30 fps</option>
-            <option value={60}>60 fps</option>
-          </select>
-          <button type="button" className="button small" onClick={addJob}>
-            <Plus size={12} /> 加入队列
-          </button>
-          <button
-            type="button"
-            className="button primary small"
-            disabled={!jobs.some((j) => j.status === "queued")}
-            onClick={() => pumpQueue(jobs)}
-          >
-            <Play size={12} /> 启动队列
-          </button>
-        </div>
-
-        {jobs.length === 0 ? (
-          <p className="motion-empty-tip" style={{ marginTop: 8 }}>
-            暂无批量任务。可添加多组分辨率/格式导出任务并按并发上限自动调度，支持单独取消与失败重试。
-          </p>
-        ) : (
-          <ul className="qc-finding-list" style={{ marginTop: 8 }}>
+            {format === "mp4" && (
+              <>
+                <select className="apple-select small" aria-label="批量导出分辨率" value={resolution}
+                  onChange={(event) => setResolution(event.target.value as BatchQueueJob["resolution"])}>
+                  <option value="720p">720p</option>
+                  <option value="1080p">1080p</option>
+                  <option value="4k">4K</option>
+                </select>
+                <select className="apple-select small" aria-label="批量导出帧率" value={fps}
+                  onChange={(event) => setFps(Number(event.target.value) as BatchQueueJob["fps"])}>
+                  <option value={24}>24 fps</option>
+                  <option value={30}>30 fps</option>
+                  <option value={60}>60 fps</option>
+                </select>
+              </>
+            )}
+            <button type="button" className="button small" disabled={adding} onClick={() => void addJob()}>加入队列</button>
+            <button type="button" className="button primary small" disabled={enabled || !jobs.some((job) => job.status === "queued")}
+              onClick={() => setEnabled(true)}>启动队列</button>
+          </div>
+          <ul className="qc-finding-list">
             {jobs.map((job) => (
-              <li
-                key={job.id}
-                className={`qc-finding ${
-                  job.status === "failed"
-                    ? "blocker"
-                    : job.status === "done"
-                      ? "pass"
-                      : "warning"
-                }`}
-              >
-                <div className="row between">
-                  <strong style={{ fontSize: 12 }}>{job.title}</strong>
-                  <div className="row" style={{ gap: 4 }}>
-                    <span className="mono" style={{ fontSize: 11 }}>
-                      {job.status === "queued" && "排队中"}
-                      {job.status === "running" && `执行中 ${job.progress}%`}
-                      {job.status === "done" && (
-                        <>
-                          <CheckCircle2 size={11} /> 已完成
-                        </>
-                      )}
-                      {job.status === "failed" && (
-                        <>
-                          <XCircle size={11} /> 失败
-                        </>
-                      )}
-                      {job.status === "canceled" && "已取消"}
-                    </span>
-                    {(job.status === "queued" || job.status === "running") && (
-                      <button
-                        type="button"
-                        className="button subtle small"
-                        onClick={() => cancelJob(job.id)}
-                      >
-                        <Square size={10} /> 取消
-                      </button>
-                    )}
-                    {(job.status === "failed" || job.status === "canceled") && (
-                      <button
-                        type="button"
-                        className="button subtle small"
-                        onClick={() => retryJob(job.id)}
-                      >
-                        <RotateCcw size={10} /> 重试
-                      </button>
-                    )}
-                  </div>
+              <li key={job.id} className={`qc-finding ${job.status === "failed" ? "blocker" : job.status === "done" ? "pass" : "warning"}`}>
+                <div className="row between wrap">
+                  <strong>{job.title} · {job.format.toUpperCase()}</strong>
+                  <span>{{
+                    queued: "排队中", running: job.format === "mp4" ? renderProgress?.stage ?? "正在准备导出…" : "正在导出…",
+                    done: "已完成", failed: "失败", canceled: "已取消",
+                  }[job.status]}</span>
+                  {job.status === "queued" && (
+                    <button type="button" className="button subtle small" onClick={() =>
+                      setJobs((previous) => previous.map((item) => item.id === job.id && item.status === "queued"
+                        ? { ...item, status: "canceled" } : item))
+                    }>取消</button>
+                  )}
+                  {job.status === "running" && job.format === "mp4" && renderProgress && desktop?.cancelRender && (
+                    <button type="button" className="button subtle small" onClick={() => void desktop.cancelRender?.()}>取消</button>
+                  )}
+                  {(job.status === "failed" || job.status === "canceled") && (
+                    <button type="button" className="button subtle small" onClick={() => {
+                      setJobs((previous) => previous.map((item) => item.id === job.id ? { ...item, status: "queued", error: undefined } : item));
+                      setEnabled(true);
+                    }}>重试此版本</button>
+                  )}
+                  {job.outputPath && <button type="button" className="button subtle small" onClick={() =>
+                    void desktop?.revealInFolder(job.outputPath!)
+                  }>打开所在位置</button>}
                 </div>
-                {job.error && (
-                  <p style={{ margin: "4px 0 0", fontSize: 11 }}>{job.error}</p>
-                )}
+                {job.error && <p role="alert">{job.error}</p>}
               </li>
             ))}
           </ul>
-        )}
-      </div>
-
-      {/* Production Provenance Run Log (F12 P1) */}
-      <div className="captions-options-box">
-        <div className="row between" style={{ marginBottom: 6 }}>
-          <strong style={{ fontSize: 13 }}>
-            <Clock size={13} style={{ verticalAlign: -2 }} /> 生产溯源日志（导入 / 转写 / 编辑 / 质检 / 导出）
-          </strong>
-          <button
-            type="button"
-            className="button subtle small"
-            onClick={() => void loadProvenance()}
-          >
-            刷新
-          </button>
-        </div>
-        {logs.length === 0 ? (
-          <p className="motion-empty-tip">暂无服务端溯源记录，执行导入、转写、质检或导出后将自动记账。</p>
-        ) : (
-          <ul className="qc-finding-list" style={{ maxHeight: 210, overflowY: "auto" }}>
-            {logs.slice(0, 30).map((log) => (
-              <li key={log.id} className="qc-finding pass">
-                <div className="row between" style={{ fontSize: 11 }}>
-                  <span>
-                    <code>{log.stage}</code> {log.summary}
-                  </span>
-                  <span className="mono" style={{ opacity: 0.7 }}>
-                    {log.durationMs ? `${log.durationMs}ms · ` : ""}
+        </section>
+        <section className="captions-options-box" aria-label="当前工程制作记录">
+          <div className="row between">
+            <strong>当前工程制作记录</strong>
+            <button type="button" className="button subtle small" onClick={() => setLogRefresh((value) => value + 1)}>刷新</button>
+          </div>
+          <ul className="qc-finding-list" style={{ maxHeight: 260, overflowY: "auto" }}>
+            {logs.filter((log) => log.projectId === projectId).map((log) => (
+              <li key={log.id} className={`qc-finding ${log.meta?.state === "failed" ? "blocker" : "pass"}`}>
+                <div className="row between wrap">
+                  <span>{log.summary}</span>
+                  <span className="mono">
+                    {log.durationMs !== undefined && `${(log.durationMs / 1000).toFixed(1)} 秒 · `}
                     {new Date(log.timestamp).toLocaleTimeString("zh-CN")}
                   </span>
                 </div>
+                {(log.meta?.file || log.meta?.findings !== undefined) && (
+                  <p>{[log.meta.file, log.meta.findings !== undefined && `${log.meta.findings} 项质检提醒`].filter(Boolean).join(" · ")}</p>
+                )}
+                {log.meta?.error && <p>{log.meta.error}</p>}
               </li>
             ))}
           </ul>
-        )}
+        </section>
       </div>
-    </div>
+    </Modal>
   );
-});
+}

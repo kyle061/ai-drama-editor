@@ -135,7 +135,7 @@ import {
 } from "./panels/MediaLibraryPanel";
 import { TemplateGalleryPanel } from "./panels/TemplateGalleryPanel";
 import type { PhotoStoryInput } from "../shared/photoStory";
-import { BatchWorkflowPanel, type BatchQueueJob } from "./panels/BatchWorkflowPanel";
+import type { BatchQueueJob } from "./panels/BatchWorkflowPanel";
 import {
   applyMepBatch,
   undoSingleMepOp,
@@ -165,6 +165,10 @@ interface SavedProjectEntry {
 const WorkspacePreferencesPanel = lazy(() => import("./panels/WorkspacePreferencesPanel"));
 const ProjectPackagesPanel = lazy(() => import("./panels/ProjectPackagesPanel").then(({ ProjectPackagesPanel }) => ({
   default: ProjectPackagesPanel,
+})));
+
+const BatchWorkflowPanel = lazy(() => import("./panels/BatchWorkflowPanel").then(({ BatchWorkflowPanel }) => ({
+  default: BatchWorkflowPanel,
 })));
 
 const PROJECTS_STORAGE_KEY = "ai-motion-studio:projects-v1";
@@ -325,6 +329,7 @@ export function MotionStudio() {
   const [exportFit, setExportFit] = useState<ExportFit>();
   const [exportFps, setExportFps] = useState<number>();
   const [showBatchModal, setShowBatchModal] = useState(false);
+  const [batchModalOpened, setBatchModalOpened] = useState(false);
   const [deepQcReport, setDeepQcReport] = useState<TimelineQcReport | null>(null);
   const [deepQcBusy, setDeepQcBusy] = useState(false);
   const [measuredGrid, setMeasuredGrid] = useState<{ forTimeline: MotionTimeline; grid: BeatGrid }>();
@@ -2228,7 +2233,7 @@ export function MotionStudio() {
     const res = await fetch("/__motion/timeline", { cache: "no-store" });
     if (!res.ok) throw new Error("无法读取已保存的工程。");
     const data = await res.json();
-    if (JSON.stringify(TimelineSchema.parse(data.timeline)) !== JSON.stringify(saved) ||
+    if (JSON.stringify(TimelineSchema.parse(data.timeline)) !== JSON.stringify(TimelineSchema.parse(saved)) ||
         typeof data.tag !== "string" || saved !== timelineRef.current) {
       throw new Error("工程已更新，请重新载入后再继续。");
     }
@@ -2336,57 +2341,45 @@ export function MotionStudio() {
 
   const handleSwitchDiskProject = useCallback((id: string) => openDiskProject({ id }), [openDiskProject]);
 
-  const handleRunBatchExportJob = useCallback(
-    async (job: BatchQueueJob): Promise<{ ok: boolean; error?: string }> => {
-      const current = timelineRef.current;
-      if (!current) return { ok: false, error: "当前无工程" };
-      const safeName =
-        current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "project";
-      if (job.format === "srt") {
-        downloadTextArtifact(
-          exportSrtFromTimeline(current),
-          `${safeName}_${job.resolution}.srt`,
-        );
-        return { ok: true };
-      }
-      if (job.format === "edl") {
-        downloadTextArtifact(
-          exportEdlFromTimeline(current),
-          `${safeName}_${job.resolution}.edl.json`,
-          "application/json;charset=utf-8",
-        );
-        return { ok: true };
-      }
-      if (desktop) {
-        const picked = await desktop.saveExportPath(
-          `${safeName}_${job.resolution}_${job.fps}fps.mp4`,
-        );
-        if (picked.canceled || !picked.filePath) {
-          return { ok: false, error: "已取消保存位置选择" };
-        }
-        const res = await desktop.renderMp4({
-          outputPath: picked.filePath,
-          resolution: job.resolution,
-          fps: job.fps,
-          format: "mp4",
-          lufsTarget: exportLufsTarget,
+  const handleRunBatchExportJob = async (job: BatchQueueJob) => {
+    if (job.format === "mp4") {
+      if (!desktop?.renderProjectMp4) throw new Error("请在 ClipForge 桌面版导出 MP4。");
+      if (rendering || autoExportPending.current) throw new Error("请等待当前渲染结束。");
+      autoExportPending.current = true;
+      setRendering(true);
+      setRenderProgress(null);
+      try {
+        const result = await desktop.renderProjectMp4(job.target, {
+          resolution: job.resolution, fps: job.fps, lufsTarget: exportLufsTarget, queueId: job.id,
         });
-        return { ok: Boolean(res.ok) };
+        if (result.canceled) return { canceled: true };
+        if (!result.ok) throw new Error("MP4 导出失败。");
+        return { outputPath: result.outputPath };
+      } catch (cause) {
+        const message = cause instanceof Error
+          ? cause.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
+          : "MP4 导出失败。";
+        throw new Error(message);
+      } finally {
+        autoExportPending.current = false;
+        setRendering(false);
+        setRenderProgress(null);
       }
-      // In web preview mode, validate QC & export downloadable EDL+manifest package honestly
-      const report = runTimelineQc(current);
-      if (!report.canExportSafely) {
-        return { ok: false, error: `质检发现 ${report.blockers} 项阻断错误` };
-      }
-      downloadTextArtifact(
-        exportEdlFromTimeline({ ...current, fps: job.fps }),
-        `${safeName}_${job.resolution}_${job.fps}fps.edl.json`,
-        "application/json;charset=utf-8",
-      );
-      return { ok: true };
-    },
-    [desktop, exportLufsTarget],
-  );
+    }
+    const target = await getSavedTimelineTarget();
+    if (target.projectId !== job.target.projectId || target.timelineTag !== job.target.timelineTag) {
+      throw new Error("工程已更新，请把当前版本加入队列。");
+    }
+    const current = timelineRef.current;
+    if (!current) throw new Error("当前没有已保存的工程。");
+    const name = current.title.replace(/[^\p{L}\p{N}_-]+/gu, "_") || "ClipForge";
+    if (job.format === "srt") {
+      downloadTextArtifact(exportSrtFromTimeline(current), `${name}.srt`);
+    } else {
+      downloadTextArtifact(exportEdlFromTimeline(current), `${name}.edl.json`, "application/json;charset=utf-8");
+    }
+    return {};
+  };
 
   const handleCreatePhotoStory = useCallback(async (input: PhotoStoryInput) => {
     if (applyingProposalRef.current) throw new Error("正在保存当前工程，请稍后再试。");
@@ -3249,7 +3242,10 @@ export function MotionStudio() {
               <button type="button" className="button subtle" onClick={handleNewBlankProject}>
                 <Plus size={14} /> 新建工程
               </button>
-              <button type="button" className="button subtle" onClick={() => setShowBatchModal(true)}>
+              <button type="button" className="button subtle" onClick={() => {
+                setBatchModalOpened(true);
+                setShowBatchModal(true);
+              }}>
                 <Layers size={14} /> 批量与日志
               </button>
               <a className="button subtle" href="?legacy=1"><Film size={14} /> 实拍剪辑工作台</a>
@@ -4864,17 +4860,18 @@ export function MotionStudio() {
         </Modal>
       )}
 
-      {showBatchModal && (
-        <Modal
-          title="批量导出队列与生产溯源日志 (F12)"
-          onClose={() => setShowBatchModal(false)}
-          className="studio-export-dialog"
-        >
+      {batchModalOpened && (
+        <Suspense fallback={null}>
           <BatchWorkflowPanel
+            open={showBatchModal}
+            onClose={() => setShowBatchModal(false)}
             projectTitle={timeline.title}
+            projectId={activeDiskProjectId}
+            getSavedTarget={getSavedTimelineTarget}
             onRunSingleExportJob={handleRunBatchExportJob}
+            renderProgress={renderProgress}
           />
-        </Modal>
+        </Suspense>
       )}
 
       <AiActionOverlay run={aiVisualRun} />

@@ -537,6 +537,10 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(logs.some((l) => l.stage === "import")).toBe(true);
     expect(logs.some((l) => l.stage === "transcript")).toBe(true);
     expect(logs.some((l) => l.stage === "qc")).toBe(true);
+    const parallel = await Promise.all(Array.from({ length: 8 }, (_, index) =>
+      svc.appendProvenance("batch", `并行记录夹具 ${index}`, index, { state: "done" })));
+    const recorded = await svc.listProvenance();
+    expect(parallel.every((log) => log && recorded.some((item) => item.id === log.id))).toBe(true);
   }, 60000);
 
   test("director diagnoses trimmed media and only lowers measured peaks inside the requested scope", async () => {

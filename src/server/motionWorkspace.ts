@@ -697,12 +697,7 @@ export interface MotionGoBackendAdapter {
     lockedTracks?: Record<string, boolean>;
     ops: Array<{ op: string; track?: string }>;
   }): Promise<{ ok: boolean; conflict?: boolean; error?: string }>;
-  recordProvenance?(entry: {
-    projectId: string;
-    stage: string;
-    summary: string;
-    durationMs?: number;
-  }): Promise<unknown>;
+  recordProvenance?(entry: Omit<ProvenanceLogEntry, "id" | "timestamp">): Promise<{ ok: boolean; entry: ProvenanceLogEntry }>;
 }
 
 export class MotionWorkspaceService {
@@ -2811,6 +2806,16 @@ export class MotionWorkspaceService {
     projectId?: string,
   ) {
     try {
+      const draft = {
+        projectId: projectId ?? (await this.readProjectsIndex()).activeProjectId,
+        stage,
+        summary,
+        ...(durationMs !== undefined ? { durationMs } : {}),
+        ...(meta ? { meta } : {}),
+      };
+      if (this.goBackend?.recordProvenance) {
+        return (await this.goBackend.recordProvenance(draft)).entry;
+      }
       let logs: ProvenanceLogEntry[] = [];
       if (fs.existsSync(this.provenancePath)) {
         logs = JSON.parse(await fsp.readFile(this.provenancePath, "utf8"));
@@ -2818,11 +2823,7 @@ export class MotionWorkspaceService {
       const entry: ProvenanceLogEntry = {
         id: `log_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`,
         timestamp: new Date().toISOString(),
-        projectId: projectId ?? (await this.readProjectsIndex()).activeProjectId,
-        stage,
-        summary,
-        ...(durationMs !== undefined ? { durationMs } : {}),
-        ...(meta ? { meta } : {}),
+        ...draft,
       };
       const next = [entry, ...(Array.isArray(logs) ? logs : [])].slice(0, 120);
       await this.atomicWriteFile(this.provenancePath, JSON.stringify(next, null, 2) + "\n");

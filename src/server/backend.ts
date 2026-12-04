@@ -455,12 +455,8 @@ export async function startBackend(directory: string) {
           "/motion/mep/validate",
           payload,
         ),
-      recordProvenance: (entry: {
-        projectId: string;
-        stage: string;
-        summary: string;
-        durationMs?: number;
-      }) => request<{ ok: boolean }>("/motion/provenance", entry),
+      recordProvenance: (entry: Omit<import("./motionWorkspace.js").ProvenanceLogEntry, "id" | "timestamp">) =>
+        request<{ ok: boolean; entry: import("./motionWorkspace.js").ProvenanceLogEntry }>("/motion/provenance", entry),
     },
     renderEdl: createEdlRenderer(request),
     stop: () => {

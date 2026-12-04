@@ -79,6 +79,8 @@ export interface DesktopBridge {
   renderProjectMp4: (target: VersionTarget, options: {
     resolution: "720p" | "1080p" | "4k";
     lufsTarget: number;
+    fps?: number;
+    queueId?: string;
   }) => Promise<RenderResult>;
   inspectProjectMp4: (target: VersionTarget, options: {
     resolution: "720p" | "1080p" | "4k";
