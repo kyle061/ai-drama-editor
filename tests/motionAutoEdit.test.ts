@@ -42,7 +42,6 @@ import {
 
 import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
 import { applyMepBatch, undoSingleMepOp } from "../src/shared/mepProtocol";
-import { snapTimelineCutsToBeats } from "../src/shared/beatDetector";
 
 // @ts-expect-error untyped ESM script
 import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
@@ -379,8 +378,19 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     const a = { id: "vid_a", type: "video" as const, src: "/source.mp4", start: 0, end: 4, sourceStart: 2, opacity: 1 };
     const b = { ...a, id: "vid_b", start: 4, end: 8, sourceStart: 6 };
     const timeline = { ...sampleTimeline(), mediaTrack: [a, b], audioTracks: [createVideoOriginalAudio(a), createVideoOriginalAudio(b)] };
-    const snapped = snapTimelineCutsToBeats(timeline, [4.18]).timeline;
-    expect(snapped.audioTracks[1]).toMatchObject({ start: 4.18, end: 8, sourceStart: 6.18 });
+    const bgm = { id: "music", src: "/music.wav", role: "bgm" as const, start: 0, end: 8, volume: 1, lufsTarget: -16 };
+    const atSec = Math.round(4.18 * timeline.fps) / timeline.fps;
+    const snapped = applyMepBatch({ ...timeline, audioTracks: [...timeline.audioTracks, bgm] }, 1, {
+      baseRevision: 1, reason: "measured beat",
+      ops: [{
+        op: "snapBeatCuts",
+        cuts: [{ track: "media", leftId: a.id, rightId: b.id, fromSec: 4, atSec, beatSec: 4.18 }],
+        grid: { audioId: bgm.id, src: bgm.src, bpm: 120, beats: [4.18] },
+        sourceHashes: { music: "1".repeat(64) },
+        expiresAt: 1000, signature: "0".repeat(64),
+      }],
+    }).preview.nextTimeline!;
+    expect(snapped.audioTracks[1]).toMatchObject({ start: atSec, end: 8, sourceStart: 6 + atSec - 4 });
     const overlap = moveMediaClip(timeline, b.id, 3, false);
     expect(autoAlignTimeline(overlap).audioTracks[1]).toMatchObject({ start: 4, end: 8, sourceStart: 6 });
     const rough = computeRoughCut(timeline, new Set(["sub_2"])).nextTimeline;

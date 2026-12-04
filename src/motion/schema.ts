@@ -274,6 +274,14 @@ export const CanvasOverlaySchema = z.object({
 });
 export type CanvasOverlay = z.infer<typeof CanvasOverlaySchema>;
 
+export const BeatGridSchema = z.object({
+  audioId: z.string().min(1),
+  src: z.string().min(1),
+  bpm: z.number().int().nonnegative(),
+  beats: z.array(z.number().finite().nonnegative()).max(2500),
+});
+export type BeatGrid = z.infer<typeof BeatGridSchema>;
+
 export const TimelineSchema = z.object({
   version: z.string().default("1.0"),
   title: z.string().min(1).max(120),
@@ -286,6 +294,7 @@ export const TimelineSchema = z.object({
   showBilingualCaptions: z.boolean().default(true).optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
   audioDucking: z.boolean().optional(),
+  beatGrid: BeatGridSchema.optional(),
   aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),

@@ -48,6 +48,8 @@ import {
   autoAlignTimeline,
   defaultPropsFor,
   TimelineSchema,
+  BeatGridSchema,
+  type BeatGrid,
   validateTimeline,
   type CanvasOverlay,
   type MediaClip,
@@ -126,7 +128,6 @@ import {
   exportEdlFromTimeline,
   exportSrtFromTimeline,
 } from "../shared/motionTemplates";
-import { snapTimelineCutsToBeats } from "../shared/beatDetector";
 import { DEFAULT_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer";
 import "./motion-studio.css";
 
@@ -301,7 +302,9 @@ export function MotionStudio() {
   const [showBatchModal, setShowBatchModal] = useState(false);
   const [deepQcReport, setDeepQcReport] = useState<TimelineQcReport | null>(null);
   const [deepQcBusy, setDeepQcBusy] = useState(false);
-  const [beatsSec, setBeatsSec] = useState<number[]>([]);
+  const [measuredGrid, setMeasuredGrid] = useState<{ forTimeline: MotionTimeline; grid: BeatGrid }>();
+  const [scanningBeats, setScanningBeats] = useState(false);
+  const beatScanRef = useRef(false);
   const [audioMeasureText, setAudioMeasureText] = useState("");
   const [diskProjects, setDiskProjects] = useState<
     Array<{ id: string; title: string; width: number; height: number; durationSec: number; updatedAt: string }>
@@ -1866,38 +1869,46 @@ export function MotionStudio() {
     [revision, mepReceipts, commitTimeline],
   );
 
+  const beatsSec = useMemo(() => {
+    if (!timeline) return [];
+    const grid = measuredGrid?.forTimeline === timeline ? measuredGrid.grid : timeline.beatGrid;
+    if (!grid) return [];
+    const music = timeline.audioTracks.find((clip) => clip.id === grid.audioId && clip.src === grid.src &&
+      clip.role === "bgm" && !clip.muted && clip.volume > 0);
+    if (!music) return [];
+    return grid.beats.map((at) => music.start + at - (music.sourceStart ?? 0))
+      .filter((at) => at >= music.start && at < music.end);
+  }, [measuredGrid, timeline]);
+
   const handleSnapToBeats = useCallback(async () => {
     const current = timelineRef.current;
-    if (!current) return;
-    const bgmTrack = current.audioTracks.find((track) => track.role === "bgm" && !track.muted);
-    if (!bgmTrack) {
-      setTimelineEditError("请先添加可用的背景音乐。");
-      return;
-    }
+    if (!current || beatScanRef.current) return;
+    beatScanRef.current = true;
+    setScanningBeats(true);
+    setTimelineEditError("");
     try {
-      const response = await fetch("/__motion/audio/beats", {
+      const response = await fetch("/__motion/director-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ src: bgmTrack.src }),
+        body: JSON.stringify({ prompt: "按音乐节拍切画面", scope: "whole", timeline: current }),
       });
-      if (!response.ok) throw new Error("音乐节拍检测失败，请检查素材。");
-      const data = await response.json();
-      const sourceStart = bgmTrack.sourceStart ?? 0;
-      const sourceBeats: unknown[] = Array.isArray(data.beats) ? data.beats : [];
-      const beats = sourceBeats
-        .filter((beat): beat is number => typeof beat === "number" && Number.isFinite(beat))
-        .map((beat) => bgmTrack.start + beat - sourceStart)
-        .filter((beat) => beat >= bgmTrack.start && beat < bgmTrack.end);
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.summary || result.error || "音乐节拍检测失败。");
       if (timelineRef.current !== current) throw new Error("检测期间工程已更新，请重新检测节拍。");
-      setBeatsSec(beats);
-      if (!beats.length) throw new Error("此配乐未检测到可用节拍。");
-      const snapped = snapTimelineCutsToBeats(current, beats, 0.3);
-      if (!snapped.snappedCount) throw new Error("已检测节拍，附近没有可以调整的切点。");
-      commitTimeline(snapped.timeline, `对齐 ${snapped.snappedCount} 处实测节拍`, true);
+      if (result.noOp) {
+        setMeasuredGrid({ forTimeline: current, grid: BeatGridSchema.parse(result.beatGrid) });
+        setAiFeedback(result.summary);
+      } else {
+        await handleApplyMepBatch(result.batch, result.preview, current);
+        setAiFeedback(result.summary);
+      }
     } catch (error) {
       setTimelineEditError(error instanceof Error ? error.message : "节拍检测失败。");
+    } finally {
+      beatScanRef.current = false;
+      setScanningBeats(false);
     }
-  }, [commitTimeline]);
+  }, [handleApplyMepBatch]);
 
   const handleMeasureAudio = useCallback(
     async (src: string) => {
@@ -3942,6 +3953,7 @@ export function MotionStudio() {
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}
             onSnapToBeats={() => void handleSnapToBeats()}
+            scanningBeats={scanningBeats}
             beatsSec={beatsSec}
             onToggleTrackLock={handleToggleTrackLock}
             onOpenAiEdit={() => {

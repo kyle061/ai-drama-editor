@@ -30,7 +30,6 @@ import {
   parseMotionBundle,
   saveTimelineAsTemplate,
 } from "../src/shared/motionTemplates";
-import { snapTimelineCutsToBeats } from "../src/shared/beatDetector";
 import {
   DEFAULT_CUSTOM_MOTION_CODE,
   evaluateCustomMotionFrame,
@@ -432,8 +431,7 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     const beats = await svc.detectBeatsForSrc("/__motion/bgm/tech-pulse.wav?duration=8");
     expect(beats.beats.length).toBeGreaterThan(2);
     expect(beats.bpm).toBeGreaterThan(60);
-    const snapped = snapTimelineCutsToBeats(current, beats.beats, 0.4);
-    expect(snapped.timeline.motionTrack.length).toBe(current.motionTrack.length);
+    expect(beats.durationSec).toBeCloseTo(8, 2);
 
     // F09: Custom frame(t, params) deterministic motion layer & sandbox security check
     const frameAt05 = evaluateCustomMotionFrame(DEFAULT_CUSTOM_MOTION_CODE, 0.5, 3, {

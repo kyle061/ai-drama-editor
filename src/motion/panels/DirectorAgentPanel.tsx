@@ -541,7 +541,19 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                       return (
                         <li key={`${ch.opIndex}-${ch.op}-${ch.targetId ?? ""}`}>
                           <code>{ch.op}</code>
-                          <span>{ch.description}</span>
+                          <div>
+                            <span>{ch.description}</span>
+                            {ch.beatCuts?.map((cut) => (
+                              <button
+                                key={cut.track + cut.leftId}
+                                type="button"
+                                className="button subtle small"
+                                onClick={() => onSeek(cut.atSec)}
+                              >
+                                {cut.fromSec.toFixed(3)} → {cut.atSec.toFixed(3)} 秒
+                              </button>
+                            ))}
+                          </div>
                           {seekSec !== undefined && (
                             <button
                               type="button"

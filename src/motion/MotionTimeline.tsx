@@ -74,6 +74,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onPackClips,
   onCloseGap,
   onSnapToBeats,
+  scanningBeats,
   beatsSec,
   onOpenAiEdit,
   onToggleTrackLock,
@@ -122,6 +123,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onPackClips?: () => void;
   onCloseGap?: (gapStart: number, gapEnd: number) => void;
   onSnapToBeats?: () => void;
+  scanningBeats?: boolean;
   beatsSec?: number[];
   onOpenAiEdit?: () => void;
   onToggleTrackLock?: (track: "motion" | "media" | "subtitle" | "audio") => void;
@@ -614,9 +616,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 className="timeline-tool"
                 title="自动分析背景音乐节拍，将片段切点吸附对齐到鼓点"
                 onClick={onSnapToBeats}
+                disabled={scanningBeats}
+                aria-busy={scanningBeats}
               >
                 <Volume2 size={13} />
-                <span>节拍卡点</span>
+                <span>{scanningBeats ? "检测节拍中" : "节拍卡点"}</span>
               </button>
             )}
             {onPackClips && (

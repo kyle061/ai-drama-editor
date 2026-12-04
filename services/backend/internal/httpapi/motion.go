@@ -100,6 +100,49 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, map[string]bool{"ok": true})
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/beats", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			SourceKey string `json:"sourceKey"`
+		}
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_beat_input", "error": "无效的配乐素材"})
+			return
+		}
+		result, err := store.DetectBeats(r.Context(), input.SourceKey)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_beat_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+	mux.HandleFunc("POST /api/v1/motion/beats/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.BeatCutRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_beat_input", "error": "无效的节拍编排请求"})
+			return
+		}
+		result, err := store.PrepareBeatCuts(r.Context(), input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_beat_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+	mux.HandleFunc("POST /api/v1/motion/beats/verify", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			SourceHashes map[string]string `json:"sourceHashes"`
+		}
+		err := decode(w, r, &input)
+		if err == nil {
+			err = store.VerifyBeatSources(r.Context(), input.SourceHashes)
+		}
+		if err != nil {
+			write(w, 409, map[string]string{"code": "motion_beat_stale", "error": "音乐或画面素材已变化，请重新检测节拍"})
+			return
+		}
+		write(w, 200, map[string]bool{"ok": true})
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/word-anchors", protect(func(w http.ResponseWriter, r *http.Request) {
 		var req motion.WordAnchorInput
 		if err := decode(w, r, &req); err != nil || len(req.Clips) > 5000 || len(req.Cues) > 5000 {

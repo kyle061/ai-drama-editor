@@ -235,6 +235,15 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                         >
                           <div>
                             <code>{c.op}</code> {c.description}
+                            {c.beatCuts && (
+                              <ul>
+                                {c.beatCuts.map((cut) => (
+                                  <li key={cut.track + cut.leftId}>
+                                    {cut.track === "media" ? "视频" : "动效"} {cut.fromSec.toFixed(3)} → {cut.atSec.toFixed(3)} 秒 · 节拍 {cut.beatSec.toFixed(3)} 秒
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
                             {c.highlights && (
                               <ul>
                                 {c.highlights.selected.map((segment) => (
@@ -248,7 +257,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                               </ul>
                             )}
                           </div>
-                          {onUndoSingleOp && c.opIndex >= 0 && (
+                          {onUndoSingleOp && c.opIndex >= 0 && c.op !== "snapBeatCuts" && (
                             <button
                               type="button"
                               className="button subtle small"

@@ -392,6 +392,12 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      detectBeats: (sourceKey: string) =>
+        request<import("./motionWorkspace.js").BeatAnalysisResult>("/motion/beats", { sourceKey }, 35000),
+      prepareBeatCuts: (input: import("./motionWorkspace.js").MotionBeatInput) =>
+        request<import("./motionWorkspace.js").MotionBeatPlan>("/motion/beats/prepare", input, 65000),
+      verifyBeatSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/beats/verify", { sourceHashes }, 50000),
       resolveWordAnchors: (input: import("./motionWorkspace.js").MotionAnchorInput) =>
         request<import("./motionWorkspace.js").MotionAnchorResolution[]>("/motion/word-anchors", input),
       prepareHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>

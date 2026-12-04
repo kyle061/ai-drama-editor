@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   MIN_CLIP_DURATION_SEC,
+  BeatGridSchema,
   MotionClipSchema,
   MotionComponentTypeSchema,
   MotionThemeSchema,
@@ -18,7 +19,7 @@ import {
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, type HighlightReport } from "./semanticHighlights.js";
 import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
-import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio } from "../motion/linkedAudio.js";
+import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio, retimeUnlockedLinkedAudio } from "../motion/linkedAudio.js";
 import {
   magneticMoveAndJoin,
   packClipsSeamlessly,
@@ -131,6 +132,21 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     signature: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   z.object({
+    op: z.literal("snapBeatCuts"),
+    cuts: z.array(z.object({
+      track: z.enum(["media", "motion"]),
+      leftId: z.string().min(1),
+      rightId: z.string().min(1),
+      fromSec: z.number().finite().nonnegative(),
+      atSec: z.number().finite().positive(),
+      beatSec: z.number().finite().nonnegative(),
+    })).min(1).max(100),
+    grid: BeatGridSchema,
+    sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    expiresAt: z.number().int().positive(),
+    signature: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.object({
     op: z.literal("cutMeasuredPauses"),
     cuts: z.array(z.object({
       clipId: z.string().min(1),
@@ -198,6 +214,7 @@ export interface MepChangeEntry {
   targetId?: string;
   atSec?: number;
   highlights?: HighlightReport & { sourceHashes: Record<string, string> };
+  beatCuts?: Extract<MepOperation, { op: "snapBeatCuts" }>["cuts"];
   createdClipId?: string;
   description: string;
 }
@@ -566,6 +583,38 @@ export function previewMepBatch(
           });
           break;
         }
+        case "snapBeatCuts": {
+          const music = draft.audioTracks.find((clip) =>
+            clip.id === op.grid.audioId && clip.src === op.grid.src && clip.role === "bgm" && !clip.muted);
+          if (!music) throw new Error("当前配乐与节拍检测结果不匹配。");
+          const mediaById = new Map(draft.mediaTrack.map((clip) => [clip.id, clip]));
+          const motionById = new Map(draft.motionTrack.map((clip) => [clip.id, clip]));
+          for (const cut of op.cuts) {
+            assertUnlocked(cut.track, "音乐节拍卡点");
+            const clips = cut.track === "media" ? mediaById : motionById;
+            const left = clips.get(cut.leftId);
+            const right = clips.get(cut.rightId);
+            if (!left || !right || left === right ||
+                Math.abs(left.end - cut.fromSec) > .001 || Math.abs(right.start - cut.fromSec) > .001 ||
+                cut.atSec <= left.start || cut.atSec >= right.end ||
+                Math.abs(cut.atSec * draft.fps - Math.round(cut.atSec * draft.fps)) > .000001) {
+              throw new Error("音乐切点已变化或不在工程帧边界。");
+            }
+            if ("type" in right && right.type === "video") {
+              right.sourceStart = Math.max(0, (right.sourceStart ?? 0) + cut.atSec - right.start);
+            }
+            left.end = cut.atSec;
+            right.start = cut.atSec;
+          }
+          // Track objects in the draft are detached by previewMepBatch.
+          draft.audioTracks = retimeUnlockedLinkedAudio(timeline, draft.mediaTrack);
+          draft.beatGrid = op.grid;
+          changes.push({
+            opIndex, op: op.op, atSec: op.cuts[0].atSec, beatCuts: op.cuts,
+            description: `将 ${op.cuts.length} 处切点对齐到配乐节拍`,
+          });
+          break;
+        }
         case "cutMeasuredPauses": {
           assertUnlocked("media", "去停顿与波纹衔接");
           const result = computeMeasuredPauseCut(draft, op.cuts);
@@ -869,6 +918,7 @@ export interface SingleUndoResult {
 const GLOBAL_STRUCTURAL_OPS = new Set<MepOperation["op"]>([
   "roughCut",
   "cutMeasuredPauses",
+  "snapBeatCuts",
   "keepSemanticHighlights",
   "packTracks",
   "autoAlign",

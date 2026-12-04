@@ -7,7 +7,7 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { TimelineSchema, type MotionClip, type MotionTimeline } from "../motion/schema.js";
+import { TimelineSchema, type BeatGrid, type MotionClip, type MotionTimeline } from "../motion/schema.js";
 import {
   applyMepBatch,
   MepBatchRequestSchema,
@@ -42,7 +42,6 @@ import {
 import { runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/motionQc.js";
 import {
   computeFileSha256,
-  detectAudioBeatsFromFile,
   measureAudioLoudness,
   probeMediaFile,
   scanMediaBlackAndSilence,
@@ -560,7 +559,39 @@ export interface MotionPauseResult {
   sourceHashes: Record<string, string>;
 }
 
-type SourcePlanOperation = Extract<MepOperation, { op: "cutMeasuredPauses" | "keepSemanticHighlights" }>;
+type BeatPlanOp = Extract<MepOperation, { op: "snapBeatCuts" }>;
+type SourcePlanOperation = Extract<MepOperation, { op: "cutMeasuredPauses" | "keepSemanticHighlights" | "snapBeatCuts" }>;
+
+interface BeatClipInput {
+  id: string;
+  start: number;
+  end: number;
+  sourceStart?: number;
+  assetId?: string;
+  isVideo?: boolean;
+  hasOriginalAudio?: boolean;
+  protected?: boolean;
+}
+
+export interface MotionBeatInput {
+  sourceKey: string;
+  music: BeatClipInput;
+  fps: number;
+  media: BeatClipInput[];
+  motion: BeatClipInput[];
+  dialogue: Pick<BeatClipInput, "start" | "end">[];
+}
+
+export interface BeatAnalysisResult {
+  bpm: number;
+  beats: number[];
+  durationSec: number;
+}
+
+export interface MotionBeatPlan extends BeatAnalysisResult {
+  cuts: BeatPlanOp["cuts"];
+  sourceHashes: Record<string, string>;
+}
 
 export interface MotionAnchorInput {
   clips: Array<Pick<MotionClip, "id" | "start" | "end" | "wordAnchor"> & { hasSfx: boolean }>;
@@ -578,6 +609,9 @@ export interface MotionAnchorResolution {
 }
 
 export interface MotionGoBackendAdapter {
+  detectBeats?(sourceKey: string): Promise<BeatAnalysisResult>;
+  prepareBeatCuts?(input: MotionBeatInput): Promise<MotionBeatPlan>;
+  verifyBeatSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   prepareHighlights?(input: HighlightInput): Promise<HighlightContext>;
   prepareVisualHighlights?(input: HighlightInput): Promise<VisualHighlightContext>;
   selectHighlights?(candidates: HighlightCandidate[], reply: string, targetSec: number): Promise<{ selected: HighlightSelection[] }>;
@@ -852,13 +886,16 @@ export class MotionWorkspaceService {
       receipt.changes = preview.changes;
       receipt.durationAfterSec = preview.durationAfterSec;
       const batch = MepBatchRequestSchema.parse(rawBatch);
-      const sourcePlan = batch.ops.find((op) => op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights");
+      const sourcePlan = batch.ops.find((op) =>
+        op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights" || op.op === "snapBeatCuts");
       if (sourcePlan) {
         try {
           const projectId = (await this.readProjectsIndex()).activeProjectId;
           const verify = sourcePlan.op === "keepSemanticHighlights"
             ? this.goBackend?.verifyHighlightSources
-            : this.goBackend?.verifyPauseSources;
+            : sourcePlan.op === "snapBeatCuts"
+              ? this.goBackend?.verifyBeatSources
+              : this.goBackend?.verifyPauseSources;
           if (batch.ops.length !== 1 || !timelineTag || sourcePlan.expiresAt <= Date.now() ||
               !crypto.timingSafeEqual(
                 Buffer.from(sourcePlan.signature, "hex"),
@@ -1204,13 +1241,93 @@ export class MotionWorkspaceService {
     return measureAudioLoudness(localFile, targetLufs);
   }
 
-  async detectBeatsForSrc(src: string) {
-    await this.ensureInitialized();
-    const localFile = await this.resolveLocalAssetFile(src);
-    if (!localFile) {
-      throw new Error("未找到本地音频文件，无法检测音乐节拍");
+  private async beatSourceKey(src: string, assets: Map<string, string>) {
+    if (src.startsWith("/__motion/bgm/")) {
+      const file = await this.resolveLocalAssetFile(src);
+      if (file) return "bgm:" + path.basename(file);
     }
-    return detectAudioBeatsFromFile(localFile);
+    const key = assets.get(src);
+    if (!key) throw new Error("请先导入背景音乐，才能检测节拍。");
+    return key;
+  }
+
+  async detectBeatsForSrc(src: string) {
+    if (!this.goBackend?.detectBeats) throw new Error("本机节拍检测服务未就绪。");
+    const assets = new Map((await this.readAssetsIndex()).map((asset) => [asset.url, asset.id]));
+    return this.goBackend.detectBeats(await this.beatSourceKey(src, assets));
+  }
+
+  private async planBeatAlignment(
+    timeline: MotionTimeline,
+    revision: number,
+    agentRole: DirectorAgentRole,
+    scope: ChatEditScope,
+  ) {
+    const base = { source: "measured-audio" as const, agentRole, batch: null, preview: null };
+    const fail = (summary: string) => ({ ...base, ok: false, summary });
+    if (scope !== "whole") return fail("卡点涉及切点两侧的片段，请选择整条视频。");
+    const music = timeline.audioTracks.find((clip) => clip.role === "bgm" && !clip.muted && clip.volume > 0);
+    if (!music) return fail("请先添加可用的背景音乐。");
+    if (!this.goBackend?.prepareBeatCuts || !this.goBackend.verifyBeatSources) return fail("本机节拍检测服务未就绪。");
+    try {
+      const projectId = (await this.readProjectsIndex()).activeProjectId;
+      const saved = await this.readTimeline();
+      if (JSON.stringify(TimelineSchema.parse(saved.timeline)) !== JSON.stringify(timeline) ||
+          projectId !== (await this.readProjectsIndex()).activeProjectId) {
+        return fail("当前工程尚未保存或已更新，请重新检测节拍。");
+      }
+      const assets = new Map((await this.readAssetsIndex()).map((asset) => [asset.url, asset.id]));
+      const sourceKey = await this.beatSourceKey(music.src, assets);
+      const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+      const linked = new Map(timeline.audioTracks.flatMap((audio) => {
+        const mediaId = originalAudioMediaId(audio, media);
+        return mediaId ? [[mediaId, audio] as const] : [];
+      }));
+      const locks = timeline.lockedTracks;
+      const plan = await this.goBackend.prepareBeatCuts({
+        sourceKey,
+        music: { id: music.id, start: music.start, end: music.end, sourceStart: music.sourceStart },
+        fps: timeline.fps,
+        media: locks?.media ? [] : timeline.mediaTrack.map(({ id, src, start, end, type, sourceStart }) => {
+          const original = linked.get(id);
+          return {
+            id, start, end, sourceStart, assetId: assets.get(src), isVideo: type === "video",
+            hasOriginalAudio: !!original && !original.muted && original.volume > 0,
+            protected: locks?.audio && !!original,
+          };
+        }),
+        motion: locks?.motion ? [] : timeline.motionTrack.map(({ id, start, end, wordAnchor, sfx }) =>
+          ({ id, start, end, protected: !!wordAnchor || (locks?.audio && !!sfx) })),
+        dialogue: [
+          ...timeline.subtitleTrack,
+          ...timeline.audioTracks.filter((audio) => audio.role === "voice" && !audio.muted && !originalAudioMediaId(audio, media)),
+        ].map(({ start, end }) => ({ start, end })),
+      });
+      const grid: BeatGrid = { audioId: music.id, src: music.src, bpm: plan.bpm, beats: plan.beats };
+      if (!plan.cuts.length) {
+        return {
+          ...base, ok: true, noOp: true, beatGrid: grid,
+          summary: plan.beats.length ? "已检测节拍，附近没有可调整的切点。" : "此配乐未检测到可用的节拍。",
+        };
+      }
+      const op: BeatPlanOp = {
+        op: "snapBeatCuts", cuts: plan.cuts, grid, sourceHashes: plan.sourceHashes,
+        expiresAt: Date.now() + 120_000, signature: "0".repeat(64),
+      };
+      const batch: MepBatchRequest = {
+        protocolVersion: "mep/1.0", baseRevision: revision, agentRole, reason: "按实测音乐节拍调整切点",
+        ops: [op],
+      };
+      op.signature = this.sourcePlanSignature(projectId, saved.tag, batch, op).toString("hex");
+      const preview = await this.prepareMepAnchorChanges(timeline, previewMepBatch(timeline, revision, batch));
+      if (!preview.ok) return fail(preview.error || "卡点方案校验失败。");
+      return {
+        ...base, ok: true, batch, preview, beatGrid: grid,
+        summary: `按实测节拍对齐 ${plan.cuts.length} 处切点${plan.bpm ? ` · 约 ${plan.bpm} BPM` : ""}`,
+      };
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : "音乐节拍检测失败。");
+    }
   }
 
   private enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
@@ -1731,6 +1848,10 @@ export class MotionWorkspaceService {
       return { ...base, ok: preview.ok, summary: preview.ok ? batch.reason : preview.error || "无法调整人声避让", batch, preview };
     }
 
+    if (/^(?:请\s*)?(?:把切点对齐到配乐节拍|按(?:音乐|配乐)节拍(?:切画面|卡点|对齐切点)|节拍卡点)[。！!]?$/u.test(textPrompt)) {
+      return this.planBeatAlignment(timeline, audit.revision, agentRole, selection.scope);
+    }
+
     const anchorCommand = textPrompt.match(/^(?:请\s*)?(?:把|将)?(?:选中|当前|这个)?动效(?:绑定到|对齐到|卡在)[「“"]([^」”"]{1,40})[」”"](?:上)?[。！!]?$/u);
     if (anchorCommand) {
       const fail = (summary: string) => ({ ok: false, agentRole, summary, batch: null, preview: null });
@@ -1863,12 +1984,21 @@ export class MotionWorkspaceService {
           };
           const candidateBatch = parsed.batch ?? parsed;
           const parsedBatch = MepBatchRequestSchema.safeParse(candidateBatch);
-          if (parsedBatch.success && parsedBatch.data.ops.some((op) => op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights" ||
-              (op.op === "roughCut" && op.trimLongPauses && timeline.mediaTrack.some((clip) => clip.type === "video")))) {
-            return {
-              ok: false, summary: "实拍素材去停顿需检测原声，请发送「去除长停顿」。",
-              agentRole, batch: null, preview: null,
-            };
+          if (parsedBatch.success) {
+            const measured = parsedBatch.data.ops.find((op) =>
+              op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights" || op.op === "snapBeatCuts" ||
+              (op.op === "roughCut" && op.trimLongPauses && timeline.mediaTrack.some((clip) => clip.type === "video")));
+            if (measured) {
+              const instruction = measured.op === "snapBeatCuts"
+                ? "按音乐节拍切画面"
+                : measured.op === "keepSemanticHighlights"
+                  ? "按画面提取 30 秒内的高光"
+                  : "去除长停顿";
+              return {
+                ok: false, summary: `这项编辑需要测量当前素材，请发送「${instruction}」。`,
+                agentRole, batch: null, preview: null,
+              };
+            }
           }
           const scopeError = directorBatchScopeError(timeline, selection, candidateBatch);
           if (scopeError) {
