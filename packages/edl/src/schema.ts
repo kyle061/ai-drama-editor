@@ -405,6 +405,48 @@ export const schema = {
         "clips"
       ]
     },
+    "TechFlow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 28
+          }
+        },
+        "firstStep": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
+        "accentColor": {
+          "type": "string",
+          "pattern": "^#[a-fA-F0-9]{6}$"
+        },
+        "strokeWidth": {
+          "type": "number",
+          "minimum": 1.5,
+          "maximum": 6
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 2.5
+        }
+      },
+      "required": [
+        "nodes",
+        "firstStep",
+        "accentColor",
+        "strokeWidth",
+        "speed"
+      ]
+    },
     "CueStyle": {
       "type": "object",
       "additionalProperties": false,
@@ -443,8 +485,12 @@ export const schema = {
           "type": "string",
           "enum": [
             "fade-in",
-            "tech-line"
+            "tech-line",
+            "tech-flow"
           ]
+        },
+        "techFlow": {
+          "$ref": "#/$defs/TechFlow"
         }
       },
       "required": [
@@ -454,7 +500,34 @@ export const schema = {
         "background",
         "position",
         "maxLines"
-      ]
+      ],
+      "if": {
+        "properties": {
+          "animation": {
+            "const": "tech-flow"
+          }
+        },
+        "required": [
+          "animation"
+        ]
+      },
+      "then": {
+        "properties": {
+          "position": {
+            "const": "top"
+          }
+        },
+        "required": [
+          "techFlow"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "techFlow"
+          ]
+        }
+      }
     },
     "Subtitle": {
       "type": "object",

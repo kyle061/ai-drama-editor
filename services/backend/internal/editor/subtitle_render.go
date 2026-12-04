@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -36,13 +37,13 @@ func validateCueStyle(style edl.EdlCueStyle) error {
 	if style.Position != "top" && style.Position != "bottom" && style.Position != "center" {
 		return errors.New("字幕位置无效")
 	}
-	if style.Animation != nil && *style.Animation != "fade-in" && !isTechTitle(&style) {
+	if style.Animation != nil && *style.Animation != "fade-in" && !isVisualCue(&style) {
 		return errors.New("暂不支持所选字幕动效")
 	}
 	if isTechTitle(&style) && style.Position != "top" {
 		return errors.New("科技线条标题需要放在顶部")
 	}
-	return nil
+	return validateTechFlow(style)
 }
 
 func ApplyCaptionStyle(p Project, style edl.EdlCueStyle) (CommandResult, error) {
@@ -67,7 +68,7 @@ func ApplyCaptionStyle(p Project, style edl.EdlCueStyle) (CommandResult, error) 
 				if err := json.Unmarshal(cue.Style, &previous); err != nil {
 					return CommandResult{}, err
 				}
-				if isTechTitle(&previous) {
+				if isVisualCue(&previous) {
 					continue
 				}
 				if previous.Animation != nil {
@@ -135,12 +136,15 @@ func assText(text string, width int64, style edl.EdlCueStyle) (string, error) {
 	for i, line := range lines {
 		// Escape braces as literals; break only backslash control sequences with
 		// U+FEFF so user text cannot become ASS commands such as \N or \pos.
-		line = strings.ReplaceAll(line, "\\", "\\\ufeff")
-		line = strings.ReplaceAll(line, "{", "\\{")
-		line = strings.ReplaceAll(line, "}", "\\}")
-		lines[i] = line
+		lines[i] = escapeASSText(line)
 	}
 	return strings.Join(lines, "\\N"), nil
+}
+
+func escapeASSText(text string) string {
+	text = strings.ReplaceAll(text, "\\", "\\\ufeff")
+	text = strings.ReplaceAll(text, "{", "\\{")
+	return strings.ReplaceAll(text, "}", "\\}")
 }
 
 func subtitleASS(doc edl.Edl) (string, error) {
@@ -156,6 +160,11 @@ func subtitleASS(doc edl.Edl) (string, error) {
 				end = math.Max(end, millis(c.TimelineStart+c.TimelineDuration))
 			}
 		}
+	}
+	captionLayer := 0
+	if slices.ContainsFunc(doc.Subtitles, func(cue edl.EdlSubtitle) bool { return isTechFlow(cue.Style) }) {
+		// Dialogue remains readable even when centered over a flow page.
+		captionLayer = 5
 	}
 	for i, cue := range doc.Subtitles {
 		start := 0.0
@@ -179,14 +188,24 @@ func subtitleASS(doc edl.Edl) (string, error) {
 		if err := validateCueStyle(style); err != nil {
 			return "", err
 		}
-		text, err := assText(cue.Text, w, style)
-		if err != nil {
-			return "", fmt.Errorf("字幕 %s：%w", cue.Id, err)
+		text := cue.Text
+		if !isTechFlow(&style) {
+			var err error
+			text, err = assText(cue.Text, w, style)
+			if err != nil {
+				return "", fmt.Errorf("字幕 %s：%w", cue.Id, err)
+			}
+		} else if !isFlowLine(text, 60) {
+			return "", errors.New("科技流程图标题需为 1–60 个字符的单行文字")
 		}
-		if isTechTitle(&style) {
+		if isVisualCue(&style) {
 			fmt.Fprintf(&head, "Style: cue%d,%s,%s,%s,%s,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n",
 				i, style.FontFamily, f(style.FontSize), assColor(style.Color), assColor(style.Color))
-			appendTechTitleASS(&events, i, start, stop, w, h, style, text)
+			if isTechFlow(&style) {
+				appendTechFlowASS(&events, i, start, stop, w, h, style, text)
+			} else {
+				appendTechTitleASS(&events, i, start, stop, w, h, style, text)
+			}
 			continue
 		}
 		if style.Animation != nil {
@@ -194,7 +213,7 @@ func subtitleASS(doc edl.Edl) (string, error) {
 		}
 		alignment := map[string]int{"bottom": 2, "top": 8, "center": 5}[style.Position]
 		fmt.Fprintf(&head, "Style: cue%d,%s,%s,%s,%s,%s,%s,0,0,0,0,100,100,0,0,3,4,0,%d,%d,%d,%d,1\n", i, style.FontFamily, f(style.FontSize), assColor(style.Color), assColor(style.Color), assColor(style.Background), assColor(style.Background), alignment, w*8/100, w*8/100, h*8/100)
-		fmt.Fprintf(&events, "Dialogue: 0,%s,%s,cue%d,,0,0,0,,%s\n", assStamp(start), assStamp(stop), i, text)
+		fmt.Fprintf(&events, "Dialogue: %d,%s,%s,cue%d,,0,0,0,,%s\n", captionLayer, assStamp(start), assStamp(stop), i, text)
 	}
 	return head.String() + "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" + events.String(), nil
 }
@@ -203,7 +222,7 @@ func subtitleFilter(doc edl.Edl, directory string) (string, error) {
 	if doc.Render.SubtitleMode == nil || *doc.Render.SubtitleMode != "burn-in" {
 		titles := []edl.EdlSubtitle{}
 		for _, cue := range doc.Subtitles {
-			if isTechTitle(cue.Style) {
+			if isVisualCue(cue.Style) {
 				titles = append(titles, cue)
 			}
 		}
@@ -323,18 +342,8 @@ func (s *Renderer) Preview(ctx context.Context, request RenderPreviewRequest) (R
 	}
 	captions := []string{}
 	for _, cue := range p.Cues {
-		start, linked := 0.0, false
-		if cue.ClipID != "" {
-			for _, clip := range p.Clips {
-				if clip.ID == cue.ClipID {
-					start, linked = clip.TimelineInMS+cue.OffsetMS, true
-					break
-				}
-			}
-		} else if cue.AbsoluteMS != nil {
-			start, linked = *cue.AbsoluteMS, true
-		}
-		if linked && request.AtMS >= start && request.AtMS < start+cue.DurationMS {
+		start, ok := cueStart(p, cue)
+		if ok && request.AtMS >= start && request.AtMS < start+cue.DurationMS && !visualProjectCue(cue) {
 			captions = append(captions, cue.Text)
 		}
 	}

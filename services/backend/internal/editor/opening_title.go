@@ -97,7 +97,7 @@ func prepareOpeningTitle(p Project, opts OpeningTitleOptions, automatic bool) (A
 		if opts.CueID != "" && cue.ID == opts.CueID {
 			var targetStyle edl.EdlCueStyle
 			if cue.ClipID != opening.ID || cue.AbsoluteMS != nil || ticks(cue.OffsetMS) != 0 ||
-				json.Unmarshal(cue.Style, &targetStyle) != nil || targetStyle.Position != "top" {
+				json.Unmarshal(cue.Style, &targetStyle) != nil || targetStyle.Position != "top" || isTechFlow(&targetStyle) {
 				return AssistantResult{}, errors.New("请选择绑定首个主画面片段且从 00:00 开始的顶部标题")
 			}
 			style = targetStyle

@@ -67,6 +67,13 @@ export interface EdlTrack {
   locked: boolean;
   clips: Array<EdlClip>;
 }
+export interface EdlTechFlow {
+  nodes: Array<string>;
+  firstStep: number;
+  accentColor: string;
+  strokeWidth: number;
+  speed: number;
+}
 export interface EdlCueStyle {
   fontFamily: string;
   fontSize: number;
@@ -74,7 +81,8 @@ export interface EdlCueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
-  animation?: "fade-in" | "tech-line";
+  animation?: "fade-in" | "tech-line" | "tech-flow";
+  techFlow?: EdlTechFlow;
 }
 export interface EdlSubtitle {
   id: string;

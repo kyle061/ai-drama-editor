@@ -79,6 +79,7 @@ import type { ProductionTask } from "../core/workflow";
 import { assistantPreview } from "./api";
 import type { AssistantProgress, RoughCutOptions } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
+import { TechFlowEditor } from "./TechFlowEditor";
 import { clipDurationMs, formatTimecode } from "../core/time";
 import {
   CUE_FADE_IN_MS,
@@ -4063,14 +4064,19 @@ function OpeningTitleForm({
         cue.clipId === first.id &&
         cue.offsetInClipMs === 0 &&
         cue.absoluteInMs === undefined &&
-        cue.style?.position === "top",
+        cue.style?.position === "top" && cue.style.animation !== "tech-flow",
     );
   const titleId = title?.id;
   const titleText = title?.text || "";
   const titleSeconds = title
     ? String(title.durationMs / 1000)
     : String(Math.min(2, Math.max(1, limit / 1000)));
-  const titleAnimation = title ? title.style?.animation : "fade-in";
+  const savedAnimation = title?.style?.animation;
+  const titleAnimation = !title
+    ? "fade-in"
+    : savedAnimation === "tech-flow"
+      ? undefined
+      : savedAnimation;
   const [text, setText] = useState(titleText);
   const [seconds, setSeconds] = useState(titleSeconds);
   const [animation, setAnimation] = useState<"fade-in" | "tech-line" | undefined>(
@@ -4211,7 +4217,7 @@ function CaptionsPage({
   const timedSources = useMemo(
     () =>
       (project?.cues || [])
-        .filter((c) => c.role === "source")
+        .filter((c) => c.role === "source" && c.style?.animation !== "tech-flow")
         .map((cue) => ({ cue, range: cueRange(cue, project?.clips || []) }))
         .sort((a, b) => (a.range?.inMs || 0) - (b.range?.inMs || 0)),
     [project?.cues, project?.clips],
@@ -4385,6 +4391,12 @@ function CaptionsPage({
           ) : (
             speechControls
           )}
+          <TechFlowEditor
+            project={project}
+            busy={busy}
+            onAction={onAction}
+            onSeek={onSeek}
+          />
           <CaptionStyleEditor
             key={"style:" + project.id}
             project={project}

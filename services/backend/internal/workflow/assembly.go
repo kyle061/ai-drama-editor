@@ -12,6 +12,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 )
 
 type AssemblyShot struct {
@@ -32,6 +34,7 @@ type AssemblyOptions struct {
 	articleMatch     *articleMatchReceipt
 	articleMatchSHA  string
 	articleTechTitle *string
+	articleTechFlow  *string
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -342,9 +345,13 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		}
 	}
 	at := int64(0)
+	firstClips := make(map[string]string, len(options.Shots))
 	for _, shot := range req.Shots {
 		clip := editor.Clip{ID: newID("clip"), AssetID: shot.AssetID, Track: "video", TimelineInMS: float64(at), SourceOutMS: float64(shot.DurationMS), CropX: 0.5, CropY: 0.5, AudioStatus: "none"}
 		commands = append(commands, editor.Command{Type: "addClip", Clip: &clip})
+		if firstClips[shot.SegmentID] == "" {
+			firstClips[shot.SegmentID] = clip.ID
+		}
 		at += shot.DurationMS
 	}
 	// Apply in bounded batches to reuse the original atomic engine; nothing is
@@ -368,13 +375,23 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		result.Project = captions.Project
 		result.Operations = append(result.Operations, captions.Operations...)
 	}
-	if options.articleTechTitle != nil {
+	openingEffect := ""
+	if options.articleTechFlow != nil {
+		flow, err := editor.PrepareArticleTechFlow(result.Project, flowLabel(*options.articleTechFlow, "分镜流程图", 60), articleFlowPages(options.Shots, firstClips))
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+		result.Project = flow.Project
+		result.Operations = append(result.Operations, flow.Operations...)
+		openingEffect = editor.TechFlowAnimation
+	} else if options.articleTechTitle != nil {
 		title, err := editor.PrepareArticleTechTitle(result.Project, *options.articleTechTitle, req.Shots[0].DurationMS)
 		if err != nil {
 			return editor.CommandResult{}, err
 		}
 		result.Project = title.Project
 		result.Operations = append(result.Operations, title.Operations...)
+		openingEffect = editor.TechTitleAnimation
 	}
 	if len(result.Operations) > 0 {
 		var parameters map[string]any
@@ -390,8 +407,8 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 			source["imageMatching"] = map[string]any{"nodeId": articleMatchNode, "sha256": options.articleMatchSHA,
 				"providerId": options.articleMatch.ProviderID, "model": options.articleMatch.Model}
 		}
-		if options.articleTechTitle != nil {
-			source["openingEffect"] = editor.TechTitleAnimation
+		if openingEffect != "" {
+			source["openingEffect"] = openingEffect
 		}
 		parameters["productionSource"] = source
 		result.Operations[0].Parameters, err = json.Marshal(parameters)
@@ -404,4 +421,33 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	}
 	keepVoice = true
 	return result, nil
+}
+
+func articleFlowPages(shots []AssemblyShot, firstClips map[string]string) []editor.ArticleFlowPage {
+	pages := make([]editor.ArticleFlowPage, 0, (len(shots)+editor.TechFlowPageSize-1)/editor.TechFlowPageSize)
+	for start := 0; start < len(shots); start += editor.TechFlowPageSize {
+		end := min(start+editor.TechFlowPageSize, len(shots))
+		nodes := make([]string, 0, end-start)
+		for _, shot := range shots[start:end] {
+			nodes = append(nodes, flowLabel(shot.Description, shot.SegmentID, 28))
+		}
+		pages = append(pages, editor.ArticleFlowPage{
+			ClipID: firstClips[shots[start].SegmentID], FirstStep: int64(start + 1), Nodes: nodes,
+		})
+	}
+	return pages
+}
+
+func flowLabel(text, fallback string, limit int) string {
+	label := strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+	if label == "" {
+		label = fallback
+	}
+	characters := []rune(label)
+	if len(characters) > limit {
+		return strings.TrimSpace(string(characters[:limit-1])) + "…"
+	}
+	return label
 }

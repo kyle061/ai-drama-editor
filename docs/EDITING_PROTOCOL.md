@@ -12,6 +12,8 @@
 
 `style.animation = "tech-line"` 是绑定画面片段的顶部科技标题。播放器和 Go 的 ASS 渲染使用相同的标题位置、直角框、折线与扫描时间。顶部框随标题淡入、淡出，扫描光依播放头移动。导出预览和 MP4 即使选择旁挂字幕也保留此视觉效果。对白 SRT 排除科技标题。批量字幕样式保留原科技标题；标题文字、时长和动效通过原 `opening-title` 编辑。编辑后仍能用原子撤销。
 
+`style.animation = "tech-flow"` 的顶部视觉 Cue 随画面片段移动。EDL 的 `style.techFlow` 保存 1–5 个单行节点、起始编号、六位十六进制线条色、线宽和速度。Go 校验显示范围和文本。播放器及 Go ASS 以相同的播放头时间计算淡入淡出、折线和节点亮度。导出预览和旁挂字幕模式仍渲染流程图。对白翻译、术语校对、统一样式及 SRT 跳过流程图。页面的标题与样式通过原有 `edit → updateCue → confirm` 保存，并可单步撤销。
+
 `GET /api/projects/:id/edl` 保持旧 @1 返回；`GET /api/v1/projects/:id/edl`（或旧路由带 `?version=2`）返回校验后的 2.0 协议。新协议使用 35280000 ticks/秒、分数帧率与稳定 asset:// 身份，通过 `src/core/protocol.ts` 在现有 Project 上适配，不引入第二份状态。详见 EDL.md。
 
 界面下载新 EDL，支持同工程与已登记素材的确认恢复。不是 CMX3600 或 Premiere 工程互通，不带媒体文件。当前多轨执行、高级速度及效果等能力边界详见 EDL.md，不能静默丢弃未实现字段。

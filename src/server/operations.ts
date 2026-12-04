@@ -8,6 +8,7 @@ import { Store } from "./store.js";
 import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
 import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
+import { cueStyleInput } from "../core/protocol.js";
 import type { Command, Project } from "../core/types.js";
 import { renderPreviewFrame } from "./previewFrame.js";
 import type { PreviewFrames } from "../core/edl.js";
@@ -89,6 +90,7 @@ const cmdSchema = z.discriminatedUnion("type", [
     cueId: text,
     text: text.optional(),
     manualProof: z.boolean().optional(),
+    style: cueStyleInput.optional(),
     offsetInClipMs: number.nonnegative().optional(),
     durationMs: number.positive().optional(),
   }),

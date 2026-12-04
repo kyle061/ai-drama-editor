@@ -97,7 +97,7 @@ export function ProductionPage({
     voiceProvider,
     asrProvider,
     productionLanguage,
-    techTitle,
+    openingEffect,
   } = draft;
   const setArticle = (article: string) => setDraft(draftKey, { article });
   const setGoal = (goal: string) => setDraft(draftKey, { goal });
@@ -342,7 +342,12 @@ export function ProductionPage({
                       voiceProviderId: voiceProvider,
                       asrProviderId: selectedASR,
                       language: productionLanguage.trim().toLowerCase(),
-                      ...(autoDeliver && techTitle ? { techTitle: true } : {}),
+                      ...(autoDeliver && openingEffect === "tech-line"
+                        ? { techTitle: true }
+                        : {}),
+                      ...(autoDeliver && openingEffect === "tech-flow"
+                        ? { techFlow: true }
+                        : {}),
                     }
                   : {}),
               }
@@ -759,16 +764,26 @@ export function ProductionPage({
               </div>
             )}
             {autoDeliver && (
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={techTitle}
-                  onChange={(event) =>
-                    setDraft(draftKey, { techTitle: event.target.checked })
-                  }
+              <label className="grid gap-2 text-xs">
+                画面动效
+                <select
+                  aria-label="画面动效"
+                  value={openingEffect}
+                  onChange={(event) => {
+                    const effect = event.target.value;
+                    setDraft(draftKey, {
+                      openingEffect:
+                        effect === "tech-line" || effect === "tech-flow"
+                          ? effect
+                          : "none",
+                    });
+                  }}
                   disabled={busy}
-                />
-                科技线条片头
+                >
+                  <option value="none">无</option>
+                  <option value="tech-line">科技线条片头</option>
+                  <option value="tech-flow">科技流程图 · 分镜节点</option>
+                </select>
               </label>
             )}
             <p className="text-xs text-[var(--muted)]">

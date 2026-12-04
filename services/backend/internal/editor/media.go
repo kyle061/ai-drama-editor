@@ -499,24 +499,10 @@ func SRT(p Project) string {
 	}
 	rows := []row{}
 	for _, cue := range p.Cues {
-		var style edl.EdlCueStyle
-		if len(cue.Style) > 0 && json.Unmarshal(cue.Style, &style) == nil && isTechTitle(&style) {
+		if visualProjectCue(cue) {
 			continue
 		}
-		start := 0.0
-		valid := false
-		if cue.ClipID != "" {
-			for _, clip := range p.Clips {
-				if clip.ID == cue.ClipID {
-					start = clip.TimelineInMS + cue.OffsetMS
-					valid = true
-					break
-				}
-			}
-		} else if cue.AbsoluteMS != nil {
-			start = *cue.AbsoluteMS
-			valid = true
-		}
+		start, valid := cueStart(p, cue)
 		if valid && cue.DurationMS > 0 {
 			rows = append(rows, row{start, start + cue.DurationMS, cue.Text})
 		}

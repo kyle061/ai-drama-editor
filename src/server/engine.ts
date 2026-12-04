@@ -24,7 +24,7 @@ import {
   buildGeneratePlan,
   planFromAiOperations,
 } from "../core/planner.js";
-import { ensureTranslations, timelineDurationMs } from "../core/subtitles.js";
+import { ensureTranslations, isVisualCue, timelineDurationMs } from "../core/subtitles.js";
 import type {
   Command,
   Project,
@@ -779,7 +779,7 @@ export class Engine {
     const job = this.job(p, "translate", "翻译字幕");
     try {
       const sources = p.cues.filter(
-        (c) => c.role === "source" && c.language !== language,
+        (c) => c.role === "source" && !isVisualCue(c) && c.language !== language,
       );
       const translations = new Map<string, string>();
       for (const [i, cue] of sources.entries()) {

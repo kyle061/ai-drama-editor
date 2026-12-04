@@ -87,7 +87,8 @@ export interface CueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
-  animation?: "fade-in" | "tech-line";
+  animation?: "fade-in" | "tech-line" | "tech-flow";
+  techFlow?: import("@auto-studio/edl").EdlTechFlow;
 }
 
 export interface Cue {

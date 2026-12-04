@@ -236,3 +236,20 @@ func TestOrderedArticleShotsFitsAllTimelineImagesIntoFewerSegments(t *testing.T)
 		t.Fatal("did not preserve img order and plan timings", result, err)
 	}
 }
+
+func TestArticleFlowPagesUseTheFirstPictureOfEachPageAndKeepAllShots(t *testing.T) {
+	shots := []AssemblyShot{
+		{SegmentID: "intro", Description: "  Establish\nthe scene. "},
+		{SegmentID: "scene-2", Description: "平铺镜头"},
+		{SegmentID: "scene-3", Description: strings.Repeat("长", 40)},
+		{SegmentID: "scene-4", Description: "移动镜头"},
+		{SegmentID: "scene-5", Description: "切换画面"},
+		{SegmentID: "outro", Description: "收尾"},
+	}
+	pages := articleFlowPages(shots, map[string]string{"intro": "picture-1", "outro": "picture-8"})
+	if len(pages) != 2 || pages[0].ClipID != "picture-1" || pages[1].ClipID != "picture-8" ||
+		pages[0].FirstStep != 1 || pages[1].FirstStep != 6 || len(pages[0].Nodes) != 5 || len(pages[1].Nodes) != 1 ||
+		pages[0].Nodes[0] != "Establish the scene." || pages[0].Nodes[2] != strings.Repeat("长", 27)+"…" || pages[1].Nodes[0] != "收尾" {
+		t.Fatal("incorrect article flow page grouping", pages)
+	}
+}

@@ -106,6 +106,14 @@ func protocol(p Project) (edl.Edl, error) {
 			if err := json.Unmarshal(c.Style, &style); err != nil {
 				return doc, err
 			}
+			if isVisualCue(&style) || style.TechFlow != nil {
+				if err := validateCueStyle(style); err != nil {
+					return doc, err
+				}
+			}
+			if isTechFlow(&style) && !isFlowLine(c.Text, 60) {
+				return doc, errors.New("科技流程图标题需为 1–60 个字符的单行文字")
+			}
 			cue.Style = &style
 		}
 		doc.Subtitles = append(doc.Subtitles, cue)

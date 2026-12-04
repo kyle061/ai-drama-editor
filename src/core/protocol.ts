@@ -10,6 +10,25 @@ import {
 import type { Project, Clip, Cue, Aspect } from "./types.js";
 import { frameSize } from "./time.js";
 import { AppError } from "./errors.js";
+export const cueStyleInput = z.object({
+  fontFamily: z.string(),
+  fontSize: z.number().positive(),
+  color: z.string(),
+  background: z.string(),
+  position: z.enum(["bottom", "top", "center"]),
+  maxLines: z.number().int().positive(),
+  animation: z.enum(["fade-in", "tech-line", "tech-flow"]).optional(),
+  techFlow: z
+    .object({
+      nodes: z.array(z.string()).min(1).max(5),
+      firstStep: z.number().int().min(1).max(20),
+      accentColor: z.string().regex(/^#[a-fA-F0-9]{6}$/),
+      strokeWidth: z.number().min(1.5).max(6),
+      speed: z.number().min(.5).max(2.5),
+    })
+    .strict()
+    .optional(),
+});
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export function rationalFrameRate(fps: number): EdlFrameRate {
   for (const n of [24000, 30000, 60000])
@@ -204,17 +223,7 @@ export function migrateEdl(input: unknown): Edl {
           uncertain: z.boolean(),
           origin: z.enum(["auto", "manual", "import"]),
           quality: z.enum(["translated", "pending", "source"]),
-          style: z
-            .object({
-              fontFamily: z.string(),
-              fontSize: z.number().positive(),
-              color: z.string(),
-              background: z.string(),
-              position: z.enum(["bottom", "top", "center"]),
-              maxLines: z.number().int().positive(),
-              animation: z.enum(["fade-in", "tech-line"]).optional(),
-            })
-            .optional(),
+          style: cueStyleInput.optional(),
         }),
       ),
     })

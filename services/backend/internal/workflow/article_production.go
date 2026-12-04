@@ -28,6 +28,7 @@ type ArticleProduction struct {
 	AutoDeliver     bool              `json:"autoDeliver,omitempty"`
 	MatchImages     bool              `json:"matchImages,omitempty"`
 	TechTitle       bool              `json:"techTitle,omitempty"`
+	TechFlow        bool              `json:"techFlow,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
@@ -86,7 +87,7 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		return false
 	}
 	p := s.Production
-	if p.TechTitle && !p.AutoDeliver {
+	if ((p.TechTitle || p.TechFlow) && !p.AutoDeliver) || (p.TechTitle && p.TechFlow) {
 		return false
 	}
 	if !identifier.MatchString(p.VoiceProviderID) || !identifier.MatchString(p.ASRProviderID) ||
@@ -334,14 +335,17 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 	duration := int64(math.Round(voice.Result.DurationMS))
 	scaleAssemblyShots(shots, duration, planned)
 	var techTitle *string
+	var techFlow *string
 	if task.Input.Agent.Production.TechTitle && automatic {
 		techTitle = &script.Result.Title
+	} else if task.Input.Agent.Production.TechFlow && automatic {
+		techFlow = &script.Result.Title
 	}
 	return p, AssemblyOptions{
 		ProjectSHA256: baseline.ProjectSHA256, ProjectRevision: p.Revision,
 		TaskRevision: task.Revision, PlanningTaskID: task.ID,
 		VoiceAssetID: voice.Result.ArtifactID, DurationMS: duration, Shots: shots,
-		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA, articleTechTitle: techTitle,
+		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA, articleTechTitle: techTitle, articleTechFlow: techFlow,
 	}, transcript, nil
 }
 
