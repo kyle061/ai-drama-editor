@@ -14,12 +14,18 @@ import (
 	"unicode/utf8"
 )
 
-const articleProductionID = "article-production"
+const (
+	articleProductionID  = "article-production"
+	articleAssemblyKind  = "article_assembly"
+	articleExportKind    = "article_export"
+	articleExportTimeout = 20 * 60 * 1000
+)
 
 type ArticleProduction struct {
 	VoiceProviderID string            `json:"voiceProviderId"`
 	ASRProviderID   string            `json:"asrProviderId"`
 	Language        string            `json:"language"`
+	AutoDeliver     bool              `json:"autoDeliver,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
@@ -38,6 +44,18 @@ func articleProductionDefinition() Definition {
 		{ID: "review-media", Label: "校验配音与字幕", Kind: "approval", Needs: []string{"voice", "transcript"}, TimeoutMS: 10000},
 		{ID: "report", Label: "保存生产报告", Kind: "report", Needs: []string{"review-media"}, TimeoutMS: 10000},
 	}}
+}
+
+func articleDeliveryDefinition() Definition {
+	d := articleProductionDefinition()
+	d.Version, d.Name = 2, "文章到成片"
+	d.Description = "自动生成脚本、分镜、配音和字幕，按工程图片顺序编排，保存并检查 MP4。"
+	d.Nodes[0].Label, d.Nodes[0].TimeoutMS = "核对工程和图片", 120000
+	d.Nodes = append(d.Nodes,
+		Node{ID: "assembly", Kind: articleAssemblyKind, Label: "保存画面、配音与字幕", Needs: []string{"report"}, TimeoutMS: 120000},
+		Node{ID: "export", Kind: articleExportKind, Label: "导出并检查成片", Needs: []string{"assembly"}, TimeoutMS: articleExportTimeout},
+	)
+	return d
 }
 
 func validArticleProduction(d Definition, s *AgentSession) bool {
@@ -60,8 +78,12 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 			return false
 		}
 	}
+	definition := articleProductionDefinition()
+	if p.AutoDeliver {
+		definition = articleDeliveryDefinition()
+	}
 	saved, _ := json.Marshal(d)
-	known, _ := json.Marshal(articleProductionDefinition())
+	known, _ := json.Marshal(definition)
 	return sameReceipt(saved, known)
 }
 
@@ -196,15 +218,22 @@ func validateArticleTool(toolID string, data json.RawMessage, deps map[string]js
 	return nil
 }
 
-func (e *Engine) articleAssemblyContext(task Task, nodeID string) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
+func (e *Engine) articleAssemblyContext(task Task, nodeID string, automatic bool) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
 	var options AssemblyOptions
 	var transcript transcriptReceipt
 	var p editor.Project
-	raw, err := e.reviewedReceipt(task, nodeID, "transcribe_audio")
+	receipt := e.reviewedReceipt
+	if automatic {
+		if !runningArticleStage(task, "assembly") || nodeID != "transcript" {
+			return p, options, transcript, problem("workflow_state", "文章任务当前未在自动编排阶段")
+		}
+		receipt = e.validatedReceipt
+	}
+	raw, err := receipt(task, nodeID, "transcribe_audio")
 	if err != nil {
 		return p, options, transcript, err
 	}
-	voiceRaw, err := e.reviewedReceipt(task, "voice", "generate_voice")
+	voiceRaw, err := receipt(task, "voice", "generate_voice")
 	if err != nil {
 		return p, options, transcript, err
 	}
@@ -213,7 +242,7 @@ func (e *Engine) articleAssemblyContext(task Task, nodeID string) (editor.Projec
 		transcript.Result.AssetID != voice.Result.ArtifactID || transcript.Result.SourceHash != voice.Result.SHA256 {
 		return p, options, transcript, errors.New("文章配音与字幕回执不一致")
 	}
-	scriptRaw, err := e.reviewedReceipt(task, "script", "generate_script")
+	scriptRaw, err := receipt(task, "script", "generate_script")
 	if err != nil {
 		return p, options, transcript, err
 	}
@@ -221,7 +250,7 @@ func (e *Engine) articleAssemblyContext(task Task, nodeID string) (editor.Projec
 	if err != nil {
 		return p, options, transcript, err
 	}
-	boardRaw, err := e.reviewedReceipt(task, "storyboard", "generate_storyboard")
+	boardRaw, err := receipt(task, "storyboard", "generate_storyboard")
 	if err != nil {
 		return p, options, transcript, err
 	}
@@ -232,6 +261,9 @@ func (e *Engine) articleAssemblyContext(task Task, nodeID string) (editor.Projec
 	p, baseline, err := readProject(e.directory, task.ProjectID)
 	if err != nil {
 		return p, options, transcript, err
+	}
+	if automatic && baseline.ProjectSHA256 != task.Input.ProjectSHA256 {
+		return p, options, transcript, problem("workflow_stale", "工程在文章任务开始后已变化，已保留配音和字幕")
 	}
 	for _, clip := range p.Clips {
 		if clip.Track == "audio" {
@@ -354,18 +386,25 @@ func orderedArticleShots(p editor.Project, shots []AssemblyShot) ([]AssemblySele
 	for _, clip := range clips {
 		take(clip.AssetID)
 	}
-	if len(ids) > len(shots) {
-		return nil, problem("workflow_input", "时间线已有图片多于分镜，请先调整时间线或手选图片")
-	}
+	count := max(len(ids), len(shots))
 	for _, asset := range p.Assets {
 		take(asset.ID)
 	}
 	if len(ids) == 0 {
 		return nil, problem("workflow_input", "请先导入用于成片的 PNG/JPEG 图片")
 	}
-	result := make([]AssemblySelection, len(shots))
+	result := make([]AssemblySelection, 0, count)
 	for i, shot := range shots {
-		result[i] = AssemblySelection{SegmentID: shot.SegmentID, AssetID: ids[i%len(ids)], DurationMS: shot.DurationMS}
+		start, end := i*count/len(shots), (i+1)*count/len(shots)
+		photos := int64(end - start)
+		if shot.DurationMS < photos*100 {
+			return nil, problem("workflow_input", "配音过短，无法给每张图片安排至少100毫秒")
+		}
+		for j := start; j < end; j++ {
+			offset := int64(j - start)
+			duration := (offset+1)*shot.DurationMS/photos - offset*shot.DurationMS/photos
+			result = append(result, AssemblySelection{SegmentID: shot.SegmentID, AssetID: ids[j%len(ids)], DurationMS: duration})
+		}
 	}
 	return result, nil
 }

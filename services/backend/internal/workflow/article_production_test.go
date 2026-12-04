@@ -177,3 +177,62 @@ func TestArticleProductionResumesOnlyFailedStageAndPreparesOneTimeline(t *testin
 		t.Fatal("assembly sent a model request")
 	}
 }
+
+func TestAutomaticArticleQueuesOnceAndChecksImagesBeforeModelCalls(t *testing.T) {
+	t.Setenv("AUTO_STUDIO_ARTICLE_PRODUCTION", "1")
+	e, _ := fixture(t)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	if err := e.ConfigureBridge(server.URL+"/internal/production-tool", strings.Repeat("x", 32)); err != nil {
+		t.Fatal(err)
+	}
+	req := AgentRequest{
+		WorkflowID: articleProductionID, Version: 2, ProjectID: "prj_test", RequestID: "article-auto-fixture",
+		Mode: "auto", Article: "fixture without photos", TargetSeconds: 10,
+		ProviderID: "fixture", VoiceProviderID: "fixture", ASRProviderID: "fixture",
+		Voice: "narrator", Speed: 1,
+	}
+	task, err := e.CreateAgent(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if task.State != Running || !task.Input.Agent.Production.AutoDeliver {
+		t.Fatal("submission did not enqueue or start the task", task.State)
+	}
+	task = await(t, e, task.ID, Failed)
+	if requests.Load() != 0 || task.Steps[0].State != Failed || task.Steps[1].State != Pending ||
+		!strings.Contains(task.Error, "PNG/JPEG") {
+		t.Fatal("missing images did not stop the task before model calls", task)
+	}
+	same, err := e.CreateAgent(req)
+	if err != nil || same.ID != task.ID || same.Revision != task.Revision || same.State != Failed {
+		t.Fatal("replayed submission changed an existing task", same, err)
+	}
+}
+
+func TestOrderedArticleShotsFitsAllTimelineImagesIntoFewerSegments(t *testing.T) {
+	p := editor.Project{
+		Assets: []editor.Asset{
+			{ID: "A", Kind: "image", Status: "ready"},
+			{ID: "B", Kind: "image", Status: "ready"},
+			{ID: "C", Kind: "image", Status: "ready"},
+		},
+		Clips: []editor.Clip{
+			{AssetID: "A", TimelineInMS: 1000},
+			{AssetID: "B", TimelineInMS: 0},
+			{AssetID: "C", TimelineInMS: 2000},
+		},
+	}
+	result, err := orderedArticleShots(p, []AssemblyShot{
+		{SegmentID: "first", DurationMS: 900},
+		{SegmentID: "second", DurationMS: 1101},
+	})
+	if err != nil || len(result) != 3 || result[0] != (AssemblySelection{"first", "B", 900}) ||
+		result[1] != (AssemblySelection{"second", "A", 550}) || result[2] != (AssemblySelection{"second", "C", 551}) {
+		t.Fatal("did not preserve img order and plan timings", result, err)
+	}
+}

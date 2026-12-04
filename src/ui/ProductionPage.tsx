@@ -159,6 +159,12 @@ export function ProductionPage({
         .find((job) => job.articleExport?.taskId === task?.id)
     : undefined;
   const articleFlow = template?.id === "article-production";
+  const autoDeliver = articleFlow && template.version === 2;
+  const imagesReady = project?.assets.some(
+    (asset) => asset.kind === "image" && asset.status === "ready",
+  );
+  const articleIsRunning =
+    task?.state === "running" || task?.state === "queued";
   const retryTool = task?.workflow.nodes.find(
     (node, index) =>
       node.kind === "tool" &&
@@ -270,6 +276,7 @@ export function ProductionPage({
     asrProvider || bootstrap.data?.settings.assignments.transcribe || "";
   const startIssue =
     baselineIssue ||
+    (autoDeliver && !imagesReady ? "请先导入用于成片的 PNG/JPEG 图片。" : "") ||
     (articleFlow
       ? !canSend(voiceProvider, "text") ||
         !speechProviders.find((p) => p.id === voiceProvider)?.supportsSpeech
@@ -326,10 +333,11 @@ export function ProductionPage({
       );
       setSelected(saved.id);
       setView("tasks");
-      await api("/production/tasks/" + saved.id + "/control", {
-        action: "start",
-        revision: saved.revision,
-      });
+      if (saved.state === "pending")
+        await api("/production/tasks/" + saved.id + "/control", {
+          action: "start",
+          revision: saved.revision,
+        });
     });
   const control = (
     action: string,
@@ -454,7 +462,7 @@ export function ProductionPage({
           <div>
             <h2 className="mb-1 text-base font-semibold">
               {articleFlow
-                ? "文章到配音与字幕"
+                ? template.name
                 : usesImage
                   ? "生成图像素材"
                   : usesVoice
@@ -471,7 +479,9 @@ export function ProductionPage({
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {articleFlow
-                ? "脚本 → 分镜 → 配音 → 时间戳字幕 → 编排到时间线"
+                ? autoDeliver
+                  ? "脚本 → 分镜 → 配音与字幕 → 可编辑时间线 → MP4 与检查报告"
+                  : "脚本 → 分镜 → 配音 → 时间戳字幕"
                 : usesImage
                   ? "描述 → 可用模型核对 → 生成 PNG → 解码校验 → 保存素材"
                   : usesVoice
@@ -730,7 +740,9 @@ export function ProductionPage({
             )}
             <p className="text-xs text-[var(--muted)]">
               {articleFlow
-                ? "配音使用已校验的脚本。任务完成后可用工程里的图片组合时间线。"
+                ? autoDeliver
+                  ? "按工程图片顺序编排。配音、字幕、入轨、导出和检查会依次执行。"
+                  : "配音使用已校验的脚本。任务完成后可用工程里的图片组合时间线。"
                 : usesImage
                   ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
                   : usesVoice
@@ -1142,7 +1154,8 @@ export function ProductionPage({
                           />
                         )}
                       {n.toolId === "transcribe_audio" &&
-                        task.state === "succeeded" &&
+                        (task.state === "succeeded" ||
+                          (articleTask?.autoDeliver && articleExport)) &&
                         project?.id === task.projectId && (
                           <>
                             <ProductionAssembly
@@ -1150,7 +1163,7 @@ export function ProductionPage({
                               task={task}
                               nodeId={n.id}
                               project={project}
-                              disabled={busy}
+                              disabled={busy || articleIsRunning}
                               exportJob={articleExport}
                               onAssemble={onAssemble}
                               onExport={onExportArticle}

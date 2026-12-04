@@ -122,6 +122,8 @@ export interface WorkflowNode {
     | "detect_scenes"
     | "approval"
     | "report"
+    | "article_assembly"
+    | "article_export"
     | "tool";
   toolId?: string;
   needs: string[];
@@ -192,6 +194,7 @@ export interface ProductionTask {
         voiceProviderId: string;
         asrProviderId: string;
         language: string;
+        autoDeliver?: boolean;
         overrides?: Record<string, string>;
       };
       scriptSource?: {

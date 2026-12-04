@@ -242,12 +242,13 @@ export async function startBackend(directory: string) {
       ),
     productionAssembly: (
       project: Project,
-      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean },
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean; automatic?: boolean },
     ) => {
       const { taskId, ...body } = input;
       return request<{ project: Project; operations: AtomicOperationRecord[] }>(
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-assembly",
         { ...body, projectId: project.id },
+        125000,
       );
     },
     production: (route: string, data?: unknown, signal?: AbortSignal) =>

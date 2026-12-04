@@ -62,12 +62,22 @@ func readArticleExportProject(directory, projectID string, revision int64, sourc
 		saved.ID != projectID || saved.FormatVersion != 1 {
 		return saved, errors.New("无法读取已保存的文章工程")
 	}
-	if saved.Revision != revision || len(saved.History) == 0 {
+	if saved.Revision != revision {
 		return saved, errors.New("工程已变化，请核对当前时间线")
 	}
-	history := saved.History[len(saved.History)-1]
-	if history.ID != source.OperationID || len(history.Operations) == 0 || history.Operations[0].Type != "registerAsset" {
-		return saved, errors.New("当前时间线未保存该文章的组合操作")
+	if AppliedArticleOperation(saved, source.TaskID) != source.OperationID {
+		return saved, errors.New("文章导出与已保存的组合回执不一致")
+	}
+	return saved, nil
+}
+
+func AppliedArticleOperation(p Project, taskID string) string {
+	if len(p.History) == 0 {
+		return ""
+	}
+	history := p.History[len(p.History)-1]
+	if len(history.Operations) == 0 || history.Operations[0].Type != "registerAsset" {
+		return ""
 	}
 	var provenance struct {
 		ProductionSource struct {
@@ -76,10 +86,10 @@ func readArticleExportProject(directory, projectID string, revision int64, sourc
 		} `json:"productionSource"`
 	}
 	if json.Unmarshal(history.Operations[0].Parameters, &provenance) != nil ||
-		provenance.ProductionSource.TaskID != source.TaskID || provenance.ProductionSource.Timing != "proportional-plan" {
-		return saved, errors.New("文章导出与组合回执不一致")
+		provenance.ProductionSource.TaskID != taskID || provenance.ProductionSource.Timing != "proportional-plan" {
+		return ""
 	}
-	return saved, nil
+	return history.ID
 }
 
 func articleExportAssets(p Project) map[string]bool {

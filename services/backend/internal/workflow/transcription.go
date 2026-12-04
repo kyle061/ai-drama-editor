@@ -47,6 +47,10 @@ func (e *Engine) reviewedReceipt(task Task, nodeID, toolID string) (json.RawMess
 	if task.State != Succeeded {
 		return nil, problem("workflow_state", "请先完成来源任务的人工审核与报告")
 	}
+	return e.validatedReceipt(task, nodeID, toolID)
+}
+
+func (e *Engine) validatedReceipt(task Task, nodeID, toolID string) (json.RawMessage, error) {
 	var raw json.RawMessage
 	for i, node := range task.Workflow.Nodes {
 		if node.ID == nodeID && node.ToolID == toolID && task.Steps[i].State == Succeeded {

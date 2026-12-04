@@ -138,6 +138,7 @@ async function applyAction(
   action: string,
   body: any,
   voiceCopyId?: string,
+  automaticArticle?: boolean,
 ) {
   switch (action) {
     case "fit-music": {
@@ -232,7 +233,7 @@ async function applyAction(
         .strict()
         .refine((value) => value.useImageOrder ? !value.shots?.length : !!value.shots?.length)
         .parse(body);
-      await engine.productionAssembly(p, b, voiceCopyId);
+      await engine.productionAssembly(p, b, voiceCopyId, automaticArticle);
       break;
     }
     case "production-captions": {
@@ -584,6 +585,7 @@ export class OperationService {
     action: string,
     body: unknown,
     assistantRun?: AssistantRun,
+    automaticArticle?: boolean,
   ): Promise<OperationPreview> {
     if (!PREVIEW_ACTIONS.has(action))
       throw new AppError("operation", "不支持的编辑操作");
@@ -605,7 +607,7 @@ export class OperationService {
           : labels[action],
       (engine, store, draft) => {
         engine.assistantRun = assistantRun;
-        return applyAction(engine, store, draft, action, body, voiceCopyId);
+        return applyAction(engine, store, draft, action, body, voiceCopyId, automaticArticle);
       },
       voiceCopyId
         ? [path.join(p.directory, "imports", voiceCopyId + ".wav")]
@@ -840,7 +842,7 @@ export class OperationService {
       throw error;
     }
   }
-  async confirm(p: Project, id: string): Promise<Project> {
+  async confirm(p: Project, id: string, signal?: AbortSignal): Promise<Project> {
     // A retried confirmation never replays edits, even after application restart.
     if (p.history.some((h) => h.id === id)) return p;
     this.engine.assertIdle(p);
@@ -897,6 +899,7 @@ export class OperationService {
             throw new AppError("backend", "镜头分割需要确认源素材未修改");
         }
         await staged.verifyArticleAssembly?.();
+        signal?.throwIfAborted();
         await this.store.save(next);
         this.store.projects.set(p.id, next);
         staged.frameAbort?.abort();

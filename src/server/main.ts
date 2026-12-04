@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { startBackend } from "./backend.js";
 import { Store } from "./store.js";
@@ -21,6 +22,7 @@ import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
 import { MotionWorkspaceService } from "./motionWorkspace.js";
+import type { Project } from "../core/types.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -126,6 +128,88 @@ export async function startServer(
     });
     res.end(JSON.stringify(data));
   };
+  const applyArticle = async (
+    p: Project,
+    taskId: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ) => {
+    const previous = appliedArticleSource(p, taskId);
+    if (previous) return { project: p, article: previous };
+    if (await operations.pendingOperation(p))
+      throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
+    signal?.throwIfAborted();
+    const prepared = await operations.prepare(p, "production-assembly", body, undefined, !!signal);
+    try {
+      const article = articleSource(prepared.operations, taskId, prepared.id);
+      if (!article) throw new AppError("workflow_input", "请使用完成的文章生产任务");
+      const project = await operations.confirm(p, prepared.id, signal);
+      return { project, article };
+    } catch (error) {
+      await operations.discard(p.id, prepared.id);
+      throw error;
+    }
+  };
+  const articleStageInput = z.object({
+    taskId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+    projectId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+    revision: z.number().int().positive(),
+    projectSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    operationId: z.string().regex(/^[a-zA-Z0-9_-]{0,128}$/),
+  }).strict();
+  const articleStage = async (
+    stage: "article_assembly" | "article_export",
+    input: z.infer<typeof articleStageInput>,
+    signal: AbortSignal,
+  ) => {
+    const { projectId, taskId, operationId, revision, projectSha256 } = input;
+    let jobId: string;
+    signal.throwIfAborted();
+    if (mutations.has(projectId))
+      throw new AppError("busy", "工程正在处理另一项操作");
+    mutations.add(projectId);
+    try {
+      const project = store.get(projectId);
+      if (stage === "article_assembly") {
+        const { article } = await applyArticle(project, taskId, {
+          taskId, nodeId: "transcript", revision, projectSha256, useImageOrder: true,
+        }, signal);
+        return { operationId: article.operationId };
+      }
+      const article = appliedArticleSource(project, taskId);
+      if (article?.operationId !== operationId)
+        throw new AppError("workflow_stale", "已保存的文章时间线已变化");
+      await engine.export(project, "burn-in", article);
+      const job = project.jobs.slice().reverse().find((record) =>
+        record.articleExport?.taskId === taskId && record.articleExport.operationId === operationId);
+      if (!job) throw new AppError("renderer", "未找到本次成片的导出任务");
+      jobId = job.id;
+    } finally {
+      mutations.delete(projectId);
+    }
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        await store.flush(projectId);
+        const project = store.get(projectId);
+        const job = project.jobs.find((record) => record.id === jobId);
+        if (!job) throw new AppError("renderer", "导出任务记录已丢失");
+        if (job.state === "completed") {
+          const file = project.deliverables.find((item) => item.path === job.outputPath);
+          if (!file || project.saveState === "save_failed")
+            throw new AppError("renderer", "导出文件或检查报告尚未保存");
+          return { operationId, jobId, deliverableId: file.id };
+        }
+        if (job.state === "failed" || job.state === "cancelled")
+          throw new AppError("renderer", job.error || "文章导出已停止");
+        await delay(300, undefined, { signal });
+      }
+    } finally {
+      const project = store.get(projectId);
+      if (signal.aborted && project.jobs.some((job) => job.id === jobId && job.state === "running"))
+        engine.cancelExport(project);
+    }
+  };
   const server = http.createServer(async (req, res) => {
     const localPort = (server.address() as { port: number }).port;
     const allowedHosts = new Set([
@@ -156,6 +240,13 @@ export async function startServer(
           .parse(await jsonBody(req));
         const controller = new AbortController();
         res.once("close", () => controller.abort());
+        if (body.toolId === "article_assembly" || body.toolId === "article_export") {
+          if (body.providerId !== "local-article")
+            throw new AppError("workflow_input", "文章成片只能由本机任务执行");
+          const result = await articleStage(body.toolId, articleStageInput.parse(body.input), controller.signal);
+          if (!controller.signal.aborted) apiJson(res, result);
+          return;
+        }
         const result = await ai.production(
           body.providerId,
           body.toolId,
@@ -669,21 +760,8 @@ export async function startServer(
         }
         if (action === "production-assembly" && url.searchParams.get("deliver") === "mp4") {
           const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(body?.taskId);
-          const previous = appliedArticleSource(p, taskId);
-          if (previous) return apiJson(res, await engine.export(p, "burn-in", previous));
-          if (await operations.pendingOperation(p))
-            throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
-          const prepared = await operations.prepare(p, action, body);
-          const article = articleSource(prepared.operations, taskId, prepared.id);
-          let applied;
-          try {
-            if (!article) throw new AppError("workflow_input", "请使用完成的文章生产任务");
-            applied = await operations.confirm(p, prepared.id);
-          } catch (error) {
-            await operations.discard(p.id, prepared.id);
-            throw error;
-          }
-          return apiJson(res, await engine.export(applied, "burn-in", article));
+          const { project, article } = await applyArticle(p, taskId, body);
+          return apiJson(res, await engine.export(project, "burn-in", article));
         }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
@@ -799,6 +877,7 @@ export async function startServer(
       );
       await sendFile(req, res, file, false);
     } catch (e) {
+      if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy();
         return;

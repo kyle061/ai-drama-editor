@@ -160,7 +160,10 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 	create := CreateRequest{req.ProjectID, req.WorkflowID, req.Version, req.RequestID}
 	if req.WorkflowID == articleProductionID {
 		d := articleProductionDefinition()
-		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language}
+		if req.Version == 2 {
+			d = articleDeliveryDefinition()
+		}
+		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version == 2}
 		if req.Version != d.Version || !validArticleProduction(d, session) || !articleProductionEnabled() {
 			return Task{}, problem("workflow_input", "文章生产未启用，或自动模式、配音、转写服务与语言配置无效")
 		}

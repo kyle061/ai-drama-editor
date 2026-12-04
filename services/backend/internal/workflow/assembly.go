@@ -44,12 +44,13 @@ type AssemblyRequest struct {
 	VoiceCopyID   string              `json:"voiceCopyId,omitempty"`
 	VerifyOnly    bool                `json:"verifyOnly,omitempty"`
 	UseImageOrder bool                `json:"useImageOrder,omitempty"`
+	Automatic     bool                `json:"automatic,omitempty"`
 }
 
 // Resolve immutable, directly reviewed receipts, but use today's project for a
 // new preview. Importing media/correcting captions must not invalidate the
 // source narration; the new project hash protects the resulting edit instead.
-func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID string) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
+func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID string, automatic bool) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
 	var empty editor.Project
 	var options AssemblyOptions
 	var transcript transcriptReceipt
@@ -61,9 +62,9 @@ func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID 
 		return empty, options, transcript, err
 	}
 	if task.ProjectID == projectID && validArticleProduction(task.Workflow, task.Input.Agent) {
-		return e.articleAssemblyContext(task, nodeID)
+		return e.articleAssemblyContext(task, nodeID, automatic)
 	}
-	if task.ProjectID != projectID || !validVoiceSource(task.Input.Agent) {
+	if automatic || task.ProjectID != projectID || !validVoiceSource(task.Input.Agent) {
 		return fail("字幕任务来源")
 	}
 	raw, err := e.reviewedReceipt(task, nodeID, "transcribe_audio")
@@ -186,7 +187,7 @@ func scaleAssemblyShots(shots []AssemblyShot, duration, planned int64) {
 }
 
 func (e *Engine) Assembly(ctx context.Context, taskID, nodeID, projectID string) (AssemblyOptions, error) {
-	_, options, _, err := e.assemblyContext(ctx, taskID, nodeID, projectID)
+	_, options, _, err := e.assemblyContext(ctx, taskID, nodeID, projectID, false)
 	return options, err
 }
 
@@ -232,7 +233,7 @@ func assemblyImage(ctx context.Context, p editor.Project, assetID string) error 
 // PrepareAssembly never writes Project. The original OperationService owns
 // staging/confirmation/history and retains all manual audio/caption edits.
 func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req AssemblyRequest) (editor.CommandResult, error) {
-	p, options, transcript, err := e.assemblyContext(ctx, taskID, req.NodeID, req.ProjectID)
+	p, options, transcript, err := e.assemblyContext(ctx, taskID, req.NodeID, req.ProjectID, req.Automatic)
 	if err != nil {
 		return editor.CommandResult{}, err
 	}
@@ -247,14 +248,13 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if err != nil {
 			return editor.CommandResult{}, err
 		}
-	}
-	if len(req.Shots) != len(options.Shots) {
+	} else if len(req.Shots) != len(options.Shots) {
 		return editor.CommandResult{}, problem("workflow_input", "请为每个分镜选择一张图片")
 	}
 	total := int64(0)
 	selected := map[string]bool{}
 	for i, shot := range req.Shots {
-		if shot.SegmentID != options.Shots[i].SegmentID || !identifier.MatchString(shot.AssetID) || shot.DurationMS < 100 || shot.DurationMS > 300000 {
+		if (!req.UseImageOrder && shot.SegmentID != options.Shots[i].SegmentID) || !identifier.MatchString(shot.AssetID) || shot.DurationMS < 100 || shot.DurationMS > 300000 {
 			return editor.CommandResult{}, problem("workflow_input", "分镜顺序、图片或时长无效；每镜头至少100毫秒")
 		}
 		total += shot.DurationMS

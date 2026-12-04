@@ -108,7 +108,7 @@ export class Engine {
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public productionAssembler?: (
       p: Project,
-      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean },
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean; automatic?: boolean },
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public assistant?: AssistantExecutor,
     public batchExecutor?: (
@@ -514,12 +514,13 @@ export class Engine {
     p: Project,
     input: AssemblyInput,
     voiceCopyId?: string,
+    automatic?: boolean,
   ) {
     this.assertIdle(p);
     if (!this.productionAssembler)
       throw new AppError("backend", "缺少分镜组合执行服务");
     const prepare = this.productionAssembler;
-    const request = { ...input, voiceCopyId };
+    const request = { ...input, voiceCopyId, automatic };
     const mapped = await prepare(p, request);
     const source =
       voiceCopyId && path.join(p.directory, "imports", voiceCopyId + ".wav");

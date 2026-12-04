@@ -281,7 +281,7 @@ func (e *Engine) Snapshot(projectID string) (Overview, error) {
 	}
 	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
 	if articleProductionEnabled() {
-		result.Templates = append(result.Templates, articleProductionDefinition())
+		result.Templates = append(result.Templates, articleDeliveryDefinition(), articleProductionDefinition())
 	}
 	for _, d := range e.templates {
 		result.Templates = append(result.Templates, copyValue(d))
@@ -382,6 +382,10 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 	if (d.ID == articleProductionID || session != nil && session.Production != nil) && (!article || editSession != nil) {
 		return Task{}, problem("workflow_input", "文章生产会话格式无效")
 	}
+	autoDeliver := article && session.Production.AutoDeliver
+	if autoDeliver && e.articleProjectBusy(req.ProjectID, id) {
+		return Task{}, problem("workflow_conflict", "当前工程已有文章成片任务在运行")
+	}
 	toolCount := 0
 	for _, n := range d.Nodes {
 		if n.ToolID == "transcribe_audio" && !article && !validVoiceSource(session) && !validEditorTranscription(editSession) {
@@ -417,13 +421,21 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 	for _, n := range d.Nodes {
 		t.Steps = append(t.Steps, Step{NodeID: n.ID, State: Pending, Input: map[string]json.RawMessage{}, Attempts: []Attempt{}})
 	}
-	if session == nil {
+	if autoDeliver {
+		t.State = Queued
+		logEvent(&t, "", "文章成片任务已保存并排队；按当前工程顺序使用图片")
+	} else if session == nil {
 		logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
 	} else {
 		logEvent(&t, "", "Agent 会话已保存，等待开始；模型请求只通过已授权 Gateway")
 	}
 	if err = e.save(t); err != nil {
 		return Task{}, err
+	}
+	if autoDeliver {
+		if err = e.kick(); err != nil {
+			return Task{}, err
+		}
 	}
 	return copyValue(e.tasks[id]), nil
 }
@@ -454,6 +466,12 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 	invalid := func() (Task, error) {
 		e.mu.Unlock()
 		return Task{}, problem("workflow_state", "当前状态不允许此操作")
+	}
+	if t.Input.Agent != nil && t.Input.Agent.Production != nil && t.Input.Agent.Production.AutoDeliver &&
+		(control.Action == "start" || control.Action == "resume" || control.Action == "retry") &&
+		e.articleProjectBusy(t.ProjectID, id) {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_conflict", "当前工程已有文章成片任务在运行")
 	}
 	active := e.active[id]
 	switch control.Action {
@@ -804,6 +822,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			deps := copyValue(t.Steps[i].Input)
 			go func(i int) {
 				deadline, stop := context.WithTimeout(wave, time.Duration(node.TimeoutMS)*time.Millisecond)
+				if node.Kind == articleAssemblyKind || node.Kind == articleExportKind {
+					deadline = context.WithValue(deadline, articleTaskKey{}, id)
+				}
 				defer stop()
 				if tool := t.Steps[i].Attempts[len(t.Steps[i].Attempts)-1].Tool; tool != nil {
 					deadline = context.WithValue(deadline, mediaCallKey{}, tool.ID)

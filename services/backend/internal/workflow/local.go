@@ -61,6 +61,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 	if node.Kind == "tool" {
 		return e.executeTool(ctx, node, input, deps)
 	}
+	if node.Kind == articleAssemblyKind || node.Kind == articleExportKind {
+		return e.executeArticleDelivery(ctx, node, input, deps)
+	}
 	p, err := e.checkInput(input)
 	if err != nil {
 		return nil, err
@@ -71,6 +74,11 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 	var output any
 	switch node.Kind {
 	case "project_summary":
+		if input.Agent != nil && input.Agent.Production != nil && input.Agent.Production.AutoDeliver {
+			if err := checkArticlePictures(ctx, p); err != nil {
+				return nil, err
+			}
+		}
 		output = map[string]any{"projectId": p.ID, "name": p.Name, "revision": p.Revision, "assetCount": len(p.Assets), "clipCount": len(p.Clips), "captionCount": len(p.Cues), "hasTimeline": len(p.Clips) > 0}
 	case "validate_edl":
 		doc, err := editor.ProjectEDL(p)
