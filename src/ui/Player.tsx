@@ -36,6 +36,7 @@ import type {
 } from "../core/types";
 import { operationTarget, operationNames } from "./OperationTrace";
 import { formatTimecode } from "../core/time";
+import { TechTitleOverlay } from "./TechTitleOverlay";
 import { CUE_FADE_IN_MS, cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
 import { pictureStyle, layerOf } from "./videoLayout";
@@ -101,7 +102,7 @@ export function Player(p: Props) {
     const range = cueRange(cue, p.project.clips);
     if (!range || range.inMs > p.playhead || range.outMs <= p.playhead)
       return [];
-    return [{ cue, elapsedMs: p.playhead - range.inMs }];
+    return [{ cue, elapsedMs: p.playhead - range.inMs, durationMs: range.outMs - range.inMs }];
   });
   return (
     <div className="preview-player" id="preview-surface">
@@ -226,6 +227,19 @@ export function Player(p: Props) {
               <i />
             </div>
           )}
+          {visible.map(({ cue, elapsedMs, durationMs }) =>
+            cue.style?.animation === "tech-line" ? (
+              <TechTitleOverlay
+                key={cue.id}
+                text={cue.text}
+                style={cue.style}
+                elapsedMs={elapsedMs}
+                durationMs={durationMs}
+                width={p.project.aspect === "16:9" ? 1920 : 1080}
+                height={p.project.aspect === "9:16" ? 1920 : 1080}
+              />
+            ) : null,
+          )}
           {subtitles &&
             (["top", "center", "bottom"] as const).map((position) => (
               <div
@@ -248,7 +262,9 @@ export function Player(p: Props) {
               >
                 {visible
                   .filter(
-                    ({ cue }) => (cue.style?.position || "bottom") === position,
+                    ({ cue }) =>
+                      cue.style?.animation !== "tech-line" &&
+                      (cue.style?.position || "bottom") === position,
                   )
                   .map(({ cue, elapsedMs }) => {
                     const style = cue.style || defaultCaptionStyle;

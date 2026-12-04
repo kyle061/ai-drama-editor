@@ -899,13 +899,14 @@ export default function App() {
               const openingTitle =
                 preview.action === "opening-title" && !preview.readOnly;
               setAuditioningResult(openingTitle);
-              if (openingTitle)
+              if (openingTitle) {
+                const title = openingTitlePreviewCue(preview);
                 seek(
-                  openingTitlePreviewCue(preview)?.style?.animation ===
-                    "fade-in"
-                    ? CUE_FADE_IN_MS
+                  title?.style?.animation
+                    ? Math.min(CUE_FADE_IN_MS, title.durationMs / 2)
                     : 0,
                 );
+              }
               if (
                 preview.action === "rough-cut" ||
                 preview.action === "opening-title"
@@ -2768,10 +2769,14 @@ export default function App() {
                             auditionMusicFit(operation, result);
                             return;
                           }
+                          const title =
+                            operation.action === "opening-title"
+                              ? openingTitlePreviewCue(operation)
+                              : undefined;
                           showLocalResult(
                             result,
-                            operation.action === "opening-title"
-                              ? CUE_FADE_IN_MS
+                            title?.style?.animation
+                              ? Math.min(CUE_FADE_IN_MS, title.durationMs / 2)
                               : 0,
                           );
                         }}
@@ -4068,7 +4073,7 @@ function OpeningTitleForm({
   const titleAnimation = title ? title.style?.animation : "fade-in";
   const [text, setText] = useState(titleText);
   const [seconds, setSeconds] = useState(titleSeconds);
-  const [animation, setAnimation] = useState<"fade-in" | undefined>(
+  const [animation, setAnimation] = useState<"fade-in" | "tech-line" | undefined>(
     titleAnimation,
   );
   useEffect(() => {
@@ -4076,13 +4081,14 @@ function OpeningTitleForm({
     setSeconds(titleSeconds);
     setAnimation(titleAnimation);
   }, [titleId, titleText, titleSeconds, titleAnimation]);
+  const minimumTitleMs = animation === "tech-line" ? 100 : 1000;
   const durationMs = Math.round(Number(seconds) * 1000);
   const count = Array.from(text.trim()).length;
   const canPreview =
     !busy &&
     count >= 1 &&
     count <= 60 &&
-    durationMs >= 1000 &&
+    durationMs >= minimumTitleMs &&
     durationMs <= limit &&
     (!title ||
       text.trim() !== titleText ||
@@ -4104,9 +4110,11 @@ function OpeningTitleForm({
         }}
       >
         <p className="muted small">
-          {limit < 1000
-            ? "请在时间线起点放置至少 1 秒的主画面。"
-            : "从画面顶部显示。导出时选择烧录字幕，将标题写入视频。"}
+          {limit < 100
+            ? "请在时间线起点放置主画面。"
+            : animation === "tech-line"
+              ? "科技线条与标题会写入成片。"
+              : "从画面顶部显示。导出时选择烧录字幕，将标题写入视频。"}
         </p>
         <label>
           标题
@@ -4129,14 +4137,14 @@ function OpeningTitleForm({
             动效
             <select
               value={animation || "static"}
-              disabled={busy || limit < 1000}
-              onChange={(event) =>
-                setAnimation(
-                  event.target.value === "fade-in" ? "fade-in" : undefined,
-                )
-              }
+              disabled={busy || limit < 100}
+              onChange={(event) => {
+                const value = event.target.value;
+                setAnimation(value === "fade-in" || value === "tech-line" ? value : undefined);
+              }}
             >
               <option value="fade-in">淡入 · 0.3 秒</option>
+              <option value="tech-line">科技线条</option>
               <option value="static">静态</option>
             </select>
           </label>
@@ -4144,11 +4152,11 @@ function OpeningTitleForm({
             显示秒数
             <input
               type="number"
-              min="1"
-              max={Math.max(1000, limit) / 1000}
+              min={minimumTitleMs / 1000}
+              max={Math.max(minimumTitleMs, limit) / 1000}
               step="any"
               value={seconds}
-              disabled={busy || limit < 1000}
+              disabled={busy || limit < minimumTitleMs}
               onChange={(event) => setSeconds(event.target.value)}
             />
           </label>

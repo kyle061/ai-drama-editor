@@ -196,6 +196,7 @@ export interface ProductionTask {
         language: string;
         autoDeliver?: boolean;
         matchImages?: boolean;
+        techTitle?: boolean;
         overrides?: Record<string, string>;
       };
       scriptSource?: {

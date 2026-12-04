@@ -27,6 +27,7 @@ type ArticleProduction struct {
 	Language        string            `json:"language"`
 	AutoDeliver     bool              `json:"autoDeliver,omitempty"`
 	MatchImages     bool              `json:"matchImages,omitempty"`
+	TechTitle       bool              `json:"techTitle,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
@@ -85,6 +86,9 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		return false
 	}
 	p := s.Production
+	if p.TechTitle && !p.AutoDeliver {
+		return false
+	}
 	if !identifier.MatchString(p.VoiceProviderID) || !identifier.MatchString(p.ASRProviderID) ||
 		len(p.Language) > 12 || !transcriptLanguage.MatchString(p.Language) {
 		return false
@@ -129,6 +133,7 @@ func (s *AgentSession) productionProvider(node Node) string {
 
 type articleScript struct {
 	Result struct {
+		Title     string `json:"title"`
 		Narration string `json:"narration"`
 		Segments  []struct {
 			ID         string `json:"id"`
@@ -328,11 +333,15 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 	}
 	duration := int64(math.Round(voice.Result.DurationMS))
 	scaleAssemblyShots(shots, duration, planned)
+	var techTitle *string
+	if task.Input.Agent.Production.TechTitle && automatic {
+		techTitle = &script.Result.Title
+	}
 	return p, AssemblyOptions{
 		ProjectSHA256: baseline.ProjectSHA256, ProjectRevision: p.Revision,
 		TaskRevision: task.Revision, PlanningTaskID: task.ID,
 		VoiceAssetID: voice.Result.ArtifactID, DurationMS: duration, Shots: shots,
-		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA,
+		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA, articleTechTitle: techTitle,
 	}, transcript, nil
 }
 

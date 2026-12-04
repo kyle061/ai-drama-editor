@@ -17,17 +17,49 @@ type OpeningTitleOptions struct {
 	CueID      string  `json:"cueId,omitempty"`
 }
 
+// PrepareArticleTechTitle compiles an ordinary title operation from the
+// approved script. The complete headline remains in the production task.
+func PrepareArticleTechTitle(p Project, heading string, firstShotMS int64) (CommandResult, error) {
+	text := strings.Join(strings.Fields(heading), " ")
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, text)
+	if strings.TrimSpace(text) == "" {
+		text = p.Name
+	}
+	characters := []rune(text)
+	if len(characters) > 32 {
+		text = string(characters[:31]) + "…"
+	}
+	animation := TechTitleAnimation
+	result, err := prepareOpeningTitle(p, OpeningTitleOptions{
+		Text: text, DurationMS: int(min(2400, firstShotMS)), Animation: &animation,
+	}, true)
+	return result.CommandResult, err
+}
+
 // PrepareOpeningTitle uses an editable cue bound to the first main-layer clip.
 // The caller stages the returned command through the existing approval flow.
 func PrepareOpeningTitle(p Project, opts OpeningTitleOptions) (AssistantResult, error) {
+	return prepareOpeningTitle(p, opts, false)
+}
+
+func prepareOpeningTitle(p Project, opts OpeningTitleOptions, automatic bool) (AssistantResult, error) {
 	text := strings.TrimSpace(opts.Text)
 	if !utf8.ValidString(opts.Text) || utf8.RuneCountInString(text) < 1 || utf8.RuneCountInString(text) > 60 || strings.ContainsFunc(opts.Text, func(r rune) bool {
 		return unicode.IsControl(r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 	}) {
 		return AssistantResult{}, errors.New("请输入 1–60 个字符的单行标题")
 	}
-	if opts.DurationMS < 1000 || opts.DurationMS > 8000 {
-		return AssistantResult{}, errors.New("标题时长应为 1–8 秒")
+	minimum := 1000
+	if opts.Animation != nil && *opts.Animation == TechTitleAnimation {
+		minimum = 100
+	}
+	if opts.DurationMS < minimum || opts.DurationMS > 8000 {
+		return AssistantResult{}, fmt.Errorf("标题时长应为 %g–8 秒", float64(minimum)/1000)
 	}
 	end := float64(opts.DurationMS)
 	var opening Clip
@@ -87,7 +119,11 @@ func PrepareOpeningTitle(p Project, opts OpeningTitleOptions) (AssistantResult, 
 	if opts.CueID != "" && !foundTarget {
 		return AssistantResult{}, errors.New("找不到要编辑的片头标题")
 	}
+	wasTechTitle := isTechTitle(&style)
 	style.Animation = opts.Animation
+	if isTechTitle(&style) && !wasTechTitle {
+		style.Background, style.Color, style.FontSize = "#0d1928eb", "#e9fffa", 48
+	}
 	if err := validateCueStyle(style); err != nil {
 		return AssistantResult{}, err
 	}
@@ -102,7 +138,11 @@ func PrepareOpeningTitle(p Project, opts OpeningTitleOptions) (AssistantResult, 
 	verb := "添加"
 	command := Command{Type: "updateCue", CueID: opts.CueID, Text: &text, DurationMS: &end, Style: data}
 	if opts.CueID == "" {
-		cue := Cue{ID: id("cue"), GroupID: id("group"), Language: p.SourceLanguage, Role: "source", Text: text, ClipID: opening.ID, DurationMS: end, ManualProof: true, Origin: "manual", Quality: "source", Style: data}
+		origin := "manual"
+		if automatic {
+			origin = "auto"
+		}
+		cue := Cue{ID: id("cue"), GroupID: id("group"), Language: p.SourceLanguage, Role: "source", Text: text, ClipID: opening.ID, DurationMS: end, ManualProof: !automatic, Origin: origin, Quality: "source", Style: data}
 		command = Command{Type: "addCue", Cue: &cue}
 	} else {
 		verb = "更新"
@@ -113,7 +153,9 @@ func PrepareOpeningTitle(p Project, opts OpeningTitleOptions) (AssistantResult, 
 	}
 	report := assistantReportFor(p, result.Project, assistantReply{})
 	motion := ""
-	if opts.Animation != nil {
+	if isTechTitle(&style) {
+		motion = "，带科技线条和扫描光"
+	} else if opts.Animation != nil {
 		motion = fmt.Sprintf("，前 %.1f 秒淡入", float64(captionFadeInMS)/1000)
 	}
 	report.Summary = fmt.Sprintf("在 00:00 %s %g 秒的顶部片头标题%s。可在字幕轨继续编辑。", verb, end/1000, motion)

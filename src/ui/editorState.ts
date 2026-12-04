@@ -24,6 +24,7 @@ export interface ProductionDraft {
   voiceProvider: string;
   asrProvider: string;
   productionLanguage: string;
+  techTitle: boolean;
 }
 export const emptyProductionDraft: ProductionDraft = {
   article: "",
@@ -37,6 +38,7 @@ export const emptyProductionDraft: ProductionDraft = {
   voiceProvider: "",
   asrProvider: "",
   productionLanguage: "",
+  techTitle: false,
 };
 interface EditorState {
   conversationDrafts: Record<string, string>;

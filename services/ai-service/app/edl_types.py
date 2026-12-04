@@ -67,7 +67,7 @@ class EdlCueStyle(TypedDict):
     background: str
     position: Literal["bottom", "top", "center"]
     maxLines: int
-    animation: NotRequired[Literal["fade-in"]]
+    animation: NotRequired[Literal["fade-in", "tech-line"]]
 class EdlSubtitle(TypedDict):
     id: str
     groupId: str

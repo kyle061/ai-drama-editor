@@ -97,6 +97,7 @@ export function ProductionPage({
     voiceProvider,
     asrProvider,
     productionLanguage,
+    techTitle,
   } = draft;
   const setArticle = (article: string) => setDraft(draftKey, { article });
   const setGoal = (goal: string) => setDraft(draftKey, { goal });
@@ -341,6 +342,7 @@ export function ProductionPage({
                       voiceProviderId: voiceProvider,
                       asrProviderId: selectedASR,
                       language: productionLanguage.trim().toLowerCase(),
+                      ...(autoDeliver && techTitle ? { techTitle: true } : {}),
                     }
                   : {}),
               }
@@ -755,6 +757,19 @@ export function ProductionPage({
                   />
                 </label>
               </div>
+            )}
+            {autoDeliver && (
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={techTitle}
+                  onChange={(event) =>
+                    setDraft(draftKey, { techTitle: event.target.checked })
+                  }
+                  disabled={busy}
+                />
+                科技线条片头
+              </label>
             )}
             <p className="text-xs text-[var(--muted)]">
               {articleFlow

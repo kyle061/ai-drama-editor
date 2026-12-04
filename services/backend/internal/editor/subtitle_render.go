@@ -36,8 +36,11 @@ func validateCueStyle(style edl.EdlCueStyle) error {
 	if style.Position != "top" && style.Position != "bottom" && style.Position != "center" {
 		return errors.New("字幕位置无效")
 	}
-	if style.Animation != nil && *style.Animation != "fade-in" {
+	if style.Animation != nil && *style.Animation != "fade-in" && !isTechTitle(&style) {
 		return errors.New("暂不支持所选字幕动效")
+	}
+	if isTechTitle(&style) && style.Position != "top" {
+		return errors.New("科技线条标题需要放在顶部")
 	}
 	return nil
 }
@@ -64,6 +67,9 @@ func ApplyCaptionStyle(p Project, style edl.EdlCueStyle) (CommandResult, error) 
 				if err := json.Unmarshal(cue.Style, &previous); err != nil {
 					return CommandResult{}, err
 				}
+				if isTechTitle(&previous) {
+					continue
+				}
 				if previous.Animation != nil {
 					updated := style
 					updated.Animation = previous.Animation
@@ -74,6 +80,9 @@ func ApplyCaptionStyle(p Project, style edl.EdlCueStyle) (CommandResult, error) 
 				}
 			}
 			commands = append(commands, Command{Type: "updateCue", CueID: cue.ID, Style: cueData})
+		}
+		if len(commands) == 0 {
+			continue
 		}
 		result, err := ApplyCommands(current, commands)
 		if err != nil {
@@ -174,6 +183,12 @@ func subtitleASS(doc edl.Edl) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("字幕 %s：%w", cue.Id, err)
 		}
+		if isTechTitle(&style) {
+			fmt.Fprintf(&head, "Style: cue%d,%s,%s,%s,%s,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,5,0,0,0,1\n",
+				i, style.FontFamily, f(style.FontSize), assColor(style.Color), assColor(style.Color))
+			appendTechTitleASS(&events, i, start, stop, w, h, style, text)
+			continue
+		}
 		if style.Animation != nil {
 			text = fmt.Sprintf(`{\fad(%d,0)}%s`, captionFadeInMS, text)
 		}
@@ -186,7 +201,16 @@ func subtitleASS(doc edl.Edl) (string, error) {
 
 func subtitleFilter(doc edl.Edl, directory string) (string, error) {
 	if doc.Render.SubtitleMode == nil || *doc.Render.SubtitleMode != "burn-in" {
-		return "", nil
+		titles := []edl.EdlSubtitle{}
+		for _, cue := range doc.Subtitles {
+			if isTechTitle(cue.Style) {
+				titles = append(titles, cue)
+			}
+		}
+		if len(titles) == 0 {
+			return "", nil
+		}
+		doc.Subtitles = titles
 	}
 	text, err := subtitleASS(doc)
 	if err != nil {

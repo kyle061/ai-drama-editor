@@ -53,6 +53,7 @@ type AgentRequest struct {
 	VoiceProviderID string  `json:"voiceProviderId,omitempty"`
 	ASRProviderID   string  `json:"asrProviderId,omitempty"`
 	Language        string  `json:"language,omitempty"`
+	TechTitle       bool    `json:"techTitle,omitempty"`
 }
 type ToolInvocation struct {
 	ID         string `json:"id"`
@@ -171,13 +172,13 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 		case 3:
 			d = articleMatchingDefinition()
 		}
-		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version >= 2, MatchImages: req.Version == 3}
+		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version >= 2, MatchImages: req.Version == 3, TechTitle: req.TechTitle}
 		if req.Version != d.Version || !validArticleProduction(d, session) || !articleProductionEnabled() {
 			return Task{}, problem("workflow_input", "文章生产未启用，或自动模式、配音、转写服务与语言配置无效")
 		}
 		return e.createConfigured(create, session, "", nil, &d)
 	}
-	if req.VoiceProviderID != "" || req.ASRProviderID != "" || req.Language != "" {
+	if req.VoiceProviderID != "" || req.ASRProviderID != "" || req.Language != "" || req.TechTitle {
 		return Task{}, problem("workflow_input", "请选择文章生产流程以指定配音和转写服务")
 	}
 	return e.create(create, session)

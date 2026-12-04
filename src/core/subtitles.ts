@@ -176,7 +176,7 @@ export function applyGlossary(
 
 export function toSrt(project: Project, language?: string): string {
   const cues = project.cues
-    .filter((cue) => (language ? cue.language === language : true))
+    .filter((cue) => cue.style?.animation !== "tech-line" && (!language || cue.language === language))
     .map((cue) => ({ cue, range: cueRange(cue, project.clips) }))
     .filter(
       (item): item is { cue: Cue; range: { inMs: number; outMs: number } } =>

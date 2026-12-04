@@ -21,16 +21,17 @@ type AssemblyShot struct {
 	DurationMS  int64  `json:"durationMs"`
 }
 type AssemblyOptions struct {
-	ProjectSHA256   string         `json:"projectSha256"`
-	ProjectRevision int64          `json:"projectRevision"`
-	TaskRevision    int            `json:"taskRevision"`
-	PlanningTaskID  string         `json:"planningTaskId"`
-	VoiceAssetID    string         `json:"voiceAssetId"`
-	DurationMS      int64          `json:"durationMs"`
-	Shots           []AssemblyShot `json:"shots"`
-	articleVoice    *VoiceArtifact
-	articleMatch    *articleMatchReceipt
-	articleMatchSHA string
+	ProjectSHA256    string         `json:"projectSha256"`
+	ProjectRevision  int64          `json:"projectRevision"`
+	TaskRevision     int            `json:"taskRevision"`
+	PlanningTaskID   string         `json:"planningTaskId"`
+	VoiceAssetID     string         `json:"voiceAssetId"`
+	DurationMS       int64          `json:"durationMs"`
+	Shots            []AssemblyShot `json:"shots"`
+	articleVoice     *VoiceArtifact
+	articleMatch     *articleMatchReceipt
+	articleMatchSHA  string
+	articleTechTitle *string
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -367,6 +368,14 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		result.Project = captions.Project
 		result.Operations = append(result.Operations, captions.Operations...)
 	}
+	if options.articleTechTitle != nil {
+		title, err := editor.PrepareArticleTechTitle(result.Project, *options.articleTechTitle, req.Shots[0].DurationMS)
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+		result.Project = title.Project
+		result.Operations = append(result.Operations, title.Operations...)
+	}
 	if len(result.Operations) > 0 {
 		var parameters map[string]any
 		if err := json.Unmarshal(result.Operations[0].Parameters, &parameters); err != nil {
@@ -380,6 +389,9 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if options.articleMatch != nil {
 			source["imageMatching"] = map[string]any{"nodeId": articleMatchNode, "sha256": options.articleMatchSHA,
 				"providerId": options.articleMatch.ProviderID, "model": options.articleMatch.Model}
+		}
+		if options.articleTechTitle != nil {
+			source["openingEffect"] = editor.TechTitleAnimation
 		}
 		parameters["productionSource"] = source
 		result.Operations[0].Parameters, err = json.Marshal(parameters)

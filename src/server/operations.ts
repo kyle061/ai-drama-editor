@@ -182,8 +182,8 @@ async function applyAction(
       const options = z
         .object({
           text: z.string().trim().min(1).max(120),
-          durationMs: number.int().min(1000).max(8000),
-          animation: z.literal("fade-in").optional(),
+          durationMs: number.int().min(100).max(8000),
+          animation: z.enum(["fade-in", "tech-line"]).optional(),
           cueId: z.string().min(1).max(200).optional(),
         })
         .strict()

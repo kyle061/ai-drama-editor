@@ -87,7 +87,7 @@ export interface CueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
-  animation?: "fade-in";
+  animation?: "fade-in" | "tech-line";
 }
 
 export interface Cue {

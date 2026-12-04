@@ -441,7 +441,10 @@ export const schema = {
         },
         "animation": {
           "type": "string",
-          "const": "fade-in"
+          "enum": [
+            "fade-in",
+            "tech-line"
+          ]
         }
       },
       "required": [

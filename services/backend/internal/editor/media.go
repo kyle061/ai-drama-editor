@@ -499,6 +499,10 @@ func SRT(p Project) string {
 	}
 	rows := []row{}
 	for _, cue := range p.Cues {
+		var style edl.EdlCueStyle
+		if len(cue.Style) > 0 && json.Unmarshal(cue.Style, &style) == nil && isTechTitle(&style) {
+			continue
+		}
 		start := 0.0
 		valid := false
 		if cue.ClipID != "" {

@@ -1,4 +1,4 @@
-import type { MediaAsset, Project, AtomicOperationRecord } from "./types.js";
+import type { MediaAsset, Project, AtomicOperationRecord, CueStyle } from "./types.js";
 
 export interface AssistantInput {
   autoCut: boolean;
@@ -78,7 +78,7 @@ export interface RoughCutResult {
 export interface OpeningTitleOptions {
   text: string;
   durationMs: number;
-  animation?: "fade-in";
+  animation?: CueStyle["animation"];
   cueId?: string;
 }
 export type SceneSplitResult = Pick<Project, "clips" | "cues"> & {
