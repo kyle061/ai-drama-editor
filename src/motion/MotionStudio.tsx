@@ -645,6 +645,7 @@ export function MotionStudio() {
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
     useState<RenderProgressPayload | null>(null);
+  const renderProgressIndeterminate = renderProgress?.indeterminate ?? renderProgress?.checking;
   const [renderOutputPath, setRenderOutputPath] = useState("");
   const [renderQuality, setRenderQuality] = useState<RenderQualityReport | null>(null);
   const [renderQualityError, setRenderQualityError] = useState("");
@@ -4202,9 +4203,10 @@ export function MotionStudio() {
               {renderProgress && (
                 <div className="motion-render-progress">
                   <span>
-                    {renderProgress.stage}{renderProgress.checking ? "" : ` (${renderProgress.percent}%)`}
+                    {renderProgress.stage}
+                    {!renderProgressIndeterminate && ` (${renderProgress.percent}%)`}
                   </span>
-                  <progress value={renderProgress.checking ? undefined : renderProgress.percent} max={100} />
+                  <progress value={renderProgressIndeterminate ? undefined : renderProgress.percent} max={100} />
                 </div>
               )}
               {renderError && <p className="warning">{renderError}</p>}
@@ -4275,8 +4277,8 @@ export function MotionStudio() {
                   <Download size={14} />
                   {!qcReport.canExportSafely
                     ? "请先修复阻断质检项后再导出"
-                    : renderProgress?.checking
-                      ? "正在检查成片…"
+                    : renderProgressIndeterminate
+                      ? renderProgress.stage
                       : rendering
                         ? "正在离屏渲染与编码…"
                         : `选择保存位置并直接导出 ${exportFormat.toUpperCase()}`}

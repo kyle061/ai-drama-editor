@@ -388,6 +388,8 @@ export async function startBackend(directory: string) {
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
+        request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
       inspectExport: (path: string, spec: { durationMs: number; width: number; height: number; fps: number; targetLufs?: number }) =>
         request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/export-quality", { path, spec }, 145000),
       measurePauses: (payload: import("./motionWorkspace.js").MotionPauseRequest) =>

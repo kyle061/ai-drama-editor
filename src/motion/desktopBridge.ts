@@ -9,6 +9,7 @@ export interface RenderProgressPayload {
   percent: number;
   stage: string;
   checking?: boolean;
+  indeterminate?: boolean;
 }
 
 export interface RenderQualityReport {

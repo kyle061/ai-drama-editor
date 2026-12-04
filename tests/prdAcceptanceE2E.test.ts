@@ -610,6 +610,64 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     }
   }, 60000);
 
+  test("desktop mastering measures the whole mix and preserves the encoded video and source", async () => {
+    const backend = await startBackend(tmpRoot);
+    try {
+      const ffmpeg = resolveFfmpegPath();
+      const videoDigest = async (file: string) => (await execFileAsync(ffmpeg, [
+        "-v", "error", "-i", file, "-map", "0:v:0", "-c", "copy", "-f", "streamhash", "-hash", "sha256", "-",
+      ])).stdout.trim();
+
+      for (const targetLufs of [-16, -14]) {
+        const dir = await fsp.mkdtemp(path.join(tmpRoot, ".jingxu-export-"));
+        const mix = path.join(dir, "mix.mov");
+        const mp4 = path.join(dir, "video.mp4");
+        await execFileAsync(ffmpeg, [
+          "-v", "error", "-i", fixturePath, "-map", "0:v:0", "-map", "0:a:0",
+          "-c:v", "copy", "-af", "volume=-14dB", "-ar", "48000", "-c:a", "pcm_f32le", mix,
+        ]);
+        const original = await fsp.readFile(mix);
+        await backend.motion.masterExport(mix, targetLufs, new AbortController().signal);
+        const report = await backend.motion.inspectExport(mp4, { durationMs: 10000, width: 1080, height: 1920, fps: 30, targetLufs });
+        expect(report).toMatchObject({ decodable: true, hasAudio: true });
+        expect(Math.abs((report.audio?.integratedLufs ?? Infinity) - targetLufs)).toBeLessThan(0.5);
+        expect(report.findings.some(({ code }) => code === "loudness_target")).toBe(false);
+        expect(await videoDigest(mp4)).toBe(await videoDigest(mix));
+        expect(await fsp.readFile(mix)).toEqual(original);
+
+        const completed = await fsp.readFile(mp4);
+        await expect(backend.motion.masterExport(mix, targetLufs, new AbortController().signal)).rejects.toThrow("无法创建暂存 MP4");
+        expect(await fsp.readFile(mp4)).toEqual(completed);
+      }
+
+      for (const kind of ["silent", "transient"]) {
+        const dir = await fsp.mkdtemp(path.join(tmpRoot, ".jingxu-export-"));
+        const mix = path.join(dir, "mix.mov");
+        const signal = kind === "silent"
+          ? "anullsrc=r=48000:cl=mono"
+          : "aevalsrc=if(between(t\\,1.2\\,1.21)\\,0.98\\,0.008)*sin(2*PI*440*t):s=48000";
+        await execFileAsync(ffmpeg, [
+          "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24", "-f", "lavfi", "-i", signal,
+          "-t", "3", "-c:v", "libx264", "-c:a", "pcm_f32le", mix,
+        ]);
+        await backend.motion.masterExport(mix, -14, new AbortController().signal);
+        const output = await backend.motion.inspectExport(path.join(dir, "video.mp4"), {
+          durationMs: 3000, width: 320, height: 180, fps: 24, targetLufs: -14,
+        });
+        expect(output.decodable).toBe(true);
+        if (kind === "silent") {
+          expect(output.audio?.integratedLufs).toBeNull();
+          expect(output.findings.some(({ code }) => code === "audio_silent")).toBe(true);
+        } else {
+          expect(output.audio?.truePeakDbtp).toBeLessThan(-1);
+          expect(output.findings.some(({ code }) => code === "loudness_target")).toBe(true);
+        }
+      }
+    } finally {
+      backend.stop();
+    }
+  }, 60000);
+
   test("the desktop output inspection uses the actual file and requested output dimensions", async () => {
     const backend = await startBackend(tmpRoot);
     try {
