@@ -1,3 +1,4 @@
+import { sliceCanvasOverlay } from "./canvasOverlayClock.js";
 import {
   MIN_CLIP_DURATION_SEC,
   type AudioClip,
@@ -359,9 +360,17 @@ function rippleCutTimeline(
 
   const nextOverlays = measured
     ? timeline.canvasOverlays?.flatMap((overlay) => {
-        const start = mapTime(overlay.start);
-        const end = mapTime(overlay.end);
-        return end > start ? [{ ...overlay, start, end }] : [];
+        const parts = subtractCutRanges(overlay.start, overlay.end, cutRanges);
+        return parts.map((part, index) => {
+          const start = mapTime(part.start);
+          const end = mapTime(part.end);
+          return part.start === overlay.start && part.end === overlay.end
+            ? { ...overlay, start, end }
+            : {
+                ...sliceCanvasOverlay(overlay, part.start, start, end),
+                id: index === 0 ? overlay.id : overlay.id + "_cut" + (index + 1),
+              };
+        }).filter(({ start, end }) => end > start);
       })
     : timeline.canvasOverlays;
 
@@ -369,7 +378,7 @@ function rippleCutTimeline(
   const totalCutSec = cutRanges.reduce((acc, r) => acc + (r.end - r.start), 0);
   const maxTrackEnd = Math.max(
     measured ? MIN_CLIP_DURATION_SEC : 1,
-    ...(measured ? (nextOverlays ?? []).map((overlay) => overlay.end) : []),
+    ...(nextOverlays ?? []).map((overlay) => overlay.end),
     ...nextMotionTrack.map((c) => c.end),
     ...nextMediaTrack.map((m) => m.end),
     ...nextSubtitles.map((s) => s.end),

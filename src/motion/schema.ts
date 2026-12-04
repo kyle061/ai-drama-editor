@@ -249,6 +249,7 @@ export const LockedTracksSchema = z.object({
   media: z.boolean().default(false),
   subtitle: z.boolean().default(false),
   audio: z.boolean().default(false),
+  overlay: z.boolean().optional(),
 });
 export type LockedTracks = z.infer<typeof LockedTracksSchema>;
 
@@ -262,6 +263,8 @@ export const CanvasOverlaySchema = z.object({
   y: z.number().finite().min(0).max(100).default(22),
   scale: z.number().finite().min(0.3).max(3).default(1),
   animation: z.enum(["entrance", "hold", "exit", "loop"]).default("entrance"),
+  animationInSec: z.number().finite().optional(),
+  animationDurationSec: z.number().finite().positive().optional(),
   text: z.string().max(160).default("自由标题图层"),
   color: z.string().default("#ffffff"),
   bgColor: z.string().default("rgba(10, 132, 255, 0.24)"),
@@ -336,7 +339,7 @@ export interface TimelineIssue {
     | "missing_asset"
     | "invalid_motion_code";
   track:
-    "global" | "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks";
+    "global" | "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks" | "canvasOverlays";
   clipId?: string;
   message: string;
   suggestion: string;
@@ -527,7 +530,7 @@ export function validateTimeline(
   const seenIds = new Set<string>();
 
   const checkTrack = <T extends { id: string; start: number; end: number }>(
-    trackName: "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks",
+    trackName: Exclude<TimelineIssue["track"], "global">,
     items: T[],
     checkOverlap: boolean,
   ) => {
@@ -608,6 +611,7 @@ export function validateTimeline(
   checkTrack("mediaTrack", timeline.mediaTrack, true);
   checkTrack("subtitleTrack", timeline.subtitleTrack, false);
   checkTrack("audioTracks", timeline.audioTracks, false);
+  checkTrack("canvasOverlays", timeline.canvasOverlays ?? [], false);
 
   return {
     valid: !issues.some((issue) => issue.severity === "error"),
@@ -637,6 +641,7 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
   const audioTracks = retimeUnlockedLinkedAudio(timeline, mediaTrack);
   const maxEnd = Math.max(
     timeline.durationSec,
+    ...(timeline.canvasOverlays ?? []).map((overlay) => overlay.end),
     ...motionTrack.map((c) => c.end),
     ...mediaTrack.map((c) => c.end),
     ...timeline.subtitleTrack.map((c) => c.end),

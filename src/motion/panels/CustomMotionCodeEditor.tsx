@@ -8,10 +8,11 @@ export interface CustomMotionDraft {
 }
 
 export function CustomMotionCodeEditor({
-  id, value, onPreview, onApply,
+  id, value, disabled = false, onPreview, onApply,
 }: {
   id: string;
   value: string;
+  disabled?: boolean;
   onPreview: (id: string, draft?: CustomMotionDraft) => void;
   onApply: (draft: CustomMotionDraft) => void;
 }) {
@@ -20,7 +21,7 @@ export function CustomMotionCodeEditor({
   const [code, setCode] = useState(value);
   const error = customMotionCodeError(code);
   const changed = code !== value;
-  const canApply = changed && !error;
+  const canApply = changed && !error && !disabled;
 
   useEffect(() => {
     if (!canApply) return;

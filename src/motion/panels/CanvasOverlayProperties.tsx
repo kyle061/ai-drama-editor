@@ -1,0 +1,168 @@
+import { useState } from "react";
+import type { CanvasOverlayEdit } from "../canvasOverlayActions";
+import { MIN_CLIP_DURATION_SEC, type CanvasOverlay } from "../schema";
+import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
+import { CustomMotionCodeEditor, type CustomMotionDraft } from "./CustomMotionCodeEditor";
+
+function layerColor(value: string, fallback: string) {
+  if (/^#[a-f\d]{6}$/i.test(value)) return value;
+  const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)$/i.exec(value);
+  if (!rgb) return fallback;
+  const hex = rgb.slice(1, 4).map((part) => Math.min(255, Number(part)).toString(16).padStart(2, "0"));
+  return "#" + hex.join("");
+}
+
+function recolorBackground(previous: string, color: string) {
+  const alpha = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/i.exec(previous)?.[1];
+  if (!alpha) return color;
+  const channels = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));
+  return `rgba(${channels.join(", ")}, ${alpha})`;
+}
+
+function ClipNumberField({ label, value, min, max, step, onValue }: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: string;
+  onValue: (value: number) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        key={value}
+        defaultValue={value}
+        min={min}
+        max={max}
+        step={step}
+        onBlur={(event) => {
+          const field = event.currentTarget;
+          if (!field.checkValidity() || !Number.isFinite(field.valueAsNumber)) {
+            field.value = String(value);
+            return;
+          }
+          if (field.valueAsNumber !== value) onValue(field.valueAsNumber);
+        }}
+        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+      />
+    </label>
+  );
+}
+
+function OverlayRangeFields({ overlay, onEdit }: {
+  overlay: CanvasOverlay;
+  onEdit: (overlay: CanvasOverlay, edit: CanvasOverlayEdit) => boolean;
+}) {
+  const [start, setStart] = useState(String(Number(overlay.start.toFixed(6))));
+  const [end, setEnd] = useState(String(Number(overlay.end.toFixed(6))));
+  const [error, setError] = useState("");
+  const unchanged = start === String(Number(overlay.start.toFixed(6))) &&
+    end === String(Number(overlay.end.toFixed(6)));
+  return (
+    <form
+      className="property-grid"
+      onSubmit={(event) => {
+        event.preventDefault();
+        // Pass through the exact untouched edge from older millisecond timelines.
+        const from = start === String(Number(overlay.start.toFixed(6))) ? overlay.start : Number(start);
+        const to = end === String(Number(overlay.end.toFixed(6))) ? overlay.end : Number(end);
+        if (to - from < MIN_CLIP_DURATION_SEC - 0.000001) {
+          setError("图层至少需要 0.25 秒。");
+          return;
+        }
+        if (!onEdit(overlay, { type: "trim", start: from, end: to })) {
+          setError("请选择相隔至少 0.25 秒的不同帧边界。");
+        }
+      }}
+    >
+      <label>入点（秒）
+        <input type="number" required min="0" step="any" value={start}
+          onChange={(event) => { setStart(event.target.value); setError(""); }} />
+      </label>
+      <label>出点（秒）
+        <input type="number" required min="0" step="any" value={end}
+          onChange={(event) => { setEnd(event.target.value); setError(""); }} />
+      </label>
+      {error && <p className="warning col-span-full" role="alert">{error}</p>}
+      <button className="button small col-span-full" type="submit" disabled={unchanged}>应用时间范围</button>
+    </form>
+  );
+}
+
+export function CanvasOverlayProperties({
+  overlay, images, locked, onUpdate, onEdit, onCodePreview, onCodeApply,
+}: {
+  overlay: CanvasOverlay;
+  images: readonly WorkspaceMediaAsset[];
+  locked: boolean;
+  onUpdate: (id: string, patch: Partial<CanvasOverlay>) => void;
+  onEdit: (overlay: CanvasOverlay, edit: CanvasOverlayEdit) => boolean;
+  onCodePreview: (id: string, draft?: CustomMotionDraft) => void;
+  onCodeApply: (draft: CustomMotionDraft) => void;
+}) {
+  const name = overlay.label || overlay.text || "画布图层";
+  const availableImages = images.filter((asset) => asset.kind === "image" && !asset.missing);
+  const imageSrc = availableImages.some((asset) => asset.src === overlay.imageSrc) ? overlay.imageSrc : "";
+  return (
+    <section className="property-group" aria-label="画布图层属性">
+      <h3>{name}</h3>
+      {locked && <p className="muted text-xs">画布图层轨已锁定</p>}
+      <fieldset disabled={locked} className="grid gap-3 border-0 m-0 p-0 min-w-0 text-xs">
+        <OverlayRangeFields key={JSON.stringify([overlay.id, overlay.start, overlay.end])} overlay={overlay} onEdit={onEdit} />
+        <div className="property-grid">
+          <ClipNumberField label="水平位置（%）" value={overlay.x} min={0} max={100} step="any"
+            onValue={(x) => onUpdate(overlay.id, { x })} />
+          <ClipNumberField label="垂直位置（%）" value={overlay.y} min={0} max={100} step="any"
+            onValue={(y) => onUpdate(overlay.id, { y })} />
+          <ClipNumberField label="缩放" value={overlay.scale} min={0.3} max={3} step="any"
+            onValue={(scale) => onUpdate(overlay.id, { scale })} />
+          {overlay.type === "image" && (
+            <ClipNumberField label="图片宽度（像素）" value={overlay.widthPx ?? 240} min={40} max={1200} step="any"
+              onValue={(widthPx) => onUpdate(overlay.id, { widthPx })} />
+          )}
+          <label>文字颜色
+            <input type="color" value={layerColor(overlay.color, "#ffffff")}
+              onChange={(event) => onUpdate(overlay.id, { color: event.target.value })} />
+          </label>
+          <label>背景颜色
+            <input type="color" value={layerColor(overlay.bgColor, "#0a84ff")}
+              onChange={(event) => onUpdate(overlay.id, {
+                bgColor: recolorBackground(overlay.bgColor, event.target.value),
+              })} />
+          </label>
+        </div>
+        {overlay.type === "image" && (
+          <label className="motion-field">
+            <span>图片素材</span>
+            <select value={imageSrc} onChange={(event) => onUpdate(overlay.id, { imageSrc: event.target.value })}>
+              <option value="" disabled>选择已导入的图片</option>
+              {availableImages.map((asset) => <option value={asset.src} key={asset.id}>{asset.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="motion-field">
+          <span>{overlay.type === "image" ? "图片说明" : "图层文字"}</span>
+          <input value={overlay.text} maxLength={160} onChange={(event) => onUpdate(overlay.id, { text: event.target.value })} />
+        </label>
+        {(overlay.type !== "customCode" || !overlay.code?.trim()) && (
+          <label className="motion-field">
+            <span>动画</span>
+            <select value={overlay.animation}
+              onChange={(event) => onUpdate(overlay.id, { animation: event.target.value as CanvasOverlay["animation"] })}>
+              <option value="entrance">入场</option>
+              <option value="hold">常驻</option>
+              <option value="exit">退场</option>
+              <option value="loop">循环呼吸</option>
+            </select>
+          </label>
+        )}
+        {overlay.type === "customCode" && (
+          <CustomMotionCodeEditor key={overlay.code ?? ""} id={overlay.id} value={overlay.code ?? ""}
+            disabled={locked} onPreview={onCodePreview} onApply={onCodeApply} />
+        )}
+      </fieldset>
+    </section>
+  );
+}

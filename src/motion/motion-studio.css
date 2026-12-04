@@ -2407,3 +2407,30 @@
   color: var(--text);
   font-size: 13px;
 }
+
+.motion-timeline .timeline-layout.has-overlay-lanes {
+  overflow-y: auto;
+  align-items: flex-start;
+}
+
+.motion-timeline .has-overlay-lanes > .track-labels,
+.motion-timeline .has-overlay-lanes > .timeline-scroll {
+  min-height: 100%;
+}
+
+.motion-studio-app .motion-timeline .motion-overlay-track {
+  height: 36px;
+  --track-ink: #78dda9;
+  --track-fill: #1c382e;
+}
+
+.motion-timeline .motion-overlay-track .clip-label {
+  padding-inline: 10px;
+  height: 100%;
+}
+
+.motion-timeline .motion-overlay-track .clip-label > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

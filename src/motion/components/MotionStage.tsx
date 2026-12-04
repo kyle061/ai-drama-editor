@@ -10,6 +10,7 @@ import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
+import { canvasOverlayClock } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
 export const MotionStage = React.memo(function MotionStage({
@@ -21,6 +22,7 @@ export const MotionStage = React.memo(function MotionStage({
   playbackRate = 1,
   showSafeArea = false,
   showSubtitles = true,
+  onSelectOverlay,
   onUpdateOverlay,
 }: {
   timeline: MotionTimeline;
@@ -31,6 +33,7 @@ export const MotionStage = React.memo(function MotionStage({
   playbackRate?: number;
   showSafeArea?: boolean;
   showSubtitles?: boolean;
+  onSelectOverlay?: (overlayId: string) => void;
   onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
 }) {
   const palette = getThemePalette(timeline.theme);
@@ -39,7 +42,15 @@ export const MotionStage = React.memo(function MotionStage({
   const playPendingRef = useRef(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
-  const dragOverlayRef = useRef<{ id: string } | null>(null);
+  const [overlayDrag, setOverlayDrag] = useState<{ id: string; x: number; y: number }>();
+  const dragOverlayRef = useRef<{
+    id: string; pointerId: number; clientX: number; clientY: number;
+    x: number; y: number; position?: { x: number; y: number };
+  }>();
+  const clearOverlayDrag = () => {
+    dragOverlayRef.current = undefined;
+    setOverlayDrag(undefined);
+  };
 
   const {
     media: activeMedia,
@@ -284,19 +295,27 @@ export const MotionStage = React.memo(function MotionStage({
     <div
       ref={stageRef}
       data-motion-stage="true"
-      onPointerMove={(e) => {
-        if (!dragOverlayRef.current || !stageRef.current || !onUpdateOverlay) return;
+      onPointerMove={(event) => {
+        const drag = dragOverlayRef.current;
+        if (!drag || drag.pointerId !== event.pointerId || !stageRef.current || !onUpdateOverlay) return;
+        const dx = event.clientX - drag.clientX;
+        const dy = event.clientY - drag.clientY;
+        if (!drag.position && Math.hypot(dx, dy) < 3) return;
         const rect = stageRef.current.getBoundingClientRect();
-        const x = Math.max(4, Math.min(96, ((e.clientX - rect.left) / rect.width) * 100));
-        const y = Math.max(4, Math.min(96, ((e.clientY - rect.top) / rect.height) * 100));
-        onUpdateOverlay(dragOverlayRef.current.id, {
-          x: Number(x.toFixed(1)),
-          y: Number(y.toFixed(1)),
-        });
+        const limit = (value: number) => Number(Math.max(0, Math.min(100, value)).toFixed(1));
+        const position = { x: limit(drag.x + dx / rect.width * 100),
+          y: limit(drag.y + dy / rect.height * 100) };
+        drag.position = position;
+        setOverlayDrag({ id: drag.id, ...position });
       }}
-      onPointerUp={() => {
-        dragOverlayRef.current = null;
+      onPointerUp={(event) => {
+        const drag = dragOverlayRef.current;
+        if (drag?.pointerId !== event.pointerId) return;
+        clearOverlayDrag();
+        if (drag.position) onUpdateOverlay?.(drag.id, drag.position);
       }}
+      onPointerCancel={clearOverlayDrag}
+      onLostPointerCapture={clearOverlayDrag}
       style={{
         position: "relative",
         width: displayWidth,
@@ -356,10 +375,11 @@ export const MotionStage = React.memo(function MotionStage({
       )}
 
       {renderMotionComponent()}
-      {activeOverlays.map((ov) => {
-          const localT = Math.max(0, currentTimeSec - ov.start);
-          const dur = Math.max(0.1, ov.end - ov.start);
-          const progress = Math.min(1, localT / dur);
+      {activeOverlays.map((overlay) => {
+          const ov = overlayDrag?.id === overlay.id
+            ? { ...overlay, x: overlayDrag.x, y: overlayDrag.y } : overlay;
+          const { time: localT, duration: dur } = canvasOverlayClock(ov, currentTimeSec);
+          const progress = localT / dur;
 
           let x = ov.x;
           let y = ov.y;
@@ -394,10 +414,17 @@ export const MotionStage = React.memo(function MotionStage({
             <div
               key={ov.id}
               data-overlay-id={ov.id}
-              onPointerDown={(e) => {
-                if (!onUpdateOverlay || editingOverlayId === ov.id) return;
-                e.stopPropagation();
-                dragOverlayRef.current = { id: ov.id };
+              onPointerDown={(event) => {
+                if (event.button !== 0 || editingOverlayId === ov.id) return;
+                onSelectOverlay?.(ov.id);
+                if (!onUpdateOverlay) return;
+                event.stopPropagation();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                dragOverlayRef.current = {
+                  id: ov.id, pointerId: event.pointerId,
+                  clientX: event.clientX, clientY: event.clientY,
+                  x: ov.x, y: ov.y,
+                };
               }}
               onDoubleClick={(e) => {
                 if (!onUpdateOverlay) return;
@@ -423,7 +450,8 @@ export const MotionStage = React.memo(function MotionStage({
                 fontWeight: 680,
                 boxShadow: `0 ${8 * scaleFactor}px ${22 * scaleFactor}px rgba(0,0,0,0.36)`,
                 whiteSpace: "nowrap",
-                pointerEvents: onUpdateOverlay ? "auto" : "none",
+                pointerEvents: onSelectOverlay || onUpdateOverlay ? "auto" : "none",
+                touchAction: onUpdateOverlay ? "none" : undefined,
               }}
             >
               {ov.type === "image" && ov.imageSrc ? (

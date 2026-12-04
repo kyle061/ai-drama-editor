@@ -14,7 +14,7 @@ import { originalAudioMediaId, retimeUnlockedLinkedAudio } from "./linkedAudio.j
 export function computeTimelineDurationSec(
   timeline: Pick<
     MotionTimeline,
-    "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks"
+    "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks" | "canvasOverlays"
   >,
   floorSec = 2,
 ): number {
@@ -24,6 +24,7 @@ export function computeTimelineDurationSec(
     ...(timeline.mediaTrack || []).map((m) => m.end),
     ...(timeline.subtitleTrack || []).map((s) => s.end),
     ...(timeline.audioTracks || []).map((a) => a.end),
+    ...(timeline.canvasOverlays ?? []).map((overlay) => overlay.end),
   );
   return Number(maxEnd.toFixed(3));
 }
@@ -311,6 +312,11 @@ export function closeGapInTimeline(
     return { ok: false, error: "视频素材轨道已锁定，无法执行波纹前移，已拒绝" };
   }
 
+  const overlays = timeline.canvasOverlays ?? [];
+  if (locks?.overlay && overlays.some((overlay) => overlay.start >= gapEnd - 0.005)) {
+    return { ok: false, error: "画布图层轨已锁定，无法执行波纹前移。" };
+  }
+
   const shiftItem = <T extends { start: number; end: number }>(item: T): T =>
     item.start >= gapEnd - 0.005
       ? {
@@ -320,6 +326,7 @@ export function closeGapInTimeline(
         }
       : item;
 
+  const nextOverlays = timeline.canvasOverlays?.map(shiftItem);
   const nextMotion = timeline.motionTrack.map(shiftItem);
   const nextMedia = timeline.mediaTrack.map(shiftItem);
   const nextSubs = timeline.subtitleTrack.map((s) => {
@@ -346,6 +353,7 @@ export function closeGapInTimeline(
       mediaTrack: nextMedia,
       subtitleTrack: nextSubs,
       audioTracks: nextAudio,
+      canvasOverlays: nextOverlays,
     },
     Math.max(2, Number((timeline.durationSec - delta).toFixed(3))),
   );
@@ -371,6 +379,7 @@ export function closeGapInTimeline(
       mediaTrack: nextMedia,
       subtitleTrack: nextSubs,
       audioTracks: adjustedAudio,
+      canvasOverlays: nextOverlays,
     },
   };
 }

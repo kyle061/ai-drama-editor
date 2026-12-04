@@ -51,6 +51,7 @@ import {
   type BeatGrid,
   validateTimeline,
   type CanvasOverlay,
+  type LockedTracks,
   type MediaClip,
   type MotionClip,
   type MotionComponentType,
@@ -72,7 +73,9 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { captionWordSpans } from "./captionWords";
 import { MotionInspector } from "./MotionInspector";
-import { CustomMotionCodeEditor, type CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
+import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
+import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
+import { applyCanvasOverlayEdit, type CanvasOverlayEdit } from "./canvasOverlayActions";
 import { ProjectPackagesPanel } from "./panels/ProjectPackagesPanel";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
@@ -2009,11 +2012,17 @@ export function MotionStudio() {
   const handleAddCanvasOverlay = useCallback(
     (type: CanvasOverlay["type"]) => {
       const current = timelineRef.current;
-      if (!current) return;
-      const start = Number(Math.max(0, currentTimeRef.current).toFixed(2));
-      const end = Number(Math.min(current.durationSec, start + 3.5).toFixed(2));
+      if (!current || current.lockedTracks?.overlay) return;
+      const image = type === "image" ? mediaAssets.find((asset) => asset.kind === "image" && !asset.missing) : undefined;
+      if (type === "image" && !image) {
+        setTimelineEditError("请先导入图片，再添加图片图层。");
+        setLeftTab("media");
+        return;
+      }
+      const start = Math.round(Math.max(0, currentTimeRef.current) * current.fps) / current.fps;
+      const end = Math.max(start + 0.5, Math.min(current.durationSec, start + 3.5));
       const ov: CanvasOverlay = {
-        id: `ov_${Date.now().toString(36)}`,
+        id: "ov_" + crypto.randomUUID(),
         type,
         label:
           type === "customCode"
@@ -2024,7 +2033,7 @@ export function MotionStudio() {
                 ? "贴纸角标"
                 : "自由文字图层",
         start,
-        end: Math.max(start + 0.5, end),
+        end,
         x: 50,
         y: type === "sticker" ? 16 : 24,
         scale: 1,
@@ -2044,25 +2053,20 @@ export function MotionStudio() {
             : type === "sticker"
               ? "rgba(255, 159, 10, 0.34)"
               : "rgba(10, 132, 255, 0.28)",
-        ...(type === "image"
-          ? {
-              imageSrc:
-                mediaAssets.find((a) => a.kind === "image")?.src ||
-                "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='140'%3E%3Crect width='240' height='140' rx='18' fill='%230a84ff'/%3E%3Ctext x='120' y='78' text-anchor='middle' fill='white' font-size='22' font-family='sans-serif'%3EIMAGE LAYER%3C/text%3E%3C/svg%3E",
-              widthPx: 260,
-            }
-          : {}),
+        ...(image ? { imageSrc: image.src, widthPx: 260 } : {}),
         ...(type === "customCode" ? { code: DEFAULT_CUSTOM_MOTION_CODE } : {}),
       };
-      commitTimelineUpdater(
-        (latest) => ({
+      const added = commitTimelineUpdater(
+        (latest) => latest.lockedTracks?.overlay ? null : {
           ...latest,
-          canvasOverlays: [...(latest.canvasOverlays || []), ov],
-        }),
-        `新增${ov.label}`,
+          canvasOverlays: [...(latest.canvasOverlays ?? []), ov],
+          durationSec: Math.max(latest.durationSec, ov.end),
+        },
+        `新增${ov.label}`, true,
       );
+      if (added) setSelectedId(ov.id);
     },
-    [commitTimelineUpdater],
+    [commitTimelineUpdater, mediaAssets],
   );
 
   const [customMotionDraft, setCustomMotionDraft] = useState<CustomMotionDraft>();
@@ -2070,7 +2074,7 @@ export function MotionStudio() {
     setCustomMotionDraft((previous) => draft ?? (previous?.id === id ? undefined : previous));
   }, []);
   const stageTimeline = useMemo(() => {
-    if (!timeline || !customMotionDraft || !timeline.canvasOverlays) return timeline;
+    if (!timeline || timeline.lockedTracks?.overlay || !customMotionDraft || !timeline.canvasOverlays) return timeline;
     const item = timeline.canvasOverlays.find((overlay) => overlay.id === customMotionDraft.id);
     if (!item || (item.code ?? "") !== customMotionDraft.base) return timeline;
     return {
@@ -2084,7 +2088,7 @@ export function MotionStudio() {
     commitTimelineUpdater((latest) => {
       const overlays = latest.canvasOverlays ?? [];
       const item = overlays.find((overlay) => overlay.id === draft.id);
-      if (item?.type !== "customCode" || (item.code ?? "") !== draft.base) return null;
+      if (latest.lockedTracks?.overlay || item?.type !== "customCode" || (item.code ?? "") !== draft.base) return null;
       return {
         ...latest,
         canvasOverlays: overlays.map((overlay) =>
@@ -2095,18 +2099,35 @@ export function MotionStudio() {
 
   const handleUpdateOverlay = useCallback(
     (overlayId: string, patch: Partial<CanvasOverlay>) => {
-      commitTimelineUpdater(
-        (latest) => ({
+      commitTimelineUpdater((latest) => {
+        const overlays = latest.canvasOverlays ?? [];
+        const overlay = overlays.find(({ id }) => id === overlayId);
+        if (latest.lockedTracks?.overlay || !overlay) return null;
+        const updated = { ...overlay, ...patch };
+        if (JSON.stringify(overlay) === JSON.stringify(updated)) return null;
+        return {
           ...latest,
-          canvasOverlays: (latest.canvasOverlays || []).map((ov) =>
-            ov.id === overlayId ? { ...ov, ...patch } : ov,
-          ),
-        }),
-        `调整画布图层 ${overlayId}`,
-      );
+          canvasOverlays: overlays.map((item) => item.id === overlayId ? updated : item),
+        };
+      }, "调整画布图层", true);
     },
     [commitTimelineUpdater],
   );
+
+  const handleEditCanvasOverlay = useCallback((
+    overlay: Pick<CanvasOverlay, "id" | "start" | "end">, edit: CanvasOverlayEdit,
+  ) => {
+    const reasons = { move: "移动画布图层", trim: "裁切画布图层", split: "分割画布图层",
+      duplicate: "复制画布图层", delete: "删除画布图层" };
+    let picked = overlay.id;
+    const saved = commitTimelineUpdater((latest) => {
+      const result = applyCanvasOverlayEdit(latest, overlay, edit);
+      if (result) picked = result.selectedId;
+      return result?.timeline ?? null;
+    }, reasons[edit.type], true);
+    if (saved) setSelectedId(picked);
+    return !!saved;
+  }, [commitTimelineUpdater]);
 
   const refreshDiskProjects = useCallback(async () => {
     try {
@@ -2288,13 +2309,14 @@ export function MotionStudio() {
   );
 
   const handleToggleTrackLock = useCallback(
-    (track: "motion" | "media" | "subtitle" | "audio") => {
+    (track: keyof LockedTracks) => {
       commitTimelineUpdater((latest) => {
         const cur = latest.lockedTracks || {
           motion: false,
           media: false,
           subtitle: false,
           audio: false,
+          overlay: false,
         };
         return {
           ...latest,
@@ -2604,6 +2626,7 @@ export function MotionStudio() {
   }
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
+  const selectedOverlay = timeline.canvasOverlays?.find((overlay) => overlay.id === selectedId);
   const canSplit =
     !!selectedClip &&
     currentTime > selectedClip.start + MIN_CLIP_DURATION_SEC &&
@@ -3281,11 +3304,12 @@ export function MotionStudio() {
 
                   {/* F07/F09: Freeform Canvas Overlays & Custom frame(t) Code Layers */}
                   <div className="captions-options-box" style={{ marginTop: 10 }}>
-                    <strong style={{ fontSize: 12 }}>自由画布图层 &amp; 代码动效 (F07/F09)</strong>
+                    <strong style={{ fontSize: 12 }}>画布图层</strong>
                     <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
                       <button
                         type="button"
                         className="button subtle small"
+                        disabled={timeline.lockedTracks?.overlay}
                         onClick={() => handleAddCanvasOverlay("text")}
                       >
                         <Type size={11} /> + 自由文字
@@ -3293,6 +3317,7 @@ export function MotionStudio() {
                       <button
                         type="button"
                         className="button subtle small"
+                        disabled={timeline.lockedTracks?.overlay}
                         onClick={() => handleAddCanvasOverlay("sticker")}
                       >
                         <Sparkles size={11} /> + 贴纸角标
@@ -3300,6 +3325,7 @@ export function MotionStudio() {
                       <button
                         type="button"
                         className="button subtle small"
+                        disabled={timeline.lockedTracks?.overlay}
                         onClick={() => handleAddCanvasOverlay("image")}
                       >
                         <Layers size={11} /> + 自由图片
@@ -3307,70 +3333,29 @@ export function MotionStudio() {
                       <button
                         type="button"
                         className="button subtle small"
+                        disabled={timeline.lockedTracks?.overlay}
                         onClick={() => handleAddCanvasOverlay("customCode")}
                       >
                         <Code2 size={11} /> + frame(t) 代码层
                       </button>
                     </div>
-                    {(timeline.canvasOverlays || []).length > 0 && (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-                        {(timeline.canvasOverlays || []).map((ov) => (
-                          <div key={ov.id} className="caption-edit-card">
-                            <div className="row between" style={{ fontSize: 11 }}>
-                              <strong>{ov.label || ov.type}</strong>
-                              <button
-                                type="button"
-                                className="motion-media-del"
-                                title="移除图层"
-                                onClick={() =>
-                                  commitTimelineUpdater(
-                                    (latest) => ({
-                                      ...latest,
-                                      canvasOverlays: (latest.canvasOverlays || []).filter(
-                                        (x) => x.id !== ov.id,
-                                      ),
-                                    }),
-                                    `移除画布图层 ${ov.id}`,
-                                  )
-                                }
-                              >
-                                ×
-                              </button>
-                            </div>
-                            <div className="row" style={{ gap: 4 }}>
-                              <input
-                                type="text"
-                                value={ov.text}
-                                onChange={(e) =>
-                                  handleUpdateOverlay(ov.id, { text: e.target.value })
-                                }
-                                style={{ flex: 1, fontSize: 11 }}
-                              />
-                              <select
-                                value={ov.animation}
-                                onChange={(e) =>
-                                  handleUpdateOverlay(ov.id, {
-                                    animation: e.target.value as CanvasOverlay["animation"],
-                                  })
-                                }
-                                style={{ fontSize: 11 }}
-                              >
-                                <option value="entrance">入场</option>
-                                <option value="hold">常驻</option>
-                                <option value="exit">退场</option>
-                                <option value="loop">循环呼吸</option>
-                              </select>
-                            </div>
-                            {ov.type === "customCode" && (
-                              <CustomMotionCodeEditor
-                                key={ov.code ?? ""}
-                                id={ov.id}
-                                value={ov.code ?? ""}
-                                onPreview={previewCustomMotion}
-                                onApply={applyCustomMotion}
-                              />
-                            )}
-                          </div>
+                    {timeline.canvasOverlays && timeline.canvasOverlays.length > 0 && (
+                      <div className="grid gap-1 mt-2">
+                        {timeline.canvasOverlays.map((overlay) => (
+                          <button
+                            type="button"
+                            key={overlay.id}
+                            className="button small"
+                            aria-pressed={overlay.id === selectedId}
+                            onClick={() => {
+                              setSelectedId(overlay.id);
+                              setPlaying(false);
+                              setCurrentTime(overlay.start);
+                            }}
+                          >
+                            <Layers size={13} />
+                            <span className="truncate">{overlay.label || overlay.text || "画布图层"}</span>
+                          </button>
                         ))}
                       </div>
                     )}
@@ -3906,7 +3891,8 @@ export function MotionStudio() {
                       playing={playing}
                       playbackRate={rate}
                       showSafeArea={showSafeArea}
-                      onUpdateOverlay={handleUpdateOverlay}
+                      onSelectOverlay={setSelectedId}
+                      onUpdateOverlay={timeline.lockedTracks?.overlay ? undefined : handleUpdateOverlay}
                     />
                   </div>
 
@@ -4070,6 +4056,19 @@ export function MotionStudio() {
               revision={revision}
               selectedClip={selectedClip}
               selectedClipId={selectedId}
+              selectedOverlayId={selectedOverlay?.id}
+              overlayProperties={selectedOverlay && (
+                <CanvasOverlayProperties
+                  key={selectedOverlay.id}
+                  overlay={selectedOverlay}
+                  images={mediaAssets}
+                  locked={timeline.lockedTracks?.overlay === true}
+                  onUpdate={handleUpdateOverlay}
+                  onEdit={handleEditCanvasOverlay}
+                  onCodePreview={previewCustomMotion}
+                  onCodeApply={applyCustomMotion}
+                />
+              )}
               issues={validation.issues}
               snapshots={snapshots}
               qcReport={qcReport}
@@ -4135,6 +4134,7 @@ export function MotionStudio() {
             onTrimMedia={handleTrimMedia}
             onSplitMediaAt={handleSplitMediaAt}
             onDeleteMedia={handleDeleteMedia}
+            onEditOverlay={handleEditCanvasOverlay}
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}
             onSnapToBeats={() => void handleSnapToBeats()}

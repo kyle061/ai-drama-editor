@@ -568,6 +568,10 @@ export function previewMepBatch(
               JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
             assertUnlocked("motion", "高光波纹剪辑");
           }
+          if (draft.lockedTracks?.overlay &&
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            throw new Error("画布图层轨已锁定，无法执行波纹剪辑。");
+          }
           if (JSON.stringify(draft.subtitleTrack) !== JSON.stringify(next.subtitleTrack)) {
             assertUnlocked("subtitle", "高光波纹剪辑");
           }
@@ -622,6 +626,10 @@ export function previewMepBatch(
           if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
               JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
             assertUnlocked("motion", "去停顿与波纹衔接");
+          }
+          if (draft.lockedTracks?.overlay &&
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            throw new Error("画布图层轨已锁定，无法执行波纹剪辑。");
           }
           if (JSON.stringify(draft.subtitleTrack) !== JSON.stringify(next.subtitleTrack)) {
             assertUnlocked("subtitle", "去停顿与波纹衔接");

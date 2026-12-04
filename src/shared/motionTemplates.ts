@@ -875,6 +875,8 @@ function blankOverlay(overlay: CanvasOverlay, index: number): CanvasOverlay {
     y: overlay.y,
     scale: overlay.scale,
     animation: overlay.animation,
+    animationInSec: overlay.animationInSec,
+    animationDurationSec: overlay.animationDurationSec,
     text: overlay.type === "image" ? "替换图片" : "替换图层文字",
     color: templateColor(overlay.color, "#ffffff"),
     bgColor: templateColor(overlay.bgColor, "rgba(10, 132, 255, 0.24)"),

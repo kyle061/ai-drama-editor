@@ -3,6 +3,8 @@ import {
   type Node, type Statement, type ModuleDeclaration,
 } from "acorn";
 
+import { canvasOverlayClock } from "./canvasOverlayClock.js";
+
 export interface CustomFrameOutput {
   x: number;
   y: number;
@@ -305,12 +307,15 @@ export function evaluateCustomMotionFrame(
 }
 
 export function evaluateCustomMotionLayer(
-  overlay: FrameParams & { type: string; code?: string; start: number; end: number },
+  overlay: FrameParams & {
+    type: string; code?: string; start: number; end: number;
+    animationInSec?: number; animationDurationSec?: number;
+  },
   time: number,
 ) {
   if (overlay.type !== "customCode" || !overlay.code?.trim()) return undefined;
-  return evaluateCustomMotionFrame(overlay.code, Math.max(0, time - overlay.start),
-    Math.max(0.1, overlay.end - overlay.start), overlay);
+  const clock = canvasOverlayClock(overlay, time);
+  return evaluateCustomMotionFrame(overlay.code, clock.time, clock.duration, overlay);
 }
 
 export const DEFAULT_CUSTOM_MOTION_CODE = `const ease = 1 - Math.pow(1 - Math.min(1, progress * 2.4), 3);

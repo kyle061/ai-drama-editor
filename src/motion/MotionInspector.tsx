@@ -39,6 +39,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   revision = 1,
   selectedClip,
   selectedClipId,
+  selectedOverlayId,
+  overlayProperties,
   issues,
   snapshots,
   qcReport,
@@ -63,6 +65,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   revision?: number;
   selectedClip?: MotionClip;
   selectedClipId?: string;
+  selectedOverlayId?: string;
+  overlayProperties?: React.ReactNode;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
   qcReport?: TimelineQcReport;
@@ -114,6 +118,10 @@ export const MotionInspector = React.memo(function MotionInspector({
       setKeywordsDraft("");
     }
   }, [selectedClip]);
+
+  useEffect(() => {
+    if (selectedOverlayId) setTab("props");
+  }, [selectedOverlayId]);
 
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyText(value);
@@ -219,7 +227,7 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (!selectedClip ? (
+          (overlayProperties ?? (!selectedClip ? (
             <div className="inspector-empty">
               <Sparkles />
               <h3>选中时间线上的动效镜头</h3>
@@ -878,7 +886,7 @@ export const MotionInspector = React.memo(function MotionInspector({
                 onUpdate={onUpdateClip}
               />
             </div>
-          ))}
+          )))}
 
         {tab === "json" && (
           <div className="motion-json-tab">
