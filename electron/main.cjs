@@ -4,6 +4,7 @@ const {
   Menu,
   dialog,
   ipcMain,
+  nativeImage,
   safeStorage,
   session,
   shell,
@@ -245,7 +246,31 @@ function captionInspectionFrames(timeline, totalFrames) {
   return new Set(Array.from({ length: 32 }, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 31)]));
 }
 
-async function captureCaptionCheck(offscreen, frame) {
+// Windows can clamp a BrowserWindow to the available desktop size. Explicit
+// Chromium device metrics keep the output independent of the host display.
+async function motionFrameCapture(contents, width, height) {
+  const viewport = await contents.executeJavaScript("({width: innerWidth, height: innerHeight, scale: devicePixelRatio})");
+  const probe = (await contents.capturePage()).getSize();
+  if (viewport.width === width && viewport.height === height && viewport.scale === 1 &&
+      probe.width === width && probe.height === height) return () => contents.capturePage();
+
+  console.info(`调整离屏画布为 ${width}×${height}，窗口为 ${viewport.width}×${viewport.height}，` +
+    `设备像素比 ${viewport.scale}，实际取帧为 ${probe.width}×${probe.height}。`);
+  const devtools = contents.debugger;
+  devtools.attach("1.3");
+  await devtools.sendCommand("Emulation.setDeviceMetricsOverride", {
+    width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false,
+  });
+  return async () => {
+    const { data } = await devtools.sendCommand("Page.captureScreenshot", {
+      format: "png", fromSurface: true, captureBeyondViewport: true, optimizeForSpeed: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 },
+    });
+    return nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+  };
+}
+
+async function captureCaptionCheck(offscreen, frame, capture) {
   const contents = offscreen.webContents;
   const caption = await contents.executeJavaScript(`(async () => {
     const stage = document.querySelector('[data-motion-stage="true"]');
@@ -262,7 +287,7 @@ async function captureCaptionCheck(offscreen, frame) {
   })()`);
   if (!caption) return null;
   try {
-    const image = await contents.capturePage();
+    const image = await capture();
     const { width, height } = image.getSize();
     const scale = Math.min(1, 1080 / Math.max(width, height));
     const sample = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image;
@@ -503,6 +528,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
 
     if (offscreen) {
       await offscreen.loadURL(`${service.url}/?t=0&render=1&snapshot=1`);
+      const capture = await motionFrameCapture(offscreen.webContents, width, height);
       const snapshot = JSON.stringify(JSON.stringify(timeline));
       // Draw the same immutable snapshot used to determine dimensions and mix audio.
       await offscreen.webContents.executeJavaScript(
@@ -604,13 +630,17 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
               return loaded;
             })()`,
           );
-          const image = await offscreen.webContents.capturePage();
+          const image = await capture();
+          const dimensions = image.getSize();
+          if (dimensions.width !== width || dimensions.height !== height) {
+            throw new Error(`离屏取帧为 ${dimensions.width}×${dimensions.height}，输出需要 ${width}×${height}。`);
+          }
           png = image.toPNG();
           lastCapturedFrame = i;
           if (frameWork) frameWork.captured++;
           if (key && ready) rememberMotionFrame(key, png);
           if (checkCaption) {
-            const sample = await captureCaptionCheck(offscreen, i).catch(() => null);
+            const sample = await captureCaptionCheck(offscreen, i, capture).catch(() => null);
             if (sample) captionCaptures.push(sample);
           }
         }
@@ -646,7 +676,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
         if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
             (audioInputs.length > 0 && !quality.hasAudio) || (!includeAudio && quality.hasAudio) ||
             quality.findings.some(({ code }) => code === "duration_mismatch"))) {
-          throw new Error("成片未通过解码或输出规格检查，请查看工程后重试导出。");
+          throw new Error(`成片规格检查失败。预期 ${width}×${height}、${encodedDuration} 秒，` +
+            `实测 ${quality.width}×${quality.height}、${(quality.durationMs / 1000).toFixed(3)} 秒、` +
+            `${quality.hasAudio ? "有音轨" : "无音轨"}、${quality.decodable ? "解码通过" : "解码失败"}。`);
         }
       }
       if (!inspectOnly) {
