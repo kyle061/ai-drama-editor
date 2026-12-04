@@ -13,6 +13,8 @@ import {
 import {
   applyMepBatch,
   buildMepContextForExternalAi,
+  MEP_OPERATION_GUIDANCE,
+  normalizeModelMepBatch,
   previewMepBatch,
   undoSingleMepOp,
   type DirectorAgentRole,
@@ -1505,6 +1507,7 @@ export class MotionWorkspaceService {
             "你是 AI Motion Studio 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
             "仅返回合法 JSON 对象，不要包含解释文字或 Markdown 代码块，格式：",
             `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${payload?.agentRole || "director"}","reason":"操作原因","ops":[...]}}`,
+            MEP_OPERATION_GUIDANCE,
             "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
           ].join("\n");
           const userInput = JSON.stringify({
@@ -1524,7 +1527,7 @@ export class MotionWorkspaceService {
             summary?: string;
             batch?: unknown;
           };
-          const candidateBatch = parsed.batch ?? parsed;
+          const candidateBatch = normalizeModelMepBatch(parsed.batch ?? parsed);
           const preview = previewMepBatch(timeline, audit.revision, candidateBatch);
           if (!preview.ok) {
             return {

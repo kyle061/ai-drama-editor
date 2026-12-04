@@ -282,15 +282,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           plannedPreview = data.preview || null;
           handledByServer = true;
         } else if (res.status >= 500) {
-          throw new Error(`服务返回 ${res.status}`);
-        }
-      } catch (err) {
-        if (err instanceof Error && err.message.startsWith("服务返回")) {
-          // Preserve user's input and show clear retryable error without auto-retrying (F04)
+          const failure: { error?: unknown } | null = await res.json().catch(() => null);
+          const detail = typeof failure?.error === "string" && failure.error.trim()
+            ? failure.error
+            : `服务返回 ${res.status}`;
           setPromptInput(text);
-          setSendError({ prompt: text, message: `生成编辑方案失败（${err.message}），已保留你的输入，请点击重试。` });
+          setSendError({ prompt: text, message: `生成编辑方案失败（${detail}），已保留你的输入，请点击重试。` });
           return;
         }
+      } catch {
+        // The local planner remains available when the server endpoint cannot be reached.
       }
 
       if (!handledByServer) {

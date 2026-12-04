@@ -44,6 +44,13 @@ export const DirectorAgentRoleSchema = z.enum([
 ]);
 export type DirectorAgentRole = z.infer<typeof DirectorAgentRoleSchema>;
 
+const subtitlePatchFields = {
+  start: z.number().finite().nonnegative().optional(),
+  end: z.number().finite().positive().optional(),
+  text: z.string().min(1).optional(),
+  highlightWords: z.array(z.string()).optional(),
+};
+
 export const MepOpSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("addClip"),
@@ -102,10 +109,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("patchSubtitle"),
     id: z.string().min(1),
-    start: z.number().finite().nonnegative().optional(),
-    end: z.number().finite().positive().optional(),
-    text: z.string().min(1).optional(),
-    highlightWords: z.array(z.string()).optional(),
+    ...subtitlePatchFields,
   }),
   z.object({
     op: z.literal("removeSubtitle"),
@@ -157,6 +161,51 @@ export const MepBatchRequestSchema = z.object({
 });
 
 export type MepBatchRequest = z.infer<typeof MepBatchRequestSchema>;
+
+const modelBatchEnvelope = z.object({
+  ops: z.array(z.unknown()).min(1).max(100),
+}).passthrough();
+
+const modelSubtitleAlias = z.discriminatedUnion("op", [
+  z.object({
+    op: z.literal("update"),
+    track: z.literal("subtitleTrack"),
+    id: z.string().min(1),
+    patch: z.object(subtitlePatchFields).strict().refine(
+      (patch) => Object.values(patch).some((value) => value !== undefined),
+    ),
+  }).strict(),
+  z.object({
+    op: z.literal("add"),
+    track: z.literal("subtitleTrack"),
+    value: SubtitleCueSchema.strict(),
+  }).strict(),
+]);
+
+// Adapt known subtitle aliases only on model output. Public MEP input remains canonical.
+export function normalizeModelMepBatch(rawBatch: unknown): unknown {
+  const batch = modelBatchEnvelope.safeParse(rawBatch);
+  if (!batch.success) return rawBatch;
+  return {
+    ...batch.data,
+    ops: batch.data.ops.map((op) => {
+      const alias = modelSubtitleAlias.safeParse(op);
+      if (!alias.success) return op;
+      if (alias.data.op === "add")
+        return { op: "addSubtitle", cue: alias.data.value };
+      return { op: "patchSubtitle", id: alias.data.id, ...alias.data.patch };
+    }),
+  };
+}
+
+export const MEP_OPERATION_GUIDANCE = [
+  `可用 ops：${MepOpSchema.options.map((schema) => schema.shape.op.value).join(", ")}。`,
+  "每项使用协议指定的 op，禁止使用通用的 update/add/remove、track/patch/value 包装或 JSON Patch。",
+  '修改已有字幕示例：{"op":"patchSubtitle","id":"已有字幕ID","end":2}。可修改字段 start/end/text/highlightWords 直接写在操作对象内。',
+  '新增字幕示例：{"op":"addSubtitle","cue":{"id":"唯一的新字幕ID","start":2,"end":5,"text":"修改后的字幕","highlightWords":[]}}。',
+  '删除字幕示例：{"op":"removeSubtitle","id":"已有字幕ID"}。所有时间单位为秒，end 必须大于 start。',
+  "只改一段字幕的后半部分时，先用 patchSubtitle 缩短原字幕并保留其文案，再用 addSubtitle 新增后半段。",
+].join("\n");
 
 export interface MepChangeEntry {
   opIndex: number;
@@ -739,7 +788,7 @@ export function buildMepContextForExternalAi(
     "你是 ClipForge / MEP (Motion Edit Protocol v1.0) 代码式视频剪辑专家。",
     "请仅返回合法 JSON 对象（不要额外解释），严格遵循如下 MEP 批次格式：",
     `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明","ops":[...]}`,
-    "可用 ops：addClip, patchClip, moveClip, trimClip, splitClip, removeClip, addSubtitle, patchSubtitle, removeSubtitle, roughCut, setTheme, setCanvas, setBgm, setAudioVolume, packTracks, autoAlign。",
+    MEP_OPERATION_GUIDANCE,
     "规则：仅修改目标片段，严禁破坏前后轨道对齐；如需重新衔接请附加 {\"op\":\"packTracks\"}。",
     "",
     "当前工程安全上下文：",
