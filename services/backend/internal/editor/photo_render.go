@@ -299,7 +299,7 @@ func renderPhotoTimeline(ctx context.Context, p Project, doc edl.Edl, assets map
 				filter += "," + assClock + "," + subtitles + ",setpts=PTS-STARTPTS"
 			}
 			if _, err := run(ctx, "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-				"-loop", "1", "-framerate", fps, "-i", photo.path, "-vf", filter,
+				"-f", "image2", "-loop", "1", "-framerate", fps, "-i", photo.path, "-vf", filter,
 				"-frames:v", fmt.Sprint(shot.frames), "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
 				"-pix_fmt", "yuv420p", "-video_track_timescale", timescale, part); err != nil {
 				return true, err
