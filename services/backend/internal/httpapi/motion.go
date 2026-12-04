@@ -87,6 +87,25 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, map[string]any{"ok": true, "index": idx, "timeline": raw})
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/assets/restore", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			ID     string `json:"id"`
+			Source string `json:"source"`
+		}
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": "素材恢复请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 165*time.Second)
+		defer cancel()
+		asset, err := store.RestoreCopiedAsset(ctx, input.ID, input.Source)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"ok": true, "asset": asset})
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/assets", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]any{"assets": store.ListAssets()})
 	}))

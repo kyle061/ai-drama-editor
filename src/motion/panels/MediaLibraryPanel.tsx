@@ -10,6 +10,7 @@ import {
   Search,
   Upload,
 } from "lucide-react";
+import { getDesktopBridge } from "../desktopBridge";
 import type { MotionTimeline } from "../schema";
 import type { MotionAssetRecord } from "../../server/motionWorkspace";
 
@@ -239,6 +240,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   assets,
   importErrors,
   onAssetsAdded,
+  onAssetRelinked,
   onAddAssetToTimeline,
   onImportSrtAsset,
   onTrackObjectUrl,
@@ -254,6 +256,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   onAddAssetToTimeline: (asset: WorkspaceMediaAsset) => void;
   onImportSrtAsset: (asset: WorkspaceMediaAsset) => void;
   onTrackObjectUrl: (url: string) => void;
+  onAssetRelinked: () => void;
   onOpenDesktopImport?: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -262,6 +265,8 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   const [linkingFolder, setLinkingFolder] = useState(false);
   const [relinkId, setRelinkId] = useState<string | null>(null);
   const [relinkPath, setRelinkPath] = useState("");
+  const [relinking, setRelinking] = useState(false);
+  const desktop = getDesktopBridge();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const usedSrcs = useMemo(() => {
@@ -334,24 +339,27 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
     }
   };
 
-  const handleRelink = async (assetId: string) => {
-    if (!relinkPath.trim()) return;
+  const handleRelink = async (asset: WorkspaceMediaAsset, source?: string) => {
+    if (relinking) return;
+    setRelinking(true);
     try {
+      const filePath = source?.trim() || (await desktop?.openMediaFile())?.filePath;
+      if (!filePath) return;
       const res = await fetch("/__motion/assets/relink", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ assetId, filePath: relinkPath.trim() }),
+        body: JSON.stringify({ assetId: asset.id, filePath }),
       });
       const data = await res.json();
-      if (res.ok && data.asset) {
-        onAssetsAdded([workspaceMediaAsset(data.asset)], []);
-        setRelinkId(null);
-        setRelinkPath("");
-      } else {
-        onAssetsAdded([], [{ fileName: assetId, reason: data.error || "重新链接失败" }]);
-      }
-    } catch {
-      onAssetsAdded([], [{ fileName: assetId, reason: "重新链接请求失败" }]);
+      if (!res.ok || !data.asset) throw new Error(data.error || "素材恢复失败。");
+      onAssetsAdded([workspaceMediaAsset(data.asset)], []);
+      onAssetRelinked();
+      setRelinkId(null);
+      setRelinkPath("");
+    } catch (error) {
+      onAssetsAdded([], [{ fileName: asset.name, reason: error instanceof Error ? error.message : "素材恢复失败。" }]);
+    } finally {
+      setRelinking(false);
     }
   };
 
@@ -496,19 +504,29 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                   </span>
                   {asset.missing && (
                     <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                      {relinkId === asset.id ? (
+                      {desktop ? (
+                        <button
+                          type="button"
+                          className="button subtle small"
+                          disabled={relinking}
+                          onClick={() => void handleRelink(asset)}
+                        >
+                          <Link2 size={12} /> {asset.mode === "copy" ? "选择原文件恢复" : "选择新文件重新链接"}
+                        </button>
+                      ) : relinkId === asset.id ? (
                         <>
                           <input
                             type="text"
                             className="captions-term-input"
                             value={relinkPath}
                             onChange={(e) => setRelinkPath(e.target.value)}
-                            placeholder="输入新路径重新链接…"
+                            placeholder={asset.mode === "copy" ? "输入原文件的完整路径" : "输入新路径重新链接…"}
                           />
                           <button
                             type="button"
                             className="button primary small"
-                            onClick={() => void handleRelink(asset.id)}
+                            disabled={relinking || !relinkPath.trim()}
+                            onClick={() => void handleRelink(asset, relinkPath)}
                           >
                             确认
                           </button>
@@ -517,9 +535,12 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                         <button
                           type="button"
                           className="button subtle small"
-                          onClick={() => setRelinkId(asset.id)}
+                          onClick={() => {
+                            setRelinkPath("");
+                            setRelinkId(asset.id);
+                          }}
                         >
-                          <Link2 size={10} /> 离线 · 重新链接
+                          <Link2 size={12} /> {asset.mode === "copy" ? "恢复原素材" : "离线 · 重新链接"}
                         </button>
                       )}
                     </div>

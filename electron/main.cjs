@@ -633,6 +633,8 @@ function registerDesktopIpc() {
             "mp4",
             "mov",
             "webm",
+            "mkv",
+            "avi",
             "png",
             "jpg",
             "jpeg",

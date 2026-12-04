@@ -238,6 +238,7 @@ export function MotionStudio() {
     "media" | "templates" | "components" | "transcript" | "music"
   >("media");
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
+  const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
     setMediaAssets((previous) => {
       const byId = new Map(assets.map((asset) => [asset.id, asset]));
@@ -673,10 +674,10 @@ export function MotionStudio() {
   const [exportingCover, setExportingCover] = useState(false);
 
   const desktop = useMemo(() => getDesktopBridge(), []);
-  const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender);
+  const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender, mediaRevision);
   useMotionPreviewAudio({
     timeline, time: currentTime, playing, rate, muted, ducking: currentDucking?.plan,
-    enabled: !headlessRender && !versionSelection,
+    enabled: !headlessRender && !versionSelection, mediaRevision,
   });
   const currentTimeRef = useRef<number>(currentTime);
   currentTimeRef.current = currentTime;
@@ -3196,6 +3197,7 @@ export function MotionStudio() {
                     if (valid.length) mergeMediaAssets(valid);
                     setMediaImportErrors(errors);
                   }}
+                  onAssetRelinked={() => setMediaRevision((revision) => revision + 1)}
                   onAddAssetToTimeline={handleAddMediaAssetToTimeline}
                   onImportSrtAsset={(asset) => void handleImportSrtAsset(asset)}
                   onTrackObjectUrl={(url) => objectUrlsRef.current.push(url)}
@@ -3869,6 +3871,7 @@ export function MotionStudio() {
                 <div className="player-stage" ref={stageHostRef}>
                   <div className="motion-stage-frame">
                     <MotionStage
+                      key={mediaRevision}
                       timeline={timeline}
                       currentTimeSec={currentTime}
                       displayWidth={stageSize.w}

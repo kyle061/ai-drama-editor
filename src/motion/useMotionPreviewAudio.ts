@@ -3,7 +3,7 @@ import { duckingVoices, type DuckingPlan } from "./audioDucking";
 import { MotionAudioEngine } from "./audioEngine";
 import type { MotionTimeline } from "./schema";
 
-export function useMotionDucking(timeline: MotionTimeline | null, enabled: boolean) {
+export function useMotionDucking(timeline: MotionTimeline | null, enabled: boolean, mediaRevision = 0) {
   const request = useMemo(
     () => JSON.stringify({ voices: timeline ? duckingVoices(timeline) : [] }),
     [timeline],
@@ -32,12 +32,12 @@ export function useMotionDucking(timeline: MotionTimeline | null, enabled: boole
       clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, hasVoices, request]);
+  }, [enabled, hasVoices, request, mediaRevision]);
   return { hasVoices, result: enabled && result?.request === request ? result : undefined };
 }
 
 export function useMotionPreviewAudio({
-  timeline, time, playing, rate, muted, ducking, enabled,
+  timeline, time, playing, rate, muted, ducking, enabled, mediaRevision = 0,
 }: {
   timeline: MotionTimeline | null;
   time: number;
@@ -46,6 +46,7 @@ export function useMotionPreviewAudio({
   muted: boolean;
   ducking?: DuckingPlan;
   enabled: boolean;
+  mediaRevision?: number;
 }) {
   const audio = useRef<MotionAudioEngine | null>(null);
   const previousTime = useRef(time);
@@ -58,12 +59,12 @@ export function useMotionPreviewAudio({
       engine.dispose();
       audio.current = null;
     };
-  }, [enabled]);
+  }, [enabled, mediaRevision]);
 
   useEffect(() => {
     const sources = timeline?.motionTrack.flatMap(({ sfx }) => sfx?.src ? [sfx.src] : []);
     if (enabled && sources?.length) void audio.current?.preloadSfx([], sources);
-  }, [enabled, timeline]);
+  }, [enabled, mediaRevision, timeline]);
 
   useEffect(() => {
     const prior = previousTime.current;
@@ -78,5 +79,5 @@ export function useMotionPreviewAudio({
         audio.current.playSfx(clip.sfx.name, clip.sfx.volume ?? 0.85, muted, clip.sfx.src);
       }
     }
-  }, [ducking, enabled, muted, playing, rate, time, timeline]);
+  }, [ducking, enabled, mediaRevision, muted, playing, rate, time, timeline]);
 }

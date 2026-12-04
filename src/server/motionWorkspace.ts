@@ -638,6 +638,7 @@ const photoStoryInput = z.object({
 }).strict();
 
 export interface MotionGoBackendAdapter {
+  restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
   exportProjectPackage?(input: { id: string; projectId: string; tag: string; builtins: Record<string, string> }): Promise<{ title: string }>;
   previewProjectPackage?(id: string, signal: AbortSignal): Promise<{
     media: MotionPackageMedia[]; timeline: unknown; digest: string;
@@ -1883,6 +1884,12 @@ export class MotionWorkspaceService {
       const idx = assets.findIndex((a) => a.id === assetId);
       if (idx < 0) throw new Error(`未找到素材记录: ${assetId}`);
       const abs = path.resolve(String(newFilePath || ""));
+      if (assets[idx].mode === "copy") {
+        if (!this.goBackend?.restoreCopiedAsset) throw new Error("本机素材恢复服务未就绪。");
+        const restored = await this.goBackend.restoreCopiedAsset(assetId, abs);
+        await this.appendProvenance("import", `恢复原素材「${restored.asset.name}」`);
+        return restored;
+      }
       const ext = path.extname(abs).toLowerCase();
       if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
         throw new Error(`不支持的媒体格式: ${ext || "未知"}`);
