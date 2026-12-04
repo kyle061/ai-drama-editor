@@ -3,6 +3,8 @@ import type { MotionTimeline } from "./schema.js";
 export type ExportAspect = "original" | "9:16" | "16:9" | "1:1";
 export type ExportFit = "cover" | "contain";
 
+type RenderFrameWork = { reused: number; captured: number };
+
 export interface RenderProgressPayload {
   frame: number;
   totalFrames: number;
@@ -10,6 +12,7 @@ export interface RenderProgressPayload {
   stage: string;
   checking?: boolean;
   indeterminate?: boolean;
+  frameWork?: RenderFrameWork;
 }
 
 export interface RenderQualityReport {
@@ -57,6 +60,7 @@ export interface DesktopBridge {
     outputPath: string;
     frames: number;
     durationSec: number;
+    frameWork?: RenderFrameWork;
     quality?: RenderQualityReport;
     qualityError?: string;
   }>;
@@ -70,7 +74,8 @@ declare global {
   interface Window {
     autoStudioDesktop?: DesktopBridge;
     __setMotionTime?: (sec: number) => void;
-    __setMotionSnapshot?: (timeline: MotionTimeline) => void;
+    __setMotionSnapshot?: (timeline: MotionTimeline, reuseFrames: boolean) => Promise<void>;
+    __describeMotionFrames?: (start: number, count: number) => Array<string | null>;
     __motionReady?: boolean;
   }
 }

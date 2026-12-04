@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasOverlay, MotionTimeline } from "../schema";
+import { getMotionFrame } from "../renderFrames";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
 import { KeyPointCard } from "./KeyPointCard";
@@ -37,23 +38,12 @@ export const MotionStage = React.memo(function MotionStage({
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
   const dragOverlayRef = useRef<{ id: string } | null>(null);
 
-  const activeOverlays = useMemo(
-    () =>
-      (timeline.canvasOverlays || []).filter(
-        (ov) => currentTimeSec >= ov.start && currentTimeSec < ov.end,
-      ),
-    [timeline.canvasOverlays, currentTimeSec],
-  );
-
-  const activeMedia = timeline.mediaTrack.find(
-    (m) => currentTimeSec >= m.start && currentTimeSec < m.end,
-  );
-  const activeMotion = timeline.motionTrack.find(
-    (c) => currentTimeSec >= c.start && currentTimeSec < c.end,
-  );
-  const activeSub = timeline.subtitleTrack.find(
-    (s) => currentTimeSec >= s.start && currentTimeSec < s.end,
-  );
+  const {
+    media: activeMedia,
+    motion: activeMotion,
+    subtitle: activeSub,
+    overlays: activeOverlays,
+  } = getMotionFrame(timeline, currentTimeSec);
 
   const targetVideoTime =
     activeMedia && activeMedia.type === "video"
@@ -347,9 +337,8 @@ export const MotionStage = React.memo(function MotionStage({
         </div>
       )}
 
-      {!timeline.hideMotionLayer && renderMotionComponent()}
-      {!timeline.hideMotionLayer &&
-        activeOverlays.map((ov) => {
+      {renderMotionComponent()}
+      {activeOverlays.map((ov) => {
           const localT = Math.max(0, currentTimeSec - ov.start);
           const dur = Math.max(0.1, ov.end - ov.start);
           const progress = Math.min(1, localT / dur);

@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
 
 // Isolate package verification from an already running editor and its projects.
@@ -24,6 +25,10 @@ let service;
 let window;
 let ipcRegistered = false;
 let activeRender = null;
+// Screenshots are disposable and stay in this desktop session.
+const motionFrameCache = new Map();
+const motionFrameCacheLimit = 96 * 1024 * 1024;
+let motionFrameCacheBytes = 0;
 const primaryInstance = app.requestSingleInstanceLock();
 
 app.on("second-instance", () => {
@@ -213,6 +218,26 @@ function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, mas
   return filters.join(";\n");
 }
 
+function getCachedMotionFrame(key) {
+  const png = motionFrameCache.get(key);
+  if (png) {
+    motionFrameCache.delete(key);
+    motionFrameCache.set(key, png);
+  }
+  return png;
+}
+
+function rememberMotionFrame(key, png) {
+  if (png.length === 0 || png.length > motionFrameCacheLimit) return;
+  while (motionFrameCache.size >= 2400 || motionFrameCacheBytes + png.length > motionFrameCacheLimit) {
+    const oldest = motionFrameCache.keys().next().value;
+    motionFrameCacheBytes -= motionFrameCache.get(oldest).length;
+    motionFrameCache.delete(oldest);
+  }
+  motionFrameCache.set(key, png);
+  motionFrameCacheBytes += png.length;
+}
+
 async function renderOffscreenMp4(rawOutputPath, options = {}) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
@@ -254,6 +279,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   const encodeVideo = format !== "wav";
   const totalFrames = encodeVideo ? Math.max(1, Math.ceil(durationSec * fps)) : 0;
   const encodedDuration = (totalFrames / fps).toFixed(6);
+  const frameWork = format === "mp4" ? { reused: 0, captured: 0 } : undefined;
 
   const notify = (frame, stage, checking = false, indeterminate = checking) => {
     if (window && !window.isDestroyed()) {
@@ -264,6 +290,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         stage,
         checking,
         indeterminate,
+        frameWork,
       });
     }
   };
@@ -425,10 +452,15 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         `new Promise((resolve, reject) => {
           const deadline = Date.now() + 15000;
           let loaded = false;
-          const check = () => {
+          const check = async () => {
             if (!loaded && window.__setMotionSnapshot) {
               loaded = true;
-              window.__setMotionSnapshot(JSON.parse(${snapshot}));
+              try {
+                await window.__setMotionSnapshot(JSON.parse(${snapshot}), ${Boolean(frameWork)});
+              } catch (error) {
+                reject(error);
+                return;
+              }
             }
             if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
               requestAnimationFrame(() => requestAnimationFrame(resolve));
@@ -444,6 +476,9 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         })`,
       );
 
+      const keyBatchSize = 60;
+      let keys = [];
+      let lastCapturedFrame = -1;
       for (let i = 0; i < totalFrames; i++) {
         if (renderToken.canceled) {
           throw new Error("RENDER_CANCELED");
@@ -451,24 +486,65 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
         if (ffClosed || stdinError) {
           throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
         }
-        const t = i / fps;
-        await offscreen.webContents.executeJavaScript(
-          `window.__setMotionTime && window.__setMotionTime(${t});
-           new Promise((resolve) => {
-             requestAnimationFrame(() => {
-               const vid = document.querySelector('[data-motion-stage="true"] video');
-               if (vid && vid.seeking) {
-                 const done = () => requestAnimationFrame(resolve);
-                 const fallback = setTimeout(done, 400);
-                 vid.addEventListener('seeked', () => { clearTimeout(fallback); done(); }, { once: true });
-               } else {
-                 requestAnimationFrame(resolve);
-               }
-             });
-           })`,
-        );
-        const image = await offscreen.webContents.capturePage();
-        const png = image.toPNG();
+        const offset = i % keyBatchSize;
+        if (frameWork && offset === 0) {
+          keys = await offscreen.webContents.executeJavaScript(
+            `window.__describeMotionFrames?.(${i}, ${Math.min(totalFrames - i, keyBatchSize)}) ?? []`,
+          );
+        }
+        const signature = keys[offset];
+        const key = signature && createHash("sha256").update(signature).digest("hex");
+        let png = key && getCachedMotionFrame(key);
+        if (png) {
+          frameWork.reused++;
+        } else {
+          // Leave any previously mounted video before entering an uncached shot.
+          const skippedPreviousFrame = !key && lastCapturedFrame < i - 1;
+          const ready = await offscreen.webContents.executeJavaScript(
+            `(async () => {
+              const nextPaint = () => new Promise(requestAnimationFrame);
+              if (${skippedPreviousFrame}) {
+                window.__setMotionTime?.(${(i - 1) / fps});
+                await nextPaint();
+                await nextPaint();
+              }
+              window.__setMotionTime?.(${i / fps});
+              await nextPaint();
+              await nextPaint();
+              const stage = document.querySelector('[data-motion-stage="true"]');
+              if (!stage) return false;
+              const vid = stage.querySelector("video");
+              if (vid?.seeking) {
+                await new Promise(resolve => {
+                  const done = () => {
+                    clearTimeout(timer);
+                    vid.removeEventListener("seeked", done);
+                    resolve();
+                  };
+                  const timer = setTimeout(done, 400);
+                  vid.addEventListener("seeked", done, { once: true });
+                });
+                await nextPaint();
+              }
+              if (!${Boolean(key)}) return false;
+              let timeout;
+              const loaded = await Promise.race([
+                Promise.all([document.fonts.ready, ...Array.from(stage.querySelectorAll("img"), img => img.decode())])
+                  .then(() => true, () => false),
+                new Promise(resolve => { timeout = setTimeout(() => resolve(false), 1000); }),
+              ]);
+              clearTimeout(timeout);
+              await nextPaint();
+              return loaded;
+            })()`,
+          );
+          const image = await offscreen.webContents.capturePage();
+          png = image.toPNG();
+          lastCapturedFrame = i;
+          if (frameWork) frameWork.captured++;
+          if (key && ready) rememberMotionFrame(key, png);
+        }
+        if (renderToken.canceled) throw new Error("RENDER_CANCELED");
         await new Promise((resolve, reject) => {
           ffmpeg.stdin.write(png, (error) => error ? reject(error) : resolve());
         });
@@ -514,7 +590,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   }
 
 
-  const result = { ok: true, outputPath, frames: totalFrames, durationSec };
+  const result = { ok: true, outputPath, frames: totalFrames, durationSec, frameWork };
   if (format === "mp4" && options.inspect === true) {
     notify(totalFrames, "正在检查已编码的 MP4…", true);
     try {

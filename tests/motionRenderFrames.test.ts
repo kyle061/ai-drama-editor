@@ -1,0 +1,76 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { motionFrameSignature, prepareRenderImages } from "../src/motion/renderFrames";
+import { TimelineSchema } from "../src/motion/schema";
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("visual changes invalidate only frames where the edited layers are shown", () => {
+  vi.stubGlobal("CSS", { supports: () => true });
+  const timeline = TimelineSchema.parse({
+    title: "知识讲解",
+    durationSec: 6,
+    mediaTrack: [{ id: "photo", type: "image", src: "blob:photo", start: 0, end: 6 }],
+    motionTrack: [{
+      id: "page", component: "TitleHook", start: 0, end: 1, props: { title: "第一页" },
+    }],
+    subtitleTrack: [{ id: "line", start: 1, end: 2, text: "示例", translation: "Example" }],
+    canvasOverlays: [{
+      id: "badge", type: "image", imageSrc: "blob:badge", start: 2, end: 3, animation: "hold",
+    }],
+  });
+  const digests = new Map([["blob:photo", "photo-digest"], ["blob:badge", "badge-digest"]]);
+  const key = (time: number) => motionFrameSignature(timeline, time, digests);
+  const [page, subtitle, badge, plain] = [0.5, 1.5, 2.5, 3].map(key);
+  expect(key(0.75)).not.toBe(page);
+  expect(key(4)).toBe(plain);
+
+  timeline.subtitleTrack[0].translation = "Edited translation";
+  digests.set("blob:badge", "new-badge-digest");
+  expect(key(0.5)).toBe(page);
+  expect(key(1.5)).not.toBe(subtitle);
+  expect(key(2.5)).not.toBe(badge);
+  expect(key(3)).toBe(plain);
+  expect(key(5)).toBe(plain);
+
+  digests.set("blob:photo", "new-photo-digest");
+  expect(key(3)).not.toBe(plain);
+  timeline.mediaTrack[0].type = "video";
+  expect(key(3)).toBeNull();
+});
+
+test("only pinned still-image bytes can qualify a media frame for reuse", async () => {
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const control = Buffer.concat([Buffer.alloc(4), Buffer.from("acTL"), Buffer.alloc(4)]);
+  const animated = Buffer.concat([png.subarray(0, 8), control, png.subarray(8)]);
+  const plainSrc = "/__motion/media/plain.png";
+  const animatedSrc = "/__motion/media/animated.png";
+  const fetchImage = vi.fn((src: string) => {
+    const bytes = src === animatedSrc ? animated : png;
+    return Promise.resolve(new Response(new Uint8Array(bytes), {
+      headers: { "Content-Length": String(bytes.length) },
+    }));
+  });
+  vi.stubGlobal("fetch", fetchImage);
+  const original = TimelineSchema.parse({
+    title: "照片",
+    durationSec: 3,
+    mediaTrack: [plainSrc, animatedSrc, "https://example.invalid/other.png"].map((src, i) => ({
+      id: String(i), type: "image", src, start: i, end: i + 1,
+    })),
+  });
+  const { timeline, digests } = await prepareRenderImages(original);
+  const pinned = timeline.mediaTrack[0].src;
+  try {
+    expect(fetchImage).toHaveBeenCalledTimes(2);
+    expect(original.mediaTrack[0].src).toBe(plainSrc);
+    expect(digests.get(pinned)).toMatch(/^[a-f0-9]{64}$/);
+    expect(motionFrameSignature(timeline, 0, digests)).not.toBeNull();
+    expect(motionFrameSignature(timeline, 1, digests)).toBeNull();
+    expect(motionFrameSignature(timeline, 2, digests)).toBeNull();
+  } finally {
+    URL.revokeObjectURL(pinned);
+  }
+});

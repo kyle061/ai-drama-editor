@@ -70,6 +70,7 @@ import {
   type BgmPreset,
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
+import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { assertAudioEditAllowed, AudioTrackLockedError, createVideoOriginalAudio } from "./linkedAudio";
@@ -716,10 +717,31 @@ export function MotionStudio() {
 
   useEffect(() => {
     if (!injectedRender) return;
-    window.__setMotionSnapshot = (source) => {
-      setTimeline(TimelineSchema.parse(source));
+    window.__setMotionSnapshot = async (source, reuseFrames) => {
+      const parsed = TimelineSchema.parse(source);
+      if (!reuseFrames) {
+        delete window.__describeMotionFrames;
+        setTimeline(parsed);
+        return;
+      }
+      const { timeline: snapshot, digests } = await prepareRenderImages(parsed);
+      const namespace = JSON.stringify([
+        window.location.origin, window.innerWidth, window.innerHeight, window.devicePixelRatio,
+        snapshot.width, snapshot.height, snapshot.fps, snapshot.theme, snapshot.aspectFitMode,
+        ...Array.from(document.querySelectorAll("script[src], link[rel=stylesheet]"), (node) =>
+          node.getAttribute("src") ?? node.getAttribute("href")),
+      ]);
+      window.__describeMotionFrames = (start, count) =>
+        Array.from({ length: count }, (_, i) => {
+          const signature = motionFrameSignature(snapshot, (start + i) / snapshot.fps, digests);
+          return signature === null ? null : namespace + signature;
+        });
+      setTimeline(snapshot);
     };
-    return () => { delete window.__setMotionSnapshot; };
+    return () => {
+      delete window.__setMotionSnapshot;
+      delete window.__describeMotionFrames;
+    };
   }, [injectedRender]);
 
   useEffect(() => {
@@ -4385,6 +4407,11 @@ export function MotionStudio() {
                     {!renderProgressIndeterminate && ` (${renderProgress.percent}%)`}
                   </span>
                   <progress value={renderProgressIndeterminate ? undefined : renderProgress.percent} max={100} />
+                  {renderProgress.frameWork && (
+                    <span className="muted small">
+                      已复用 {renderProgress.frameWork.reused} 帧 · 本次绘制 {renderProgress.frameWork.captured} 帧
+                    </span>
+                  )}
                 </div>
               )}
               {renderError && <p className="warning">{renderError}</p>}
