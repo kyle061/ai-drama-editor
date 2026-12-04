@@ -34,8 +34,7 @@ import {
   History,
   ChevronDown,
 } from "lucide-react";
-import { duckingVoices, type DuckingPlan } from "./audioDucking";
-import { MotionAudioEngine } from "./audioEngine";
+import { useMotionDucking, useMotionPreviewAudio } from "./useMotionPreviewAudio";
 import {
   getDesktopBridge,
   type ExportAspect,
@@ -71,7 +70,16 @@ import {
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
-import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
+import { MotionInspector } from "./MotionInspector";
+import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
+import {
+  readVersionResponse,
+  RestoredVersionTimelineSchema,
+  SavedVersionTimelineSchema,
+  SnapshotMetaSchema,
+  type SnapshotEntry,
+  type VersionComparison,
+} from "./versions";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { assertAudioEditAllowed, AudioTrackLockedError, createVideoOriginalAudio } from "./linkedAudio";
 import { Modal } from "../ui/Modal";
@@ -642,6 +650,10 @@ export function MotionStudio() {
   };
   const [selectedId, setSelectedId] = useState("");
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
+  const [versionSelection, setVersionSelection] = useState<{ id: string; projectId: string }>();
+  const [versionError, setVersionError] = useState("");
+  const [versionBusy, setVersionBusy] = useState(false);
+  const snapshotRefreshRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<
     "synced" | "saving" | "local-only"
   >("synced");
@@ -659,37 +671,11 @@ export function MotionStudio() {
   const [exportingCover, setExportingCover] = useState(false);
 
   const desktop = useMemo(() => getDesktopBridge(), []);
-  const duckingRequest = useMemo(
-    () => JSON.stringify({ voices: timeline ? duckingVoices(timeline) : [] }),
-    [timeline],
-  );
-  const [duckingResult, setDuckingResult] = useState<{ request: string; plan?: DuckingPlan; error?: string }>();
-  const currentDucking = duckingResult?.request === duckingRequest ? duckingResult : undefined;
-  useEffect(() => {
-    if (headlessRender || duckingRequest === '{"voices":[]}') return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await fetch("/__motion/audio/ducking", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: duckingRequest,
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("暂时无法测量人声音轨");
-        const plan: DuckingPlan = await response.json();
-        if (!controller.signal.aborted) setDuckingResult({ request: duckingRequest, plan });
-      } catch {
-        if (!controller.signal.aborted) setDuckingResult({ request: duckingRequest, error: "暂时无法测量人声音轨" });
-      }
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [duckingRequest, headlessRender]);
-  const audioRef = useRef<MotionAudioEngine | null>(null);
-  const prevTimeRef = useRef<number>(currentTime);
+  const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender);
+  useMotionPreviewAudio({
+    timeline, time: currentTime, playing, rate, muted, ducking: currentDucking?.plan,
+    enabled: !headlessRender && !versionSelection,
+  });
   const currentTimeRef = useRef<number>(currentTime);
   currentTimeRef.current = currentTime;
   const timelineRef = useRef<MotionTimeline | null>(timeline);
@@ -747,49 +733,6 @@ export function MotionStudio() {
   useEffect(() => {
     window.__motionReady = Boolean(timeline);
   }, [timeline]);
-
-  // Initialize Web Audio SFX & Track sync engine
-  useEffect(() => {
-    if (headlessRender) return;
-    const engine = new MotionAudioEngine();
-    audioRef.current = engine;
-    void engine.preloadSfx(["whoosh", "pop", "ding", "tap", "swoosh"]);
-    return () => {
-      engine.dispose();
-      audioRef.current = null;
-    };
-  }, [headlessRender]);
-
-  // Trigger SFX & sync audio tracks during playback
-  useEffect(() => {
-    if (headlessRender || !timeline || !audioRef.current) return;
-    const prev = prevTimeRef.current;
-    prevTimeRef.current = currentTime;
-    audioRef.current.syncTracks(
-      timeline.audioTracks,
-      currentTime,
-      playing,
-      rate,
-      muted,
-      currentDucking?.plan,
-    );
-    if (playing && currentTime > prev && currentTime - prev < 0.3) {
-      for (const clip of timeline.motionTrack) {
-        if (!clip.sfx?.name) continue;
-        const triggerAt = Math.max(
-          0,
-          clip.start + (clip.sfx.offsetMs || 0) / 1000,
-        );
-        if (triggerAt >= prev && triggerAt < currentTime) {
-          audioRef.current.playSfx(
-            clip.sfx.name,
-            clip.sfx.volume ?? 0.85,
-            muted,
-          );
-        }
-      }
-    }
-  }, [currentTime, playing, rate, muted, timeline, headlessRender, currentDucking]);
 
   // Listen to Electron render progress & native menu commands
   useEffect(() => {
@@ -865,17 +808,20 @@ export function MotionStudio() {
     };
   }, [injectedRender]);
 
-  const refreshSnapshots = async () => {
+  const refreshSnapshots = useCallback(async () => {
+    const request = ++snapshotRefreshRef.current;
     try {
       const res = await fetch("/__motion/snapshots");
       if (res.ok) {
         const data = await res.json();
-        setSnapshots(data.snapshots || []);
+        if (request === snapshotRefreshRef.current) {
+          setSnapshots(SnapshotMetaSchema.array().parse(data.snapshots));
+        }
       }
     } catch {
       // ignore in static mode
     }
-  };
+  }, []);
 
   const refreshAuditReceipts = useCallback(async () => {
     try {
@@ -892,10 +838,16 @@ export function MotionStudio() {
 
   useEffect(() => {
     if (!headlessRender) {
-      void refreshSnapshots();
       void refreshAuditReceipts();
     }
   }, [headlessRender, refreshAuditReceipts]);
+
+  useEffect(() => {
+    if (headlessRender) return;
+    setSnapshots([]);
+    setVersionError("");
+    void refreshSnapshots();
+  }, [activeDiskProjectId, headlessRender, refreshSnapshots]);
 
   // Hot-reload polling when external CLI/Agent modifies timeline.json on disk
   useEffect(() => {
@@ -924,6 +876,7 @@ export function MotionStudio() {
             savedTimelineRef.current = parsed.data;
             setTimeline(parsed.data);
             setSyncStatus("synced");
+            void refreshSnapshots();
           }
         }
       } catch {
@@ -936,7 +889,7 @@ export function MotionStudio() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [headlessRender]);
+  }, [headlessRender, refreshSnapshots]);
 
   // Responsive stage sizing preserving exact aspect ratio
   useEffect(() => {
@@ -1042,7 +995,7 @@ export function MotionStudio() {
       saveDrainRef.current = drain();
       return saveDrainRef.current;
     },
-    [],
+    [refreshSnapshots],
   );
 
   const persistTimeline = useCallback(
@@ -1071,6 +1024,89 @@ export function MotionStudio() {
     },
     [flushPersistTimeline],
   );
+
+  const withSavedVersion = useCallback(async (action: () => Promise<void>) => {
+    if (applyingProposalRef.current) {
+      setVersionError("当前工程正在保存，请稍后重试。");
+      return;
+    }
+    applyingProposalRef.current = true;
+    setVersionBusy(true);
+    setVersionError("");
+    try {
+      const queued = pendingSaveRef.current;
+      if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+      else await saveDrainRef.current;
+      if (!activeDiskProjectId || savedTimelineRef.current !== timelineRef.current) {
+        throw new Error("等待当前工程保存后再查看版本。");
+      }
+      await action();
+    } catch (error) {
+      setVersionError(error instanceof Error ? error.message : "版本操作失败。");
+    } finally {
+      applyingProposalRef.current = false;
+      setVersionBusy(false);
+    }
+  }, [activeDiskProjectId, flushPersistTimeline]);
+
+  const handleCreateVersion = useCallback((reason: string) => withSavedVersion(async () => {
+    const saved = await readVersionResponse(
+      await fetch("/__motion/timeline"), SavedVersionTimelineSchema, "当前工程版本无法读取。",
+    );
+    const current = timelineRef.current;
+    if (!current || JSON.stringify(saved.timeline) !== JSON.stringify(TimelineSchema.parse(current))) {
+      throw new Error("当前工程已更新，请再次检查后保存版本。");
+    }
+    const response = await fetch("/__motion/snapshots", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason, projectId: activeDiskProjectId, timelineTag: saved.tag }),
+    });
+    await readVersionResponse(response, SnapshotMetaSchema, "保存版本失败。");
+    await refreshSnapshots();
+  }), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
+
+  const handleCompareVersion = (id: string) => withSavedVersion(async () => {
+    setPlaying(false);
+    setVersionSelection({ id, projectId: activeDiskProjectId });
+  });
+
+  const handleRestoreVersion = async (comparison: VersionComparison, at: number) => {
+    if (applyingProposalRef.current || saveInFlightRef.current || pendingSaveRef.current ||
+        savedTimelineRef.current !== timelineRef.current) {
+      throw new Error("当前工程正在修改，请重新打开版本对照。");
+    }
+    applyingProposalRef.current = true;
+    try {
+      const response = await fetch("/__motion/snapshots/restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(comparison.restore),
+      });
+      const { timeline: next, mtimeMs } = await readVersionResponse(
+        response, RestoredVersionTimelineSchema, "恢复版本失败。",
+      );
+      setHistory((h) => [...h.slice(-29), comparison.current]);
+      setFuture([]);
+      setExcludedCueIds([]);
+      savedTimelineRef.current = next;
+      timelineRef.current = next;
+      lastMtimeRef.current = mtimeMs;
+      setTimeline(next);
+      setCurrentTime(Math.min(at, next.durationSec));
+      setSelectedId(next.motionTrack[0]?.id || next.mediaTrack[0]?.id || "");
+      setSyncStatus("synced");
+      setVersionSelection(undefined);
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // The saved timeline remains authoritative.
+      }
+      void refreshSnapshots();
+    } finally {
+      applyingProposalRef.current = false;
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -1560,7 +1596,7 @@ export function MotionStudio() {
       if (action === "import-media") void handleImportMediaDesktop();
       else if (action === "import-subtitle") void handleImportSubtitleDesktop();
       else if (action === "save-snapshot")
-        void persistTimeline(current, "菜单快捷键保存快照", true);
+        void handleCreateVersion("菜单快捷键保存版本");
       else if (action === "export-mp4") setShowRenderModal(true);
       else if (action === "aspect-9-16")
         commitTimeline({ ...current, width: 1080, height: 1920 }, "切换 9:16");
@@ -1572,7 +1608,7 @@ export function MotionStudio() {
     headlessRender,
     handleImportMediaDesktop,
     handleImportSubtitleDesktop,
-    persistTimeline,
+    handleCreateVersion,
     commitTimeline,
   ]);
 
@@ -3500,7 +3536,7 @@ export function MotionStudio() {
                         />
                         人声自动避让
                       </label>
-                      {timeline.audioDucking !== false && duckingRequest !== '{"voices":[]}' && (
+                      {hasVoices && (
                         <details className="motion-empty-tip">
                           <summary>
                             {currentDucking?.error ?? (currentDucking?.plan
@@ -3982,45 +4018,10 @@ export function MotionStudio() {
                   "自动对齐轨道冲突",
                 )
               }
-              onCreateSnapshot={(reason) =>
-                void persistTimeline(timeline, reason, true)
-              }
-              onRestoreSnapshot={async (id) => {
-                const current = timelineRef.current;
-                try {
-                  const res = await fetch("/__motion/snapshots/restore", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ id }),
-                  });
-                  if (res.ok) {
-                    const data = await res.json();
-                    const parsed = TimelineSchema.safeParse(data.timeline);
-                    if (parsed.success) {
-                      if (current) {
-                        setHistory((h) => [...h.slice(-29), current]);
-                      }
-                      setFuture([]);
-                      setExcludedCueIds([]);
-                      timelineRef.current = parsed.data;
-                      setTimeline(parsed.data);
-                      setSelectedId(parsed.data.motionTrack[0]?.id || "");
-                      lastMtimeRef.current = data.mtimeMs || Date.now();
-                      try {
-                        localStorage.setItem(
-                          LOCAL_STORAGE_KEY,
-                          JSON.stringify(parsed.data),
-                        );
-                      } catch {
-                        // ignore
-                      }
-                      void refreshSnapshots();
-                    }
-                  }
-                } catch {
-                  // ignore
-                }
-              }}
+              onCreateSnapshot={(reason) => void handleCreateVersion(reason)}
+              onCompareSnapshot={(id) => void handleCompareVersion(id)}
+              versionBusy={versionBusy}
+              versionError={versionError}
             />
           </div>
 
@@ -4525,6 +4526,15 @@ export function MotionStudio() {
             </div>
           )}
         </Modal>
+      )}
+
+      {versionSelection && (
+        <VersionComparisonDialog
+          selection={versionSelection}
+          initialTime={currentTime}
+          onClose={() => setVersionSelection(undefined)}
+          onRestore={handleRestoreVersion}
+        />
       )}
 
       {showProjectsModal && (

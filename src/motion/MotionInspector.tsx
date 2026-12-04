@@ -6,8 +6,8 @@ import {
   Sparkles,
   AlertTriangle,
   CheckCircle2,
+  Columns2,
   History,
-  RotateCcw,
   Wrench,
   Volume2,
 } from "lucide-react";
@@ -30,13 +30,7 @@ import type {
   MepPreviewResult,
 } from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
-
-export interface SnapshotEntry {
-  id: string;
-  createdAt: string;
-  reason: string;
-  clipCount: number;
-}
+import type { SnapshotEntry } from "./versions";
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
@@ -61,7 +55,9 @@ export const MotionInspector = React.memo(function MotionInspector({
   onUpdateClip,
   onAutoAlign,
   onCreateSnapshot,
-  onRestoreSnapshot,
+  onCompareSnapshot,
+  versionBusy,
+  versionError,
 }: {
   timeline: MotionTimeline;
   revision?: number;
@@ -83,7 +79,9 @@ export const MotionInspector = React.memo(function MotionInspector({
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
-  onRestoreSnapshot: (id: string) => void;
+  onCompareSnapshot: (id: string) => void;
+  versionBusy: boolean;
+  versionError: string;
 }) {
   const [tab, setTab] = useState<InspectorTab>(
     onApplyMepBatch ? "chat" : "props",
@@ -92,6 +90,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   const [jsonError, setJsonError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [keywordsDraft, setKeywordsDraft] = useState("");
+  const [versionName, setVersionName] = useState("");
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -1038,38 +1037,54 @@ export const MotionInspector = React.memo(function MotionInspector({
 
         {tab === "snapshots" && (
           <div className="motion-snapshots-tab">
-            <div className="motion-snapshot-actions">
+            <form
+              className="motion-snapshot-actions grid gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                onCreateSnapshot(versionName.trim() || "手动保存版本");
+              }}
+            >
+              <input
+                aria-label="版本名称"
+                placeholder="版本名称"
+                maxLength={100}
+                value={versionName}
+                onChange={(event) => setVersionName(event.target.value)}
+              />
               <button
-                type="button"
+                type="submit"
                 className="button primary full"
-                onClick={() => onCreateSnapshot("手动创建工程快照")}
+                disabled={versionBusy}
               >
                 <History size={14} />
-                立即保存工程快照
+                保存当前版本
               </button>
-            </div>
+            </form>
+            {versionError && <p className="warning" role="alert">{versionError}</p>}
             {snapshots.length === 0 ? (
-              <p className="hint">
-                每次修改或自动分镜都会生成快照，点击即可无损回滚到任意版本。
-              </p>
+              <p className="hint">当前工程还没有保存的版本。</p>
             ) : (
               <ul className="motion-snapshot-list">
                 {snapshots.map((snap) => (
                   <li key={snap.id}>
-                    <div>
-                      <strong>{snap.reason}</strong>
+                    <div className="min-w-0">
+                      <strong className="block truncate" title={snap.reason}>{snap.reason}</strong>
                       <span>
-                        {new Date(snap.createdAt).toLocaleTimeString("zh-CN")} ·{" "}
-                        {snap.clipCount} 个镜头
+                        <time dateTime={snap.createdAt}>
+                          {new Date(snap.createdAt).toLocaleString("zh-CN")}
+                        </time>
+                        {!snap.projectId && " · 工作区旧版本"}
                       </span>
                     </div>
                     <button
                       type="button"
-                      className="button"
-                      onClick={() => onRestoreSnapshot(snap.id)}
+                      className="button shrink-0"
+                      aria-label={`对照 ${snap.reason}`}
+                      disabled={versionBusy}
+                      onClick={() => onCompareSnapshot(snap.id)}
                     >
-                      <RotateCcw size={13} />
-                      回滚
+                      <Columns2 size={14} />
+                      对照
                     </button>
                   </li>
                 ))}

@@ -46,4 +46,59 @@ describe("desktop MotionWorkspaceService", () => {
 
     await fsp.rm(tmp, { recursive: true, force: true });
   });
+
+  test("compares saved versions without writing and checks both sides before restore", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-versions-"));
+    try {
+      const svc = new MotionWorkspaceService(tmp, path.resolve("public/workspace/timeline.json"));
+      const original = await svc.readTimeline();
+      const projectId = (await svc.listProjects()).activeProjectId;
+      const snapshot = await svc.createCheckpoint("口播初版", { projectId, timelineTag: original.tag });
+      expect((await svc.readTimeline()).tag).toBe(original.tag);
+      expect(snapshot.projectId).toBe(projectId);
+
+      await svc.writeTimeline({ ...original.timeline, title: "第二版" });
+      const compared = await svc.compareSnapshot(snapshot.id);
+      expect(compared.saved.title).toBe(original.timeline.title);
+      expect(compared.current.title).toBe("第二版");
+      expect((await svc.readTimeline()).tag).toBe(compared.restore.timelineTag);
+
+      await svc.writeTimeline({ ...original.timeline, title: "第三版" });
+      await expect(svc.restoreSnapshot(snapshot.id, compared.restore)).rejects.toThrow("已更新");
+      const reread = await svc.compareSnapshot(snapshot.id);
+      const recordPath = path.join(svc.historyDir, snapshot.id + ".json");
+      const stored: unknown = JSON.parse(await fsp.readFile(recordPath, "utf8"));
+      await fsp.writeFile(recordPath, JSON.stringify(stored));
+      await expect(svc.restoreSnapshot(snapshot.id, reread.restore)).rejects.toThrow("已更新");
+      expect((await svc.readTimeline()).timeline.title).toBe("第三版");
+
+      const latest = await svc.compareSnapshot(snapshot.id);
+      const second = await svc.createProject("独立工程");
+      expect((await svc.listSnapshots()).map((record) => record.id)).not.toContain(snapshot.id);
+      await expect(svc.compareSnapshot(snapshot.id)).rejects.toThrow("另一个工程");
+      await expect(svc.restoreSnapshot(snapshot.id, latest.restore)).rejects.toThrow("已切换");
+      await expect(svc.createCheckpoint("错误工程", latest.restore)).rejects.toThrow("已更新");
+      expect((await svc.readTimeline()).timeline.title).toBe(second.project.title);
+
+      await svc.switchProject(projectId);
+      const toRestore = await svc.compareSnapshot(snapshot.id);
+      const restored = await svc.restoreSnapshot(snapshot.id, toRestore.restore);
+      expect(restored.timeline.title).toBe(original.timeline.title);
+      const backup = (await svc.listSnapshots()).find((item) => item.reason === "恢复「口播初版」前的版本");
+      expect(backup).toBeDefined();
+      expect((await svc.compareSnapshot(backup!.id)).saved.title).toBe("第三版");
+
+      const legacy = "v_legacy";
+      await fsp.writeFile(path.join(svc.historyDir, legacy + ".json"), JSON.stringify({
+        id: legacy, createdAt: "2026-11-17T12:00:00Z", reason: "旧工作区", clipCount: 1, timeline: original.timeline,
+      }));
+      expect((await svc.compareSnapshot(legacy)).snapshot.projectId).toBeUndefined();
+      await fsp.writeFile(path.join(svc.historyDir, "v_invalid.json"), "invalid");
+      expect((await svc.listSnapshots()).map((item) => item.id)).toContain(legacy);
+      expect((await svc.listSnapshots()).map((item) => item.id)).not.toContain("v_invalid");
+      await expect(svc.compareSnapshot("v_invalid")).rejects.toThrow("无法读取");
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
 });

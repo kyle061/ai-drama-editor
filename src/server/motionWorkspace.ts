@@ -8,6 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { TimelineSchema, type BeatGrid, type MotionClip, type MotionTimeline } from "../motion/schema.js";
+import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
   applyMepBatch,
   MepBatchRequestSchema,
@@ -247,13 +248,6 @@ async function assertResolvedPublicUrl(rawUrl: string): Promise<URL> {
     }
   }
   return parsed;
-}
-
-export interface MotionSnapshotMeta {
-  id: string;
-  createdAt: string;
-  reason: string;
-  clipCount: number;
 }
 
 function encodeWavMono16(samples: Float32Array, sampleRate = 44100): Buffer {
@@ -2711,10 +2705,11 @@ export class MotionWorkspaceService {
   }
 
   async saveSnapshot(
-    timeline: any,
+    timeline: MotionTimeline,
     reason: string,
-  ): Promise<MotionSnapshotMeta> {
+  ): Promise<SnapshotEntry> {
     await this.ensureInitialized();
+    const projectId = (await this.readProjectsIndex()).activeProjectId;
     const ts = new Date().toISOString().replace(/[:.]/g, "-");
     const suffix = crypto.randomBytes(2).toString("hex");
     const id = `v_${ts}_${suffix}`;
@@ -2722,9 +2717,8 @@ export class MotionWorkspaceService {
       id,
       createdAt: new Date().toISOString(),
       reason,
-      clipCount: Array.isArray(timeline?.motionTrack)
-        ? timeline.motionTrack.length
-        : 0,
+      clipCount: Array.isArray(timeline?.motionTrack) ? timeline.motionTrack.length : 0,
+      projectId,
       timeline,
     };
     await this.atomicWriteFile(
@@ -2748,6 +2742,7 @@ export class MotionWorkspaceService {
       createdAt: record.createdAt,
       reason: record.reason,
       clipCount: record.clipCount,
+      projectId,
     };
   }
 
@@ -2759,55 +2754,103 @@ export class MotionWorkspaceService {
         .join("; ");
       throw new Error(`时间线校验失败: ${msg}`);
     }
+    return this.enqueueWrite(async () => this.writePreparedTimeline(validated.data, reason));
+  }
+
+  private async writePreparedTimeline(next: MotionTimeline, reason: string) {
+    await this.ensureInitialized();
+    const resolved = await this.resolveTimelineAnchors(next);
+    if (fs.existsSync(this.timelinePath)) {
+      const previous = (await this.readTimeline()).timeline;
+      await this.saveSnapshot(previous, reason);
+    }
+    await this.atomicWriteFile(
+      this.timelinePath,
+      JSON.stringify(resolved, null, 2) + "\n",
+    );
+    await this.syncActiveProjectTimeline(resolved);
+    const stat = await fsp.stat(this.timelinePath);
+    return { ok: true, mtimeMs: stat.mtimeMs, timeline: resolved };
+  }
+
+  async listSnapshots(): Promise<SnapshotEntry[]> {
     return this.enqueueWrite(async () => {
-      await this.ensureInitialized();
-      const resolved = await this.resolveTimelineAnchors(validated.data);
-      if (fs.existsSync(this.timelinePath)) {
-        const prev = JSON.parse(await fsp.readFile(this.timelinePath, "utf8"));
-        await this.saveSnapshot(prev, reason);
+      const { activeProjectId } = await this.readProjectsIndex();
+      const files = (await fsp.readdir(this.historyDir))
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .reverse();
+      const snapshots: SnapshotEntry[] = [];
+      for (const file of files) {
+        try {
+          const snapshot = SnapshotMetaSchema.parse(JSON.parse(await fsp.readFile(path.join(this.historyDir, file), "utf8")));
+          if (snapshot.projectId && snapshot.projectId !== activeProjectId) continue;
+          snapshots.push(snapshot);
+          if (snapshots.length === 30) break;
+        } catch {
+          // One missing or damaged record does not interrupt the version list.
+        }
       }
-      await this.atomicWriteFile(
-        this.timelinePath,
-        JSON.stringify(resolved, null, 2) + "\n",
-      );
-      await this.syncActiveProjectTimeline(resolved);
-      const stat = await fsp.stat(this.timelinePath);
-      return { ok: true, mtimeMs: stat.mtimeMs, timeline: resolved };
+      return snapshots;
     });
   }
 
-  async listSnapshots(): Promise<MotionSnapshotMeta[]> {
-    await this.ensureInitialized();
-    const files = (await fsp.readdir(this.historyDir))
-      .filter((f) => f.endsWith(".json"))
-      .sort()
-      .reverse()
-      .slice(0, 30);
-    const list: MotionSnapshotMeta[] = [];
-    for (const file of files) {
-      const parsed = JSON.parse(
-        await fsp.readFile(path.join(this.historyDir, file), "utf8"),
-      );
-      list.push({
-        id: parsed.id,
-        createdAt: parsed.createdAt,
-        reason: parsed.reason,
-        clipCount: parsed.clipCount,
-      });
+  private async readSnapshot(id: string, projectId: string) {
+    if (!VersionIdSchema.safeParse(id).success) throw new Error("版本标识无效。");
+    const raw = await fsp.readFile(path.join(this.historyDir, `${id}.json`), "utf8").catch(() => {
+      throw new Error("保存的版本已不可用。");
+    });
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw new Error("保存的版本无法读取。");
     }
-    return list;
+    const record = SnapshotMetaSchema.extend({ timeline: TimelineSchema }).safeParse(data);
+    if (!record.success || record.data.id !== id) throw new Error("保存的版本无法读取。");
+    if (record.data.projectId && record.data.projectId !== projectId) {
+      throw new Error("此版本属于另一个工程。");
+    }
+    const { timeline, ...snapshot } = record.data;
+    return { snapshot, timeline, tag: motionTimelineTag(raw) };
   }
 
-  async restoreSnapshot(id: string) {
-    await this.ensureInitialized();
-    const safeId = String(id || "").replace(/[^a-zA-Z0-9_-]/g, "");
-    const target = path.join(this.historyDir, `${safeId}.json`);
-    const snap = JSON.parse(await fsp.readFile(target, "utf8"));
-    const saved = await this.writeTimeline(
-      snap.timeline,
-      `回滚至 ${safeId} 前自动备份`,
-    );
-    return saved;
+  async compareSnapshot(id: string): Promise<VersionComparison> {
+    return this.enqueueWrite(async () => {
+      const { activeProjectId } = await this.readProjectsIndex();
+      const current = await this.readTimeline();
+      const saved = await this.readSnapshot(id, activeProjectId);
+      return {
+        snapshot: saved.snapshot,
+        saved: saved.timeline,
+        current: TimelineSchema.parse(current.timeline),
+        restore: { id, projectId: activeProjectId, timelineTag: current.tag, snapshotTag: saved.tag },
+      };
+    });
+  }
+
+  async createCheckpoint(reason: string, expected: VersionTarget) {
+    return this.enqueueWrite(async () => {
+      const { activeProjectId } = await this.readProjectsIndex();
+      const saved = await this.readTimeline();
+      if (activeProjectId !== expected.projectId || saved.tag !== expected.timelineTag) {
+        throw new Error("当前工程已更新，请再次检查后保存版本。");
+      }
+      return this.saveSnapshot(TimelineSchema.parse(saved.timeline), reason);
+    });
+  }
+
+  async restoreSnapshot(id: string, expected?: RestoreVersion) {
+    return this.enqueueWrite(async () => {
+      const { activeProjectId } = await this.readProjectsIndex();
+      if (expected && activeProjectId !== expected.projectId) throw new Error("当前工程已切换，请重新打开版本对照。");
+      const saved = await this.readSnapshot(id, activeProjectId);
+      const current = await this.readTimeline();
+      if (expected && (current.tag !== expected.timelineTag || saved.tag !== expected.snapshotTag)) {
+        throw new Error("工程或保存版本已更新，请重新打开版本对照。");
+      }
+      return this.writePreparedTimeline(saved.timeline, `恢复「${saved.snapshot.reason}」前的版本`);
+    });
   }
 
   async importLocalMedia(filePath: string) {
@@ -3100,7 +3143,14 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/snapshots" && req.method === "GET") {
-      json({ snapshots: await this.listSnapshots() });
+      const id = url.searchParams.get("compare");
+      json(id === null ? { snapshots: await this.listSnapshots() } : await this.compareSnapshot(id));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/snapshots" && req.method === "POST") {
+      const input = CheckpointInputSchema.parse(await readBody(req));
+      json(await this.createCheckpoint(input.reason, input));
       return true;
     }
 
@@ -3109,7 +3159,10 @@ export class MotionWorkspaceService {
       req.method === "POST"
     ) {
       const body = await readBody(req);
-      json(await this.restoreSnapshot(body.id));
+      const expected = RestoreVersionSchema.safeParse(body);
+      const legacy = z.object({ id: VersionIdSchema }).strict();
+      json(expected.success ? await this.restoreSnapshot(expected.data.id, expected.data)
+        : await this.restoreSnapshot(legacy.parse(body).id));
       return true;
     }
 
