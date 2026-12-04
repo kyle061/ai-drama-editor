@@ -153,7 +153,7 @@ func validate(d Definition) error {
 	for _, n := range d.Nodes {
 		supported := kinds[n.Kind] || n.Kind == "tool"
 		timeoutLimit := 120000
-		if d.ID == articleProductionID && d.Version == 2 {
+		if d.ID == articleProductionID && (d.Version == 2 || d.Version == 3) {
 			supported = supported || n.Kind == articleAssemblyKind || n.Kind == articleExportKind
 			if n.Kind == articleExportKind {
 				timeoutLimit = articleExportTimeout
@@ -162,7 +162,7 @@ func validate(d Definition) error {
 		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || !supported || n.TimeoutMS < 100 || n.TimeoutMS > timeoutLimit {
 			return problem("workflow_input", "无效节点或未开放的执行能力")
 		}
-		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio" && n.ToolID != "plan_editor_edit") || (n.Kind != "tool" && n.ToolID != "") {
+		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio" && n.ToolID != "plan_editor_edit" && !(d.ID == articleProductionID && d.Version == 3 && n.ToolID == articleMatchTool)) || (n.Kind != "tool" && n.ToolID != "") {
 			return problem("workflow_input", "工具未登记或节点配置无效")
 		}
 		if _, ok := index[n.ID]; ok {

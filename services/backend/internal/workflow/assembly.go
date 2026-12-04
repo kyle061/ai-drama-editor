@@ -29,6 +29,8 @@ type AssemblyOptions struct {
 	DurationMS      int64          `json:"durationMs"`
 	Shots           []AssemblyShot `json:"shots"`
 	articleVoice    *VoiceArtifact
+	articleMatch    *articleMatchReceipt
+	articleMatchSHA string
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -62,7 +64,7 @@ func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID 
 		return empty, options, transcript, err
 	}
 	if task.ProjectID == projectID && validArticleProduction(task.Workflow, task.Input.Agent) {
-		return e.articleAssemblyContext(task, nodeID, automatic)
+		return e.articleAssemblyContext(ctx, task, nodeID, automatic)
 	}
 	if automatic || task.ProjectID != projectID || !validVoiceSource(task.Input.Agent) {
 		return fail("字幕任务来源")
@@ -240,7 +242,16 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	if req.Revision != options.TaskRevision || req.ProjectSHA256 != options.ProjectSHA256 {
 		return editor.CommandResult{}, problem("workflow_conflict", "任务或工程已变化，请刷新组合设置后重新预览")
 	}
-	if req.UseImageOrder {
+	if options.articleMatch != nil {
+		if len(req.Shots) != 0 || !req.UseImageOrder {
+			return editor.CommandResult{}, problem("workflow_input", "自动选图只能使用已保存的匹配结果")
+		}
+		req.Shots = make([]AssemblySelection, len(options.Shots))
+		for i, shot := range options.Shots {
+			req.Shots[i] = AssemblySelection{SegmentID: shot.SegmentID,
+				AssetID: options.articleMatch.Result.Matches[i].AssetID, DurationMS: shot.DurationMS}
+		}
+	} else if req.UseImageOrder {
 		if options.articleVoice == nil || len(req.Shots) != 0 {
 			return editor.CommandResult{}, problem("workflow_input", "按素材顺序编排仅用于文章任务")
 		}
@@ -295,6 +306,13 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	}
 	commands := []editor.Command{}
 	hasVoiceCues := false
+	if options.articleMatch != nil {
+		// The automatic job may recompose analyzed pictures. Unused photos
+		// remain registered in the library and can be restored with one undo.
+		for _, frame := range options.articleMatch.Evidence.Frames {
+			selected[frame.AssetID] = true
+		}
+	}
 	for _, clip := range p.Clips {
 		if clip.Track != "video" {
 			if clip.TimelineInMS+clip.Duration() > float64(total)+1 {
@@ -358,7 +376,12 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if options.articleVoice != nil {
 			timing = "proportional-plan"
 		}
-		parameters["productionSource"] = map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": timing, "useImageOrder": req.UseImageOrder}
+		source := map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": timing, "useImageOrder": req.UseImageOrder && options.articleMatch == nil}
+		if options.articleMatch != nil {
+			source["imageMatching"] = map[string]any{"nodeId": articleMatchNode, "sha256": options.articleMatchSHA,
+				"providerId": options.articleMatch.ProviderID, "model": options.articleMatch.Model}
+		}
+		parameters["productionSource"] = source
 		result.Operations[0].Parameters, err = json.Marshal(parameters)
 		if err != nil {
 			return editor.CommandResult{}, err

@@ -159,7 +159,8 @@ export function ProductionPage({
         .find((job) => job.articleExport?.taskId === task?.id)
     : undefined;
   const articleFlow = template?.id === "article-production";
-  const autoDeliver = articleFlow && template.version === 2;
+  const autoDeliver = articleFlow && template.version >= 2;
+  const matchImages = articleFlow && template.version === 3;
   const imagesReady = project?.assets.some(
     (asset) => asset.kind === "image" && asset.status === "ready",
   );
@@ -183,6 +184,8 @@ export function ProductionPage({
           grants.audio && ["openai", "compatible", "local"].includes(p.kind)
         );
       if (!grants.text) return false;
+      if (retryTool === "match_article_images")
+        return grants.frames && p.kind !== "video" && p.kind !== "deepseek";
       if (
         articleTask
           ? retryTool === "generate_voice"
@@ -235,6 +238,16 @@ export function ProductionPage({
       (providerConfig.supportsImageGeneration &&
         ["openai", "compatible", "local"].includes(providerConfig.kind)))
   );
+  const visualReady =
+    !matchImages ||
+    !!(
+      bootstrap.data &&
+      providerConfig &&
+      providerConfig.kind !== "deepseek" &&
+      providerConfig.kind !== "video" &&
+      providerPermissions(bootstrap.data.settings.dataScope, selectedProvider)
+        .frames
+    );
   const speechProviders = (bootstrap.data?.settings.providers || []).filter(
     (p) =>
       p.enabled &&
@@ -277,6 +290,9 @@ export function ProductionPage({
   const startIssue =
     baselineIssue ||
     (autoDeliver && !imagesReady ? "请先导入用于成片的 PNG/JPEG 图片。" : "") ||
+    (!visualReady
+      ? "请在 AI 设置中选择支持图片输入的模型，并开启画面发送授权。"
+      : "") ||
     (articleFlow
       ? !canSend(voiceProvider, "text") ||
         !speechProviders.find((p) => p.id === voiceProvider)?.supportsSpeech
@@ -479,9 +495,11 @@ export function ProductionPage({
             </h2>
             <p className="text-sm text-[var(--muted)]">
               {articleFlow
-                ? autoDeliver
-                  ? "脚本 → 分镜 → 配音与字幕 → 可编辑时间线 → MP4 与检查报告"
-                  : "脚本 → 分镜 → 配音 → 时间戳字幕"
+                ? matchImages
+                  ? "脚本 → 分镜 → AI 选图 → 配音与字幕 → MP4 与检查报告"
+                  : autoDeliver
+                    ? "脚本 → 分镜 → 配音与字幕 → 可编辑时间线 → MP4 与检查报告"
+                    : "脚本 → 分镜 → 配音 → 时间戳字幕"
                 : usesImage
                   ? "描述 → 可用模型核对 → 生成 PNG → 解码校验 → 保存素材"
                   : usesVoice
@@ -740,9 +758,11 @@ export function ProductionPage({
             )}
             <p className="text-xs text-[var(--muted)]">
               {articleFlow
-                ? autoDeliver
-                  ? "按工程图片顺序编排。配音、字幕、入轨、导出和检查会依次执行。"
-                  : "配音使用已校验的脚本。任务完成后可用工程里的图片组合时间线。"
+                ? matchImages
+                  ? "最多向策划模型发送 8 张工程图片的压缩预览。模型按可见内容为每段分镜选图，未选图片保留在素材库。"
+                  : autoDeliver
+                    ? "按工程图片顺序编排。配音、字幕、入轨、导出和检查会依次执行。"
+                    : "配音使用已校验的脚本。任务完成后可用工程里的图片组合时间线。"
                 : usesImage
                   ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
                   : usesVoice
@@ -759,7 +779,7 @@ export function ProductionPage({
           {startIssue && (
             <div className="production-start-help">
               <p role="status">{startIssue}</p>
-              {usesModels && !modelReady && (
+              {usesModels && (!modelReady || !visualReady) && (
                 <button
                   className="button"
                   disabled={busy}
@@ -1188,7 +1208,15 @@ export function ProductionPage({
                           />
                         )}
                       {s.output !== undefined &&
+                        n.toolId === "match_article_images" && (
+                          <ArticleImageMatches
+                            output={s.output}
+                            project={project}
+                          />
+                        )}
+                      {s.output !== undefined &&
                         n.kind === "tool" &&
+                        n.toolId !== "match_article_images" &&
                         n.toolId !== "generate_voice" &&
                         n.toolId !== "transcribe_audio" &&
                         n.toolId !== "generate_image" && (
@@ -1458,6 +1486,44 @@ function SceneResult({
       <p className="text-xs leading-6 text-[var(--muted)]">
         {typeof report.scope === "string" ? report.scope : ""}
       </p>
+    </div>
+  );
+}
+
+function ArticleImageMatches({
+  output,
+  project,
+}: {
+  output: unknown;
+  project: Project | null;
+}) {
+  const receipt = output as {
+    model?: string;
+    result?: {
+      matches?: { segmentId: string; assetId: string; reason: string }[];
+    };
+    evidence?: { frames?: unknown[] };
+  };
+  if (!Array.isArray(receipt?.result?.matches)) return null;
+  return (
+    <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-4 text-sm">
+      <p className="font-semibold">
+        已比较 {receipt.evidence?.frames?.length || 0} 张图片 · {receipt.model}
+      </p>
+      <ol className="space-y-2">
+        {receipt.result.matches.map((match, index) => (
+          <li key={match.segmentId}>
+            <strong>
+              分镜 {index + 1} ·{" "}
+              {project?.assets.find((asset) => asset.id === match.assetId)
+                ?.name || match.assetId}
+            </strong>
+            <p className="mt-1 break-words text-xs text-[var(--muted)]">
+              {match.reason}
+            </p>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

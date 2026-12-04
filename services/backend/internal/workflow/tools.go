@@ -120,13 +120,18 @@ func toolRegistry() (map[string]Tool, error) {
 		return nil, err
 	}
 	out[edit.ID] = edit
+	match, err := articleMatchingTool()
+	if err != nil {
+		return nil, err
+	}
+	out[match.ID] = match
 	return out, nil
 }
 func (e *Engine) Tools() []Tool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	out := []Tool{}
-	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image", "transcribe_audio", "plan_editor_edit"} {
+	for _, id := range []string{"generate_script", "generate_storyboard", "generate_voice", "generate_publish_copy", "generate_image", "transcribe_audio", "plan_editor_edit", articleMatchTool} {
 		out = append(out, e.tools[id])
 	}
 	return out
@@ -160,10 +165,13 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 	create := CreateRequest{req.ProjectID, req.WorkflowID, req.Version, req.RequestID}
 	if req.WorkflowID == articleProductionID {
 		d := articleProductionDefinition()
-		if req.Version == 2 {
+		switch req.Version {
+		case 2:
 			d = articleDeliveryDefinition()
+		case 3:
+			d = articleMatchingDefinition()
 		}
-		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version == 2}
+		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version >= 2, MatchImages: req.Version == 3}
 		if req.Version != d.Version || !validArticleProduction(d, session) || !articleProductionEnabled() {
 			return Task{}, problem("workflow_input", "文章生产未启用，或自动模式、配音、转写服务与语言配置无效")
 		}
@@ -207,18 +215,38 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if session.Production != nil {
 		provider = session.productionProvider(node)
 	}
+	var reviewedPlan map[string]json.RawMessage
+	if tool.ID == articleMatchTool || tool.ID == "generate_voice" && session.Production != nil {
+		var review struct {
+			Approved bool                       `json:"approved"`
+			Checks   map[string]json.RawMessage `json:"checks"`
+		}
+		if json.Unmarshal(deps["review-plan"], &review) != nil || !review.Approved {
+			return nil, errors.New("脚本与分镜尚未通过自动校验")
+		}
+		reviewedPlan = review.Checks
+	}
+	var matchShots []articleMatchShot
+	var matchFrames []articleMatchFrame
+	if tool.ID == articleMatchTool {
+		if session.Production == nil || !session.Production.MatchImages {
+			return nil, errors.New("文章选图任务未获授权")
+		}
+		matchShots, err = articleMatchShots(reviewedPlan["storyboard"])
+		if err != nil {
+			return nil, err
+		}
+		matchFrames, err = articleMatchFrames(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		params = map[string]any{"projectId": p.ID, "shots": matchShots, "frames": matchFrames}
+	}
 	var asset editor.Asset
 	if tool.ID == "generate_voice" {
 		text := session.Article
 		if session.Production != nil {
-			var review struct {
-				Approved bool                       `json:"approved"`
-				Checks   map[string]json.RawMessage `json:"checks"`
-			}
-			if json.Unmarshal(deps["review-plan"], &review) != nil || !review.Approved {
-				return nil, errors.New("脚本与分镜尚未通过自动校验")
-			}
-			script, err := checkedArticleScript(review.Checks["script"])
+			script, err := checkedArticleScript(reviewedPlan["script"])
 			if err != nil {
 				return nil, err
 			}
@@ -288,6 +316,11 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	var value any
 	if json.Unmarshal(data, &value) != nil || tool.output.Validate(value) != nil {
 		return data, errors.New("模型结果不符合工具输出 Schema；已保留回执，请人工检查后选择是否重试")
+	}
+	if tool.ID == articleMatchTool {
+		if _, err := readArticleMatch(data, matchShots, matchFrames); err != nil {
+			return data, err
+		}
 	}
 	if session.Production != nil {
 		if reply, ok := value.(map[string]any); !ok || reply["providerId"] != provider {

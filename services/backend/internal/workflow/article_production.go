@@ -26,6 +26,7 @@ type ArticleProduction struct {
 	ASRProviderID   string            `json:"asrProviderId"`
 	Language        string            `json:"language"`
 	AutoDeliver     bool              `json:"autoDeliver,omitempty"`
+	MatchImages     bool              `json:"matchImages,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
@@ -58,6 +59,26 @@ func articleDeliveryDefinition() Definition {
 	return d
 }
 
+func articleMatchingDefinition() Definition {
+	d := articleDeliveryDefinition()
+	d.Version, d.Name = 3, "文章到成片 · AI 选图"
+	d.Description = "按分镜内容匹配工程图片，自动完成配音、字幕、剪辑、导出与检查。"
+	nodes := make([]Node, 0, len(d.Nodes)+1)
+	for _, node := range d.Nodes {
+		switch node.ID {
+		case "voice":
+			nodes = append(nodes, Node{ID: articleMatchNode, Label: "按分镜选择图片", Kind: "tool",
+				ToolID: articleMatchTool, Needs: []string{"review-plan"}, TimeoutMS: 120000})
+			node.Needs = append(node.Needs, articleMatchNode)
+		case "review-media":
+			node.Needs = append(node.Needs, articleMatchNode)
+		}
+		nodes = append(nodes, node)
+	}
+	d.Nodes = nodes
+	return d
+}
+
 func validArticleProduction(d Definition, s *AgentSession) bool {
 	if s == nil || s.Production == nil || s.Mode != "auto" || s.ScriptSource != nil || s.VoiceSource != nil ||
 		!voiceID.MatchString(s.Voice) || !(s.Speed >= .25 && s.Speed <= 4) {
@@ -70,7 +91,7 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 	}
 	for stage, provider := range p.Overrides {
 		switch stage {
-		case "script", "storyboard", "voice", "transcript":
+		case "script", "storyboard", "voice", "transcript", articleMatchNode:
 		default:
 			return false
 		}
@@ -79,7 +100,12 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		}
 	}
 	definition := articleProductionDefinition()
-	if p.AutoDeliver {
+	if p.MatchImages {
+		if !p.AutoDeliver {
+			return false
+		}
+		definition = articleMatchingDefinition()
+	} else if p.AutoDeliver {
 		definition = articleDeliveryDefinition()
 	}
 	saved, _ := json.Marshal(d)
@@ -218,7 +244,7 @@ func validateArticleTool(toolID string, data json.RawMessage, deps map[string]js
 	return nil
 }
 
-func (e *Engine) articleAssemblyContext(task Task, nodeID string, automatic bool) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
+func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID string, automatic bool) (editor.Project, AssemblyOptions, transcriptReceipt, error) {
 	var options AssemblyOptions
 	var transcript transcriptReceipt
 	var p editor.Project
@@ -275,6 +301,27 @@ func (e *Engine) articleAssemblyContext(task Task, nodeID string, automatic bool
 		return p, options, transcript, err
 	}
 	audio.Close()
+	var match *articleMatchReceipt
+	var matchSHA string
+	if automatic && task.Input.Agent.Production.MatchImages {
+		raw, err := receipt(task, articleMatchNode, articleMatchTool)
+		if err != nil {
+			return p, options, transcript, err
+		}
+		frames, err := articleMatchFrames(ctx, p)
+		if err != nil {
+			return p, options, transcript, err
+		}
+		matchShots, err := articleMatchShots(boardRaw)
+		if err != nil {
+			return p, options, transcript, err
+		}
+		match, err = readArticleMatch(raw, matchShots, frames)
+		if err != nil {
+			return p, options, transcript, err
+		}
+		matchSHA = digest(raw)
+	}
 	planned := int64(0)
 	for _, shot := range shots {
 		planned += shot.DurationMS
@@ -285,7 +332,7 @@ func (e *Engine) articleAssemblyContext(task Task, nodeID string, automatic bool
 		ProjectSHA256: baseline.ProjectSHA256, ProjectRevision: p.Revision,
 		TaskRevision: task.Revision, PlanningTaskID: task.ID,
 		VoiceAssetID: voice.Result.ArtifactID, DurationMS: duration, Shots: shots,
-		articleVoice: &voice.Result,
+		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA,
 	}, transcript, nil
 }
 

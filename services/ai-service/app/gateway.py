@@ -215,8 +215,8 @@ class ModelGateway:
         if request.action == "text" and request.toolId == "editor-assist":
             await self.authorize_live(request, "text")
         if request.images:
-            if request.action != "text" or request.toolId != "editor-assist":
-                raise GatewayError("image_input", "图片输入仅用于已授权的编辑器画面分析")
+            if request.action != "text" or request.toolId not in {"editor-assist", "match_article_images"}:
+                raise GatewayError("image_input", "图片输入仅用于已授权的编辑器画面分析和文章选图")
             await self.authorize_live(request, "text")
             await self.authorize_live(request, "frames")
             import base64

@@ -65,6 +65,9 @@ def usage_record(raw):
 
 async def execute(gateway,request):
     from .gateway import GatewayError
+    if request.toolId == 'match_article_images':
+        from .article_matching import execute as match_images
+        return await match_images(gateway, request)
     if request.toolId == 'plan_editor_edit':
         from .editor_planning import execute as plan_editor
         return await plan_editor(gateway, request)

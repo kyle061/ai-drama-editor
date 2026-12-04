@@ -78,6 +78,11 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 			if err := checkArticlePictures(ctx, p); err != nil {
 				return nil, err
 			}
+			if input.Agent.Production.MatchImages {
+				if _, err := articleVisualPictures(p); err != nil {
+					return nil, err
+				}
+			}
 		}
 		output = map[string]any{"projectId": p.ID, "name": p.Name, "revision": p.Revision, "assetCount": len(p.Assets), "clipCount": len(p.Clips), "captionCount": len(p.Cues), "hasTimeline": len(p.Clips) > 0}
 	case "validate_edl":
@@ -132,7 +137,11 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 			output = map[string]any{"type": "voice-transcription", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "真实配音识别时间戳；已人工审核，加入字幕轨仍需操作预览确认，不代表语义准确性或已自动成片"}
 		}
 		if input.Agent != nil && input.Agent.Production != nil {
-			output = map[string]any{"type": articleProductionID, "sessionId": input.Agent.ID, "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "validationNode": "review-media", "scope": "脚本、分镜、已解码的 WAV 与真实时间戳字幕已保存；可选择图片编排时间线"}
+			scope := "脚本、分镜、已解码的 WAV 与真实时间戳字幕已保存，可用于编排时间线"
+			if input.Agent.Production.MatchImages {
+				scope = "已保存配音、字幕及分镜选图结果，将用已校验的图片匹配编排"
+			}
+			output = map[string]any{"type": articleProductionID, "sessionId": input.Agent.ID, "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "validationNode": "review-media", "scope": scope}
 		}
 		if input.InspectExport {
 			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场/冻结、音频电平/响度与削波候选；未覆盖字幕或语义质量，不自动修复"}

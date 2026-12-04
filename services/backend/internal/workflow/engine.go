@@ -281,7 +281,7 @@ func (e *Engine) Snapshot(projectID string) (Overview, error) {
 	}
 	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
 	if articleProductionEnabled() {
-		result.Templates = append(result.Templates, articleDeliveryDefinition(), articleProductionDefinition())
+		result.Templates = append(result.Templates, articleMatchingDefinition(), articleDeliveryDefinition(), articleProductionDefinition())
 	}
 	for _, d := range e.templates {
 		result.Templates = append(result.Templates, copyValue(d))
@@ -423,7 +423,7 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 	}
 	if autoDeliver {
 		t.State = Queued
-		logEvent(&t, "", "文章成片任务已保存并排队；按当前工程顺序使用图片")
+		logEvent(&t, "", "文章成片任务已保存并排队")
 	} else if session == nil {
 		logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
 	} else {

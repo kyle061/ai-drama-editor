@@ -195,6 +195,7 @@ export interface ProductionTask {
         asrProviderId: string;
         language: string;
         autoDeliver?: boolean;
+        matchImages?: boolean;
         overrides?: Record<string, string>;
       };
       scriptSource?: {
