@@ -1829,6 +1829,7 @@ export default function App() {
         <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
           <ProductionPage
             project={project}
+            onSeek={page === "editor" ? seek : undefined}
             onConfigureAI={(providerId) => {
               setSettingsProvider(providerId);
               openEditorTool("settings");

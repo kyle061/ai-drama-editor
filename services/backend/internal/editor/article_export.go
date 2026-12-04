@@ -15,6 +15,20 @@ type ArticleExportSource struct {
 	OperationID string `json:"operationId"`
 }
 
+type ArticleVoiceAnchor struct {
+	SegmentID         string `json:"segmentId"`
+	ShotNumber        int    `json:"shotNumber"`
+	AtMS              int64  `json:"atMs"`
+	TranscriptSegment int    `json:"transcriptSegment"`
+}
+
+type ArticleVoiceTiming struct {
+	CutCount         int                  `json:"cutCount"`
+	TranscriptSHA256 string               `json:"transcriptSha256"`
+	Anchors          []ArticleVoiceAnchor `json:"anchors"`
+	Fallback         string               `json:"fallback,omitempty"`
+}
+
 // Derive the article render from the only saved Project, using the supplied
 // EDL's identity and revision solely as the caller's concurrency precondition.
 func (s *Renderer) articleSnapshot(request RenderRequest) (Project, edl.Edl, error) {
@@ -72,24 +86,34 @@ func readArticleExportProject(directory, projectID string, revision int64, sourc
 }
 
 func AppliedArticleOperation(p Project, taskID string) string {
+	id, _ := AppliedArticleAssembly(p, taskID)
+	return id
+}
+
+func AppliedArticleAssembly(p Project, taskID string) (string, *ArticleVoiceTiming) {
 	if len(p.History) == 0 {
-		return ""
+		return "", nil
 	}
 	history := p.History[len(p.History)-1]
 	if len(history.Operations) == 0 || history.Operations[0].Type != "registerAsset" {
-		return ""
+		return "", nil
 	}
 	var provenance struct {
 		ProductionSource struct {
-			TaskID string `json:"taskId"`
-			Timing string `json:"timing"`
+			TaskID      string          `json:"taskId"`
+			Timing      string          `json:"timing"`
+			VoiceTiming json.RawMessage `json:"voiceTiming"`
 		} `json:"productionSource"`
 	}
 	if json.Unmarshal(history.Operations[0].Parameters, &provenance) != nil ||
 		provenance.ProductionSource.TaskID != taskID || provenance.ProductionSource.Timing != "proportional-plan" {
-		return ""
+		return "", nil
 	}
-	return history.ID
+	var timing *ArticleVoiceTiming
+	if len(provenance.ProductionSource.VoiceTiming) > 0 && json.Unmarshal(provenance.ProductionSource.VoiceTiming, &timing) != nil {
+		timing = nil
+	}
+	return history.ID, timing
 }
 
 func articleExportAssets(p Project) map[string]bool {

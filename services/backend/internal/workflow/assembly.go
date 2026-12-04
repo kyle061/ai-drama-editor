@@ -23,18 +23,19 @@ type AssemblyShot struct {
 	DurationMS  int64  `json:"durationMs"`
 }
 type AssemblyOptions struct {
-	ProjectSHA256    string         `json:"projectSha256"`
-	ProjectRevision  int64          `json:"projectRevision"`
-	TaskRevision     int            `json:"taskRevision"`
-	PlanningTaskID   string         `json:"planningTaskId"`
-	VoiceAssetID     string         `json:"voiceAssetId"`
-	DurationMS       int64          `json:"durationMs"`
-	Shots            []AssemblyShot `json:"shots"`
-	articleVoice     *VoiceArtifact
-	articleMatch     *articleMatchReceipt
-	articleMatchSHA  string
-	articleTechTitle *string
-	articleTechFlow  *string
+	ProjectSHA256      string         `json:"projectSha256"`
+	ProjectRevision    int64          `json:"projectRevision"`
+	TaskRevision       int            `json:"taskRevision"`
+	PlanningTaskID     string         `json:"planningTaskId"`
+	VoiceAssetID       string         `json:"voiceAssetId"`
+	DurationMS         int64          `json:"durationMs"`
+	Shots              []AssemblyShot `json:"shots"`
+	articleVoice       *VoiceArtifact
+	articleMatch       *articleMatchReceipt
+	articleMatchSHA    string
+	articleTechTitle   *string
+	articleTechFlow    *string
+	articleVoiceTiming *editor.ArticleVoiceTiming
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -181,7 +182,7 @@ func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID 
 	return p, options, transcript, nil
 }
 
-// These are proportional planning times. Only the subtitle track uses ASR timestamps.
+// Allocate a span proportionally using the supplied storyboard durations.
 func scaleAssemblyShots(shots []AssemblyShot, duration, planned int64) {
 	cumulative, previous := int64(0), int64(0)
 	for i := range shots {
@@ -269,7 +270,7 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	total := int64(0)
 	selected := map[string]bool{}
 	for i, shot := range req.Shots {
-		if (!req.UseImageOrder && shot.SegmentID != options.Shots[i].SegmentID) || !identifier.MatchString(shot.AssetID) || shot.DurationMS < 100 || shot.DurationMS > 300000 {
+		if (!req.UseImageOrder && shot.SegmentID != options.Shots[i].SegmentID) || !identifier.MatchString(shot.AssetID) || shot.DurationMS < minimumAssemblyShotMS || shot.DurationMS > 300000 {
 			return editor.CommandResult{}, problem("workflow_input", "分镜顺序、图片或时长无效；每镜头至少100毫秒")
 		}
 		total += shot.DurationMS
@@ -409,6 +410,9 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		}
 		if openingEffect != "" {
 			source["openingEffect"] = openingEffect
+		}
+		if options.articleVoiceTiming != nil {
+			source["voiceTiming"] = options.articleVoiceTiming
 		}
 		parameters["productionSource"] = source
 		result.Operations[0].Parameters, err = json.Marshal(parameters)

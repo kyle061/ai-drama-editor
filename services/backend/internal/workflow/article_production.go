@@ -333,7 +333,24 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 		planned += shot.DurationMS
 	}
 	duration := int64(math.Round(voice.Result.DurationMS))
-	scaleAssemblyShots(shots, duration, planned)
+	var voiceTiming *editor.ArticleVoiceTiming
+	if automatic {
+		aligned, timing := alignArticleShots(shots, transcript.Result.Segments, duration, digest(raw))
+		if len(timing.Anchors) > 0 && match == nil {
+			// In order mode a passage may need room for more than one picture.
+			if _, err := orderedArticleShots(p, aligned); err != nil {
+				timing.Anchors = []editor.ArticleVoiceAnchor{}
+				timing.Fallback = "insufficient-picture-duration"
+			}
+		}
+		if len(timing.Anchors) > 0 {
+			shots = aligned
+		}
+		voiceTiming = &timing
+	}
+	if voiceTiming == nil || len(voiceTiming.Anchors) == 0 {
+		scaleAssemblyShots(shots, duration, planned)
+	}
 	var techTitle *string
 	var techFlow *string
 	if task.Input.Agent.Production.TechTitle && automatic {
@@ -345,7 +362,8 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 		ProjectSHA256: baseline.ProjectSHA256, ProjectRevision: p.Revision,
 		TaskRevision: task.Revision, PlanningTaskID: task.ID,
 		VoiceAssetID: voice.Result.ArtifactID, DurationMS: duration, Shots: shots,
-		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA, articleTechTitle: techTitle, articleTechFlow: techFlow,
+		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA,
+		articleTechTitle: techTitle, articleTechFlow: techFlow, articleVoiceTiming: voiceTiming,
 	}, transcript, nil
 }
 
@@ -457,7 +475,7 @@ func orderedArticleShots(p editor.Project, shots []AssemblyShot) ([]AssemblySele
 	for i, shot := range shots {
 		start, end := i*count/len(shots), (i+1)*count/len(shots)
 		photos := int64(end - start)
-		if shot.DurationMS < photos*100 {
+		if shot.DurationMS < photos*minimumAssemblyShotMS {
 			return nil, problem("workflow_input", "配音过短，无法给每张图片安排至少100毫秒")
 		}
 		for j := start; j < end; j++ {

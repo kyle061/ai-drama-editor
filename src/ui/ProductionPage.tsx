@@ -70,6 +70,7 @@ export function ProductionPage({
   onExportArticle,
   onCancelExport,
   onConfigureAI,
+  onSeek,
 }: {
   project: Project | null;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
@@ -79,6 +80,7 @@ export function ProductionPage({
   onExportArticle: (source: ArticleExportSource) => Promise<void>;
   onCancelExport: () => void;
   onConfigureAI: (providerId?: string) => void;
+  onSeek?: (atMs: number) => void;
 }) {
   const draftKey = project?.id || "unassigned";
   const draft = useEditorState(
@@ -1218,6 +1220,7 @@ export function ProductionPage({
                               onAssemble={onAssemble}
                               onExport={onExportArticle}
                               onCancelExport={onCancelExport}
+                              onSeek={onSeek}
                             />
                             {articleExport?.quality && (
                               <QualityResult output={articleExport.quality} />

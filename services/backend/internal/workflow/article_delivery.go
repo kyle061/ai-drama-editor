@@ -12,11 +12,12 @@ import (
 type articleTaskKey struct{}
 
 type articleDeliveryReceipt struct {
-	OperationID   string                `json:"operationId"`
-	JobID         string                `json:"jobId,omitempty"`
-	DeliverableID string                `json:"deliverableId,omitempty"`
-	Quality       *editor.QualityReport `json:"quality,omitempty"`
-	QualityError  string                `json:"qualityError,omitempty"`
+	OperationID   string                     `json:"operationId"`
+	JobID         string                     `json:"jobId,omitempty"`
+	DeliverableID string                     `json:"deliverableId,omitempty"`
+	Quality       *editor.QualityReport      `json:"quality,omitempty"`
+	QualityError  string                     `json:"qualityError,omitempty"`
+	VoiceTiming   *editor.ArticleVoiceTiming `json:"voiceTiming,omitempty"`
 }
 
 // Caller holds Engine.mu.
@@ -99,10 +100,10 @@ func (e *Engine) executeArticleDelivery(ctx context.Context, node Node, input In
 	if err != nil {
 		return nil, err
 	}
-	operationID := editor.AppliedArticleOperation(p, taskID)
+	operationID, timing := editor.AppliedArticleAssembly(p, taskID)
 	if node.Kind == articleAssemblyKind {
 		if operationID != "" {
-			return json.Marshal(articleDeliveryReceipt{OperationID: operationID})
+			return json.Marshal(articleDeliveryReceipt{OperationID: operationID, VoiceTiming: timing})
 		}
 		if baseline.ProjectSHA256 != input.ProjectSHA256 {
 			return nil, problem("workflow_stale", "工程已变化，已保留生成的分镜、配音和字幕")
@@ -124,12 +125,13 @@ func (e *Engine) executeArticleDelivery(ctx context.Context, node Node, input In
 	if err != nil {
 		return nil, err
 	}
-	if receipt.OperationID == "" || receipt.OperationID != editor.AppliedArticleOperation(p, taskID) ||
+	savedOperationID, timing := editor.AppliedArticleAssembly(p, taskID)
+	if receipt.OperationID == "" || receipt.OperationID != savedOperationID ||
 		(operationID != "" && receipt.OperationID != operationID) {
 		return nil, errors.New("文章成片回执与保存的时间线不符")
 	}
 	if node.Kind == articleAssemblyKind {
-		return json.Marshal(articleDeliveryReceipt{OperationID: receipt.OperationID})
+		return json.Marshal(articleDeliveryReceipt{OperationID: receipt.OperationID, VoiceTiming: timing})
 	}
 	for _, job := range p.Jobs {
 		if job.ID == receipt.JobID && job.Kind == "export" && job.State == "completed" && job.OutputPath != "" &&

@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { z } from "zod";
+import { formatTimecode } from "../core/time";
 import { Download, Film, Loader2, RefreshCw } from "lucide-react";
 import type { Job, Project } from "../core/types";
 import type {
@@ -20,6 +22,7 @@ export function ProductionAssembly({
   onAssemble,
   onExport,
   onCancelExport,
+  onSeek,
 }: {
   task: ProductionTask;
   nodeId: string;
@@ -29,11 +32,14 @@ export function ProductionAssembly({
   onAssemble: (input: AssemblyInput, deliver?: boolean) => Promise<boolean>;
   onExport: (source: ArticleExportSource) => Promise<void>;
   onCancelExport: () => void;
+  onSeek?: (atMs: number) => void;
 }) {
   const articleFlow = !!task.input.agent?.articleProduction;
   const source = articleFlow
     ? appliedArticleSource(project, task.id)
     : undefined;
+  const assembly = task.steps.find((step) => step.nodeId === "assembly");
+  const timing = articleTimingResult.safeParse(assembly?.output);
   const output = project.deliverables.find(
     (file) => file.path === exportJob?.outputPath,
   );
@@ -170,6 +176,14 @@ export function ProductionAssembly({
           )}
         </div>
       </div>
+      {timing.success && (
+        <ArticleTimingResult
+          result={timing.data.voiceTiming}
+          onSeek={
+            source?.operationId === timing.data.operationId ? onSeek : undefined
+          }
+        />
+      )}
       {exportJob && (
         <div className="mt-4 grid gap-2 text-sm" aria-label="文章成片记录">
           <p role="status">
@@ -342,5 +356,76 @@ export function ProductionAssembly({
         </p>
       )}
     </section>
+  );
+}
+
+const articleTimingResult = z.object({
+  operationId: z.string(),
+  voiceTiming: z.object({
+    cutCount: z.number().int().min(0).max(19),
+    anchors: z
+      .array(
+        z.object({
+          shotNumber: z.number().int().min(2).max(20),
+          atMs: z.number().int().nonnegative(),
+        }),
+      )
+      .max(19),
+    fallback: z.string().optional(),
+  }),
+});
+
+const timingMessages: Record<string, string> = {
+  "transcript-mismatch": "转写与脚本未能完整匹配，画面采用分镜时长比例。",
+  "invalid-timestamps": "转写时间顺序不适用于画面切换，画面采用分镜时长比例。",
+  "no-segment-boundary": "转写分段未提供对应的旁白起点，画面采用分镜时长比例。",
+  "insufficient-shot-duration": "旁白间隔不足以放置完整镜头，画面采用分镜时长比例。",
+  "insufficient-picture-duration": "旁白间隔不足以放下组内全部图片，画面采用分镜时长比例。",
+};
+
+function ArticleTimingResult({
+  result,
+  onSeek,
+}: {
+  result: z.infer<typeof articleTimingResult>["voiceTiming"];
+  onSeek?: (atMs: number) => void;
+}) {
+  if (result.cutCount === 0) return null;
+  if (!result.anchors.length) {
+    return (
+      <p className="mt-3 text-xs text-[var(--muted)]">
+        {timingMessages[result.fallback ?? ""] ?? "画面采用分镜时长比例。"}
+      </p>
+    );
+  }
+  return (
+    <details className="tool-disclosure mt-3">
+      <summary>旁白对齐 {result.anchors.length} / {result.cutCount} 处切换</summary>
+      {result.anchors.length < result.cutCount && (
+        <p className="my-2 text-xs text-[var(--muted)]">
+          其余切点按组内分镜时长分配。
+        </p>
+      )}
+      <ul className="my-2 grid gap-2 text-xs">
+        {result.anchors.map((anchor) => {
+          const text = `分镜 ${anchor.shotNumber} · ${formatTimecode(anchor.atMs)}`;
+          return (
+            <li key={anchor.shotNumber}>
+              {onSeek ? (
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => onSeek(anchor.atMs)}
+                >
+                  {text}
+                </button>
+              ) : (
+                text
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
