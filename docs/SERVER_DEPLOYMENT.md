@@ -65,7 +65,7 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 部署策略只由初次运维 SSH 安装；后续修改接收器策略必须显式重新安装固定文件，普通源码发布不能替换 root 接收器。轮换部署 Key 时先安装新受限公钥、更新 Secret 并验证，再移除对应旧公钥；保留原管理员公钥。自动发布不会升级 OS、Node runtime、systemd 单元或 TLS。
 
-本地策略测试：`python3 -m unittest discover -s infra/server/tests -v`。归档 `REVISION` 与 UI `release.json` 同源；未提交工作区附加 `+worktree`，不能被 SHA-only 自动接收器当作正式发布。重跑相同 SHA 创建独立 release，不复用失败目录；尚不自动清理历史版本。
+本地策略测试：`python3 -m unittest discover -s infra/server/tests -v`。归档 `REVISION` 与 UI `release.json` 使用同一版本。GitHub Actions 打包时要求工作区干净且 HEAD 等于 `GITHUB_SHA`，音乐聚合服务的验证二进制输出到运行器临时目录。本地未提交工作区仍标记为 `+worktree`，只用于本地验证。重跑相同 SHA 创建独立 release。
 
 `smoke.py` 使用本机信任的证书和当前 HTTPS 访问模式，验证应用会话、FFmpeg 测试视频上传、预览确认分割、撤销重做、EDL 2.0、Go 导出、Cookie 媒体 Range 与成片下载。样片及工程标记为“部署验收（自动生成测试样片）”。测试不调用或更改已绑定模型。
 
