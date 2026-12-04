@@ -52,6 +52,23 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, value)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/intro/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Timeline    json.RawMessage `json:"timeline"`
+			DurationSec float64         `json:"durationSec"`
+		}
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_intro", "error": "片头请求无效"})
+			return
+		}
+		result, err := motion.PrependIntro(input.Timeline, input.DurationSec)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_intro", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/projects", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, store.ListProjects())
 	}))

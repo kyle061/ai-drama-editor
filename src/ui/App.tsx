@@ -1930,12 +1930,12 @@ export default function App() {
           className="brand"
           onClick={() => navigate("projects")}
           disabled={!!busy || !!operation}
-          aria-label="AI Auto Studio首页"
+          aria-label="ClipForge 首页"
         >
           <span className="brand-mark">
             <Clapperboard />
           </span>
-          <strong>AI Auto Studio</strong>
+          <strong>ClipForge</strong>
         </button>
         <nav className="editor-navigation" aria-label="工作区导航">
           {nav.slice(0, 4).map(navigationButton)}

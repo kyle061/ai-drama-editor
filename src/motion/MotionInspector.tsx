@@ -48,6 +48,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onInsertIntro,
   onAutoFixQc,
   onRunDeepMediaQc,
   deepQcBusy = false,
@@ -74,6 +75,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
+  onInsertIntro?: (durationSec?: number) => Promise<number>;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
@@ -224,6 +226,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
+            onInsertIntro={onInsertIntro}
           />
         )}
         {tab === "props" &&
@@ -345,12 +348,14 @@ export const MotionInspector = React.memo(function MotionInspector({
                         />
                       </label>
                       <label>
-                        强调色
+                        {selectedClip.props.techLines ? "光点颜色" : "强调色"}
                         <input
                           type="color"
-                          value={selectedClip.props.highlightColor}
+                          value={selectedClip.props.techLines ? selectedClip.props.accentColor : selectedClip.props.highlightColor}
                           onChange={(e) =>
-                            updateProps({ highlightColor: e.target.value })
+                            updateProps(selectedClip.props.techLines
+                              ? { accentColor: e.target.value }
+                              : { highlightColor: e.target.value })
                           }
                         />
                       </label>

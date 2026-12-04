@@ -10,7 +10,7 @@ import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans } from "../motion/captionWords.js";
-import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
+import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
   applyMepBatch,
   MepBatchRequestSchema,
@@ -645,6 +645,7 @@ const photoStoryInput = z.object({
 }).strict();
 
 export interface MotionGoBackendAdapter {
+  prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
   exportProjectPackage?(input: {
     id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
@@ -696,7 +697,7 @@ export class MotionWorkspaceService {
   readonly mcpConfigPath: string;
   readonly mcpConfigBackupPath: string;
   readonly auditPath: string;
-  private readonly seedTimelinePath: string;
+  private readonly seedTimelinePath: string | undefined;
   private readonly aiGateway?: MotionAiGatewayAdapter;
   private readonly goBackend?: MotionGoBackendAdapter;
   private readonly sourcePlanKey = crypto.randomBytes(32);
@@ -704,7 +705,7 @@ export class MotionWorkspaceService {
 
   constructor(
     workspaceRoot: string,
-    seedTimelinePath: string,
+    seedTimelinePath: string | undefined,
     deps?: {
       aiGateway?: MotionAiGatewayAdapter;
       goBackend?: MotionGoBackendAdapter;
@@ -1402,12 +1403,12 @@ export class MotionWorkspaceService {
     await fsp.mkdir(this.projectsDir, { recursive: true });
 
     if (!fs.existsSync(this.timelinePath)) {
-      if (fs.existsSync(this.seedTimelinePath)) {
+      if (this.seedTimelinePath && fs.existsSync(this.seedTimelinePath)) {
         await fsp.copyFile(this.seedTimelinePath, this.timelinePath);
       } else {
         const empty = {
           version: "1.0",
-          title: "AI Motion Studio 桌面工程",
+          title: "未命名工程",
           width: 1080,
           height: 1920,
           fps: 30,
@@ -2192,7 +2193,7 @@ export class MotionWorkspaceService {
         try {
           const { context } = buildMepContextForExternalAi(timeline, audit.revision);
           const systemPrompt = [
-            "你是 AI Motion Studio 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
+            "你是 ClipForge 的视频导演与剪辑规划引擎（遵循 MEP/1.0 协议）。",
             "仅返回合法 JSON 对象，不要包含解释文字或 Markdown 代码块，格式：",
             `{"summary":"简短中文修改说明","batch":{"protocolVersion":"mep/1.0","baseRevision":${audit.revision},"agentRole":"${agentRole}","reason":"操作原因","ops":[...]}}`,
             "绑定动效和关联音效到字幕词时用 patchClip 的 wordAnchor:{phrase,offsetSec,cueId?}。cueId 必须为现有字幕 ID。",
@@ -2984,9 +2985,32 @@ export class MotionWorkspaceService {
     return this.enqueueWrite(async () => this.writePreparedTimeline(validated.data, reason));
   }
 
+  async insertIntro(target: VersionTarget, durationSec: number) {
+    return this.enqueueWrite(async () => {
+      const { activeProjectId } = await this.readProjectsIndex();
+      const saved = await this.readTimeline();
+      if (target.projectId !== activeProjectId || target.timelineTag !== saved.tag) {
+        throw new Error("工程已更新，请重新查看后插入片头。");
+      }
+      if (!this.goBackend?.prepareIntro) throw new Error("本机片头服务暂不可用。");
+      const planned = await this.goBackend.prepareIntro(TimelineSchema.parse(saved.timeline), durationSec);
+      const next = TimelineSchema.parse(planned.timeline);
+      const invalid = validateTimeline(next).issues.find((issue) => issue.severity === "error");
+      if (invalid) throw new Error(invalid.message);
+      if ((await this.readTimeline()).tag !== saved.tag) {
+        throw new Error("工程已更新，请重新查看后插入片头。");
+      }
+      const result = await this.writeResolvedTimeline(next, "插入片头并后移全部轨道");
+      return { ...result, clipId: planned.clipId, durationSec: planned.durationSec };
+    });
+  }
+
   private async writePreparedTimeline(next: MotionTimeline, reason: string) {
     await this.ensureInitialized();
-    const resolved = await this.resolveTimelineAnchors(next);
+    return this.writeResolvedTimeline(await this.resolveTimelineAnchors(next), reason);
+  }
+
+  private async writeResolvedTimeline(resolved: MotionTimeline, reason: string) {
     if (fs.existsSync(this.timelinePath)) {
       const previous = (await this.readTimeline()).timeline;
       await this.saveSnapshot(previous, reason);
@@ -3298,7 +3322,7 @@ export class MotionWorkspaceService {
           sfx: { name: "tap", offsetMs: 40, volume: 0.75 },
           props: {
             quote: beat.text.slice(0, 200),
-            speaker: String(title || current.title || "AI Motion Studio").slice(0, 40),
+            speaker: String(title || current.title || "ClipForge").slice(0, 40),
             keywords: [headline].filter(Boolean),
             accentColor: "#ffd60a",
             fontSize: 44,
@@ -3382,6 +3406,13 @@ export class MotionWorkspaceService {
         return true;
       }
       json(await this.writeTimeline(body.timeline, body.reason));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/intro" && req.method === "POST") {
+      const input = VersionTargetSchema.extend({ durationSec: z.number().min(1).max(10).default(3) })
+        .strict().parse(await readBody(req));
+      json(await this.insertIntro(input, input.durationSec));
       return true;
     }
 

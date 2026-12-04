@@ -333,7 +333,7 @@ async function main() {
   const notes = path.join(directory, "release-notes.md");
   await fs.writeFile(
     notes,
-    `AI Auto Studio ${version} 开发预览版\n\n` +
+    `ClipForge ${version} 开发预览版\n\n` +
       `- [macOS Apple Silicon · DMG](${root}/${packages[1].installer})\n` +
       `- [Windows x64 · 安装程序](${root}/${packages[0].installer})\n` +
       `- [SHA-256 校验清单](${root}/SHA256SUMS.txt)\n\n` +
@@ -352,7 +352,7 @@ async function main() {
       revision,
       "--draft",
       "--title",
-      `AI Auto Studio ${version} 开发预览 · ${revision.slice(0, 7)}`,
+      `ClipForge ${version} 开发预览 · ${revision.slice(0, 7)}`,
       "--notes-file",
       notes,
     );

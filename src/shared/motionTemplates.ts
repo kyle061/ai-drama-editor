@@ -110,7 +110,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
           props: {
             ...defaultPropsFor("HighlightQuote"),
             quote: "把重复劳动交给代码与 AI，把时间留给真正的故事与表达。",
-            speaker: "AI Director Studio",
+            speaker: "ClipForge",
             keywords: ["代码与 AI", "故事与表达"],
           },
         } as MotionClip,
@@ -193,7 +193,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
           props: {
             ...defaultPropsFor("HighlightQuote"),
             quote: "好工具不是替代创作者，而是让每个想法都能以代码级精度落地。",
-            speaker: "AI Motion Studio",
+            speaker: "ClipForge",
             keywords: ["代码级精度"],
           },
         } as MotionClip,
@@ -519,7 +519,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
           props: {
             ...defaultPropsFor("HighlightQuote"),
             quote: `记录每一个值得珍藏的瞬间 —— ${topic}`,
-            speaker: "AI Motion Studio",
+            speaker: "ClipForge",
             keywords: [topic.slice(0, 6)],
             accentColor: "#ffd60a",
           },

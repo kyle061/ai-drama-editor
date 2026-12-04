@@ -61,7 +61,7 @@ function setupDesktopMenu() {
     ...(isMac
       ? [
           {
-            label: app.name,
+            label: "ClipForge",
             submenu: [
               { role: "about" },
               { type: "separator" },
@@ -761,7 +761,7 @@ async function openWindow() {
     height: 960,
     minWidth: 960,
     minHeight: 680,
-    title: "AI Motion Studio · 视频剪辑工作台",
+    title: "ClipForge · 视频剪辑工作台",
     backgroundColor: "#141416",
     autoHideMenuBar: !isMac,
     ...(isMac
@@ -814,7 +814,7 @@ async function openWindow() {
       origin.replace(/\/$/, "") === service.url,
   );
   window.webContents.session.on("will-download", (_event, item) => {
-    item.setSaveDialogOptions({ title: "保存AI Auto Studio导出文件" });
+    item.setSaveDialogOptions({ title: "保存 ClipForge 导出文件" });
   });
   window.on("closed", () => {
     window = undefined;
@@ -823,7 +823,7 @@ async function openWindow() {
 }
 
 function handleStartupError(error) {
-  dialog.showErrorBox("AI Auto Studio启动失败", error.message);
+  dialog.showErrorBox("ClipForge 启动失败", error.message);
   app.quit();
 }
 
@@ -839,7 +839,7 @@ if (primaryInstance) {
       for (const result of results) {
         if (result.status === "rejected")
           console.warn(
-            "AI Auto Studio could not clear its startup cache",
+            "ClipForge could not clear its startup cache",
             result.reason,
           );
       }

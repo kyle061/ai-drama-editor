@@ -152,6 +152,7 @@ export const MotionStage = React.memo(function MotionStage({
             duration={duration}
             theme={timeline.theme}
             scaleFactor={scaleFactor}
+            shortSide={Math.min(displayWidth, displayHeight)}
           />
         );
       case "KeyPointCard":

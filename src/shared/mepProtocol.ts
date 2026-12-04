@@ -902,7 +902,7 @@ export function buildMepContextForExternalAi(
   };
 
   const prompt = [
-    "你是 ADu Director / MEP (Motion Edit Protocol v1.0) 代码式视频剪辑专家。",
+    "你是 ClipForge 的剪辑助手。使用 MEP v1.0 处理时间线，仅使用用户的工程素材与文案。",
     "请仅返回合法 JSON 对象（不要额外解释），严格遵循如下 MEP 批次格式：",
     `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明","ops":[...]}`,
     "可用 ops：addClip, patchClip, moveClip, trimClip, splitClip, removeClip, addSubtitle, patchSubtitle, removeSubtitle, roughCut, setTheme, setCanvas, setBgm, setAudioVolume, packTracks, autoAlign。",

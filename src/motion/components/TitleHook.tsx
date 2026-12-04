@@ -9,18 +9,27 @@ import {
 
 type TitleHookClip = Extract<MotionClip, { component: "TitleHook" }>;
 
+const introDots = Array.from({ length: 240 }, (_, i) => {
+  const y = 1 - (2 * (i + 0.5)) / 240;
+  const radius = Math.sqrt(1 - y * y);
+  const angle = i * Math.PI * (3 - Math.sqrt(5));
+  return { x: radius * Math.cos(angle), y, z: radius * Math.sin(angle) };
+});
+
 export function TitleHook({
   clip,
   localTime,
   duration,
   theme,
   scaleFactor,
+  shortSide,
 }: {
   clip: TitleHookClip;
   localTime: number;
   duration: number;
   theme: MotionTheme;
   scaleFactor: number;
+  shortSide: number;
 }) {
   const palette = getThemePalette(theme);
   const { props } = clip;
@@ -39,6 +48,9 @@ export function TitleHook({
   const title = props.title;
   const highlight = props.highlight.trim();
   const splitIdx = highlight ? title.indexOf(highlight) : -1;
+  const orbit = localTime * 0.72;
+  const cos = Math.cos(orbit);
+  const sin = Math.sin(orbit);
 
   return (
     <div
@@ -55,6 +67,32 @@ export function TitleHook({
         transform: `translate3d(${shakeX}px, ${shakeY}px, 0) scale(${scale})`,
       }}
     >
+      {props.techLines && (
+        <div aria-hidden="true" className="motion-intro-lines" style={{ color: props.accentColor }}>
+          <div className="motion-intro-grid" />
+          <div className="motion-intro-orb" style={{ width: shortSide * 0.62 }}>
+            {introDots.map(({ x, y, z }, i) => {
+              const depth = x * sin + z * cos;
+              const perspective = 0.87 / (1 - depth * 0.2);
+              return (
+                <i key={i} style={{
+                  left: `${50 + (x * cos - z * sin) * perspective * 50}%`,
+                  top: `${50 + y * perspective * 50}%`,
+                  opacity: 0.12 + 0.76 * Math.max(0, depth),
+                  transform: `translate(-50%, -50%) scale(${0.85 + 0.4 * Math.max(0, depth)})`,
+                }} />
+              );
+            })}
+          </div>
+          {[24, 76].map((top, index) => (
+            <div
+              className="motion-intro-rule"
+              key={top}
+              style={{ top: `${top}%`, transformOrigin: index ? "right" : "left", transform: `scaleX(${sweep})` }}
+            />
+          ))}
+        </div>
+      )}
       {props.badge && (
         <div
           style={{
@@ -84,6 +122,8 @@ export function TitleHook({
           lineHeight: 1.18,
           letterSpacing: "-0.03em",
           maxWidth: "92%",
+          position: "relative",
+          overflowWrap: "anywhere",
           textShadow:
             theme === "editorial-light"
               ? "none"

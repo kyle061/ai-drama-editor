@@ -388,6 +388,8 @@ export async function startBackend(directory: string) {
         120000,
       ),
     motion: {
+      prepareIntro: (timeline: unknown, durationSec: number) =>
+        request<{ timeline: unknown; clipId: string; durationSec: number }>("/motion/intro/prepare", { timeline, durationSec }),
       restoreCopiedAsset: (id: string, source: string) =>
         request<{ ok: true; asset: MotionAssetRecord }>("/motion/assets/restore", { id, source }, 175000),
       exportProjectPackage: (input: {

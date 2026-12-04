@@ -26,7 +26,7 @@ const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
 // Direct process startup alone does not prove the packaged macOS resource seal.
 if (process.platform === "darwin") {
-  assert(executable.endsWith(".app/Contents/MacOS/AI Auto Studio"));
+  assert(executable.endsWith(".app/Contents/MacOS/ClipForge"));
   execFileSync(
     "codesign",
     [

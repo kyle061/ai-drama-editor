@@ -2434,3 +2434,61 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.motion-studio-app input.motion-editable-title {
+  min-width: 0;
+  max-width: 190px;
+  padding: 2px 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.motion-studio-app input.motion-editable-title:focus {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.motion-intro-lines {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.motion-intro-grid {
+  position: absolute;
+  inset: 14%;
+  background-image: linear-gradient(currentColor 1px, transparent 1px),
+    linear-gradient(90deg, currentColor 1px, transparent 1px);
+  background-size: 7% 10%;
+  mask-image: radial-gradient(ellipse, transparent 26%, black 59%, transparent 78%);
+  opacity: 0.18;
+}
+
+.motion-intro-orb {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle, transparent 4%, color-mix(in srgb, currentColor 11%, transparent) 58%, transparent 72%);
+}
+
+.motion-intro-orb i {
+  position: absolute;
+  width: max(1px, 0.65%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 4px currentColor;
+}
+
+.motion-intro-rule {
+  position: absolute;
+  height: 1px;
+  inset-inline: 10%;
+  background: linear-gradient(90deg, transparent, currentColor 20%, currentColor 80%, transparent);
+  box-shadow: 0 0 12px currentColor;
+}

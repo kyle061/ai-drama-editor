@@ -1,5 +1,5 @@
 appId: com.jingxu.editor
-productName: AI Auto Studio
+productName: ClipForge
 directories:
   output: release
 files:

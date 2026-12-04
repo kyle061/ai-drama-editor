@@ -154,7 +154,7 @@
       "sfx": { "name": "tap", "offsetMs": 50, "volume": 0.7 },
       "props": {
         "quote": "让 AI 精确执行结构，让创作者把时间留给真正的表达。",
-        "speaker": "AI Auto Studio · Motion Design",
+        "speaker": "ClipForge",
         "keywords": ["精确执行结构", "真正的表达"],
         "accentColor": "#ffd60a",
         "fontSize": 46

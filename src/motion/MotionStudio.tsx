@@ -80,6 +80,7 @@ import { ProjectPackagesPanel } from "./panels/ProjectPackagesPanel";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
   readVersionResponse,
+  InsertIntroResultSchema,
   RestoredVersionTimelineSchema,
   SavedVersionTimelineSchema,
   SnapshotMetaSchema,
@@ -307,6 +308,7 @@ export function MotionStudio() {
   const [aiClipPrompt, setAiClipPrompt] = useState("");
   const [aiFeedback, setAiFeedback] = useState("");
   const [timelineEditError, setTimelineEditError] = useState("");
+  const [insertingIntro, setInsertingIntro] = useState(false);
   const [aiVisualRun, setAiVisualRun] = useState<AiVisualRun | null>(null);
   const [videoGoal, setVideoGoal] = useState("快节奏科技口播成片");
   const autoVideoBusyRef = useRef(false);
@@ -791,7 +793,7 @@ export function MotionStudio() {
           }
         }
       } catch {
-        // Fallback to static workspace JSON or localStorage
+        // Try the local cache if the workspace is unavailable.
       }
       try {
         const cached = localStorage.getItem(LOCAL_STORAGE_KEY);
@@ -807,9 +809,7 @@ export function MotionStudio() {
       } catch {
         // ignore
       }
-      const fallback = await fetch("/workspace/timeline.json");
-      const raw = await fallback.json();
-      const parsed = TimelineSchema.parse(raw);
+      const parsed = TimelineSchema.parse({ title: "未命名工程", durationSec: 12 });
       if (active) {
         setTimeline(parsed);
         setSelectedId(parsed.motionTrack[0]?.id || "");
@@ -1079,6 +1079,54 @@ export function MotionStudio() {
     await readVersionResponse(response, SnapshotMetaSchema, "保存版本失败。");
     await refreshSnapshots();
   }), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
+
+  const handleInsertIntro = useCallback(async (durationSec = 3) => {
+    if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
+    applyingProposalRef.current = true;
+    setInsertingIntro(true);
+    setTimelineEditError("");
+    try {
+      const queued = pendingSaveRef.current;
+      if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+      else await saveDrainRef.current;
+      const current = timelineRef.current;
+      if (!current || !activeDiskProjectId || savedTimelineRef.current !== current) {
+        throw new Error("请先保存工程后再插入片头。");
+      }
+      const saved = await readVersionResponse(await fetch("/__motion/timeline", { cache: "no-store" }),
+        SavedVersionTimelineSchema, "无法读取当前工程。");
+      if (JSON.stringify(saved.timeline) !== JSON.stringify(TimelineSchema.parse(current))) {
+        throw new Error("工程已更新，请重新查看后插入片头。");
+      }
+      const response = await fetch("/__motion/intro", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: activeDiskProjectId, timelineTag: saved.tag, durationSec }),
+      });
+      const result = await readVersionResponse(response, InsertIntroResultSchema, "无法插入片头。");
+      timelineRef.current = result.timeline;
+      savedTimelineRef.current = result.timeline;
+      setTimeline(result.timeline);
+      setHistory((history) => [...history.slice(-29), current]);
+      setFuture([]);
+      setExcludedCueIds([]);
+      setSelectedId(result.clipId);
+      setCurrentTime(0);
+      setPlaying(false);
+      setSyncStatus("synced");
+      lastMtimeRef.current = result.mtimeMs;
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(result.timeline));
+      } catch {
+        // The saved timeline remains authoritative.
+      }
+      void refreshSnapshots();
+      return result.durationSec;
+    } finally {
+      applyingProposalRef.current = false;
+      setInsertingIntro(false);
+    }
+  }, [activeDiskProjectId, flushPersistTimeline, refreshSnapshots]);
 
   const handleCompareVersion = (id: string) => withSavedVersion(async () => {
     setPlaying(false);
@@ -2411,24 +2459,11 @@ export function MotionStudio() {
       audioTracks: [],
       mediaTrack: [],
       subtitleTrack: [],
-      motionTrack: [
-        {
-          id: `shot_blank_${Date.now().toString(36)}`,
-          label: "开场标题",
-          start: 0,
-          end: 3.5,
-          component: "TitleHook",
-          sfx: { name: "whoosh", offsetMs: 0, volume: 0.85 },
-          props: {
-            ...defaultPropsFor("TitleHook"),
-            accentColor: workspacePrefs.defaultAccentColor,
-          },
-        } as MotionClip,
-      ],
+      motionTrack: [],
     };
     commitTimeline(blank, "新建空白工程（继承工作区偏好）", true);
     setRevision((r) => r + 1);
-    setSelectedId(blank.motionTrack[0].id);
+    setSelectedId("");
     setCurrentTime(0);
   }, [commitTimeline, workspacePrefs]);
 
@@ -3035,7 +3070,7 @@ export function MotionStudio() {
           <span className="brand-mark">
             <Clapperboard />
           </span>
-          <strong>镜叙</strong>
+          <strong>ClipForge</strong>
           <span className="motion-project-title" title={timeline.title}>{timeline.title}</span>
         </div>
 
@@ -3275,9 +3310,15 @@ export function MotionStudio() {
                 />
               ) : leftTab === "components" ? (
                 <>
-                  <p className="library-subhead">
-                    点击组件卡片，立即追加到时间轴并定位调试。
-                  </p>
+                  <button
+                    type="button"
+                    className="button primary w-full"
+                    disabled={insertingIntro}
+                    onClick={() => void handleInsertIntro().catch((error: unknown) =>
+                      setTimelineEditError(error instanceof Error ? error.message : "无法插入片头。"))}
+                  >
+                    <Sparkles size={14} /> {insertingIntro ? "正在插入片头…" : "插入片头"}
+                  </button>
 
                   <div className="motion-component-list">
                     {COMPONENT_CATALOG.map((item) => {
@@ -3825,7 +3866,25 @@ export function MotionStudio() {
                 <div className="preview-meta">
                   <div className="preview-heading">
                     <strong>实时画布</strong>
-                    <span className="preview-source">{timeline.title}</span>
+                    <input
+                      key={timeline.title}
+                      aria-label="工程名称"
+                      title="工程名称"
+                      className="preview-source motion-editable-title"
+                      defaultValue={timeline.title}
+                      maxLength={120}
+                      onBlur={(event) => {
+                        const title = event.currentTarget.value.trim();
+                        if (!title) event.currentTarget.value = timeline.title;
+                        else if (title !== timeline.title) {
+                          commitTimelineUpdater((current) => ({ ...current, title }), "重命名工程", true);
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") event.currentTarget.value = timeline.title;
+                        if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+                      }}
+                    />
                   </div>
                   <div className="preview-tools">
                     <button
@@ -4057,6 +4116,7 @@ export function MotionStudio() {
               selectedClip={selectedClip}
               selectedClipId={selectedId}
               selectedOverlayId={selectedOverlay?.id}
+              onInsertIntro={handleInsertIntro}
               overlayProperties={selectedOverlay && (
                 <CanvasOverlayProperties
                   key={selectedOverlay.id}

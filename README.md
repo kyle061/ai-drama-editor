@@ -1,4 +1,4 @@
-# AI Auto Studio · 视频剪辑工作台
+# ClipForge · 视频剪辑工作台
 
 ## 下载安装
 

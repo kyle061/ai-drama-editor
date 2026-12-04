@@ -55,3 +55,8 @@ export async function readVersionResponse<T>(response: Response, schema: z.ZodTy
   if (!parsed.success) throw new Error(message);
   return parsed.data;
 }
+
+export const InsertIntroResultSchema = RestoredVersionTimelineSchema.extend({
+  clipId: VersionIdSchema,
+  durationSec: z.number().positive(),
+});

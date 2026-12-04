@@ -32,6 +32,7 @@ export const TitleHookPropsSchema = z.object({
   accentColor: z.string().default("#0a84ff"),
   highlightColor: z.string().default("#ffd60a"),
   shake: z.boolean().default(true),
+  techLines: z.boolean().optional(),
 });
 
 export const KeyPointCardPropsSchema = z.object({
@@ -421,7 +422,7 @@ export function defaultPropsFor(
     case "HighlightQuote":
       return {
         quote: "真正高效的剪辑，是让 AI 精确执行结构，让创作者专注表达。",
-        speaker: "镜叙 · AI Motion Studio",
+        speaker: "ClipForge",
         keywords: ["精确执行结构", "专注表达"],
         accentColor: "#ffd60a",
         fontSize: 44,

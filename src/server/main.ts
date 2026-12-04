@@ -110,14 +110,9 @@ export async function startServer(
     (fs.existsSync(path.join(root, "ui"))
       ? path.join(root, "ui")
       : path.join(root, "dist", "ui"));
-  const seedTimelinePath = fs.existsSync(
-    path.join(uiDir, "workspace", "timeline.json"),
-  )
-    ? path.join(uiDir, "workspace", "timeline.json")
-    : path.join(root, "public", "workspace", "timeline.json");
   const motionWorkspace = new MotionWorkspaceService(
     store.directory,
-    seedTimelinePath,
+    undefined,
     { aiGateway: ai, goBackend: backend.motion },
   );
   const mutations = new Set<string>();
@@ -575,7 +570,7 @@ export async function startServer(
         if (action === "project-file") {
           res.writeHead(200, {
             "Content-Type": "application/json",
-            "Content-Disposition": "attachment; filename=project.jingxu.json",
+            "Content-Disposition": "attachment; filename=project.clipforge.json",
           });
           res.end(JSON.stringify(p, null, 2));
           return;
@@ -1008,7 +1003,7 @@ if (
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 ) {
   startServer()
-    .then(({ url }) => console.log("AI Auto Studio本地服务：" + url))
+    .then(({ url }) => console.log("ClipForge 本地服务：" + url))
     .catch((e) => {
       console.error(e.message);
       process.exitCode = 1;

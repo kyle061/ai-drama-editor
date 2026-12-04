@@ -52,6 +52,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onInsertIntro,
 }: {
   timeline: MotionTimeline;
   revision: number;
@@ -59,6 +60,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline) => Promise<void>;
+  onInsertIntro?: (durationSec?: number) => Promise<number>;
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
@@ -222,8 +224,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         prompt: "把字幕改为「修正后的精准口播文案」",
       },
       {
-        label: "添加标题",
-        prompt: "将开场改为 3 秒爆款标题「AI 代码式视频工作台」",
+        label: "插入片头",
+        prompt: "插入片头",
       },
       {
         label: "科技线条",
@@ -240,6 +242,21 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setSendError("");
     const userMsg: ChatMessage = { id: crypto.randomUUID(), sender: "user", text };
     try {
+      const intro = /^(?:在?开头\s*)?(?:插入|添加|加上?)(?:\s*(\d+(?:\.\d+)?)\s*秒(?:的)?)?\s*(?:科技(?:线条)?)?片头[。！!]?$/.exec(text);
+      if (intro && onInsertIntro) {
+        if (scope !== "whole") throw new Error("插入片头会移动整条视频，请选择整条视频。");
+        setStage("saving");
+        const duration = await onInsertIntro(intro[1] ? Number(intro[1]) : undefined);
+        setPromptInput("");
+        setMessages((prev) => [...prev.slice(-14), userMsg, {
+          id: crypto.randomUUID(),
+          sender: "agent",
+          agentRole: activeAgent,
+          text: `已在开头插入 ${Number(duration.toFixed(2))} 秒片头。后续轨道已同步后移，可一次撤销。`,
+          source: "本地规则",
+        }]);
+        return;
+      }
       const res = await fetch("/__motion/director-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
