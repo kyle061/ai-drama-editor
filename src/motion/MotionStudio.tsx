@@ -40,6 +40,7 @@ import {
   type ExportAspect,
   type ExportFit,
   type RenderProgressPayload,
+  type RenderQualityReport,
 } from "./desktopBridge";
 import {
   MIN_CLIP_DURATION_SEC,
@@ -645,6 +646,8 @@ export function MotionStudio() {
   const [renderProgress, setRenderProgress] =
     useState<RenderProgressPayload | null>(null);
   const [renderOutputPath, setRenderOutputPath] = useState("");
+  const [renderQuality, setRenderQuality] = useState<RenderQualityReport | null>(null);
+  const [renderQualityError, setRenderQualityError] = useState("");
   const [renderError, setRenderError] = useState("");
 
   const desktop = useMemo(() => getDesktopBridge(), []);
@@ -1416,6 +1419,8 @@ export function MotionStudio() {
     if (!desktop || !current || rendering) return;
     setRenderError("");
     setRenderOutputPath("");
+    setRenderQuality(null);
+    setRenderQualityError("");
     const ext = exportFormat === "wav" ? "wav" : exportFormat === "gif" ? "gif" : "mp4";
     const picked = await desktop.saveExportPath(
       `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_")}_${exportResolution}.${ext}`,
@@ -1452,12 +1457,15 @@ export function MotionStudio() {
         fit: exportFit,
         format: exportFormat,
         lufsTarget: exportLufsTarget,
+        inspect: exportFormat === "mp4",
       });
       if (result.canceled) {
         setRenderError("已取消导出并清理未完成文件");
         setRenderProgress(null);
       } else if (result.ok) {
         setRenderOutputPath(result.outputPath);
+        setRenderQuality(result.quality ?? null);
+        setRenderQualityError(result.qualityError ?? "");
         void fetch("/__motion/provenance", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -4194,9 +4202,9 @@ export function MotionStudio() {
               {renderProgress && (
                 <div className="motion-render-progress">
                   <span>
-                    {renderProgress.stage} ({renderProgress.percent}%)
+                    {renderProgress.stage}{renderProgress.checking ? "" : ` (${renderProgress.percent}%)`}
                   </span>
-                  <progress value={renderProgress.percent} max={100} />
+                  <progress value={renderProgress.checking ? undefined : renderProgress.percent} max={100} />
                 </div>
               )}
               {renderError && <p className="warning">{renderError}</p>}
@@ -4217,6 +4225,45 @@ export function MotionStudio() {
                   </button>
                 </div>
               )}
+              {renderQualityError && (
+                <p className="warning" role="status">已保存文件，成片检查失败。{renderQualityError}</p>
+              )}
+              {renderQuality && (
+                <details
+                  className={`export-qc-gate ${renderQuality.findings.length ? "warn" : ""}`}
+                  open={renderQuality.findings.length > 0}
+                >
+                  <summary>
+                    成片已完整解码
+                    {" · "}{renderQuality.width}×{renderQuality.height}
+                    {" · "}{(renderQuality.durationMs / 1000).toFixed(2)} 秒
+                    {" · "}{renderQuality.findings.length ? `${renderQuality.findings.length} 项待复核` : "该项检查无异常"}
+                  </summary>
+                  {renderQuality.audio && (
+                    <p className="muted small">
+                      {renderQuality.audio.integratedLufs != null && `${renderQuality.audio.integratedLufs.toFixed(1)} LUFS`}
+                      {renderQuality.audio.truePeakDbtp != null && ` · 真峰值 ${renderQuality.audio.truePeakDbtp.toFixed(1)} dBTP`}
+                    </p>
+                  )}
+                  {renderQuality.findings.length > 0 && (
+                    <ul className="export-qc-list">
+                      {renderQuality.findings.map((finding, index) => (
+                        <li key={`${finding.code}-${index}`}>
+                          {finding.startMs != null && (
+                            <strong className="mono">
+                              {(finding.startMs / 1000).toFixed(2)}
+                              {finding.endMs != null && `–${(finding.endMs / 1000).toFixed(2)}`} s{" "}
+                            </strong>
+                          )}
+                          {finding.message}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {renderQuality.findingsTruncated && <p className="muted small">报告已达到条数上限。</p>}
+                  <p className="muted small">{renderQuality.scope}</p>
+                </details>
+              )}
               <div className="row" style={{ gap: 8 }}>
                 <button
                   type="button"
@@ -4228,11 +4275,13 @@ export function MotionStudio() {
                   <Download size={14} />
                   {!qcReport.canExportSafely
                     ? "请先修复阻断质检项后再导出"
-                    : rendering
-                      ? "正在离屏渲染与编码…"
-                      : `选择保存位置并直接导出 ${exportFormat.toUpperCase()}`}
+                    : renderProgress?.checking
+                      ? "正在检查成片…"
+                      : rendering
+                        ? "正在离屏渲染与编码…"
+                        : `选择保存位置并直接导出 ${exportFormat.toUpperCase()}`}
                 </button>
-                {rendering && desktop.cancelRender && (
+                {rendering && !renderProgress?.checking && desktop.cancelRender && (
                   <button
                     type="button"
                     className="button subtle"

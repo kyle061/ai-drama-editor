@@ -610,6 +610,27 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     }
   }, 60000);
 
+  test("the desktop output inspection uses the actual file and requested output dimensions", async () => {
+    const backend = await startBackend(tmpRoot);
+    try {
+      const bytes = await fsp.readFile(fixturePath);
+      const spec = { durationMs: 10000, width: 1080, height: 1920, fps: 30, targetLufs: -10 };
+      const report = await backend.motion.inspectExport(fixturePath, spec);
+      expect(report).toMatchObject({ decodable: true, width: 1080, height: 1920, hasAudio: true });
+      expect(report.audio?.integratedLufs).toEqual(expect.any(Number));
+      expect(report.findings.find((finding) => finding.code === "black")).toMatchObject({
+        startMs: expect.closeTo(6000, -2),
+        endMs: expect.closeTo(6600, -2),
+      });
+      expect(report.findings.some((finding) => finding.code === "resolution_mismatch")).toBe(false);
+      expect(report.findings.some((finding) => finding.code === "loudness_target")).toBe(true);
+      await expect(backend.motion.inspectExport(corruptPath, spec)).rejects.toThrow("无法读取有效视频");
+      expect(await fsp.readFile(fixturePath)).toEqual(bytes);
+    } finally {
+      backend.stop();
+    }
+  }, 60000);
+
   test("F03/F04/F05/F07 & Section 4 Go Backend: linked non-BGM audio, word-level trim SRT, image overlay, live ModelGateway delegation & real Go /api/v1/motion/* API", async () => {
     // 1. F03 linked non-BGM audio shifting + lock rejection & F05 word-level half-sentence trim removing deleted words from exported SRT
     const linkedTl: MotionTimeline = TimelineSchema.parse({

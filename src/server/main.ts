@@ -841,6 +841,7 @@ export async function startServer(
     engine,
     operations,
     motionWorkspace,
+    inspectMotionExport: backend.motion.inspectExport,
   };
 }
 

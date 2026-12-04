@@ -1,4 +1,4 @@
-import type { MotionTimeline } from "./schema";
+import type { MotionTimeline } from "./schema.js";
 
 export type ExportAspect = "original" | "9:16" | "16:9" | "1:1";
 export type ExportFit = "cover" | "contain";
@@ -8,6 +8,19 @@ export interface RenderProgressPayload {
   totalFrames: number;
   percent: number;
   stage: string;
+  checking?: boolean;
+}
+
+export interface RenderQualityReport {
+  decodable: boolean;
+  width: number;
+  height: number;
+  durationMs: number;
+  hasAudio: boolean;
+  audio?: { integratedLufs: number | null; truePeakDbtp: number | null };
+  findings: Array<{ code: string; message: string; startMs?: number; endMs?: number }>;
+  findingsTruncated: boolean;
+  scope: string;
 }
 
 export interface DesktopBridge {
@@ -36,12 +49,15 @@ export interface DesktopBridge {
     fit?: ExportFit;
     format?: "mp4" | "wav" | "gif";
     lufsTarget?: number;
+    inspect?: boolean;
   }) => Promise<{
     ok: boolean;
     canceled?: boolean;
     outputPath: string;
     frames: number;
     durationSec: number;
+    quality?: RenderQualityReport;
+    qualityError?: string;
   }>;
   cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;

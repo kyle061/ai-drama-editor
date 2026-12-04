@@ -1,10 +1,13 @@
 package httpapi
 
 import (
+	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/motion"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 )
 
 func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.HandlerFunc) http.HandlerFunc) {
@@ -113,6 +116,26 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 			}
 		}
 		write(w, status, res)
+	}))
+
+	// Called by the Electron main process for the file it just rendered.
+	mux.HandleFunc("POST /api/v1/motion/export-quality", protect(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string                   `json:"path"`
+			Spec editor.ExportQualitySpec `json:"spec"`
+		}
+		if err := decode(w, r, &req); err != nil {
+			write(w, 422, map[string]string{"code": "motion_quality_input", "error": "无效的成片检查请求"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 140*time.Second)
+		defer cancel()
+		report, err := editor.InspectRenderedMP4(ctx, req.Path, req.Spec)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_quality_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, report)
 	}))
 
 	mux.HandleFunc("GET /api/v1/motion/provenance", protect(func(w http.ResponseWriter, r *http.Request) {

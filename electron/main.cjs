@@ -196,13 +196,14 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
   const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
   const encodedDuration = (totalFrames / fps).toFixed(6);
 
-  const notify = (frame, stage) => {
+  const notify = (frame, stage, checking = false) => {
     if (window && !window.isDestroyed()) {
       window.webContents.send("desktop:render-progress", {
         frame,
         totalFrames,
         percent: Math.min(100, Math.round((frame / totalFrames) * 100)),
         stage,
+        checking,
       });
     }
   };
@@ -512,8 +513,20 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
     if (!offscreen.isDestroyed()) offscreen.destroy();
   }
 
+  const result = { ok: true, outputPath, frames: totalFrames, durationSec };
+  if (format === "mp4" && options.inspect === true) {
+    notify(totalFrames, "正在检查已编码的 MP4…", true);
+    try {
+      result.quality = await service.inspectMotionExport(outputPath, {
+        durationMs: Number(encodedDuration) * 1000, width, height, fps,
+        targetLufs: lufsTarget >= -30 && lufsTarget <= -6 ? lufsTarget : undefined,
+      });
+    } catch (error) {
+      result.qualityError = error instanceof Error ? error.message : "成片检查失败";
+    }
+  }
   notify(totalFrames, "导出完成");
-  return { ok: true, outputPath, frames: totalFrames, durationSec };
+  return result;
 }
 
 function registerDesktopIpc() {
