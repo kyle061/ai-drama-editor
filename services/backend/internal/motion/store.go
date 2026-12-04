@@ -368,6 +368,10 @@ func ValidateMepBatch(req MepValidateRequest) MepValidateResult {
 			if r := checkLock("subtitle", op.Op); r != nil {
 				return *r
 			}
+		case "cutMeasuredPauses":
+			if r := checkLock("media", op.Op); r != nil {
+				return *r
+			}
 		case "setBgm", "addOpeningMusic", "setAudioVolume", "setAudioDucking", "setMixGain":
 			if r := checkLock("audio", op.Op); r != nil {
 				return *r

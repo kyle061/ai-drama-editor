@@ -285,15 +285,16 @@ function encodeWavMono16(samples: Float32Array, sampleRate = 44100): Buffer {
   return buffer;
 }
 
+const SFX_DURATION_SEC: Record<string, number> = {
+  whoosh: 0.42,
+  pop: 0.14,
+  ding: 0.55,
+  tap: 0.08,
+  swoosh: 0.34,
+};
+
 function synthSfx(name: string, sampleRate = 44100): Float32Array {
-  const durations: Record<string, number> = {
-    whoosh: 0.42,
-    pop: 0.14,
-    ding: 0.55,
-    tap: 0.08,
-    swoosh: 0.34,
-  };
-  const dur = durations[name] || 0.25;
+  const dur = SFX_DURATION_SEC[name] || 0.25;
   const len = Math.floor(dur * sampleRate);
   const out = new Float32Array(len);
   let lp = 0;
@@ -580,12 +581,14 @@ interface PauseSpan {
 export interface MotionPauseRequest {
   scope: PauseSpan;
   clips: Array<PauseSpan & { id: string; assetId: string; sourceStart: number }>;
-  protected: PauseSpan[];
+  protected: Array<PauseSpan & { kind: "caption" | "voice" | "sfx" }>;
+  review: boolean;
 }
 
 export interface MotionPauseResult {
   cuts: MeasuredPauseCut[];
   sourceHashes: Record<string, string>;
+  kept?: Array<MeasuredPauseCut & { reason: string }>;
 }
 
 type BeatPlanOp = Extract<MepOperation, { op: "snapBeatCuts" }>;
@@ -898,7 +901,9 @@ export class MotionWorkspaceService {
     const sourceHashes = Object.fromEntries(Object.entries(plan.sourceHashes).sort(([a], [b]) => a.localeCompare(b)));
     const canonical = MepBatchRequestSchema.parse({
       ...batch,
-      ops: [{ ...plan, sourceHashes, signature: "0".repeat(64) }],
+      // The parent report signs every candidate. Selection can only narrow that list.
+      ops: [{ ...plan, ...(plan.op === "cutMeasuredPauses" ? { selected: undefined } : {}),
+        sourceHashes, signature: "0".repeat(64) }],
     });
     return crypto.createHmac("sha256", this.sourcePlanKey).update(JSON.stringify([projectId, tag, canonical])).digest();
   }
@@ -2364,7 +2369,7 @@ export class MotionWorkspaceService {
       if (!this.goBackend?.measurePauses || !this.goBackend.verifyPauseSources) {
         return fail("本机原声检测服务未就绪。");
       }
-      const scope = pauseRequest.bounds;
+      const { bounds: scope, review } = pauseRequest;
       const videos = timeline.mediaTrack.filter((clip) =>
         clip.type === "video" && clip.start < scope.end && clip.end > scope.start &&
         (selection.scope !== "clip" || clip.id === selection.selectedClipId));
@@ -2376,29 +2381,40 @@ export class MotionWorkspaceService {
         return fail("当前工程尚未保存或已更新，请重新下达指令。");
       }
       try {
-        const assets = new Map((await this.readAssetsIndex()).map((record) => [record.url, record.id]));
+        const assets = new Map((await this.readAssetsIndex()).map((record) => [record.url, record]));
         const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
-        const { cuts, sourceHashes } = await this.goBackend.measurePauses({
-          scope,
+        const { cuts, sourceHashes, kept = [] } = await this.goBackend.measurePauses({
+          scope, review,
           clips: videos.map((clip) => ({
             id: clip.id,
-            assetId: assets.get(clip.src) ?? "",
+            assetId: assets.get(clip.src)?.id ?? "",
             start: clip.start,
             end: clip.end,
             sourceStart: clip.sourceStart ?? 0,
           })),
           protected: [
-            ...timeline.subtitleTrack,
-            ...timeline.audioTracks.filter((audio) => audio.role !== "bgm" && !originalAudioMediaId(audio, media)),
-          ].map(({ start, end }) => ({ start, end })),
+            ...timeline.subtitleTrack.map(({ start, end }) => ({ start, end, kind: "caption" as const })),
+            ...timeline.audioTracks.filter((audio) => audio.role !== "bgm" && !originalAudioMediaId(audio, media))
+              .map(({ start, end, role }) => ({ start, end, kind: role === "sfx" ? "sfx" as const : "voice" as const })),
+            ...timeline.motionTrack.flatMap((clip) => {
+              if (!clip.sfx) return [];
+              const start = Math.max(0, clip.start + clip.sfx.offsetMs / 1000);
+              const duration = clip.sfx.src
+                ? assets.get(clip.sfx.src)?.probe?.durationSec || Math.max(1, clip.end - start)
+                : SFX_DURATION_SEC[clip.sfx.name];
+              return [{ start, end: start + duration, kind: "sfx" as const }];
+            }),
+          ],
         });
         if (cuts.length === 0) {
           return {
             ok: true, noOp: true, source, agentRole, batch: null, preview: null,
-            summary: "当前范围没有可移除的长停顿，时间线保持原样。",
+            ...(review ? { pauseReview: { target: { projectId, timelineTag: baseline.tag }, batch: null, kept } } : {}),
+            summary: "当前范围没有可移除的停顿。",
           };
         }
-        const measured = { op: "cutMeasuredPauses" as const, cuts, sourceHashes, expiresAt: Date.now() + 120_000, signature: "0".repeat(64) };
+        const measured = { op: "cutMeasuredPauses" as const, cuts, sourceHashes,
+          expiresAt: Date.now() + (review ? 10 * 60_000 : 120_000), signature: "0".repeat(64) };
         const batch: MepBatchRequest = {
           protocolVersion: "mep/1.0",
           baseRevision: audit.revision,
@@ -2412,6 +2428,13 @@ export class MotionWorkspaceService {
         });
         const scopeError = directorBatchScopeError(timeline, selection, batch);
         if (scopeError) return fail(scopeError);
+        if (review) {
+          return {
+            ok: true, noOp: true, source, agentRole, batch: null, preview: null,
+            pauseReview: { target: { projectId, timelineTag: baseline.tag }, batch, kept },
+            summary: `测得 ${cuts.length} 处可剪停顿。选中并发送后，后续内容会同步前移。`,
+          };
+        }
         const preview = previewMepBatch(timeline, audit.revision, batch);
         if (!preview.ok) return fail(preview.error || "实测停顿方案校验失败。");
         return {

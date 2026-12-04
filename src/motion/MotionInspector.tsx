@@ -106,6 +106,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [keywordsDraft, setKeywordsDraft] = useState("");
   const [versionName, setVersionName] = useState("");
+  const [pausePrefillClipId, setPausePrefillClipId] = useState<string>();
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -178,6 +179,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   };
 
   const errorCount = issues.filter((i) => i.severity === "error").length;
+  const selectedVideo = timeline.mediaTrack.find((item) => item.type === "video" && item.id === selectedClipId);
 
   return (
     <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
@@ -187,7 +189,10 @@ export const MotionInspector = React.memo(function MotionInspector({
             type="button"
             role="tab"
             aria-selected={tab === "chat"}
-            onClick={() => setTab("chat")}
+            onClick={() => {
+              if (tab !== "chat") setPausePrefillClipId(undefined);
+              setTab("chat");
+            }}
           >
             AI 助手
           </button>
@@ -232,6 +237,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             timeline={timeline}
             revision={revision}
             selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
+            prefillPause={pausePrefillClipId !== undefined && pausePrefillClipId === selectedClipId}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
@@ -243,7 +249,24 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (overlayProperties ?? (!selectedClip ? (
+          (overlayProperties ?? (selectedVideo && onApplyMepBatch ? (
+            <div className="motion-prop-groups">
+              <div className="inspector-file">
+                <div>
+                  <strong>{selectedVideo.label || "视频片段"}</strong>
+                  <span>{selectedVideo.start.toFixed(2)}–{selectedVideo.end.toFixed(2)} 秒</span>
+                </div>
+              </div>
+              <section className="property-group">
+                <button type="button" className="button subtle small" onClick={() => {
+                  setPausePrefillClipId(selectedVideo.id);
+                  setTab("chat");
+                }}>
+                  <Sparkles size={13} /> 查找这个片段的停顿
+                </button>
+              </section>
+            </div>
+          ) : !selectedClip ? (
             <div className="inspector-empty">
               <Sparkles />
               <h3>选中时间线上的动效镜头</h3>

@@ -180,7 +180,7 @@ func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options Rough
 				return RoughCutResult{}, err
 			}
 			var digest string
-			measured, digest, err = measureRoughCutPauses(ctx, file, asset, options)
+			measured, digest, err = measureRoughCutPauses(ctx, file, asset, options, false)
 			if err != nil {
 				return RoughCutResult{}, err
 			}
@@ -430,8 +430,8 @@ type PauseSpan struct {
 
 // MeasureVideoPauses shares the original-audio detector with the editor rough cut.
 // Callers resolve and validate the video against their own asset registry first.
-func MeasureVideoPauses(ctx context.Context, file string, durationMS float64, expectedHash string, options RoughCutOptions) ([]PauseSpan, error) {
-	spans, _, err := measureRoughCutPauses(ctx, file, Asset{DurationMS: durationMS, ContentSHA256: expectedHash}, options)
+func MeasureVideoPauses(ctx context.Context, file string, durationMS float64, expectedHash string, options RoughCutOptions, includeTrailing bool) ([]PauseSpan, error) {
+	spans, _, err := measureRoughCutPauses(ctx, file, Asset{DurationMS: durationMS, ContentSHA256: expectedHash}, options, includeTrailing)
 	if err != nil {
 		return nil, err
 	}
@@ -447,12 +447,12 @@ func VerifyVideoPauseSource(ctx context.Context, file string, expectedHash strin
 	return err
 }
 
-func measureRoughCutPauses(ctx context.Context, file string, asset Asset, options RoughCutOptions) ([]sourceInterval, string, error) {
+func measureRoughCutPauses(ctx context.Context, file string, asset Asset, options RoughCutOptions, includeTrailing bool) ([]sourceInterval, string, error) {
 	before, err := roughCutHash(ctx, file, asset)
 	if err != nil {
 		return nil, "", err
 	}
-	spans, err := detectAudioPauses(ctx, file, asset.DurationMS, options)
+	spans, err := detectAudioPauses(ctx, file, asset.DurationMS, options, includeTrailing)
 	if err != nil {
 		return nil, "", err
 	}
@@ -462,10 +462,10 @@ func measureRoughCutPauses(ctx context.Context, file string, asset Asset, option
 	return spans, before, nil
 }
 
-func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions) ([]sourceInterval, error) {
+func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions, includeTrailing bool) ([]sourceInterval, error) {
 	filter := fmt.Sprintf("silencedetect=noise=%ddB:d=%s,ametadata=mode=print:file=-", options.ThresholdDB, f(float64(options.MinSilenceMS)/1000))
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi", "-t", f((durationMS+1000)/1000), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "null", "-")
-	return scanQuietIntervals(ctx, cmd, durationMS, false)
+	return scanQuietIntervals(ctx, cmd, durationMS, includeTrailing)
 }
 
 func scanQuietIntervals(ctx context.Context, cmd *exec.Cmd, durationMS float64, includeTrailing bool) ([]sourceInterval, error) {

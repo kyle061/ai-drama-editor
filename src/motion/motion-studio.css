@@ -1305,6 +1305,16 @@
   font-size: 12px;
 }
 
+.director-pause-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.director-pause-choice input {
+  accent-color: #0a84ff;
+}
+
 .director-mep-actions {
   display: flex;
   justify-content: flex-end;

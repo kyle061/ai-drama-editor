@@ -337,7 +337,7 @@ export function directorBatchScopeError(
         return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
           containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));
       case "cutMeasuredPauses":
-        return op.cuts.every((cut) => containsSpan(bounds, cut) &&
+        return op.cuts.filter((_, index) => !op.selected || op.selected.includes(index + 1)).every((cut) => containsSpan(bounds, cut) &&
           (selection.scope !== "clip" || cut.clipId === selection.selectedClipId));
       case "addSubtitle":
         return containsSpan(bounds, op.cue);
@@ -412,7 +412,7 @@ export function directorPauseRange(
   timeline: MotionTimeline,
   selection: DirectorEditSelection,
   prompt: string,
-): { bounds: EditSpan } | { error: string } | undefined {
+): { bounds: EditSpan; review: boolean } | { error: string } | undefined {
   const command = prompt.trim().replace(/[。！!]+$/, "");
   const pause = "(?:长)?(?:停顿|静音)(?:段|区间)?";
   const verb = "(?:去除|去掉|移除|删除|剪掉|剪除|剪去|缩短)";
@@ -420,7 +420,9 @@ export function directorPauseRange(
   const ripple = "(?:[，,]?\\s*(?:并|然后)?\\s*(?:波纹衔接|磁力无缝衔接|无缝衔接|前移下游|自动补位))?";
   const chinese = new RegExp(`^(?:请\\s*)?(?:${verb}\\s*(?:${where}\\s*)?${pause}|(?:把|将)\\s*(?:${where}\\s*)?${pause}\\s*${verb})${ripple}$`, "i");
   const english = /^(?:please +)?(?:remove|cut|trim) +(?:all +)?(?:long +)?(?:pauses?|silence)(?: +in +(?:the +)?(?:selected clip|range))?$/i;
-  if (!chinese.test(command) && !english.test(command)) return undefined;
+  const inspect = new RegExp(`^(?:请\\s*)?(?:只)?(?:查找|找出?|检查|检测|列出)\\s*(?:${where}\\s*)?${pause}(?:[，,]\\s*先别改)?$`, "i");
+  const review = inspect.test(command);
+  if (!review && !chinese.test(command) && !english.test(command)) return undefined;
   const bounds = selection.scope === "whole"
     ? { start: 0, end: timeline.durationSec }
     : resolveDirectorEditBounds(timeline, selection);
@@ -429,7 +431,7 @@ export function directorPauseRange(
     return { error: "指令中的时间超出当前作用范围。" };
   }
   const { start, end } = inline ?? bounds;
-  return { bounds: { start, end } };
+  return { bounds: { start, end }, review };
 }
 
 const splitInstruction = /(?:在\s*)?(\d+(?:\.\d+)?)\s*(?:s|秒)(?:处)?\s*(?:剪开|切开|分割|split)/i;

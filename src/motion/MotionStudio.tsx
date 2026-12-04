@@ -1838,7 +1838,7 @@ export function MotionStudio() {
           throw new Error("工程已变化或尚未保存，请重新下达指令。");
         }
         if (expected && (expected.projectId !== activeDiskProjectId || expected.timelineTag !== payload.tag)) {
-          throw new Error("试渲染报告对应较早的工程版本，请重新自查。");
+          throw new Error("这份报告对应较早的工程版本，请重新检查。");
         }
         const response = await fetch("/__motion/mep/apply", {
           method: "POST",

@@ -27,9 +27,15 @@ type PauseClip struct {
 }
 
 type PauseRequest struct {
-	Scope     PauseRange   `json:"scope"`
-	Clips     []PauseClip  `json:"clips"`
-	Protected []PauseRange `json:"protected"`
+	Scope     PauseRange        `json:"scope"`
+	Clips     []PauseClip       `json:"clips"`
+	Protected []PauseProtection `json:"protected"`
+	Review    bool              `json:"review,omitempty"`
+}
+
+type PauseProtection struct {
+	PauseRange
+	Kind string `json:"kind"`
 }
 
 type PauseCut struct {
@@ -40,6 +46,12 @@ type PauseCut struct {
 type PauseResult struct {
 	Cuts         []PauseCut        `json:"cuts"`
 	SourceHashes map[string]string `json:"sourceHashes"`
+	Kept         []KeptPause       `json:"kept,omitempty"`
+}
+
+type KeptPause struct {
+	PauseCut
+	Reason string `json:"reason"`
 }
 
 const (
@@ -48,6 +60,7 @@ const (
 	motionPauseRetained    = 0.25
 	motionPausePadding     = 120
 	motionPauseMin         = 800
+	motionReviewCutMin     = 450
 )
 
 var motionPauseOptions = editor.RoughCutOptions{
@@ -78,6 +91,10 @@ func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, e
 	sort.SliceStable(clips, func(i, j int) bool { return clips[i].Start < clips[j].Start })
 	seen := map[string]bool{}
 	previousEnd := 0.0
+	options := motionPauseOptions
+	if req.Review {
+		options.MinSilenceMS, options.PaddingMS = 200, 60
+	}
 	for _, clip := range clips {
 		if !clip.valid() || clip.ID == "" || seen[clip.ID] || clip.Start < previousEnd-0.001 ||
 			!clip.overlaps(req.Scope) || clip.SourceStart < 0 {
@@ -111,7 +128,7 @@ func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, e
 				if err != nil {
 					return PauseResult{}, err
 				}
-				spans, err = editor.MeasureVideoPauses(ctx, file, probe.DurationSec*1000, asset.SHA256, motionPauseOptions)
+				spans, err = editor.MeasureVideoPauses(ctx, file, probe.DurationSec*1000, asset.SHA256, options, req.Review)
 				if err != nil {
 					return PauseResult{}, err
 				}
@@ -124,12 +141,16 @@ func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, e
 		}
 		cursor := clip.Start
 		for _, span := range spans {
-			cut, ok := measuredPauseCut(clip, req, span, cursor)
-			if !ok {
+			cut, reason, ok := measuredPauseCut(clip, req, span, cursor, options)
+			if !ok || (reason != "" && !req.Review) {
 				continue
 			}
-			if len(result.Cuts) >= motionPauseCutLimit {
+			if len(result.Cuts)+len(result.Kept) >= motionPauseCutLimit {
 				return PauseResult{}, errors.New("去停顿结果超过 100 处，请缩小编辑范围")
+			}
+			if reason != "" {
+				result.Kept = append(result.Kept, KeptPause{PauseCut: cut, Reason: reason})
+				continue
 			}
 			result.Cuts = append(result.Cuts, cut)
 			cursor = cut.End
@@ -138,26 +159,53 @@ func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, e
 	return result, ctx.Err()
 }
 
-func measuredPauseCut(clip PauseClip, req PauseRequest, span editor.PauseSpan, cursor float64) (PauseCut, bool) {
+func measuredPauseCut(clip PauseClip, req PauseRequest, span editor.PauseSpan, cursor float64, options editor.RoughCutOptions) (PauseCut, string, bool) {
 	offset := clip.Start - clip.SourceStart
 	start := offset + span.StartMS/1000
 	end := offset + span.EndMS/1000
-	// Preserve intentional holds at media boundaries and require the complete
-	// measured pause to be inside the user's selected range.
-	if start <= clip.Start || end >= clip.End || start < req.Scope.Start || end > req.Scope.End ||
-		span.EndMS-span.StartMS < motionPauseMin-1 {
-		return PauseCut{}, false
+	leading := req.Review && start == clip.Start
+	trailing := req.Review && end >= clip.End
+	if trailing {
+		end = clip.End
 	}
-	cut := PauseRange{Start: math.Ceil(start*1000+motionPausePadding) / 1000, End: math.Floor(end*1000-motionPausePadding) / 1000}
-	if cut.Start-cursor < motionPauseRetained || clip.End-cut.End < motionPauseRetained {
-		return PauseCut{}, false
+	if (!leading && start <= clip.Start) || (!trailing && end >= clip.End) || start < req.Scope.Start || end > req.Scope.End ||
+		(end-start)*1000 < float64(options.MinSilenceMS)-1 {
+		return PauseCut{}, "", false
+	}
+	padding := float64(options.PaddingMS)
+	cut := PauseRange{Start: math.Ceil(start*1000+padding) / 1000, End: math.Floor(end*1000-padding) / 1000}
+	if leading {
+		cut.Start = clip.Start
+	}
+	measured := PauseCut{PauseRange: PauseRange{Start: start, End: end}, ClipID: clip.ID}
+	protection := cut
+	if trailing || (req.Review && (end-start)*1000 < motionReviewCutMin-1) {
+		protection = measured.PauseRange
 	}
 	for _, protected := range req.Protected {
-		if cut.overlaps(protected) {
-			return PauseCut{}, false
+		if protection.overlaps(protected.PauseRange) {
+			reason := "与音轨重叠"
+			switch protected.Kind {
+			case "caption":
+				reason = "与字幕重叠"
+			case "voice":
+				reason = "与独立人声重叠"
+			case "sfx":
+				reason = "与音效重叠"
+			}
+			return measured, reason, true
 		}
 	}
-	return PauseCut{PauseRange: cut, ClipID: clip.ID}, true
+	if trailing {
+		return measured, "保留片尾留白", true
+	}
+	if req.Review && (end-start)*1000 < motionReviewCutMin-1 {
+		return measured, "停顿较短", true
+	}
+	if (!leading && cut.Start-cursor < motionPauseRetained) || clip.End-cut.End < motionPauseRetained {
+		return PauseCut{}, "", false
+	}
+	return PauseCut{PauseRange: cut, ClipID: clip.ID}, "", true
 }
 
 func (s *Store) VerifyPauseSources(ctx context.Context, hashes map[string]string) error {

@@ -28,8 +28,10 @@ import {
 } from "../../shared/directorAgents";
 import {
   buildMepContextForExternalAi,
+  MeasuredPauseReviewSchema,
   previewMepBatch,
   type DirectorAgentRole,
+  type MeasuredPauseReview,
   type MepBatchRequest,
   type MepOperation,
   type MepPreviewResult,
@@ -51,6 +53,12 @@ interface ChatMessage {
   qcFindings?: QcFinding[];
   qcRecheck?: string;
   inspection?: ProjectInspection;
+  pauseReview?: MeasuredPauseReview;
+}
+
+function pauseSelection(command: string): number[] | undefined {
+  const match = /^(?:请\s*)?(?:只)?(?:剪掉|剪除|去除)\s*第\s*(\d+(?:\s*[、,，]\s*\d+)*)\s*处停顿[。！!]?$/.exec(command.trim());
+  return match?.[1].split(/[、,，]/).map(Number);
 }
 
 type InspectionFinding = ProjectInspection["quality"]["findings"][number];
@@ -72,6 +80,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
   revision,
   selectedClipId,
+  prefillPause = false,
   onSelectClip,
   onSeek,
   onApplyMepBatch,
@@ -84,6 +93,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline: MotionTimeline;
   revision: number;
   selectedClipId: string;
+  prefillPause?: boolean;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
@@ -95,11 +105,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
-  const [scope, setScope] = useState<ChatEditScope>("whole");
+  const [scope, setScope] = useState<ChatEditScope>(prefillPause ? "clip" : "whole");
   const [rangeStart, setRangeStart] = useState(2);
   const [rangeEnd, setRangeEnd] = useState(5);
   const [locatorQuery, setLocatorQuery] = useState("");
-  const [promptInput, setPromptInput] = useState("");
+  const [promptInput, setPromptInput] = useState(prefillPause ? "查找选中片段内的停顿" : "");
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
@@ -115,6 +125,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const activeRequest = useRef(false);
   const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | "checking" | "inspecting" | null>(null);
   const [sendError, setSendError] = useState("");
+  const latestPauseReview = [...messages].reverse().find((message) => message.pauseReview)?.pauseReview;
+  const selectedPauses = pauseSelection(promptInput) ?? [];
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
     hasBackup: boolean;
@@ -226,15 +238,15 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           label: "科技线条",
           prompt: "把选中的动效换成科技线条流程图",
         }] : selectedTarget.clip.type === "video" ? [{
-          label: "去除停顿",
-          prompt: "去除选中片段内的长停顿并波纹衔接",
+          label: "查找停顿",
+          prompt: "查找选中片段内的停顿",
         }, { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
         { label: "画面高光", prompt: "按画面提取 30 秒内的高光" }] : []),
       ];
     }
     if (scope === "range") {
       return [
-        { label: "去除停顿", prompt: "去除范围内的长停顿并波纹衔接" },
+        { label: "查找停顿", prompt: "查找范围内的停顿" },
         { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
         { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
         {
@@ -248,8 +260,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
       { label: "画面高光", prompt: "按画面提取 30 秒内的高光" },
       {
-        label: "去除停顿",
-        prompt: "去除全部长停顿并波纹衔接",
+        label: "查找停顿",
+        prompt: "查找停顿",
       },
       {
         label: "修改字幕",
@@ -321,6 +333,28 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setStage("planning");
     setSendError("");
     try {
+      const chosenPauses = pauseSelection(text);
+      if (chosenPauses) {
+        const report = latestPauseReview;
+        const candidate = report?.batch?.ops[0];
+        if (!report?.batch || candidate?.op !== "cutMeasuredPauses") throw new Error("请先查找停顿。");
+        const batch: MepBatchRequest = {
+          ...report.batch, ops: [{ ...candidate, selected: chosenPauses }],
+        };
+        const scopeError = directorBatchScopeError(timeline, selection, batch);
+        if (scopeError) throw new Error(scopeError);
+        const preview = previewMepBatch(timeline, revision, batch);
+        if (!preview.ok) throw new Error(preview.error || "去停顿方案已过期，请重新查找。");
+        setStage("saving");
+        await onApplyMepBatch(batch, preview, timeline, report.target);
+        setPromptInput("");
+        setMessages((prev) => [...prev.slice(-14), userMsg, {
+          id: crypto.randomUUID(), sender: "agent", agentRole: batch.agentRole,
+          text: "选中的停顿已剪去，后续内容同步前移，可一次撤销。",
+          source: "原声检测", batch, preview,
+        }]);
+        return;
+      }
       if (/^(?:请\s*)?(?:试渲染自查|渲染(?:并)?检查(?:整片|全片|成片))(?:[，,]\s*先别改)?[。！!]?$/.test(text)) {
         if (!onInspectProject) throw new Error("请在 ClipForge 桌面版试渲染。");
         if (scope !== "whole") throw new Error("试渲染自查检查完整成片，请选择整条视频。");
@@ -371,6 +405,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         return;
       }
       const data = await requestDirector(text, timeline);
+      const pauseReview = data.pauseReview === undefined ? undefined : MeasuredPauseReviewSchema.parse(data.pauseReview);
       let qcFindings = data.qcFindings;
       let qcRecheck: string | undefined;
       if (!data.noOp) {
@@ -404,6 +439,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         highlights: data.highlights,
         qcFindings,
         qcRecheck,
+        pauseReview,
         source: data.source === "measured-audio" ? "原声检测" : data.source === "local-planner" ? "本地规则" : "在线模型",
       };
       setMessages((prev) => [...prev.slice(-14), userMsg, agentMsg]);
@@ -765,6 +801,42 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                   <button type="button" className="button subtle small"
                     onClick={() => setPromptInput("修复音频峰值")}>修复音频峰值</button>
                 )}
+              </details>
+            )}
+            {msg.pauseReview && (
+              <details className="director-mep-card" open>
+                <summary>停顿检测</summary>
+                <ul className="director-mep-changes">
+                  {msg.pauseReview.batch?.ops.flatMap((op) => op.op === "cutMeasuredPauses" ? op.cuts.map((cut, index) => {
+                    const number = index + 1;
+                    const canSelect = latestPauseReview === msg.pauseReview && revision === msg.pauseReview?.batch?.baseRevision;
+                    return (
+                      <li key={`cut-${number}`}>
+                        <label className="director-pause-choice">
+                          <input type="checkbox" aria-label={`选择停顿 ${number}`}
+                            checked={canSelect && selectedPauses.includes(number)} disabled={Boolean(stage || !canSelect)}
+                            onChange={(event) => {
+                              const next = event.target.checked ? [...selectedPauses, number].sort((a, b) => a - b)
+                                : selectedPauses.filter((item) => item !== number);
+                              setPromptInput(next.length ? `剪掉第 ${next.join("、")} 处停顿` : "");
+                            }} />
+                          {number}. 剪去 {(cut.end - cut.start).toFixed(2)} 秒
+                        </label>
+                        <button type="button" className="button subtle small mono" onClick={() => onSeek(cut.start)}>
+                          {cut.start.toFixed(2)}–{cut.end.toFixed(2)} 秒
+                        </button>
+                      </li>
+                    );
+                  }) : [])}
+                  {msg.pauseReview.kept.map((cut) => (
+                    <li key={`keep-${cut.clipId}-${cut.start}`}>
+                      <span>保留 · {cut.reason}</span>
+                      <button type="button" className="button subtle small mono" onClick={() => onSeek(cut.start)}>
+                        {cut.start.toFixed(2)}–{cut.end.toFixed(2)} 秒
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </details>
             )}
             {msg.highlights && (msg.highlights.selected.length > 0 || msg.highlights.coverage) && (

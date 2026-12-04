@@ -178,7 +178,7 @@ export function computeMeasuredPauseCut(timeline: MotionTimeline, cuts: Measured
   let previousEnd = -1;
   const ranges = cuts.map(({ clipId, start, end }) => {
     const clip = media.get(clipId);
-    if (clip?.type !== "video" || start <= clip.start || end >= clip.end ||
+    if (clip?.type !== "video" || start < clip.start || end >= clip.end ||
         start < previousEnd || end <= start ||
         timeline.subtitleTrack.some((cue) => cue.start < end && cue.end > start)) {
       throw new Error("检测到的停顿与当前素材或字幕不匹配，请重新检测。");
@@ -273,7 +273,16 @@ function rippleCutTimeline(
     const mappedStart = mapTime(clip.start);
     const mappedEnd = mapTime(clip.end);
     if (measured) {
-      if (mappedEnd > mappedStart) nextMotionTrack.push({ ...clip, start: mappedStart, end: mappedEnd });
+      if (mappedEnd > mappedStart) {
+        const sfxAt = clip.sfx && Math.max(0, clip.start + clip.sfx.offsetMs / 1000);
+        const adjustmentMs = sfxAt === undefined ? 0 : Math.round((mapTime(sfxAt) - sfxAt - (mappedStart - clip.start)) * 1000);
+        nextMotionTrack.push({
+          ...clip, start: mappedStart, end: mappedEnd,
+          ...(!highlight && clip.sfx && adjustmentMs !== 0
+            ? { sfx: { ...clip.sfx, offsetMs: clip.sfx.offsetMs + adjustmentMs } }
+            : {}),
+        });
+      }
       continue;
     }
     if (mappedEnd - mappedStart < MIN_CLIP_DURATION_SEC) continue;
@@ -389,14 +398,10 @@ function rippleCutTimeline(
   );
 
   const nextBgmTracks: AudioClip[] = bgmTracks.flatMap((track) => {
-    if (highlight) {
+    if (measured) {
       const start = mapTime(track.start);
       const end = Math.min(mapTime(track.end), newDurationSec);
       return end > start ? [{ ...track, start, end }] : [];
-    }
-    if (measured) {
-      const end = Math.min(track.end, newDurationSec);
-      return end > track.start ? [{ ...track, end }] : [];
     }
     const start = Math.min(track.start, Math.max(0, newDurationSec - 0.5));
     const end = Number(Math.max(start + 0.5, Math.min(track.end, newDurationSec)).toFixed(3));

@@ -22,6 +22,7 @@ import { verifyEditorConversationPackage } from "./verify-editor-conversation-pa
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
+import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -325,6 +326,7 @@ try {
   });
   const result = {
     captionReviewFixture: await verifyCaptionReviewPackage({ base, log }),
+    pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg }),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,
       context: () => ({ base, token }),

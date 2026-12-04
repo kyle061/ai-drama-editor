@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VersionTargetSchema } from "../motion/versions.js";
 import {
   MIN_CLIP_DURATION_SEC,
   BeatGridSchema,
@@ -50,6 +51,11 @@ export const DirectorAgentRoleSchema = z.enum([
 export type DirectorAgentRole = z.infer<typeof DirectorAgentRoleSchema>;
 
 const WordAnchorEditSchema = WordAnchorSchema.omit({ status: true });
+const PauseCutSchema = z.object({
+  clipId: z.string().min(1),
+  start: z.number().finite().nonnegative(),
+  end: z.number().finite().positive(),
+});
 
 export const OpeningMusicPlanSchema = z.object({
   presetId: z.string().min(1),
@@ -160,11 +166,8 @@ export const MepOpSchema = z.discriminatedUnion("op", [
   }),
   z.object({
     op: z.literal("cutMeasuredPauses"),
-    cuts: z.array(z.object({
-      clipId: z.string().min(1),
-      start: z.number().finite().nonnegative(),
-      end: z.number().finite().positive(),
-    })).min(1).max(100),
+    cuts: z.array(PauseCutSchema).min(1).max(100),
+    selected: z.array(z.number().int().min(1).max(100)).min(1).max(100).optional(),
     sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
     expiresAt: z.number().int().positive(),
     signature: z.string().regex(/^[a-f0-9]{64}$/),
@@ -221,6 +224,22 @@ export const MepBatchRequestSchema = z.object({
 });
 
 export type MepBatchRequest = z.infer<typeof MepBatchRequestSchema>;
+
+export const MeasuredPauseReviewSchema = z.object({
+  target: VersionTargetSchema,
+  batch: MepBatchRequestSchema.nullable(),
+  kept: z.array(PauseCutSchema.extend({ reason: z.string().min(1) })).max(100),
+});
+export type MeasuredPauseReview = z.infer<typeof MeasuredPauseReviewSchema>;
+
+export function selectedPauseCuts(op: Extract<MepOperation, { op: "cutMeasuredPauses" }>) {
+  if (!op.selected) return op.cuts;
+  const selected = new Set(op.selected);
+  if (selected.size !== op.selected.length || op.selected.some((entry) => entry > op.cuts.length)) {
+    throw new Error("停顿编号无效，请使用当前报告列出的候选。");
+  }
+  return op.cuts.filter((_, index) => selected.has(index + 1));
+}
 
 export interface MepChangeEntry {
   opIndex: number;
@@ -636,7 +655,8 @@ export function previewMepBatch(
         }
         case "cutMeasuredPauses": {
           assertUnlocked("media", "去停顿与波纹衔接");
-          const result = computeMeasuredPauseCut(draft, op.cuts);
+          const cuts = selectedPauseCuts(op);
+          const result = computeMeasuredPauseCut(draft, cuts);
           const next = result.nextTimeline;
           if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
               JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
@@ -651,12 +671,12 @@ export function previewMepBatch(
           }
           assertAudioEditAllowed(draft, next.audioTracks);
           draft = next;
-          const first = op.cuts[0].start;
+          const first = cuts[0].start;
           changes.push({
             opIndex,
             op: op.op,
             atSec: first,
-            description: `移除 ${op.cuts.length} 处实测停顿，缩短 ${result.savedSec.toFixed(2)} 秒`,
+            description: `移除 ${cuts.length} 处实测停顿，缩短 ${result.savedSec.toFixed(2)} 秒`,
           });
           break;
         }
