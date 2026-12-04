@@ -21,6 +21,9 @@ export interface ProductionDraft {
   voice: string;
   speed: number;
   templateKey: string;
+  voiceProvider: string;
+  asrProvider: string;
+  productionLanguage: string;
 }
 export const emptyProductionDraft: ProductionDraft = {
   article: "",
@@ -31,6 +34,9 @@ export const emptyProductionDraft: ProductionDraft = {
   voice: "",
   speed: 1,
   templateKey: "",
+  voiceProvider: "",
+  asrProvider: "",
+  productionLanguage: "",
 };
 interface EditorState {
   conversationDrafts: Record<string, string>;

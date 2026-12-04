@@ -148,6 +148,12 @@ export interface ProductionTask {
       targetSeconds: number;
       voice?: string;
       speed?: number;
+      articleProduction?: {
+        voiceProviderId: string;
+        asrProviderId: string;
+        language: string;
+        overrides?: Record<string, string>;
+      };
       scriptSource?: {
         taskId: string;
         revision: number;

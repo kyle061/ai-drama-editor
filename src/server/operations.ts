@@ -137,6 +137,7 @@ async function applyAction(
   p: Project,
   action: string,
   body: any,
+  voiceCopyId?: string,
 ) {
   switch (action) {
     case "fit-music": {
@@ -229,7 +230,7 @@ async function applyAction(
         })
         .strict()
         .parse(body);
-      await engine.productionAssembly(p, b);
+      await engine.productionAssembly(p, b, voiceCopyId);
       break;
     }
     case "production-captions": {
@@ -548,6 +549,7 @@ type Staged = {
   sceneSplitSourceHashes?: Record<string, string>;
   executionStarted?: boolean;
   assistantTaskId?: string;
+  verifyArticleAssembly?: () => Promise<unknown>;
   preview: OperationPreview;
   project: Project;
   files: string[];
@@ -589,6 +591,8 @@ export class OperationService {
       body !== null &&
       "cueId" in body &&
       typeof body.cueId === "string";
+    const voiceCopyId =
+      action === "production-assembly" ? nid("article-voice-") : undefined;
     return this.prepareDraft(
       p,
       action,
@@ -599,8 +603,11 @@ export class OperationService {
           : labels[action],
       (engine, store, draft) => {
         engine.assistantRun = assistantRun;
-        return applyAction(engine, store, draft, action, body);
+        return applyAction(engine, store, draft, action, body, voiceCopyId);
       },
+      voiceCopyId
+        ? [path.join(p.directory, "imports", voiceCopyId + ".wav")]
+        : [],
     );
   }
   async imported(
@@ -799,6 +806,7 @@ export class OperationService {
         roughCutSourceHashes: engine.roughCutSourceHashes,
         sceneSplitSourceHashes: engine.sceneSplitSourceHashes,
         assistantTaskId,
+        verifyArticleAssembly: engine.verifyArticleAssembly,
         preview,
         project: draft,
         files,
@@ -886,6 +894,7 @@ export class OperationService {
           if (!verification?.verified)
             throw new AppError("backend", "镜头分割需要确认源素材未修改");
         }
+        await staged.verifyArticleAssembly?.();
         await this.store.save(next);
         this.store.projects.set(p.id, next);
         staged.frameAbort?.abort();

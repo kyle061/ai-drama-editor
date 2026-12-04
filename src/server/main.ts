@@ -300,7 +300,8 @@ export async function startServer(
           const body = req.method === "POST" ? await jsonBody(req) : undefined;
           if (
             (suffix === "/editor-planning" ||
-              suffix === "/editor-conversation") &&
+              suffix === "/editor-conversation" ||
+              suffix === "/agents") &&
             body
           ) {
             const p = store.get(z.string().parse(body.projectId));

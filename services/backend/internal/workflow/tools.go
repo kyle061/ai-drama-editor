@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"auto-studio/backend/internal/editor"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,29 +26,33 @@ type Tool struct {
 	input, output *jsonschema.Schema
 }
 type AgentSession struct {
-	ID            string        `json:"id"`
-	Mode          string        `json:"mode"`
-	Goal          string        `json:"goal"`
-	Article       string        `json:"article"`
-	ProviderID    string        `json:"providerId"`
-	TargetSeconds int           `json:"targetSeconds"`
-	Voice         string        `json:"voice,omitempty"`
-	Speed         float64       `json:"speed,omitempty"`
-	ScriptSource  *ScriptSource `json:"scriptSource,omitempty"`
-	VoiceSource   *VoiceSource  `json:"voiceSource,omitempty"`
+	ID            string             `json:"id"`
+	Mode          string             `json:"mode"`
+	Goal          string             `json:"goal"`
+	Article       string             `json:"article"`
+	ProviderID    string             `json:"providerId"`
+	TargetSeconds int                `json:"targetSeconds"`
+	Voice         string             `json:"voice,omitempty"`
+	Speed         float64            `json:"speed,omitempty"`
+	ScriptSource  *ScriptSource      `json:"scriptSource,omitempty"`
+	VoiceSource   *VoiceSource       `json:"voiceSource,omitempty"`
+	Production    *ArticleProduction `json:"articleProduction,omitempty"`
 }
 type AgentRequest struct {
-	WorkflowID    string  `json:"workflowId,omitempty"`
-	Version       int     `json:"version,omitempty"`
-	ProjectID     string  `json:"projectId"`
-	RequestID     string  `json:"requestId"`
-	Mode          string  `json:"mode"`
-	Goal          string  `json:"goal"`
-	Article       string  `json:"article"`
-	ProviderID    string  `json:"providerId"`
-	TargetSeconds int     `json:"targetSeconds"`
-	Voice         string  `json:"voice,omitempty"`
-	Speed         float64 `json:"speed,omitempty"`
+	WorkflowID      string  `json:"workflowId,omitempty"`
+	Version         int     `json:"version,omitempty"`
+	ProjectID       string  `json:"projectId"`
+	RequestID       string  `json:"requestId"`
+	Mode            string  `json:"mode"`
+	Goal            string  `json:"goal"`
+	Article         string  `json:"article"`
+	ProviderID      string  `json:"providerId"`
+	TargetSeconds   int     `json:"targetSeconds"`
+	Voice           string  `json:"voice,omitempty"`
+	Speed           float64 `json:"speed,omitempty"`
+	VoiceProviderID string  `json:"voiceProviderId,omitempty"`
+	ASRProviderID   string  `json:"asrProviderId,omitempty"`
+	Language        string  `json:"language,omitempty"`
 }
 type ToolInvocation struct {
 	ID         string `json:"id"`
@@ -152,7 +157,19 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 	if req.Version == 0 {
 		req.Version = 1
 	}
-	return e.create(CreateRequest{req.ProjectID, req.WorkflowID, req.Version, req.RequestID}, session)
+	create := CreateRequest{req.ProjectID, req.WorkflowID, req.Version, req.RequestID}
+	if req.WorkflowID == articleProductionID {
+		d := articleProductionDefinition()
+		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language}
+		if req.Version != d.Version || !validArticleProduction(d, session) || !articleProductionEnabled() {
+			return Task{}, problem("workflow_input", "文章生产未启用，或自动模式、配音、转写服务与语言配置无效")
+		}
+		return e.createConfigured(create, session, "", nil, &d)
+	}
+	if req.VoiceProviderID != "" || req.ASRProviderID != "" || req.Language != "" {
+		return Task{}, problem("workflow_input", "请选择文章生产流程以指定配音和转写服务")
+	}
+	return e.create(create, session)
 }
 func articleDefinition() Definition {
 	return Definition{ID: "article-planning", Version: 1, Name: "文章策划与分镜", Description: "经已绑定模型生成脚本与分镜，审核后保存策划报告。尚不生成配音或视频。", Nodes: []Node{
@@ -174,7 +191,8 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if !ok || input.Agent == nil {
 		return nil, errors.New("未授权 Agent 工具调用")
 	}
-	if _, err := e.checkInput(input); err != nil {
+	p, err := e.checkInput(input)
+	if err != nil {
 		return nil, err
 	}
 	session := input.Agent
@@ -182,22 +200,50 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		return nil, errors.New("Agent 会话模式无效")
 	}
 	params := map[string]any{"article": session.Article, "goal": session.Goal, "targetSeconds": session.TargetSeconds, "dependencies": deps}
+	provider := session.ProviderID
+	if session.Production != nil {
+		provider = session.productionProvider(node)
+	}
+	var asset editor.Asset
 	if tool.ID == "generate_voice" {
-		params = map[string]any{"text": session.Article, "voice": session.Voice, "speed": session.Speed}
+		text := session.Article
+		if session.Production != nil {
+			var review struct {
+				Approved bool                       `json:"approved"`
+				Checks   map[string]json.RawMessage `json:"checks"`
+			}
+			if json.Unmarshal(deps["review-plan"], &review) != nil || !review.Approved {
+				return nil, errors.New("脚本与分镜尚未通过自动校验")
+			}
+			script, err := checkedArticleScript(review.Checks["script"])
+			if err != nil {
+				return nil, err
+			}
+			text = script.Result.Narration
+		}
+		params = map[string]any{"text": text, "voice": session.Voice, "speed": session.Speed}
 	}
 	if tool.ID == "transcribe_audio" {
-		if !validVoiceSource(session) {
-			return nil, errors.New("转写任务缺少有效配音来源")
+		var language string
+		if session.Production != nil {
+			var cleanup func()
+			asset, cleanup, err = e.prepareArticleTranscription(ctx, p, deps["voice"])
+			if err != nil {
+				return nil, err
+			}
+			defer cleanup()
+			language = session.Production.Language
+		} else {
+			if !validVoiceSource(session) {
+				return nil, errors.New("转写任务缺少有效配音来源")
+			}
+			asset, err = e.transcriptionAsset(ctx, p, session.VoiceSource)
+			if err != nil {
+				return nil, err
+			}
+			language = session.VoiceSource.Language
 		}
-		p, err := e.checkInput(input)
-		if err != nil {
-			return nil, err
-		}
-		asset, err := e.transcriptionAsset(ctx, p, session.VoiceSource)
-		if err != nil {
-			return nil, err
-		}
-		params = map[string]any{"projectId": p.ID, "assetId": asset.ID, "mediaPath": asset.Path, "sourceHash": asset.ContentSHA256, "language": session.VoiceSource.Language}
+		params = map[string]any{"projectId": p.ID, "assetId": asset.ID, "mediaPath": asset.Path, "sourceHash": asset.ContentSHA256, "language": language}
 	}
 	if tool.ID == "generate_image" {
 		if !validImageSession(session) {
@@ -211,13 +257,13 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if err := tool.input.Validate(normalized); err != nil {
 		return nil, errors.New("Agent 工具输入不符合 Schema")
 	}
-	response, err := e.requestTool(ctx, tool.ID, session.ProviderID, params)
+	response, err := e.requestTool(ctx, tool.ID, provider, params)
 	if err != nil {
 		return nil, err
 	}
 	defer response.Body.Close()
 	if tool.ID == "generate_voice" && response.StatusCode == 200 {
-		return e.receiveVoice(ctx, response, session)
+		return e.receiveVoice(ctx, response, provider, session.Voice, session.Speed)
 	}
 	if tool.ID == "generate_image" && response.StatusCode == 200 {
 		return e.receiveImage(ctx, response, session)
@@ -240,19 +286,28 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	if json.Unmarshal(data, &value) != nil || tool.output.Validate(value) != nil {
 		return data, errors.New("模型结果不符合工具输出 Schema；已保留回执，请人工检查后选择是否重试")
 	}
+	if session.Production != nil {
+		if reply, ok := value.(map[string]any); !ok || reply["providerId"] != provider {
+			return data, errors.New("工具回执与所选服务不一致")
+		}
+		if err := validateArticleTool(tool.ID, data, deps); err != nil {
+			return data, err
+		}
+	}
 	if tool.ID == "transcribe_audio" {
 		var receipt transcriptReceipt
 		_ = json.Unmarshal(data, &receipt)
-		if receipt.Result.AssetID != session.VoiceSource.AssetID || receipt.Result.SourceHash != session.VoiceSource.AudioSHA256 {
+		if receipt.Result.AssetID != asset.ID || receipt.Result.SourceHash != asset.ContentSHA256 {
 			return data, errors.New("转写结果与已保存的配音来源不符")
 		}
 		p, err := e.checkInput(input)
 		if err != nil {
 			return data, err
 		}
-		asset, err := e.transcriptionAsset(ctx, p, session.VoiceSource)
-		if err != nil {
-			return data, err
+		if session.Production == nil {
+			if _, err = e.transcriptionAsset(ctx, p, session.VoiceSource); err != nil {
+				return data, err
+			}
 		}
 		for _, segment := range receipt.Result.Segments {
 			if segment.EndMS <= segment.StartMS || segment.EndMS > asset.DurationMS+1 || !transcriptLanguage.MatchString(segment.Language) || strings.TrimSpace(segment.Text) == "" {

@@ -123,6 +123,10 @@ func Open(directory string) (*Engine, error) {
 				if err = validate(t.Workflow); err != nil {
 					return nil, err
 				}
+				article := validArticleProduction(t.Workflow, t.Input.Agent)
+				if (t.Workflow.ID == articleProductionID || t.Input.Agent != nil && t.Input.Agent.Production != nil) && (!article || t.Input.Editor != nil) {
+					return nil, errors.New("文章生产会话格式无效")
+				}
 				if s := t.Input.Agent; s != nil {
 					if !validScriptSource(s) {
 						return nil, errors.New("脚本来源记录与配音正文不一致")
@@ -138,10 +142,10 @@ func Open(directory string) (*Engine, error) {
 					return nil, errors.New("已保存的剪辑任务输入无效")
 				}
 				for i, s := range t.Steps {
-					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) && !validEditorTranscription(t.Input.Editor) {
+					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !article && !validVoiceSource(t.Input.Agent) && !validEditorTranscription(t.Input.Editor) {
 						return nil, errors.New("转写会话缺少配音来源")
 					}
-					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
+					if t.Workflow.Nodes[i].ToolID == "generate_voice" && !article && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
 						return nil, errors.New("配音会话格式无效")
 					}
 					if t.Workflow.Nodes[i].ToolID == "generate_image" && !validImageSession(t.Input.Agent) {
@@ -231,6 +235,9 @@ func (e *Engine) SaveTemplate(d Definition) (Definition, error) {
 	if err := e.available(); err != nil {
 		return Definition{}, err
 	}
+	if d.ID == articleProductionID {
+		return Definition{}, problem("workflow_input", "内置文章生产流程不支持修改")
+	}
 	if d.ID == "" {
 		d.ID = newID("wf_")
 		d.Version = 1
@@ -273,6 +280,9 @@ func (e *Engine) Snapshot(projectID string) (Overview, error) {
 		return Overview{}, err
 	}
 	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
+	if articleProductionEnabled() {
+		result.Templates = append(result.Templates, articleProductionDefinition())
+	}
 	for _, d := range e.templates {
 		result.Templates = append(result.Templates, copyValue(d))
 	}
@@ -331,7 +341,12 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 			session.ID = t.Input.Agent.ID
 		}
 		a, _ := json.Marshal(session)
-		b, _ := json.Marshal(t.Input.Agent)
+		previous := t.Input.Agent
+		if previous != nil && previous.Production != nil {
+			previous = copyValue(previous)
+			previous.Production.Overrides = nil
+		}
+		b, _ := json.Marshal(previous)
 		if string(a) != string(b) || t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
 			return Task{}, problem("workflow_conflict", "同一请求 ID 不能用于不同任务")
 		}
@@ -363,12 +378,16 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 		return Task{}, problem("workflow_stale", "工程已变化，请重新审核脚本后生成配音")
 	}
 	input.Editor = editSession
+	article := validArticleProduction(d, session)
+	if (d.ID == articleProductionID || session != nil && session.Production != nil) && (!article || editSession != nil) {
+		return Task{}, problem("workflow_input", "文章生产会话格式无效")
+	}
 	toolCount := 0
 	for _, n := range d.Nodes {
-		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) && !validEditorTranscription(editSession) {
+		if n.ToolID == "transcribe_audio" && !article && !validVoiceSource(session) && !validEditorTranscription(editSession) {
 			return Task{}, problem("workflow_input", "请从已审核并导入的配音创建转写任务")
 		}
-		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
+		if n.ToolID == "generate_voice" && !article && (session == nil || !validVoiceSession(session)) {
 			return Task{}, problem("workflow_input", "配音需提供不超过3000字正文、有效音色ID和0.25～4倍语速")
 		}
 		if n.ToolID == "generate_image" && !validImageSession(session) {
@@ -498,6 +517,21 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 					if control.ProviderModel != "" {
 						t.Input.Editor.ProviderModel = control.ProviderModel
 					}
+				}
+			} else if t.Input.Agent.Production != nil {
+				updated := false
+				for i, step := range t.Steps {
+					node := t.Workflow.Nodes[i]
+					if node.Kind == "tool" && (step.State == Failed || step.RequiresRetry) {
+						if t.Input.Agent.Production.Overrides == nil {
+							t.Input.Agent.Production.Overrides = map[string]string{}
+						}
+						t.Input.Agent.Production.Overrides[node.ID] = control.ProviderID
+						updated = true
+					}
+				}
+				if !updated {
+					return invalid()
 				}
 			} else {
 				t.Input.Agent.ProviderID = control.ProviderID

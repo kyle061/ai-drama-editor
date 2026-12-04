@@ -79,6 +79,7 @@ export type ImportExecutor = (
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
+  verifyArticleAssembly?: () => Promise<unknown>;
   constructor(
     public store: Store,
     public ai: ModelGateway,
@@ -107,7 +108,7 @@ export class Engine {
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public productionAssembler?: (
       p: Project,
-      input: AssemblyInput,
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean },
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public assistant?: AssistantExecutor,
     public batchExecutor?: (
@@ -509,12 +510,27 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
-  async productionAssembly(p: Project, input: AssemblyInput) {
+  async productionAssembly(
+    p: Project,
+    input: AssemblyInput,
+    voiceCopyId?: string,
+  ) {
     this.assertIdle(p);
     if (!this.productionAssembler)
       throw new AppError("backend", "缺少分镜组合执行服务");
-    const mapped = await this.productionAssembler(p, input);
+    const prepare = this.productionAssembler;
+    const request = { ...input, voiceCopyId };
+    const mapped = await prepare(p, request);
+    const source =
+      voiceCopyId && path.join(p.directory, "imports", voiceCopyId + ".wav");
+    const narration = source
+      ? mapped.project.assets.find((asset) => asset.path === source)
+      : undefined;
+    if (narration)
+      this.verifyArticleAssembly = () =>
+        prepare(p, { ...request, verifyOnly: true });
     this.snapshot(p);
+    if (narration) p.assets.push(narration);
     p.clips = mapped.project.clips;
     p.cues = mapped.project.cues;
     this.invalidate(p);
@@ -522,7 +538,9 @@ export class Engine {
       id: nid("history"),
       at: new Date().toISOString(),
       label: "组合分镜画面、配音和字幕",
-      impact: "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
+      impact: narration
+        ? "一次应用图片画面、原配音及时间戳字幕"
+        : "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
       operations: mapped.operations,
     });
     await this.store.save(p);

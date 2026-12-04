@@ -166,7 +166,7 @@ App `/api` 与 `/api/v1` 前缀兼容，既有 Bearer Session 保护；Go 同名
 | POST `/production/templates` | `{id,version,name,description,nodes:[{id,label,kind,needs,timeoutMs}]}`；id 为空复制/新建 v1，修改保存新版本 |
 | POST `/production/tasks` | `{projectId,workflowId,version,requestId}`，保存 pending，不直接开始 |
 | GET `/production/tools` | 五个已登记工具及其输入/输出 Schema、权限、超时与重试策略 |
-| POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode,voice?,speed?}`，保存 pending Agent 任务 |
+| POST `/production/agents` | `{projectId,requestId,workflowId?,version?,article,goal,providerId,targetSeconds,mode,voice?,speed?,voiceProviderId?,asrProviderId?,language?}`，保存 pending Agent 任务 |
 | GET `/production/tasks/:id` | 已保存的任务、步骤/输入输出/尝试、日志和审批 |
 | GET `/production/tasks/:id/audio/:node` | 从成功 generate_voice 回执读取真实WAV；Bearer保护、支持Range、校验哈希；不接受路径 |
 | GET `/production/tasks/:id/image/:node` | 从成功generate_image回执读取已完整解码的PNG；Bearer保护、Range/摘要校验，不接受路径或查询Token |
@@ -288,3 +288,12 @@ flowchart TB
 剪辑器内的字幕校对/翻译、创作/配音、任务导出、参考和AI设置复用原组件，展开工具不会替换播放器、卸载时间线或另存工程。AI主操作固定可达，确认自动字幕后直接展开校对；句段定位控制同一播放器，手动校对仍直接原子保存。懒加载资源失败仅影响工具区，并提供手动重新载入，不自动刷新当前工程。
 
 统一剪辑可选阶段流反馈真实校验/ASR/规划/执行校验，停止传给已有Gateway；无改动也展示完整只读方案。已确认报告随原历史保存，本机表单偏好仅保存目标与功能选择，不保存Key或扩大服务授权。工程后续改变时，旧报告标为上次记录。模型被长度截断、拒绝或JSON不完整时保留错误和输入，由操作者调整后显式重试；重试不是自动续写或自动模型回退。未确认准备仍是有时限的原OperationPreview，不把它写成持久DAG任务或应用重启后可恢复。
+
+
+## 文章生产试验流程
+
+`article-production` v1 复用原 Agent Session 和工具注册，顺序为脚本、分镜、自动校验、WAV、时间戳转写、自动校验、报告。规划使用 `providerId`，配音使用 `voiceProviderId`，转写使用 `asrProviderId` 和可选 `language`。仅接受 Auto。脚本段落和分镜按顺序对应，配音读完整校验后旁白，最多 3000 字。使用当前授权和预算，重启保留完成节点，显式重试仅替换失败节点所用服务。实际服务和模型写在各节点回执。
+
+转写从已解码配音回执解析 WAV，并以摘要验证私有工程分析副本。转写结束清理该副本。保留原任务回执、WAV 及既有转写缓存。用户从工程图片选择分镜素材后，原 Go 导入和编辑命令准备整批结果。图片、配音和字幕通过原 OperationPreview 保存为一步。确认时复核任务与工程版本、图片及配音摘要。已有独立音轨或不适于重排的画面时暂停应用并保留产物。导出及成片检查沿用专业编辑器现有入口。
+
+在运行 Go 服务的环境中设置 `AUTO_STUDIO_ARTICLE_PRODUCTION=1` 开启创建入口。当前默认关闭创建。含组合任务记录的工作区应使用能读取该记录的版本。关闭入口后，原任务仍可读和显式重试。

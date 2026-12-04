@@ -123,6 +123,9 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 		if input.Agent != nil && input.Agent.VoiceSource != nil {
 			output = map[string]any{"type": "voice-transcription", "sessionId": input.Agent.ID, "projectId": p.ID, "generatedAt": now(), "reviewedDependencies": deps, "scope": "真实配音识别时间戳；已人工审核，加入字幕轨仍需操作预览确认，不代表语义准确性或已自动成片"}
 		}
+		if input.Agent != nil && input.Agent.Production != nil {
+			output = map[string]any{"type": articleProductionID, "sessionId": input.Agent.ID, "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "validationNode": "review-media", "scope": "脚本、分镜、已解码的 WAV 与真实时间戳字幕已保存；可选择图片编排时间线"}
+		}
 		if input.InspectExport {
 			output = map[string]any{"type": "export-quality", "projectId": p.ID, "projectRevision": input.ProjectRevision, "generatedAt": now(), "reviewedDependencies": deps, "scope": "本地成片解码、时长、画幅、黑场/冻结、音频电平/响度与削波候选；未覆盖字幕或语义质量，不自动修复"}
 		}

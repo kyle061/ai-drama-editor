@@ -28,6 +28,7 @@ type AssemblyOptions struct {
 	VoiceAssetID    string         `json:"voiceAssetId"`
 	DurationMS      int64          `json:"durationMs"`
 	Shots           []AssemblyShot `json:"shots"`
+	articleVoice    *VoiceArtifact
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -40,6 +41,8 @@ type AssemblyRequest struct {
 	Revision      int                 `json:"revision"`
 	ProjectSHA256 string              `json:"projectSha256"`
 	Shots         []AssemblySelection `json:"shots"`
+	VoiceCopyID   string              `json:"voiceCopyId,omitempty"`
+	VerifyOnly    bool                `json:"verifyOnly,omitempty"`
 }
 
 // Resolve immutable, directly reviewed receipts, but use today's project for a
@@ -55,6 +58,9 @@ func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID 
 	task, err := e.Get(taskID)
 	if err != nil {
 		return empty, options, transcript, err
+	}
+	if task.ProjectID == projectID && validArticleProduction(task.Workflow, task.Input.Agent) {
+		return e.articleAssemblyContext(task, nodeID)
 	}
 	if task.ProjectID != projectID || !validVoiceSource(task.Input.Agent) {
 		return fail("字幕任务来源")
@@ -163,15 +169,19 @@ func (e *Engine) assemblyContext(ctx context.Context, taskID, nodeID, projectID 
 	options.DurationMS = int64(math.Round(asset.DurationMS))
 	options.ProjectSHA256, options.ProjectRevision, options.TaskRevision = baseline.ProjectSHA256, p.Revision, task.Revision
 	options.PlanningTaskID, options.VoiceAssetID = planning.ID, asset.ID
-	// These are explicitly proportional planning times, never ASR alignment.
+	scaleAssemblyShots(options.Shots, options.DurationMS, planned)
+	return p, options, transcript, nil
+}
+
+// These are proportional planning times. Only the subtitle track uses ASR timestamps.
+func scaleAssemblyShots(shots []AssemblyShot, duration, planned int64) {
 	cumulative, previous := int64(0), int64(0)
-	for i := range options.Shots {
-		cumulative += options.Shots[i].DurationMS
-		end := int64(math.Round(float64(cumulative) * float64(options.DurationMS) / float64(planned)))
-		options.Shots[i].DurationMS = end - previous
+	for i := range shots {
+		cumulative += shots[i].DurationMS
+		end := int64(math.Round(float64(cumulative) * float64(duration) / float64(planned)))
+		shots[i].DurationMS = end - previous
 		previous = end
 	}
-	return p, options, transcript, nil
 }
 
 func (e *Engine) Assembly(ctx context.Context, taskID, nodeID, projectID string) (AssemblyOptions, error) {
@@ -248,6 +258,31 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	if total != options.DurationMS {
 		return editor.CommandResult{}, problem("workflow_input", "画面总时长必须等于实测配音时长；请自行调整，不会截断配音")
 	}
+	if req.VerifyOnly {
+		if options.articleVoice == nil {
+			return editor.CommandResult{}, problem("workflow_input", "此组合方案无需复核文章配音副本")
+		}
+		if err := verifyArticleVoiceCopy(p, req.VoiceCopyID, *options.articleVoice); err != nil {
+			return editor.CommandResult{}, err
+		}
+		return editor.CommandResult{}, ctx.Err()
+	}
+	initial := editor.CommandResult{Project: p, Operations: []editor.AtomicRecord{}}
+	voiceAssetID := options.VoiceAssetID
+	keepVoice := false
+	if options.articleVoice != nil {
+		voice, file, err := e.importArticleVoice(ctx, p, req.VoiceCopyID, *options.articleVoice)
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+		defer func() {
+			if !keepVoice {
+				_ = os.Remove(file)
+			}
+		}()
+		initial = editor.CommandResult{Project: voice.Project, Operations: voice.Operations}
+		voiceAssetID = voice.Project.Assets[len(voice.Project.Assets)-1].ID
+	}
 	commands := []editor.Command{}
 	hasVoiceCues := false
 	for _, clip := range p.Clips {
@@ -285,7 +320,7 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	}
 	// Apply in bounded batches to reuse the original atomic engine; nothing is
 	// saved until all batches and EDL validation succeed and the operator confirms.
-	result := editor.CommandResult{Project: p, Operations: []editor.AtomicRecord{}}
+	result := initial
 	for len(commands) > 0 {
 		n := min(len(commands), 200)
 		next, err := editor.ApplyCommands(result.Project, commands[:n])
@@ -297,7 +332,7 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		commands = commands[n:]
 	}
 	if !hasVoiceCues {
-		captions, err := editor.TranscriptCommands(result.Project, options.VoiceAssetID, transcript.Result.Segments)
+		captions, err := editor.TranscriptCommands(result.Project, voiceAssetID, transcript.Result.Segments)
 		if err != nil {
 			return editor.CommandResult{}, err
 		}
@@ -309,11 +344,19 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if err := json.Unmarshal(result.Operations[0].Parameters, &parameters); err != nil {
 			return editor.CommandResult{}, err
 		}
-		parameters["productionSource"] = map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": "operator-reviewed-proportional-plan"}
+		timing := "operator-reviewed-proportional-plan"
+		if options.articleVoice != nil {
+			timing = "proportional-plan"
+		}
+		parameters["productionSource"] = map[string]any{"taskId": taskID, "nodeId": req.NodeID, "taskRevision": options.TaskRevision, "planningTaskId": options.PlanningTaskID, "projectSha256": options.ProjectSHA256, "shots": req.Shots, "timing": timing}
 		result.Operations[0].Parameters, err = json.Marshal(parameters)
 		if err != nil {
 			return editor.CommandResult{}, err
 		}
 	}
-	return result, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return editor.CommandResult{}, err
+	}
+	keepVoice = true
+	return result, nil
 }

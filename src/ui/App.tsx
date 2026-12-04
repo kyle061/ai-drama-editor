@@ -1832,8 +1832,8 @@ export default function App() {
               openEditorTool("settings");
             }}
             onAssemble={async (input) => {
-              if (!project) return;
-              await performProjectAction(
+              if (!project) return false;
+              const applied = await performProjectAction(
                 "组合分镜",
                 () =>
                   api<Project | OperationPreview>(
@@ -1841,6 +1841,8 @@ export default function App() {
                     input,
                   ),
               );
+              if (applied) setNotice("画面、配音和字幕已组合，可一次撤销。");
+              return !!applied;
             }}
             onImportCaptions={async (taskId, nodeId) => {
               if (!project) return;

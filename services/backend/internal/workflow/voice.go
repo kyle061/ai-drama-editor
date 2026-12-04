@@ -78,10 +78,10 @@ func (e *Engine) mediaDirectory() (string, error) {
 	}
 	return dir, nil
 }
-func (e *Engine) receiveVoice(ctx context.Context, response *http.Response, session *AgentSession) (json.RawMessage, error) {
+func (e *Engine) receiveVoice(ctx context.Context, response *http.Response, provider, voice string, speed float64) (json.RawMessage, error) {
 	call, _ := ctx.Value(mediaCallKey{}).(string)
 	model, err := url.PathUnescape(response.Header.Get("X-Auto-Studio-Model"))
-	if !artifactID.MatchString(call) || err != nil || model == "" || utf8.RuneCountInString(model) > 200 || response.Header.Get("X-Auto-Studio-Provider") != session.ProviderID || !strings.HasPrefix(response.Header.Get("Content-Type"), "audio/wav") {
+	if !artifactID.MatchString(call) || err != nil || model == "" || utf8.RuneCountInString(model) > 200 || response.Header.Get("X-Auto-Studio-Provider") != provider || !strings.HasPrefix(response.Header.Get("Content-Type"), "audio/wav") {
 		return nil, errors.New("配音回执缺少有效模型身份或WAV格式")
 	}
 	dir, err := e.mediaDirectory()
@@ -119,7 +119,7 @@ func (e *Engine) receiveVoice(ctx context.Context, response *http.Response, sess
 	if err = os.Rename(temp.Name(), file); err != nil {
 		return nil, err
 	}
-	receipt := voiceReceipt{VoiceArtifact{call, hex.EncodeToString(hash.Sum(nil)), size, duration, "wav", session.Voice, session.Speed}, session.ProviderID, model, nil, nil}
+	receipt := voiceReceipt{VoiceArtifact{call, hex.EncodeToString(hash.Sum(nil)), size, duration, "wav", voice, speed}, provider, model, nil, nil}
 	encoded, err := json.Marshal(receipt)
 	var value any
 	if err == nil {
@@ -154,33 +154,41 @@ func (e *Engine) VoiceAudio(taskID, nodeID string) (*os.File, error) {
 			continue
 		}
 		var receipt voiceReceipt
-		if json.Unmarshal(task.Steps[i].Output, &receipt) != nil || !artifactID.MatchString(receipt.Result.ArtifactID) {
-			break
+		if json.Unmarshal(task.Steps[i].Output, &receipt) == nil {
+			return e.openVoiceArtifact(receipt.Result)
 		}
-		dir, err := e.mediaDirectory()
-		if err != nil {
-			return nil, err
-		}
-		file := filepath.Join(dir, receipt.Result.ArtifactID+".wav")
-		info, err := os.Lstat(file)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != receipt.Result.Size || info.Size() > maxVoiceBytes {
-			break
-		}
-		audio, err := os.Open(file)
-		if err != nil {
-			return nil, err
-		}
-		hash := sha256.New()
-		_, err = io.Copy(hash, audio)
-		if err != nil || hex.EncodeToString(hash.Sum(nil)) != receipt.Result.SHA256 {
-			audio.Close()
-			break
-		}
-		if _, err = audio.Seek(0, 0); err != nil {
-			audio.Close()
-			return nil, err
-		}
-		return audio, nil
+		break
 	}
 	return nil, problem("workflow_missing", "配音结果缺失、未完成或已损坏")
+}
+
+func (e *Engine) openVoiceArtifact(artifact VoiceArtifact) (*os.File, error) {
+	missing := problem("workflow_missing", "配音结果缺失、未完成或已损坏")
+	if !artifactID.MatchString(artifact.ArtifactID) {
+		return nil, missing
+	}
+	dir, err := e.mediaDirectory()
+	if err != nil {
+		return nil, err
+	}
+	file := filepath.Join(dir, artifact.ArtifactID+".wav")
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != artifact.Size || info.Size() > maxVoiceBytes {
+		return nil, missing
+	}
+	audio, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, io.LimitReader(audio, maxVoiceBytes+1))
+	if err != nil || hex.EncodeToString(hash.Sum(nil)) != artifact.SHA256 {
+		audio.Close()
+		return nil, missing
+	}
+	if _, err = audio.Seek(0, 0); err != nil {
+		audio.Close()
+		return nil, err
+	}
+	return audio, nil
 }

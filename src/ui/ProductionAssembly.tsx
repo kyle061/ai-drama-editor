@@ -20,8 +20,9 @@ export function ProductionAssembly({
   nodeId: string;
   project: Project;
   disabled: boolean;
-  onAssemble: (input: AssemblyInput) => Promise<void>;
+  onAssemble: (input: AssemblyInput) => Promise<boolean>;
 }) {
+  const articleFlow = !!task.input.agent?.articleProduction;
   const [expanded, setExpanded] = useState(false);
   const [options, setOptions] = useState<AssemblyOptions | null>(null);
   const [shots, setShots] = useState<AssemblySelection[]>([]);
@@ -43,7 +44,8 @@ export function ProductionAssembly({
         value.shots.map((s, i) => ({
           segmentId: s.segmentId,
           durationMs: s.durationMs,
-          assetId: images[i]?.id || "",
+          assetId:
+            (articleFlow ? images[i % images.length] : images[i])?.id || "",
         })),
       );
     } catch (e) {
@@ -57,13 +59,17 @@ export function ProductionAssembly({
     setBusy(true);
     setError("");
     try {
-      await onAssemble({
+      const applied = await onAssemble({
         taskId: task.id,
         nodeId,
         revision: options.taskRevision,
         projectSha256: options.projectSha256,
         shots,
       });
+      if (applied) {
+        setExpanded(false);
+        setOptions(null);
+      }
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "无法创建预览，请刷新组合设置后重试",
@@ -87,7 +93,9 @@ export function ProductionAssembly({
             组合分镜画面
           </h4>
           <p className="mt-1 max-w-prose text-xs leading-5 text-[var(--muted)]">
-            为已审核分镜选图，将配音和字幕组合成可编辑时间线。
+            {articleFlow
+              ? "选图后一次加入画面、配音和字幕，可在时间线继续编辑。"
+              : "为已审核分镜选图，将配音和字幕组合成可编辑时间线。"}
           </p>
         </div>
         <button
@@ -109,7 +117,8 @@ export function ProductionAssembly({
         <div className="mt-4 space-y-4">
           <p className="max-w-prose text-xs leading-5 text-[var(--muted)]">
             配音实测 {(options.durationMs / 1000).toFixed(3)}{" "}
-            秒。默认按策划比例分配画面时长，可自行调整；这不是逐句语义对齐。图片仅重排到配音长度，现有配音及已校对的配音字幕保持原样。
+            秒。画面按分镜时长比例分配，可自行调整。
+            {!articleFlow && "现有配音和已校对字幕会保留。"}
           </p>
           {images.length === 0 ? (
             <p className="text-sm leading-6 text-[var(--muted)]">
@@ -205,7 +214,9 @@ export function ProductionAssembly({
               {total !== options.durationMs && "，请调整至相同长度"}
             </p>
             <p className="max-w-prose text-xs leading-5 text-[var(--muted)]">
-              预览将重排时间线上已选图片。已有视频、未选画面、锁定/必保片段或图片关联字幕会阻止执行；请先人工处理。未导入字幕时复用本次已审核回执，不再调用模型。确认后可撤销。
+              {articleFlow
+                ? "应用后可一次撤销。请在专业编辑器调整画面或导出 MP4。"
+                : "预览将重排时间线上已选图片。已有视频、未选画面、锁定/必保片段或图片关联字幕会阻止执行。未导入字幕时复用已审核回执。应用后可撤销。"}
             </p>
             {changed && (
               <p className="text-sm text-[var(--danger)]" role="alert">
@@ -229,7 +240,7 @@ export function ProductionAssembly({
               ) : (
                 <Film size={15} />
               )}
-              预览组合方案
+              {articleFlow ? "应用到时间线" : "预览组合方案"}
             </button>
           </div>
         </div>

@@ -240,7 +240,10 @@ export async function startBackend(directory: string) {
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-captions",
         { projectId: project.id, nodeId },
       ),
-    productionAssembly: (project: Project, input: AssemblyInput) => {
+    productionAssembly: (
+      project: Project,
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean },
+    ) => {
       const { taskId, ...body } = input;
       return request<{ project: Project; operations: AtomicOperationRecord[] }>(
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-assembly",
