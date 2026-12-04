@@ -247,7 +247,7 @@ func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec
 		}
 	}
 	if spec.CaptionCheck != nil {
-		coverage, findings := reviewCaptionSamples(ctx, real, spec)
+		coverage, findings := reviewCaptionSamples(spec)
 		report.CaptionReview = &coverage
 		report.Scope = "检查完整解码、时长、画幅、黑场、冻结、音频峰值和响度，并抽查烧录字幕的安全区和画面文字遮挡。候选需定位复核。语音同步和内容语义单独检查。"
 		for _, finding := range findings {

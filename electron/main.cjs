@@ -255,7 +255,7 @@ function captionInspectionFrames(timeline, totalFrames) {
   return new Set(Array.from({ length: 32 }, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 31)]));
 }
 
-async function captureCaptionCheck(offscreen, stageDir, frame) {
+async function captureCaptionCheck(offscreen, frame) {
   const contents = offscreen.webContents;
   const caption = await contents.executeJavaScript(`(async () => {
     const stage = document.querySelector('[data-motion-stage="true"]');
@@ -276,14 +276,38 @@ async function captureCaptionCheck(offscreen, stageDir, frame) {
     const { width, height } = image.getSize();
     const scale = Math.min(1, 1080 / Math.max(width, height));
     const sample = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image;
-    const file = path.join(stageDir, `caption-${frame}.jpg`);
-    await fsp.writeFile(file, sample.toJPEG(86));
-    return { ...caption, frame };
+    const size = sample.getSize();
+    return { ...caption, frame, image: "data:image/jpeg;base64," + sample.toJPEG(86).toString("base64"), ...size };
   } finally {
     if (!contents.isDestroyed()) {
       await contents.executeJavaScript(`document.querySelector('[data-clipforge-caption]')?.style.removeProperty('visibility')`);
     }
   }
+}
+
+async function recognizeCaptionFrames(offscreen, captured) {
+  const samples = [];
+  const deadline = Date.now() + 45000;
+  for (const { image, width, height, ...sample } of captured) {
+    let textBoxes = null;
+    if (Date.now() < deadline && !offscreen.isDestroyed()) {
+      let timer;
+      try {
+        textBoxes = await Promise.race([
+          offscreen.webContents.executeJavaScript(
+            `window.__readCaptionTextBoxes?.(${JSON.stringify(image)}, ${width}, ${height}) ?? null`,
+          ),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(null), deadline - Date.now()); }),
+        ]);
+      } catch {
+        // Keep the measured subtitle bounds even when recognition fails.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    samples.push({ ...sample, textBoxes });
+  }
+  return samples;
 }
 
 async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false) {
@@ -332,6 +356,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   const frameWork = format === "mp4" ? { reused: 0, captured: 0 } : undefined;
   const captionFrames = inspectOnly ? captionInspectionFrames(timeline, totalFrames) : new Set();
   const captionCheck = captionFrames.size > 0 ? { requested: captionFrames.size, samples: [] } : undefined;
+  const captionCaptures = [];
 
   const notify = (frame, stage, checking = false, indeterminate = checking) => {
     if (window && !window.isDestroyed()) {
@@ -616,8 +641,8 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
           if (frameWork) frameWork.captured++;
           if (key && ready) rememberMotionFrame(key, png);
           if (checkCaption) {
-            const sample = await captureCaptionCheck(offscreen, stagingDir, i).catch(() => null);
-            if (sample) captionCheck.samples.push(sample);
+            const sample = await captureCaptionCheck(offscreen, i).catch(() => null);
+            if (sample) captionCaptures.push(sample);
           }
         }
         if (renderToken.canceled) throw new Error("RENDER_CANCELED");
@@ -633,6 +658,11 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
     }
     await ffDone;
     if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    if (captionCaptures.length) {
+      notify(totalFrames, "正在抽查字幕遮挡…", true);
+      captionCheck.samples = await recognizeCaptionFrames(offscreen, captionCaptures);
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    }
     if (offscreen && !offscreen.isDestroyed()) offscreen.destroy();
     if (masterAudio) {
       notify(totalFrames, "正在测量并校准整片响度…", false, true);

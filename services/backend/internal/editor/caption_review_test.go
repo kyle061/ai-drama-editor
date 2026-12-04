@@ -15,7 +15,10 @@ func TestCaptionReviewReportsActualOverlapAndCoverage(t *testing.T) {
 		{{0.3, .22, .24, .06}},
 		nil,
 	}
-	findings, scanned := captionFindings(24, frames, recognized)
+	for i := range frames {
+		frames[i].TextBoxes = recognized[i]
+	}
+	findings, scanned := captionFindings(24, frames)
 	if scanned != 3 || len(findings) != 2 {
 		t.Fatalf("coverage %d, findings %+v", scanned, findings)
 	}

@@ -52,7 +52,7 @@ export interface RenderQualitySpec {
   targetLufs?: number;
   captionCheck?: {
     requested: number;
-    samples: Array<{ frame: number; cueId: string; box: [number, number, number, number] }>;
+    samples: Array<{ frame: number; cueId: string; box: [number, number, number, number]; textBoxes: number[][] | null }>;
   };
 }
 
@@ -114,6 +114,7 @@ declare global {
     __setMotionTime?: (sec: number) => void;
     __setMotionSnapshot?: (timeline: MotionTimeline, reuseFrames: boolean) => Promise<void>;
     __describeMotionFrames?: (start: number, count: number) => Array<string | null>;
+    __readCaptionTextBoxes?: (image: string, width: number, height: number) => Promise<number[][]>;
     __motionReady?: boolean;
   }
 }

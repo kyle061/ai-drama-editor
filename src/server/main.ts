@@ -866,9 +866,11 @@ export async function startServer(
       );
       if (file !== uiDir && !file.startsWith(uiDir + path.sep))
         throw new AppError("path", "无效路径");
+      const ocrWorker = /^\/assets\/worker\.min-[\w-]+\.js$/.test(decoded);
+      const scriptPolicy = ocrWorker ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'";
       res.setHeader(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        `default-src 'self'; ${scriptPolicy}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
       );
       await sendFile(req, res, file, false);
     } catch (e) {

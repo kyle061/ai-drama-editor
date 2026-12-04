@@ -723,6 +723,8 @@ export function MotionStudio() {
 
   useEffect(() => {
     if (!injectedRender) return;
+    window.__readCaptionTextBoxes = async (image, width, height) =>
+      (await import("./captionRecognition")).readCaptionTextBoxes(image, width, height);
     window.__setMotionSnapshot = async (source, reuseFrames) => {
       const parsed = TimelineSchema.parse(source);
       if (!reuseFrames) {
@@ -747,6 +749,7 @@ export function MotionStudio() {
     return () => {
       delete window.__setMotionSnapshot;
       delete window.__describeMotionFrames;
+      delete window.__readCaptionTextBoxes;
     };
   }, [injectedRender]);
 
