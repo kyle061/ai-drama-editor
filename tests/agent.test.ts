@@ -1077,6 +1077,10 @@ it("continues approved script into a traceable pending voice task without repeat
     .settings;
   settings.budgetLimit = null;
   settings.providers.find((p) => p.id === "openai")!.supportsSpeech = true;
+  settings.dataScope = withProviderPermissions(settings.dataScope, {
+    ...settings.dataScope.providerPermissions,
+    openai: { text: true, audio: true, frames: false, video: false },
+  });
   await call("/settings", settings);
   voiceFailure = false;
   fail = false;
