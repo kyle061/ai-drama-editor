@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { MepAuditReceipt } from "../../shared/mepProtocol";
 import type { TimelineQcReport } from "../../shared/motionQc";
+import { copyText } from "../clipboard";
 
 export const QcAuditPanel = React.memo(function QcAuditPanel({
   qcReport,
@@ -38,6 +39,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
 }) {
   const [checkpointName, setCheckpointName] = useState("");
   const [compareReceiptId, setCompareReceiptId] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
   const [skippedFixIds, setSkippedFixIds] = useState<Record<string, boolean>>({});
   const autoFixableFindings = qcReport.findings.filter((f) => f.autoFixable);
   const selectedFixIds = autoFixableFindings
@@ -177,11 +179,12 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
       {/* MEP Audit Receipts & One-Step Rollback */}
       <div className="qc-audit-section">
         <h3>
-          <History size={13} /> MEP 审计历史（精确一步撤回）
+          <History size={13} /> 当前工程修改记录
         </h3>
+        {copyStatus && <p role="status">{copyStatus}</p>}
         {receipts.length === 0 ? (
           <p className="motion-empty-tip">
-            通过「AI 导演」或外部 MEP 协议执行的每一次修改，都会记录完整原因与前后差异并支持单步回滚。
+            导演指令或外部 MEP 批次保存后，修改原因和操作会显示在这里。
           </p>
         ) : (
           <ul className="qc-receipt-list">
@@ -210,6 +213,20 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     >
                       {compareReceiptId === r.id ? "收起对比" : "对比差异"}
                     </button>
+                    <button type="button" className="button subtle small" onClick={async () => {
+                      const text = [
+                        `ClipForge · ${r.beforeTimeline.title}`,
+                        `r${r.baseRevision} → r${r.revision} · ${r.agentRole} · ${r.createdAt}`,
+                        r.reason,
+                        ...r.changes.map((change) => {
+                          const time = change.atSec === undefined ? "" : `${change.atSec.toFixed(2)} 秒 · `;
+                          return `- ${time}${change.description}`;
+                        }),
+                      ].join("\n");
+                      setCopyStatus(await copyText(text) ? `已复制 r${r.revision} 修改记录。` : "无法访问剪贴板。");
+                    }}>
+                      复制记录
+                    </button>
                     <button
                       type="button"
                       className="button subtle small"
@@ -235,6 +252,11 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                         >
                           <div>
                             <code>{c.op}</code> {c.description}
+                            {c.atSec !== undefined && (
+                              <button type="button" className="button subtle small mono" onClick={() => onSeek(c.atSec!)}>
+                                {c.atSec.toFixed(2)} 秒
+                              </button>
+                            )}
                             {c.beatCuts && (
                               <ul>
                                 {c.beatCuts.map((cut) => (

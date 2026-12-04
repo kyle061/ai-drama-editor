@@ -367,6 +367,28 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(conflictUndo.ok).toBe(false);
     expect("dependencyConflict" in conflictUndo && conflictUndo.dependencyConflict).toBe(true);
 
+    const { activeProjectId: previousProject } = await svc.listProjects();
+    const another = await svc.createProject("独立审计工程");
+    try {
+      const { tag } = await svc.readTimeline();
+      expect(await svc.listAuditReceipts()).toMatchObject({ projectId: another.project.id, receipts: [] });
+      expect(await svc.undoSingleReceiptOp(multiApplied.receipt!.id, 0)).toMatchObject({ ok: false });
+      await expect(svc.rollbackAuditReceipt(multiApplied.receipt!.id)).rejects.toThrow("未找到审计回执");
+      expect((await svc.readTimeline()).tag).toBe(tag);
+    } finally {
+      await svc.switchProject(previousProject);
+    }
+    expect((await svc.listAuditReceipts()).receipts).toContainEqual(expect.objectContaining({
+      id: multiApplied.receipt!.id, projectId: previousProject,
+    }));
+    const storedAudit = JSON.parse(await fsp.readFile(svc.auditPath, "utf8"));
+    const oldReceipt = storedAudit.receipts.find((receipt: { id: string }) => receipt.id === multiApplied.receipt!.id);
+    delete oldReceipt.projectId;
+    await fsp.writeFile(svc.auditPath, JSON.stringify(storedAudit));
+    expect((await svc.listAuditReceipts()).receipts).toContainEqual(expect.objectContaining({
+      id: oldReceipt.id, projectId: previousProject,
+    }));
+
     // F05: Content-SHA cached transcription reuse (transcribed once, reused on repeated footage)
     const asr1 = await svc.transcribeMedia({
       mediaSrc: imported.url,

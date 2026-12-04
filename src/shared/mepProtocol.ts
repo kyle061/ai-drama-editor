@@ -236,6 +236,7 @@ export interface MepPreviewResult {
 
 export interface MepAuditReceipt {
   id: string;
+  projectId?: string;
   revision: number;
   baseRevision: number;
   createdAt: string;

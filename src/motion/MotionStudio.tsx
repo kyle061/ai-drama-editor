@@ -138,7 +138,6 @@ import type { PhotoStoryInput } from "../shared/photoStory";
 import type { BatchQueueJob } from "./panels/BatchWorkflowPanel";
 import {
   applyMepBatch,
-  undoSingleMepOp,
   type MepAuditReceipt,
   type MepBatchRequest,
   type MepPreviewResult,
@@ -848,24 +847,26 @@ export function MotionStudio() {
     }
   }, []);
 
+  const auditReadRef = useRef(0);
   const refreshAuditReceipts = useCallback(async () => {
+    const request = ++auditReadRef.current;
     try {
-      const res = await fetch("/__motion/mep/audit");
+      const res = await fetch("/__motion/mep/audit", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
+        if (request !== auditReadRef.current) return;
         if (typeof data.revision === "number") setRevision(data.revision);
         if (Array.isArray(data.receipts)) setMepReceipts(data.receipts);
       }
     } catch {
-      // offline/static mode keeps local audit state
+      // The current project's cached records remain visible.
     }
   }, []);
 
   useEffect(() => {
-    if (!headlessRender) {
-      void refreshAuditReceipts();
-    }
-  }, [headlessRender, refreshAuditReceipts]);
+    if (!headlessRender) void refreshAuditReceipts();
+    return () => { auditReadRef.current++; };
+  }, [activeDiskProjectId, headlessRender, refreshAuditReceipts]);
 
   useEffect(() => {
     if (headlessRender) return;
@@ -1876,50 +1877,14 @@ export function MotionStudio() {
     [revision],
   );
 
-  const handleRollbackReceipt = useCallback(
-    async (receiptId: string) => {
-      const current = timelineRef.current;
-      if (!current) return;
-      try {
-        const res = await fetch("/__motion/mep/rollback", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: receiptId }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          const parsed = TimelineSchema.safeParse(data.timeline);
-          if (parsed.success) {
-            timelineRef.current = parsed.data;
-            setHistory((h) => [...h.slice(-29), current]);
-            setFuture([]);
-            setTimeline(parsed.data);
-            if (typeof data.revision === "number") setRevision(data.revision);
-            if (data.receipt) {
-              setMepReceipts((prev) => [data.receipt, ...prev].slice(0, 40));
-            }
-            lastMtimeRef.current = data.mtimeMs || Date.now();
-            setSelectedId(parsed.data.motionTrack[0]?.id || "");
-            void refreshSnapshots();
-            return;
-          }
-        }
-      } catch {
-        // Offline local fallback
-      }
-      const target = mepReceipts.find((r) => r.id === receiptId);
-      if (target) {
-        commitTimeline(
-          target.beforeTimeline,
-          `撤回 MEP 回执 r${target.revision}`,
-          true,
-        );
-        setRevision((r) => r + 1);
-        setSelectedId(target.beforeTimeline.motionTrack[0]?.id || "");
-      }
-    },
-    [mepReceipts, commitTimeline],
-  );
+  const handleRollbackReceipt = async (id: string) => {
+    try {
+      await runSavedTimelineEdit("/__motion/mep/rollback", { id }, RestoredVersionTimelineSchema, "无法撤回整批修改。");
+      await refreshAuditReceipts();
+    } catch (error) {
+      setTimelineEditError(error instanceof Error ? error.message : "无法撤回整批修改。");
+    }
+  };
 
   const handleAutoFixQc = useCallback(
     (selectedFindingIds?: string[]) => {
@@ -1970,55 +1935,14 @@ export function MotionStudio() {
     }
   }, [deepQcBusy, exportLufsTarget]);
 
-  const handleUndoSingleOp = useCallback(
-    async (receiptId: string, opIndex: number) => {
-      const current = timelineRef.current;
-      if (!current) return;
-      try {
-        const res = await fetch("/__motion/mep/undo-single", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ receiptId, opIndex }),
-        });
-        const data = await res.json();
-        if (res.ok && data.ok && data.timeline) {
-          const parsed = TimelineSchema.safeParse(data.timeline);
-          if (parsed.success) {
-            timelineRef.current = parsed.data;
-            setHistory((h) => [...h.slice(-29), current]);
-            setFuture([]);
-            setTimeline(parsed.data);
-            if (typeof data.revision === "number") setRevision(data.revision);
-            if (data.receipt) {
-              setMepReceipts((prev) => [data.receipt, ...prev].slice(0, 40));
-            }
-            void refreshSnapshots();
-            return;
-          }
-        } else if (data.error) {
-          setAiFeedback(data.error);
-          return;
-        }
-      } catch {
-        // Offline local fallback
-      }
-      const localRes = undoSingleMepOp(
-        current,
-        revision,
-        mepReceipts,
-        receiptId,
-        opIndex,
-      );
-      if (!localRes.ok || !localRes.timeline || !localRes.receipt) {
-        setAiFeedback(localRes.error || "单步撤回失败");
-        return;
-      }
-      commitTimeline(localRes.timeline, localRes.receipt.reason, true);
-      setRevision(localRes.receipt.revision);
-      setMepReceipts((prev) => [localRes.receipt!, ...prev].slice(0, 40));
-    },
-    [revision, mepReceipts, commitTimeline],
-  );
+  const handleUndoSingleOp = async (receiptId: string, opIndex: number) => {
+    try {
+      await runSavedTimelineEdit("/__motion/mep/undo-single", { receiptId, opIndex }, RestoredVersionTimelineSchema, "无法撤回这项修改。");
+      await refreshAuditReceipts();
+    } catch (error) {
+      setTimelineEditError(error instanceof Error ? error.message : "无法撤回这项修改。");
+    }
+  };
 
   const beatsSec = useMemo(() => {
     if (!timeline) return [];
@@ -4203,7 +4127,7 @@ export function MotionStudio() {
               issues={validation.issues}
               snapshots={snapshots}
               qcReport={qcReport}
-              mepReceipts={mepReceipts}
+              mepReceipts={mepReceipts.filter((receipt) => receipt.projectId === activeDiskProjectId)}
               onSelectClip={setSelectedId}
               onSeek={(sec) => {
                 setPlaying(false);

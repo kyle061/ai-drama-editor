@@ -720,6 +720,7 @@ export class MotionWorkspaceService {
   private readonly sourcePlanKey = crypto.randomBytes(32);
   private readonly activeTalkingHeads = new Set<string>();
   private writeChain: Promise<unknown> = Promise.resolve();
+  private legacyAuditOwners?: Promise<Map<string, string>>;
 
   constructor(
     workspaceRoot: string,
@@ -757,13 +758,50 @@ export class MotionWorkspaceService {
     }
     try {
       const parsed = JSON.parse(await fsp.readFile(this.auditPath, "utf8"));
+      const receipts: MepAuditReceipt[] = Array.isArray(parsed?.receipts)
+        ? parsed.receipts.filter((record: unknown) => record && typeof record === "object" && "id" in record)
+        : [];
+      const legacy = receipts.filter((receipt) => !receipt.projectId);
+      const owners = legacy.length
+        ? await (this.legacyAuditOwners ??= this.findLegacyAuditOwners(legacy))
+        : undefined;
       return {
         revision: Number.isInteger(parsed?.revision) && parsed.revision >= 1 ? parsed.revision : 1,
-        receipts: Array.isArray(parsed?.receipts) ? parsed.receipts : [],
+        receipts: receipts.map((receipt) => receipt.projectId ? receipt : {
+          ...receipt, projectId: owners?.get(receipt.id),
+        }),
       };
     } catch {
       return { revision: 1, receipts: [] };
     }
+  }
+
+  private async findLegacyAuditOwners(receipts: MepAuditReceipt[]) {
+    const byReason = new Map(receipts.map((receipt) => [`MEP r${receipt.revision}: ${receipt.reason}`, receipt]));
+    const candidates = new Map<string, Set<string>>();
+    const files = await fsp.readdir(this.historyDir, { withFileTypes: true }).catch(() => []);
+    for (const file of files) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      try {
+        const snapshot = JSON.parse(await fsp.readFile(path.join(this.historyDir, file.name), "utf8"));
+        const meta = SnapshotMetaSchema.safeParse(snapshot);
+        if (!meta.success || !meta.data.projectId || file.name !== meta.data.id + ".json") continue;
+        const receipt = byReason.get(meta.data.reason);
+        if (!receipt) continue;
+        if (JSON.stringify(TimelineSchema.parse(snapshot.timeline)) !==
+            JSON.stringify(TimelineSchema.parse(receipt.beforeTimeline))) continue;
+        const projects = candidates.get(receipt.id) ?? new Set<string>();
+        projects.add(meta.data.projectId);
+        candidates.set(receipt.id, projects);
+      } catch {
+        // Incomplete legacy records remain in the file without an inferred owner.
+      }
+    }
+    const owners = new Map<string, string>();
+    for (const [id, projects] of candidates) {
+      if (projects.size === 1) owners.set(id, [...projects][0]);
+    }
+    return owners;
   }
 
   private async writeAuditState(state: {
@@ -951,12 +989,13 @@ export class MotionWorkspaceService {
       }
       receipt.changes = preview.changes;
       receipt.durationAfterSec = preview.durationAfterSec;
+      const { activeProjectId: projectId } = await this.readProjectsIndex();
+      receipt.projectId = projectId;
       const batch = MepBatchRequestSchema.parse(rawBatch);
       const sourcePlan = batch.ops.find((op) =>
         op.op === "cutMeasuredPauses" || op.op === "keepSemanticHighlights" || op.op === "snapBeatCuts");
       if (sourcePlan) {
         try {
-          const projectId = (await this.readProjectsIndex()).activeProjectId;
           const verify = sourcePlan.op === "keepSemanticHighlights"
             ? this.goBackend?.verifyHighlightSources
             : sourcePlan.op === "snapBeatCuts"
@@ -1004,19 +1043,31 @@ export class MotionWorkspaceService {
   }
 
   async listAuditReceipts() {
-    return this.readAuditState();
+    return this.enqueueWrite(async () => {
+      const audit = await this.readAuditState();
+      const { activeProjectId: projectId } = await this.readProjectsIndex();
+      return { revision: audit.revision, projectId, receipts: audit.receipts.filter((receipt) => receipt.projectId === projectId) };
+    });
   }
 
-  async rollbackAuditReceipt(receiptId: string) {
+  private async readAuditMutationTarget(expected?: VersionTarget) {
+    const { activeProjectId: projectId } = await this.readProjectsIndex();
+    const saved = await this.readTimeline();
+    if (expected && (expected.projectId !== projectId || expected.timelineTag !== saved.tag)) {
+      throw new Error("工程已更新，请重新查看记录后撤回。");
+    }
+    return { projectId, current: TimelineSchema.parse(saved.timeline) };
+  }
+
+  async rollbackAuditReceipt(receiptId: string, expected?: VersionTarget) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const audit = await this.readAuditState();
-      const target = audit.receipts.find((r) => r.id === receiptId);
+      const { projectId, current } = await this.readAuditMutationTarget(expected);
+      const target = audit.receipts.find((r) => r.id === receiptId && r.projectId === projectId);
       if (!target) {
         throw new Error(`未找到审计回执: ${receiptId}`);
       }
-      const raw = await fsp.readFile(this.timelinePath, "utf8");
-      const current = TimelineSchema.parse(JSON.parse(raw));
       const restored = await this.resolveTimelineAnchors(TimelineSchema.parse(target.beforeTimeline));
       await this.saveSnapshot(current, `回滚 MEP ${target.id} 前备份`);
       await this.atomicWriteFile(
@@ -1027,6 +1078,7 @@ export class MotionWorkspaceService {
       const nextRevision = audit.revision + 1;
       const rollbackReceipt: MepAuditReceipt = {
         id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
+        projectId,
         revision: nextRevision,
         baseRevision: audit.revision,
         createdAt: new Date().toISOString(),
@@ -1048,6 +1100,7 @@ export class MotionWorkspaceService {
         revision: nextRevision,
         receipts: [rollbackReceipt, ...audit.receipts].slice(0, 40),
       });
+      await this.appendProvenance("edit", rollbackReceipt.reason, undefined, { receiptId, revision: nextRevision }, projectId);
       const stat = await fsp.stat(this.timelinePath);
       return {
         ok: true,
@@ -1059,16 +1112,15 @@ export class MotionWorkspaceService {
     });
   }
 
-  async undoSingleReceiptOp(receiptId: string, opIndex: number) {
+  async undoSingleReceiptOp(receiptId: string, opIndex: number, expected?: VersionTarget) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const audit = await this.readAuditState();
-      const raw = await fsp.readFile(this.timelinePath, "utf8");
-      const current = TimelineSchema.parse(JSON.parse(raw));
+      const { projectId, current } = await this.readAuditMutationTarget(expected);
       const res = undoSingleMepOp(
         current,
         audit.revision,
-        audit.receipts,
+        audit.receipts.filter((receipt) => receipt.projectId === projectId),
         receiptId,
         opIndex,
       );
@@ -1077,6 +1129,7 @@ export class MotionWorkspaceService {
       }
       const restored = await this.resolveTimelineAnchors(res.timeline);
       res.receipt.durationAfterSec = restored.durationSec;
+      res.receipt.projectId = projectId;
       await this.saveSnapshot(current, `单步撤回 ${receiptId}#${opIndex} 前备份`);
       await this.atomicWriteFile(
         this.timelinePath,
@@ -3778,15 +3831,18 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/mep/rollback" && req.method === "POST") {
       const body = await readBody(req);
-      json(await this.rollbackAuditReceipt(String(body.id || "")));
+      const target = body.projectId !== undefined || body.timelineTag !== undefined ? VersionTargetSchema.parse(body) : undefined;
+      json(await this.rollbackAuditReceipt(String(body.id || ""), target));
       return true;
     }
 
     if (url.pathname === "/__motion/mep/undo-single" && req.method === "POST") {
       const body = await readBody(req);
+      const target = body.projectId !== undefined || body.timelineTag !== undefined ? VersionTargetSchema.parse(body) : undefined;
       const result = await this.undoSingleReceiptOp(
         String(body.receiptId || ""),
         Number(body.opIndex ?? 0),
+        target,
       );
       const conflict = "dependencyConflict" in result && result.dependencyConflict;
       json(result, result.ok ? 200 : conflict ? 409 : 400);
