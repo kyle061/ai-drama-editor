@@ -41,6 +41,7 @@ import {
 import { canvasOverlayLanes, type CanvasOverlayEdit } from "./canvasOverlayActions";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
 import type { FollowTrack, MepFollowStep } from "./mepFollow";
+import { MEDIA_LIBRARY_DRAG } from "./panels/MediaLibraryPanel";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
 
@@ -52,6 +53,7 @@ const formatSec = (s: number) => {
 };
 
 type EditableTrack = "motion" | "media" | "overlay";
+type LibraryTrack = "media" | "audio";
 type OverlayRange = Pick<CanvasOverlay, "id" | "start" | "end">;
 
 function canSplitAt(clip: { start: number; end: number }, atSec: number) {
@@ -81,6 +83,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onTrimMedia,
   onSplitMediaAt,
   onDeleteMedia,
+  onDropLibraryAsset,
   onEditOverlay,
   onPackClips,
   onCloseGap,
@@ -139,6 +142,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   ) => void;
   onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
+  onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
   onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
   onPackClips?: () => void;
   onCloseGap?: (gapStart: number, gapEnd: number) => void;
@@ -170,6 +174,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     laneIndex?: number;
   } | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [libraryDrop, setLibraryDrop] = useState<{ track: LibraryTrack; sec: number } | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
     track: EditableTrack;
@@ -217,6 +222,51 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const pps = (width / totalSec) * zoom;
   const canvasWidth = Math.max(width, totalSec * pps);
   const followed = editFollow?.active ? editFollow.step : undefined;
+
+  const libraryDropTime = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const raw = Math.max(0, (event.clientX - rect.left) / pps);
+    const clips = track === "media" ? timeline.mediaTrack : timeline.audioTracks;
+    const anchors = [0, currentTimeSec, ...clips.flatMap(({ start, end }) => [start, end])];
+    const nearest = anchors.reduce((best, sec) => Math.abs(sec - raw) < Math.abs(best - raw) ? sec : best);
+    const aligned = snap && Math.abs(nearest - raw) * pps <= 12 ? nearest : Math.round(raw * timeline.fps) / timeline.fps;
+    return Number(aligned.toFixed(3));
+  };
+
+  const acceptLibraryDrag = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+    if (!event.dataTransfer.types.includes(MEDIA_LIBRARY_DRAG[track])) return false;
+    event.preventDefault();
+    const canDrop = !timeline.lockedTracks?.[track] && tool === "select";
+    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+    if (canDrop) {
+      const sec = libraryDropTime(event, track);
+      setLibraryDrop((prev) => prev?.track === track && prev.sec === sec ? prev : { track, sec });
+    } else {
+      setLibraryDrop(null);
+    }
+    return true;
+  };
+
+  const dropLibraryAsset = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+    const id = event.dataTransfer.getData(MEDIA_LIBRARY_DRAG[track]);
+    if (!id) return false;
+    event.preventDefault();
+    setLibraryDrop(null);
+    if (!timeline.lockedTracks?.[track] && tool === "select") {
+      onDropLibraryAsset(id, libraryDropTime(event, track), track);
+    }
+    return true;
+  };
+
+  const leaveLibraryTrack = (event: DragEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+      setLibraryDrop(null);
+    }
+  };
+
+  const libraryDropMarker = (track: LibraryTrack) => libraryDrop?.track === track ? (
+    <div className="drop-line" style={{ left: libraryDrop.sec * pps }} aria-hidden="true" />
+  ) : null;
 
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -1366,6 +1416,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               data-ai-target="timeline-media-lane"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={(e) => {
+                if (acceptLibraryDrag(e, "media")) return;
                 if (tool !== "select" || dragTrackRef.current !== "media") return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
@@ -1404,11 +1455,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   prev === snapped.guideSec ? prev : snapped.guideSec,
                 );
               }}
-              onDragLeave={() => {
+              onDragLeave={(e) => {
+                leaveLibraryTrack(e);
                 setDropState((prev) => (prev?.track === "media" ? null : prev));
                 setSnapGuideSec(null);
               }}
               onDrop={(e) => {
+                if (dropLibraryAsset(e, "media")) return;
                 if (dragTrackRef.current !== "media") return;
                 e.preventDefault();
                 const id = dragIdRef.current || e.dataTransfer.getData("text/media-clip");
@@ -1443,9 +1496,10 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               }}
             >
               {followMarker("media")}
+              {libraryDropMarker("media")}
               {timeline.mediaTrack.length === 0 ? (
                 <span className="motion-empty-media-hint">
-                  点击右上角「AI 智能剪辑」导入实拍视频，支持拖拽排序、边缘裁剪与剃刀剪开
+                  从素材库拖入视频或图片
                 </span>
               ) : (
                 timeline.mediaTrack.map((media) => {
@@ -1658,7 +1712,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             {/* Audio / SFX Track */}
             <div
               className="pro-lane audio"
+              data-ai-target="timeline-audio-lane"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+              onDragOver={(event) => acceptLibraryDrag(event, "audio")}
+              onDragLeave={leaveLibraryTrack}
+              onDrop={(event) => dropLibraryAsset(event, "audio")}
               onPointerMove={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const x = Math.max(0, e.clientX - rect.left);
@@ -1670,6 +1728,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               }}
             >
               {followMarker("audio")}
+              {libraryDropMarker("audio")}
               {timeline.audioTracks.map((audio) => (
                 <div
                   key={audio.id}

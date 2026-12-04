@@ -781,6 +781,14 @@ function registerDesktopIpc() {
     return { canceled: false, filePath, name: path.basename(filePath) };
   });
 
+  ipcMain.handle("desktop:open-media-folder", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "选择要只读引用的素材文件夹",
+      properties: ["openDirectory"],
+    });
+    return canceled ? null : filePaths[0] ?? null;
+  });
+
   ipcMain.handle("desktop:open-subtitle", async () => {
     const res = await dialog.showOpenDialog(window, {
       title: "选择 SRT / VTT 字幕文件生成自动分镜",

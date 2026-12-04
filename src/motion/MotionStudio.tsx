@@ -2571,20 +2571,23 @@ export function MotionStudio() {
   };
 
   const handleAddMediaAssetToTimeline = useCallback(
-    (asset: WorkspaceMediaAsset) => {
-      commitTimelineUpdater((latest) => {
+    (asset: WorkspaceMediaAsset, atSec?: number) => {
+      if (asset.missing || asset.kind === "subtitle") return;
+      const id = `${asset.kind === "audio" ? "aud" : "med"}_${crypto.randomUUID()}`;
+      const saved = commitTimelineUpdater((latest) => {
         if (asset.kind === "audio") {
+          const start = atSec ?? 0;
           const end = Number(
-            Math.max(1, asset.durationSec ?? latest.durationSec).toFixed(2),
+            (start + Math.max(MIN_CLIP_DURATION_SEC, asset.durationSec ?? latest.durationSec)).toFixed(3),
           );
           const nextAudio = [
             ...latest.audioTracks,
             {
-              id: `aud_${Date.now().toString(36)}`,
+              id,
               src: asset.src,
               label: asset.name.slice(0, 60),
               role: "voice" as const,
-              start: 0,
+              start,
               end,
               sourceStart: 0,
               volume: 1,
@@ -2600,18 +2603,27 @@ export function MotionStudio() {
             ),
           };
         }
+        if (latest.lockedTracks?.media) {
+          setTimelineEditError("画面轨已锁定，请解锁后添加素材。");
+          return null;
+        }
         const lastEnd = latest.mediaTrack.length
           ? Math.max(...latest.mediaTrack.map((m) => m.end))
           : 0;
         const dur = Math.max(MIN_CLIP_DURATION_SEC, asset.durationSec ?? 4);
-        const start = Number(lastEnd.toFixed(3));
+        const start = atSec ?? Number(lastEnd.toFixed(3));
+        const end = Number((start + dur).toFixed(3));
+        if (latest.mediaTrack.some((item) => start < item.end - 0.001 && end > item.start + 0.001)) {
+          setTimelineEditError("该位置空间不足，请将素材拖到空隙或片尾。");
+          return null;
+        }
         const clip: MediaClip = {
-          id: `med_${crypto.randomUUID()}`,
+          id,
           type: asset.kind === "image" ? "image" : "video",
           src: asset.src,
           label: asset.name.slice(0, 60),
           start,
-          end: Number((start + dur).toFixed(3)),
+          end,
           sourceStart: 0,
           opacity: 1,
         };
@@ -2624,6 +2636,11 @@ export function MotionStudio() {
         };
         return { ...next, durationSec: computeTimelineDurationSec(next, latest.durationSec) };
       }, `添加素材「${asset.name}」至时间线`, true);
+      if (saved && atSec !== undefined) {
+        setPlaying(false);
+        setCurrentTime(atSec);
+        setSelectedId(id);
+      }
     },
     [commitTimelineUpdater],
   );
@@ -3249,7 +3266,7 @@ export function MotionStudio() {
         <main className="main editor-main motion-editor-main">
           <div className="editor-grid">
             {/* Left Sidebar: 6 Motion Components + Transcript Rough Cut + Global Config */}
-            <aside className="library motion-library" aria-label="动效组件与文稿粗剪">
+            <aside className="library motion-library" aria-label="素材与工具">
               <div className="segments motion-left-tabs apple-segmented" role="tablist">
                 <button
                   type="button"
@@ -3297,27 +3314,6 @@ export function MotionStudio() {
                   音频
                 </button>
               </div>
-              {desktop && (
-                <div className="motion-desktop-actions">
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => void handleImportMediaDesktop()}
-                  >
-                    <Upload size={13} />
-                    导入音视频
-                  </button>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => void handleImportSubtitleDesktop()}
-                  >
-                    <FileText size={13} />
-                    SRT 自动分镜
-                  </button>
-                </div>
-              )}
-
               {leftTab === "media" ? (
                 <MediaLibraryPanel
                   timeline={timeline}
@@ -3330,10 +3326,6 @@ export function MotionStudio() {
                   onAssetRelinked={() => setMediaRevision((revision) => revision + 1)}
                   onAddAssetToTimeline={handleAddMediaAssetToTimeline}
                   onImportSrtAsset={(asset) => void handleImportSrtAsset(asset)}
-                  onTrackObjectUrl={(url) => objectUrlsRef.current.push(url)}
-                  onOpenDesktopImport={
-                    desktop ? () => void handleImportMediaDesktop() : undefined
-                  }
                 />
               ) : leftTab === "templates" ? (
                 <TemplateGalleryPanel
@@ -3856,10 +3848,28 @@ export function MotionStudio() {
                 </div>
               )}
 
-              <div className="motion-global-card">
-                <h3>
-                  <Code2 size={13} /> 工程全局配置
-                </h3>
+              <details className="motion-global-card">
+                <summary>工程设置</summary>
+                {desktop && (
+                  <div className="motion-desktop-actions">
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => void handleImportMediaDesktop()}
+                    >
+                      <Upload size={13} />
+                      导入并入轨
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => void handleImportSubtitleDesktop()}
+                    >
+                      <FileText size={13} />
+                      SRT 自动分镜
+                    </button>
+                  </div>
+                )}
                 <div className="property-grid">
                   <label>
                     帧率 <span>fps</span>
@@ -3908,7 +3918,7 @@ export function MotionStudio() {
                 >
                   打开原素材剪辑工作台
                 </a>
-              </div>
+              </details>
             </aside>
 
             {/* Center Monitor */}
@@ -4264,6 +4274,12 @@ export function MotionStudio() {
             onTrimMedia={handleTrimMedia}
             onSplitMediaAt={handleSplitMediaAt}
             onDeleteMedia={handleDeleteMedia}
+            onDropLibraryAsset={(id, start, track) => {
+              const asset = mediaAssets.find((candidate) => candidate.id === id);
+              if (asset && (track === "audio" ? asset.kind === "audio" : asset.kind === "image" || asset.kind === "video")) {
+                handleAddMediaAssetToTimeline(asset, start);
+              }
+            }}
             onEditOverlay={handleEditCanvasOverlay}
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}

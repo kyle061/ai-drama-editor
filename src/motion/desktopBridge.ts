@@ -76,6 +76,8 @@ export interface ProjectInspection {
 export interface DesktopBridge {
   isDesktop: boolean;
   platform: string;
+  getMediaFilePath?: (file: File) => string;
+  openMediaFolder?: () => Promise<string | null>;
   openMediaFile: () => Promise<{
     canceled: boolean;
     filePath?: string;

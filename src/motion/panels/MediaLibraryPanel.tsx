@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   FileText,
   FolderOpen,
+  Grid2X2,
   Link2,
+  List,
   Music,
   Plus,
   Search,
@@ -62,6 +64,18 @@ const VIDEO_EXTS = new Set([".mp4", ".mov", ".webm", ".mkv", ".avi"]);
 const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"]);
 const SUB_EXTS = new Set([".srt", ".vtt"]);
+const LIBRARY_FILTERS = [
+  ["all", "全部"],
+  ["video", "视频"],
+  ["image", "图片"],
+  ["audio", "音频"],
+  ["subtitle", "字幕"],
+] as const;
+
+export const MEDIA_LIBRARY_DRAG = {
+  media: "application/x-clipforge-visual-asset",
+  audio: "application/x-clipforge-audio-asset",
+};
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -78,54 +92,50 @@ export function fileToBase64(file: File): Promise<string> {
   });
 }
 
-export async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
-  if (file.size > 48 * 1024 * 1024) return null;
+export async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError }> {
   try {
-    const dataBase64 = await fileToBase64(file);
-    const res = await fetch("/__motion/upload-media", {
+    const filePath = getDesktopBridge()?.getMediaFilePath?.(file);
+    if (!filePath && file.size > 48 * 1024 * 1024) {
+      throw new Error("浏览器导入上限为 48 MB，请用 ClipForge 桌面应用导入该文件。");
+    }
+    const route = filePath ? "import-media" : "upload-media";
+    const body = filePath ? { filePath } : { name: file.name, dataBase64: await fileToBase64(file) };
+    const response = await fetch(`/__motion/${route}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: file.name, dataBase64 }),
+      body: JSON.stringify(body),
     });
-    if (res.status === 404 || res.status === 405) return null;
-    const data = await res.json();
-    if (!res.ok) {
-      return {
-        error: {
-          fileName: file.name,
-          reason: data.error || "媒体解析或落盘失败",
-        },
-      };
+    const data = response.headers.get("content-type")?.includes("application/json")
+      ? await response.json()
+      : null;
+    if (!response.ok || !data?.asset) {
+      throw new Error(data?.error || `工作区未能保存素材（HTTP ${response.status}）`);
     }
     return {
       asset: { ...workspaceMediaAsset(data.asset), deduplicated: Boolean(data.deduplicated) },
     };
-  } catch {
-    return null;
+  } catch (error) {
+    return {
+      error: {
+        fileName: file.name,
+        reason: error instanceof Error ? error.message : "媒体解析或落盘失败",
+      },
+    };
   }
 }
 
-async function inspectMediaFile(
-  file: File,
-  onTrackObjectUrl: (url: string) => void,
-): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError }> {
-  const dotIdx = file.name.lastIndexOf(".");
-  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
-
-  if (file.size === 0) {
-    return { error: { fileName: file.name, reason: "文件为空（0 字节），无法导入" } };
-  }
+async function importBatchFile(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError }> {
+  const ext = /\.[^.]+$/.exec(file.name.toLowerCase())?.[0] ?? "";
+  if (!file.size) return { error: { fileName: file.name, reason: "文件为空，无法导入" } };
 
   if (SUB_EXTS.has(ext)) {
     const text = await file.text();
     if (!text.includes("-->")) {
-      return {
-        error: { fileName: file.name, reason: "字幕文件缺少有效时间轴标记 (-->)" },
-      };
+      return { error: { fileName: file.name, reason: "字幕文件缺少有效时间轴标记" } };
     }
     return {
       asset: {
-        id: `ast_sub_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        id: `ast_sub_${crypto.randomUUID()}`,
         name: file.name,
         kind: "subtitle",
         src: "",
@@ -136,103 +146,11 @@ async function inspectMediaFile(
     };
   }
 
-  if (IMAGE_EXTS.has(ext)) {
-    const url = URL.createObjectURL(file);
-    onTrackObjectUrl(url);
-    const dims = await new Promise<{ w: number; h: number } | null>((resolve) => {
-      const img = new Image();
-      img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
-    if (!dims) {
-      return { error: { fileName: file.name, reason: "图片已损坏或格式不受支持" } };
-    }
-    return {
-      asset: {
-        id: `ast_img_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name: file.name,
-        kind: "image",
-        src: url,
-        sizeBytes: file.size,
-        width: dims.w,
-        height: dims.h,
-        durationSec: 4,
-        ext,
-      },
-    };
+  if (VIDEO_EXTS.has(ext) || IMAGE_EXTS.has(ext) || AUDIO_EXTS.has(ext)) {
+    return tryUploadToDisk(file);
   }
 
-  if (VIDEO_EXTS.has(ext)) {
-    const url = URL.createObjectURL(file);
-    onTrackObjectUrl(url);
-    const meta = await new Promise<{
-      w: number;
-      h: number;
-      dur: number;
-    } | null>((resolve) => {
-      const vid = document.createElement("video");
-      vid.preload = "metadata";
-      vid.onloadedmetadata = () =>
-        resolve({
-          w: vid.videoWidth || 1080,
-          h: vid.videoHeight || 1920,
-          dur: Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 8,
-        });
-      vid.onerror = () => resolve(null);
-      vid.src = url;
-    });
-    if (!meta) {
-      return { error: { fileName: file.name, reason: "视频解码失败，文件可能已损坏" } };
-    }
-    return {
-      asset: {
-        id: `ast_vid_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name: file.name,
-        kind: "video",
-        src: url,
-        sizeBytes: file.size,
-        width: meta.w,
-        height: meta.h,
-        durationSec: Number(meta.dur.toFixed(2)),
-        ext,
-      },
-    };
-  }
-
-  if (AUDIO_EXTS.has(ext)) {
-    const url = URL.createObjectURL(file);
-    onTrackObjectUrl(url);
-    const dur = await new Promise<number | null>((resolve) => {
-      const aud = new Audio();
-      aud.preload = "metadata";
-      aud.onloadedmetadata = () =>
-        resolve(Number.isFinite(aud.duration) && aud.duration > 0 ? aud.duration : 10);
-      aud.onerror = () => resolve(null);
-      aud.src = url;
-    });
-    if (dur === null) {
-      return { error: { fileName: file.name, reason: "音频解码失败，文件可能已损坏" } };
-    }
-    return {
-      asset: {
-        id: `ast_aud_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        name: file.name,
-        kind: "audio",
-        src: url,
-        sizeBytes: file.size,
-        durationSec: Number(dur.toFixed(2)),
-        ext,
-      },
-    };
-  }
-
-  return {
-    error: {
-      fileName: file.name,
-      reason: `不支持的文件格式 (${ext || "无扩展名"})`,
-    },
-  };
+  return { error: { fileName: file.name, reason: `不支持的文件格式（${ext || "无扩展名"}）` } };
 }
 
 export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
@@ -243,8 +161,6 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   onAssetRelinked,
   onAddAssetToTimeline,
   onImportSrtAsset,
-  onTrackObjectUrl,
-  onOpenDesktopImport,
 }: {
   timeline: MotionTimeline;
   assets: WorkspaceMediaAsset[];
@@ -255,11 +171,13 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   ) => void;
   onAddAssetToTimeline: (asset: WorkspaceMediaAsset) => void;
   onImportSrtAsset: (asset: WorkspaceMediaAsset) => void;
-  onTrackObjectUrl: (url: string) => void;
   onAssetRelinked: () => void;
-  onOpenDesktopImport?: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<(typeof LIBRARY_FILTERS)[number][0]>("all");
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const [importing, setImporting] = useState("");
+  const importingRef = useRef(false);
   const [dragOver, setDragOver] = useState(false);
   const [folderPath, setFolderPath] = useState("");
   const [linkingFolder, setLinkingFolder] = useState(false);
@@ -273,67 +191,84 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
     const set = new Set<string>();
     timeline.mediaTrack.forEach((m) => set.add(m.src));
     timeline.audioTracks.forEach((a) => set.add(a.src));
+    timeline.canvasOverlays?.forEach(({ imageSrc }) => {
+      if (imageSrc) set.add(imageSrc);
+    });
+    timeline.motionTrack.forEach((clip) => {
+      if (clip.sfx?.src) set.add(clip.sfx.src);
+      if (clip.component === "PipOverlay") set.add(clip.props.mediaSrc);
+    });
     return set;
-  }, [timeline.mediaTrack, timeline.audioTracks]);
+  }, [timeline.mediaTrack, timeline.audioTracks, timeline.canvasOverlays, timeline.motionTrack]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return assets;
-    return assets.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.kind.includes(q) ||
-        a.ext.includes(q) ||
-        (a.codec || "").toLowerCase().includes(q),
+    return assets.filter((asset) =>
+      (filter === "all" || asset.kind === filter) && (!q ||
+        asset.name.toLowerCase().includes(q) ||
+        asset.kind.includes(q) ||
+        asset.ext.includes(q) ||
+        (asset.codec || "").toLowerCase().includes(q)),
     );
-  }, [assets, query]);
+  }, [assets, filter, query]);
 
-  const processBatch = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const valid: WorkspaceMediaAsset[] = [];
+  const processBatch = async (files: File[]) => {
+    if (!files.length || importingRef.current) return;
+    importingRef.current = true;
+    const valid = new Map<string, WorkspaceMediaAsset>();
     const errors: BatchImportError[] = [];
-    for (const file of Array.from(fileList)) {
-      const dotIdx = file.name.lastIndexOf(".");
-      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
-      if (!SUB_EXTS.has(ext) && (VIDEO_EXTS.has(ext) || IMAGE_EXTS.has(ext) || AUDIO_EXTS.has(ext))) {
-        const diskRes = await tryUploadToDisk(file);
-        if (diskRes) {
-          if (diskRes.asset) valid.push(diskRes.asset);
-          if (diskRes.error) errors.push(diskRes.error);
-          continue;
+    try {
+      for (const [index, file] of files.entries()) {
+        setImporting(`正在导入 ${index + 1}/${files.length}`);
+        try {
+          const outcome = await importBatchFile(file);
+          if (outcome.asset) valid.set(outcome.asset.id, outcome.asset);
+          if (outcome.error) errors.push(outcome.error);
+        } catch {
+          errors.push({ fileName: file.name, reason: "无法读取文件" });
         }
       }
-      const res = await inspectMediaFile(file, onTrackObjectUrl);
-      if (res.asset) valid.push(res.asset);
-      if (res.error) errors.push(res.error);
+      onAssetsAdded([...valid.values()], errors);
+      if (valid.size > 0) {
+        setFilter("all");
+        setQuery("");
+      }
+    } finally {
+      setImporting("");
+      importingRef.current = false;
     }
-    onAssetsAdded(valid, errors);
   };
 
   const handleLinkFolder = async () => {
-    const trimmed = folderPath.trim();
-    if (!trimmed) return;
+    if (linkingFolder) return;
     setLinkingFolder(true);
+    let selectedPath = folderPath.trim();
     try {
+      if (desktop?.openMediaFolder) selectedPath = await desktop.openMediaFolder() ?? "";
+      if (!selectedPath) return;
       const res = await fetch("/__motion/link-folder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folderPath: trimmed }),
+        body: JSON.stringify({ folderPath: selectedPath }),
       });
       const data = await res.json();
       if (!res.ok) {
-        onAssetsAdded([], [{ fileName: trimmed, reason: data.error || "文件夹链接失败" }]);
+        onAssetsAdded([], [{ fileName: selectedPath || "引用文件夹", reason: data.error || "文件夹链接失败" }]);
       } else {
         const linked: WorkspaceMediaAsset[] = (data.linked || []).map(workspaceMediaAsset);
-        const errs: BatchImportError[] = (data.errors || []).map((e: any) => ({
+        const errs: BatchImportError[] = (data.errors || []).map((e: { file: string; error: string }) => ({
           fileName: e.file,
           reason: e.error,
         }));
         onAssetsAdded(linked, errs);
         setFolderPath("");
+        if (linked.length) {
+          setFilter("all");
+          setQuery("");
+        }
       }
     } catch {
-      onAssetsAdded([], [{ fileName: trimmed, reason: "仅桌面本地服务运行时支持链接本地文件夹" }]);
+      onAssetsAdded([], [{ fileName: selectedPath || "引用文件夹", reason: "无法读取此文件夹，请检查路径和访问权限。" }]);
     } finally {
       setLinkingFolder(false);
     }
@@ -364,81 +299,76 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   };
 
   return (
-    <div className="media-library-panel">
-      {/* Batch Drag-and-Drop Dropzone (F02) */}
-      <div
-        className={`apple-dropzone ${dragOver ? "active" : ""}`}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => {
-          e.preventDefault();
+    <div
+      className="media-library-panel"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = importingRef.current ? "none" : "copy";
+        setDragOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
           setDragOver(false);
-          void processBatch(e.dataTransfer.files);
-        }}
+        }
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        setDragOver(false);
+        void processBatch(Array.from(event.dataTransfer.files));
+      }}
+    >
+      <button
+        type="button"
+        className={`apple-dropzone ${dragOver ? "active" : ""}`}
+        disabled={Boolean(importing)}
         onClick={() => inputRef.current?.click()}
-        role="button"
-        tabIndex={0}
       >
         <Upload size={16} />
-        <div>
-          <strong>批量拖入视频 / 图片 / 音频 / SRT</strong>
-          <span>默认副本导入，保留原文件完整与修改时间</span>
+        <span>
+          <strong>{importing || "导入素材"}</strong>
+          <span>可拖入多个文件</span>
+        </span>
+      </button>
+      <input
+        ref={inputRef}
+        type="file"
+        aria-label="选择要导入的素材"
+        multiple
+        accept="video/*,image/*,audio/*,.srt,.vtt"
+        hidden
+        onChange={(event) => {
+          void processBatch(Array.from(event.currentTarget.files ?? []));
+          event.currentTarget.value = "";
+        }}
+      />
+
+      <div className="media-library-toolbar">
+        <div className="asset-filter-group" role="group" aria-label="素材类型">
+          {LIBRARY_FILTERS.map(([value, label]) => (
+            <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+              {label}
+            </button>
+          ))}
         </div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          accept="video/*,image/*,audio/*,.srt,.vtt"
-          hidden
-          onChange={(e) => {
-            void processBatch(e.target.files);
-            e.target.value = "";
-          }}
-        />
+        <div className="asset-filter-group" role="group" aria-label="素材显示方式">
+          <button type="button" aria-label="缩略图" title="缩略图" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
+            <Grid2X2 size={13} />
+          </button>
+          <button type="button" aria-label="列表" title="列表" aria-pressed={view === "list"} onClick={() => setView("list")}>
+            <List size={13} />
+          </button>
+        </div>
       </div>
 
-      {onOpenDesktopImport && (
-        <button
-          type="button"
-          className="button subtle small full"
-          onClick={onOpenDesktopImport}
-        >
-          <Upload size={12} /> 桌面端落盘导入（用于 FFmpeg 编码）
-        </button>
-      )}
-
-      {/* Read-Only Linked Folder Import (F02) */}
-      <div className="row" style={{ gap: 6 }}>
-        <input
-          type="text"
-          className="captions-term-input"
-          value={folderPath}
-          onChange={(e) => setFolderPath(e.target.value)}
-          placeholder="链接本地只读素材文件夹路径…"
-          aria-label="链接本地只读素材文件夹路径"
-        />
-        <button
-          type="button"
-          className="button subtle small"
-          disabled={linkingFolder || !folderPath.trim()}
-          onClick={() => void handleLinkFolder()}
-          title="只读链接外部素材目录，不修改原文件与修改时间"
-        >
-          <FolderOpen size={12} /> 链接
-        </button>
-      </div>
-
-      {/* Search Assets */}
       <div className="director-locator-input">
         <Search size={13} />
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索素材名称、类型或后缀…"
+          placeholder="搜索素材"
           aria-label="搜索素材库"
         />
       </div>
@@ -457,20 +387,28 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
         </div>
       )}
 
-      {/* Asset Cards with Thumbnails, Metadata & Usage Status */}
-      <div className="media-asset-list">
+      <div className={`media-asset-list ${view === "grid" ? "is-grid" : ""}`}>
         {filtered.length === 0 ? (
           <p className="motion-empty-tip">
-            暂无已导入素材。拖入本地口播视频、B-roll 图片、配乐或 SRT 字幕，即可一键加入时间线。
+            {assets.length ? "没有符合条件的素材。" : "将素材拖到这里开始整理。"}
           </p>
         ) : (
           filtered.map((asset) => {
             const inUse = asset.src ? usedSrcs.has(asset.src) : false;
             return (
-              <div key={asset.id} className="media-asset-card">
+              <div
+                key={asset.id}
+                className="media-asset-card"
+                draggable={asset.kind !== "subtitle" && !asset.missing}
+                onDragStart={(event) => {
+                  const type = MEDIA_LIBRARY_DRAG[asset.kind === "audio" ? "audio" : "media"];
+                  event.dataTransfer.setData(type, asset.id);
+                  event.dataTransfer.effectAllowed = "copy";
+                }}
+              >
                 <div className="media-asset-thumb">
                   {asset.kind === "image" ? (
-                    <img src={asset.src} alt={asset.name} />
+                    <img src={asset.src} alt="" loading="lazy" draggable={false} />
                   ) : asset.kind === "video" ? (
                     <video src={asset.src} muted playsInline preload="metadata" />
                   ) : asset.kind === "audio" ? (
@@ -548,12 +486,10 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                 </div>
                 <button
                   type="button"
-                  className="button small"
-                  title={
-                    asset.kind === "subtitle"
-                      ? "导入字幕并自动分镜"
-                      : "添加到时间线"
-                  }
+                  className="button small media-add-button"
+                  disabled={asset.missing}
+                  aria-label={`${asset.kind === "subtitle" ? "导入字幕" : "添加到时间线"} ${asset.name}`}
+                  title={asset.kind === "subtitle" ? "导入字幕并自动分镜" : "添加到时间线"}
                   onClick={() =>
                     asset.kind === "subtitle"
                       ? onImportSrtAsset(asset)
@@ -566,6 +502,27 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
             );
           })
         )}
+      </div>
+      <div className="media-folder-tools">
+        {!desktop?.openMediaFolder && (
+          <input
+            type="text"
+            className="captions-term-input"
+            value={folderPath}
+            onChange={(event) => setFolderPath(event.target.value)}
+            placeholder="本机素材文件夹路径"
+            aria-label="链接本地只读素材文件夹路径"
+          />
+        )}
+        <button
+          type="button"
+          className="button subtle small"
+          disabled={linkingFolder || (!desktop?.openMediaFolder && !folderPath.trim())}
+          onClick={() => void handleLinkFolder()}
+          title="素材保留在原文件夹，以只读方式加入工作区"
+        >
+          <FolderOpen size={13} /> {linkingFolder ? "正在读取文件夹…" : "引用文件夹"}
+        </button>
       </div>
     </div>
   );

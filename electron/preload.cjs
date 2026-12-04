@@ -1,9 +1,11 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("autoStudioDesktop", {
   isDesktop: true,
   platform: process.platform,
   openMediaFile: () => ipcRenderer.invoke("desktop:open-media"),
+  getMediaFilePath: (file) => webUtils.getPathForFile(file),
+  openMediaFolder: () => ipcRenderer.invoke("desktop:open-media-folder"),
   openSubtitleFile: () => ipcRenderer.invoke("desktop:open-subtitle"),
   saveExportPath: (defaultName) =>
     ipcRenderer.invoke("desktop:save-export-path", defaultName),
