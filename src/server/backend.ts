@@ -394,6 +394,8 @@ export async function startBackend(directory: string) {
         ),
       detectBeats: (sourceKey: string) =>
         request<import("./motionWorkspace.js").BeatAnalysisResult>("/motion/beats", { sourceKey }, 35000),
+      preparePhotoStory: (input: { photoIds: string[]; musicKey: string; fps: number }) =>
+        request<import("../shared/photoStory.js").PhotoStoryTiming>("/motion/photo-story/prepare", input, 65000),
       prepareBeatCuts: (input: import("./motionWorkspace.js").MotionBeatInput) =>
         request<import("./motionWorkspace.js").MotionBeatPlan>("/motion/beats/prepare", input, 65000),
       verifyBeatSources: (sourceHashes: Record<string, string>) =>

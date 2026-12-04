@@ -12,6 +12,9 @@ import {
 import { validateTimeline, type MotionTimeline } from "../schema";
 import { MotionStage } from "../components/MotionStage";
 import { Modal } from "../../ui/Modal";
+import { PHOTO_STORY_TEMPLATE, type PhotoStoryInput } from "../../shared/photoStory";
+import { PhotoStoryComposer } from "./PhotoStoryComposer";
+import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
 import {
   MOTION_TEMPLATES,
   inspectTemplateEmptySlots,
@@ -33,13 +36,20 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   revision,
   onApplyTemplate,
   onImportBundle,
+  assets,
+  onAssetsAdded,
+  onCreatePhotoStory,
 }: {
   timeline: MotionTimeline;
   revision: number;
   onApplyTemplate: (nextTimeline: MotionTimeline, templateName: string) => void;
   onImportBundle: (nextTimeline: MotionTimeline) => void;
+  assets: WorkspaceMediaAsset[];
+  onAssetsAdded: (assets: WorkspaceMediaAsset[]) => void;
+  onCreatePhotoStory: (input: PhotoStoryInput) => Promise<void>;
 }) {
   const [topic, setTopic] = useState("");
+  const [showPhotoStory, setShowPhotoStory] = useState(false);
   const [includeBgm, setIncludeBgm] = useState(false);
   const [importError, setImportError] = useState("");
   const [review, setReview] = useState<TemplateReview | null>(null);
@@ -454,10 +464,31 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                   <Sparkles size={12} /> 查看套用方案
                 </button>
               </div>
+              {tpl.id === PHOTO_STORY_TEMPLATE && (
+                <button
+                  type="button"
+                  className="button primary small mt-2 w-full"
+                  onClick={() => setShowPhotoStory(true)}
+                >
+                  <Sparkles size={13} /> 五图卡点
+                </button>
+              )}
             </div>
           );
         })}
       </div>
+      {showPhotoStory && (
+        <PhotoStoryComposer
+          assets={assets}
+          initialTitle={topic}
+          onAssetsAdded={onAssetsAdded}
+          onClose={() => setShowPhotoStory(false)}
+          onCreate={async (input) => {
+            await onCreatePhotoStory(input);
+            setShowPhotoStory(false);
+          }}
+        />
+      )}
       {review && (
         <Modal
           title={review.kind === "template" ? "确认套用模板" : "确认导入工程"}

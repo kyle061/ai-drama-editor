@@ -77,7 +77,7 @@ export function fileToBase64(file: File): Promise<string> {
   });
 }
 
-async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
+export async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError } | null> {
   if (file.size > 48 * 1024 * 1024) return null;
   try {
     const dataBase64 = await fileToBase64(file);

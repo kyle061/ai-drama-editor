@@ -111,6 +111,7 @@ import {
   type WorkspaceMediaAsset,
 } from "./panels/MediaLibraryPanel";
 import { TemplateGalleryPanel } from "./panels/TemplateGalleryPanel";
+import type { PhotoStoryInput } from "../shared/photoStory";
 import { BatchWorkflowPanel, type BatchQueueJob } from "./panels/BatchWorkflowPanel";
 import {
   applyMepBatch,
@@ -653,6 +654,8 @@ export function MotionStudio() {
   const [renderQuality, setRenderQuality] = useState<RenderQualityReport | null>(null);
   const [renderQualityError, setRenderQualityError] = useState("");
   const [renderError, setRenderError] = useState("");
+  const [coverError, setCoverError] = useState("");
+  const [exportingCover, setExportingCover] = useState(false);
 
   const desktop = useMemo(() => getDesktopBridge(), []);
   const duckingRequest = useMemo(
@@ -2117,6 +2120,49 @@ export function MotionStudio() {
     [desktop, exportLufsTarget],
   );
 
+  const handleCreatePhotoStory = useCallback(async (input: PhotoStoryInput) => {
+    if (applyingProposalRef.current) throw new Error("正在保存当前工程，请稍后再试。");
+    applyingProposalRef.current = true;
+    try {
+      const queued = pendingSaveRef.current;
+      if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+      else await saveDrainRef.current;
+      const current = timelineRef.current;
+      const response = await fetch("/__motion/timeline");
+      const saved = response.ok ? await response.json() : null;
+      if (!current || typeof saved?.tag !== "string" ||
+          JSON.stringify(TimelineSchema.parse(saved.timeline)) !== JSON.stringify(TimelineSchema.parse(current))) {
+        throw new Error("当前工程尚未保存或已更新，请刷新后重试。");
+      }
+      const created = await fetch("/__motion/photo-story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "If-Match": saved.tag },
+        body: JSON.stringify(input),
+      });
+      const result = await created.json();
+      if (!created.ok || !result.ok) throw new Error(result.error || "无法生成照片工程。");
+      const next = TimelineSchema.parse(result.timeline);
+      timelineRef.current = next;
+      savedTimelineRef.current = next;
+      setTimeline(next);
+      setHistory([]);
+      setFuture([]);
+      setExcludedCueIds([]);
+      setPlaying(false);
+      setCurrentTime(0);
+      setSelectedId(next.mediaTrack[0]?.id || "");
+      setActiveDiskProjectId(result.project.id);
+      setDiskProjects(result.index.projects);
+      setSyncStatus("synced");
+      setExportAspect("original");
+      setExportFit(undefined);
+      setExportFps(undefined);
+      setAiFeedback(`已生成五镜照片短片 · ${next.durationSec.toFixed(2)} 秒 · 4 处实测音乐切换`);
+    } finally {
+      applyingProposalRef.current = false;
+    }
+  }, [flushPersistTimeline]);
+
   const handleApplyTemplatePreset = useCallback(
     (nextTimeline: MotionTimeline, templateName: string) => {
       setPlaying(false);
@@ -2250,41 +2296,70 @@ export function MotionStudio() {
     setCurrentTime(0);
   }, [commitTimeline, workspacePrefs]);
 
-  const handleExportCoverPng = useCallback(() => {
-    const current = timelineRef.current;
-    if (!current) return;
-    const canvas = document.createElement("canvas");
-    canvas.width = current.width;
-    canvas.height = current.height;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-    grad.addColorStop(0, "#0b0d14");
-    grad.addColorStop(1, "#162033");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const activeVideo = document.querySelector<HTMLVideoElement>(
-      '[data-motion-stage="true"] video',
-    );
-    if (activeVideo && activeVideo.readyState >= 2) {
-      try {
-        ctx.drawImage(activeVideo, 0, 0, canvas.width, canvas.height);
-      } catch {
-        // fallback gradient cover
+  const handleExportCoverPng = useCallback(async (current: MotionTimeline, at: number) => {
+    setCoverError("");
+    setExportingCover(true);
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = current.width;
+      canvas.height = current.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("无法创建封面画布。");
+      const { width, height } = canvas;
+      const active = current.mediaTrack.find((clip) => at >= clip.start && at < clip.end);
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, width, height);
+      if (active) {
+        let source: HTMLImageElement | HTMLVideoElement;
+        let sourceWidth: number;
+        let sourceHeight: number;
+        if (active.type === "image") {
+          const picture = new Image();
+          picture.src = active.src;
+          await picture.decode();
+          source = picture;
+          sourceWidth = picture.naturalWidth;
+          sourceHeight = picture.naturalHeight;
+        } else {
+          const video = document.querySelector<HTMLVideoElement>(".motion-export-preview video");
+          if (!video || video.readyState < 2 || video.seeking || video.getAttribute("src") !== active.src)
+            throw new Error("当前画面仍在解码，请在画面显示后再导出封面。");
+          source = video;
+          sourceWidth = video.videoWidth;
+          sourceHeight = video.videoHeight;
+        }
+        if (!sourceWidth || !sourceHeight) throw new Error("当前素材无法读取。");
+        const fit = current.aspectFitMode === "contain" ? Math.min : Math.max;
+        const scale = fit(width / sourceWidth, height / sourceHeight);
+        const w = sourceWidth * scale;
+        const h = sourceHeight * scale;
+        ctx.drawImage(source, (width - w) / 2, (height - h) / 2, w, h);
+      } else {
+        const background = ctx.createLinearGradient(0, 0, width, height);
+        background.addColorStop(0, "#0b0d14");
+        background.addColorStop(1, "#162033");
+        ctx.fillStyle = background;
+        ctx.fillRect(0, 0, width, height);
       }
+      const shade = ctx.createLinearGradient(0, height * .68, 0, height);
+      shade.addColorStop(0, "rgba(0,0,0,0)");
+      shade.addColorStop(1, "rgba(0,0,0,0.76)");
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, height * .68, width, height * .32);
+      ctx.fillStyle = "#fff";
+      ctx.font = `700 ${Math.round(Math.min(width, height) * .055)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.fillText(current.title, width * .07, height * .86, width * .86);
+      const seq = String(exportCounter).padStart(2, "0");
+      const link = document.createElement("a");
+      link.href = canvas.toDataURL("image/png");
+      link.download = `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "cover"}_${seq}.png`;
+      link.click();
+      setExportCounter((n) => n + 1);
+    } catch (error) {
+      setCoverError(error instanceof Error && error.name !== "EncodingError" ? error.message : "无法导出当前画面的封面。");
+    } finally {
+      setExportingCover(false);
     }
-    ctx.fillStyle = "rgba(0,0,0,0.38)";
-    ctx.fillRect(0, canvas.height * 0.72, canvas.width, canvas.height * 0.28);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = `700 ${Math.round(canvas.width * 0.055)}px -apple-system, BlinkMacSystemFont, sans-serif`;
-    ctx.fillText(current.title.slice(0, 26), canvas.width * 0.07, canvas.height * 0.84);
-    const url = canvas.toDataURL("image/png");
-    const a = document.createElement("a");
-    const seq = String(exportCounter).padStart(2, "0");
-    setExportCounter((n) => n + 1);
-    a.href = url;
-    a.download = `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "cover"}_${seq}.png`;
-    a.click();
   }, [exportCounter]);
 
   const handleAddMediaAssetToTimeline = useCallback(
@@ -2810,6 +2885,7 @@ export function MotionStudio() {
     aspectFitMode: exportFit ?? timeline.aspectFitMode ?? "cover",
   } as const;
   const exportPreviewScale = Math.min(320 / exportWidth, 188 / exportHeight);
+  const exportPreviewTime = Math.min(currentTime, Math.max(0, timeline.durationSec - 1 / timeline.fps));
 
   return (
     <div
@@ -3048,6 +3124,9 @@ export function MotionStudio() {
                   timeline={timeline}
                   revision={revision}
                   onApplyTemplate={handleApplyTemplatePreset}
+                  assets={mediaAssets}
+                  onAssetsAdded={mergeMediaAssets}
+                  onCreatePhotoStory={handleCreatePhotoStory}
                   onImportBundle={(imported) => {
                     commitTimeline(imported, "导入 .motion 工程文件", true);
                     setRevision((r) => r + 1);
@@ -4127,7 +4206,7 @@ export function MotionStudio() {
           <div className="motion-export-preview">
             <MotionStage
               timeline={exportPreview}
-              currentTimeSec={Math.min(currentTime, Math.max(0, timeline.durationSec - 1 / timeline.fps))}
+              currentTimeSec={exportPreviewTime}
               displayWidth={Math.round(exportPreview.width * exportPreviewScale)}
               displayHeight={Math.round(exportPreview.height * exportPreviewScale)}
             />
@@ -4136,7 +4215,7 @@ export function MotionStudio() {
             <select
               aria-label="导出画幅"
               value={exportAspect}
-              disabled={rendering || !desktop}
+              disabled={rendering || exportingCover}
               onChange={(e) => setExportAspect(e.target.value as ExportAspect)}
             >
               <option value="original">工程画幅</option>
@@ -4147,7 +4226,7 @@ export function MotionStudio() {
             <select
               aria-label="导出画幅填充"
               value={exportPreview.aspectFitMode}
-              disabled={rendering || !desktop}
+              disabled={rendering || exportingCover}
               onChange={(e) => setExportFit(e.target.value as ExportFit)}
             >
               <option value="cover">裁切铺满</option>
@@ -4185,9 +4264,10 @@ export function MotionStudio() {
             <button
               type="button"
               className="button small"
-              onClick={handleExportCoverPng}
+              disabled={exportingCover}
+              onClick={() => void handleExportCoverPng(exportPreview, exportPreviewTime)}
             >
-              <Download size={12} /> 导出封面 PNG
+              <Download size={12} /> {exportingCover ? "正在生成封面" : "导出封面 PNG"}
             </button>
             <select
               aria-label="导出帧率"
@@ -4295,6 +4375,7 @@ export function MotionStudio() {
             )}
           </div>
 
+          {coverError && <p className="warning" role="alert">{coverError}</p>}
           {desktop ? (
             <div className="motion-render-box">
               {renderProgress && (

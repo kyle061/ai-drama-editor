@@ -115,6 +115,19 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		}
 		write(w, 200, result)
 	}))
+	mux.HandleFunc("POST /api/v1/motion/photo-story/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.PhotoStoryRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_photo_input", "error": "无效的五图成片请求"})
+			return
+		}
+		plan, err := store.PreparePhotoStory(r.Context(), input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_photo_failed", "error": err.Error()})
+			return
+		}
+		write(w, 200, plan)
+	}))
 	mux.HandleFunc("POST /api/v1/motion/beats/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
 		var input motion.BeatCutRequest
 		if err := decode(w, r, &input); err != nil {

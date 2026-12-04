@@ -8,8 +8,8 @@ import {
   type MotionTheme,
   type MotionTimeline,
   type SubtitleCue,
-} from "../motion/schema";
-import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary";
+} from "../motion/schema.js";
+import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 
 export interface MotionTemplatePreset {
   id: string;
@@ -440,7 +440,7 @@ export const MOTION_TEMPLATES: MotionTemplatePreset[] = [
     theme: "liquid-glass",
     bgmPresetId: "warm-story",
     durationSec: 14.0,
-    description: "5 镜头 14 秒照片/空镜按音乐节拍卡点叙事模板（F08/F09），导入 5 张照片或视频即可一键成片。",
+    description: "五张照片按实际配乐节拍切换，支持横屏和竖屏。",
     tags: ["照片卡点", "5 镜头", "视觉故事"],
     accentColor: "#ff9f0a",
     build: (topic = "周末城市光影随拍") => ({

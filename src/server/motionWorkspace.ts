@@ -52,6 +52,7 @@ import {
 
 import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
+import { composePhotoStory, type PhotoStoryInput, type PhotoStoryTiming } from "../shared/photoStory.js";
 
 export interface MotionProjectMeta {
   id: string;
@@ -608,7 +609,17 @@ export interface MotionAnchorResolution {
   status: NonNullable<NonNullable<MotionClip["wordAnchor"]>["status"]>;
 }
 
+const photoStoryInput = z.object({
+  title: z.string().trim().min(1).max(60),
+  ending: z.string().trim().max(80),
+  aspect: z.enum(["9:16", "16:9"]),
+  fit: z.enum(["contain", "cover"]),
+  photoIds: z.array(z.string().min(1).max(200)).length(5),
+  musicId: z.string().max(200),
+}).strict();
+
 export interface MotionGoBackendAdapter {
+  preparePhotoStory?(input: { photoIds: string[]; musicKey: string; fps: number }): Promise<PhotoStoryTiming>;
   detectBeats?(sourceKey: string): Promise<BeatAnalysisResult>;
   prepareBeatCuts?(input: MotionBeatInput): Promise<MotionBeatPlan>;
   verifyBeatSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
@@ -1463,12 +1474,47 @@ export class MotionWorkspaceService {
     return this.readProjectsIndex();
   }
 
+  async createPhotoStory(input: PhotoStoryInput, timelineTag?: string) {
+    if (!timelineTag) throw new Error("请先读取工作台，再创建照片工程。");
+    const prepare = this.goBackend?.preparePhotoStory;
+    const verify = this.goBackend?.verifyBeatSources;
+    if (!prepare || !verify) throw new Error("本机照片成片服务未就绪。");
+    const previous = await this.readTimeline();
+    const activeId = (await this.readProjectsIndex()).activeProjectId;
+    if (previous.tag !== timelineTag) throw new Error("当前工程已更新，请重新生成。");
+    const fps = TimelineSchema.parse(previous.timeline).fps;
+    const records = new Map((await this.readAssetsIndex()).map((item) => [item.id, item]));
+    const photos = input.photoIds.map((id) => {
+      const photo = records.get(id);
+      if (!photo || photo.missing || photo.kind !== "image") throw new Error("请先导入五张可用照片。");
+      return { src: photo.url, label: photo.name.slice(0, 60) };
+    });
+    const audio = records.get(input.musicId);
+    if (input.musicId && (audio?.kind !== "audio" || audio.missing)) throw new Error("当前配乐不可用。");
+    const music = audio
+      ? { src: audio.url, label: audio.name.slice(0, 60) }
+      : { src: "/__motion/bgm/warm-story.wav?duration=14", label: "暖调叙事" };
+    const musicKey = audio?.id ?? await this.beatSourceKey(music.src, new Map());
+    const timing = await prepare({ photoIds: input.photoIds, musicKey, fps });
+    const timeline = composePhotoStory(input, photos, music, fps, timing);
+    const created = await this.createProject(input.title, {
+      timeline,
+      verifyReady: async () => {
+        if ((await this.readProjectsIndex()).activeProjectId !== activeId ||
+            (await this.readTimeline()).tag !== timelineTag) throw new Error("检测期间工作台已切换，请重新生成。");
+        await verify(timing.sourceHashes);
+      },
+    });
+    return { ...created, cutBeats: timing.cutBeats };
+  }
+
   async createProject(
     title: string,
-    options?: { width?: number; height?: number; fps?: number; timeline?: MotionTimeline },
+    options?: { width?: number; height?: number; fps?: number; timeline?: MotionTimeline; verifyReady?: () => Promise<void> },
   ) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
+      await options?.verifyReady?.();
       const index = await this.readProjectsIndex();
       const id = `proj_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
       const now = new Date().toISOString();
@@ -3185,6 +3231,12 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/projects" && req.method === "GET") {
       json(await this.listProjects());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/photo-story" && req.method === "POST") {
+      const input = photoStoryInput.parse(await readBody(req));
+      json(await this.createPhotoStory(input, req.headers["if-match"]));
       return true;
     }
 
