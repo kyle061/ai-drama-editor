@@ -519,17 +519,25 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
               await nextPaint();
               const stage = document.querySelector('[data-motion-stage="true"]');
               if (!stage) return false;
-              const vid = stage.querySelector("video");
-              if (vid?.seeking) {
-                await new Promise(resolve => {
+              const videos = [...stage.querySelectorAll("video")];
+              if (videos.length) {
+                await Promise.all(videos.map(video => new Promise(resolve => {
                   const done = () => {
                     clearTimeout(timer);
-                    vid.removeEventListener("seeked", done);
+                    video.removeEventListener("seeked", ready);
+                    video.removeEventListener("loadeddata", ready);
+                    video.removeEventListener("error", done);
                     resolve();
                   };
-                  const timer = setTimeout(done, 400);
-                  vid.addEventListener("seeked", done, { once: true });
-                });
+                  const ready = () => {
+                    if (video.readyState >= 2 && !video.seeking) done();
+                  };
+                  const timer = setTimeout(done, 1000);
+                  video.addEventListener("seeked", ready);
+                  video.addEventListener("loadeddata", ready);
+                  video.addEventListener("error", done);
+                  ready();
+                })));
                 await nextPaint();
               }
               if (!${Boolean(key)}) return false;

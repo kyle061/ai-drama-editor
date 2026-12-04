@@ -38,6 +38,7 @@ export function SplitCompare({
   ) => {
     const color = side.accentColor || defaultColor;
     const offset = (1 - progress) * 42 * slideSign * scaleFactor;
+    const points = side.points.filter((point) => point.trim());
     return (
       <div
         style={{
@@ -83,7 +84,7 @@ export function SplitCompare({
           {side.title}
         </h3>
 
-        <ul
+        {points.length > 0 && <ul
           style={{
             margin: `${18 * scaleFactor}px 0 0`,
             padding: 0,
@@ -92,7 +93,7 @@ export function SplitCompare({
             gap: 12 * scaleFactor,
           }}
         >
-          {side.points.map((pt, i) => (
+          {points.map((pt, i) => (
             <li
               key={i}
               style={{
@@ -116,7 +117,7 @@ export function SplitCompare({
               <span>{pt}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
     );
   };

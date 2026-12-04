@@ -67,7 +67,7 @@ export const DataCounterPropsSchema = z.object({
 export const SplitCompareSideSchema = z.object({
   badge: z.string().max(20),
   title: z.string().min(1).max(50),
-  points: z.array(z.string().max(60)).min(1).max(4),
+  points: z.array(z.string().max(60)).max(4),
   accentColor: z.string().optional(),
 });
 
@@ -91,6 +91,7 @@ export const PipOverlayPropsSchema = z.object({
   caption: z.string().max(120).default(""),
   mediaSrc: z.string().default(""),
   mediaType: z.enum(["video", "image", "demo"]).default("demo"),
+  mediaInSec: z.number().finite().nonnegative().optional(),
   cornerRadius: z.number().finite().min(0).max(40).default(18),
   zoomFocus: z
     .object({

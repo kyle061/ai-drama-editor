@@ -636,13 +636,205 @@ export function instantiateTemplate(
   includeBgm = true,
 ): MotionTimeline {
   const tpl = findTemplate(templateId);
-  const title = topic?.trim() || baseTimeline.title;
+  const title = topic?.trim() || baseTimeline.title.trim() || "未命名工程";
   const example = buildTemplatePreview(tpl, title);
-  const style = tpl.id === "viral-talking-head" ? bindTalkingHead(baseTimeline, example, title) : example;
+  const style = tpl.id === "viral-talking-head"
+    ? bindTalkingHead(baseTimeline, example, title)
+    : bindCatalogStyle(baseTimeline, example, title);
   const preset = BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId);
+  const musicEnd = Math.min(baseTimeline.durationSec, tpl.durationSec);
   const appearance =
-    includeBgm && preset ? applyBgmToTimeline(style, preset) : style;
+    includeBgm && preset && musicEnd >= 1 ? applyBgmToTimeline(style, preset, { endSec: musicEnd }) : style;
   return applyTemplateAppearance(baseTimeline, appearance);
+}
+
+function bindCatalogStyle(
+  project: MotionTimeline,
+  style: MotionTimeline,
+  title: string,
+): MotionTimeline {
+  const scale = Math.min(1, project.durationSec / style.durationSec);
+  const captions = project.subtitleTrack
+    .filter((cue) => cue.text.trim() && cue.end > cue.start)
+    .sort((a, b) => a.start - b.start);
+  const allLines = [...new Set(captions.map((cue) => cue.text.trim()))];
+  const motionTrack = style.motionTrack.flatMap((original): MotionClip[] => {
+    const clip = {
+      ...original,
+      start: original.start * scale,
+      end: Math.min(project.durationSec, original.end * scale),
+      sfx: project.lockedTracks?.audio ? undefined : original.sfx,
+    };
+    const nearby = captions.filter((cue) => cue.start < clip.end && cue.end > clip.start);
+    const text = nearby[0]?.text.trim();
+    const nearbyLines = [...new Set(nearby.map((cue) => cue.text.trim()))];
+    const lines = nearbyLines.length >= 2 ? nearbyLines : allLines;
+    switch (clip.component) {
+      case "TitleHook":
+        return [
+          {
+            ...clip,
+            label: "片头",
+            props: {
+              ...clip.props,
+              title: title.slice(0, 60),
+              badge: "",
+              subtitle: "",
+              highlight: "",
+              shake: false,
+            },
+          },
+        ];
+      case "KeyPointCard":
+        return text
+          ? [
+              {
+                ...clip,
+                label: "要点",
+                props: {
+                  ...clip.props,
+                  title: text.slice(0, 60),
+                  index: "",
+                  description: text.slice(60, 240),
+                },
+              },
+            ]
+          : [];
+      case "HighlightQuote": {
+        const quote = nearby.at(-1);
+        return quote
+          ? [
+              {
+                ...clip,
+                label: "金句",
+                props: {
+                  ...clip.props,
+                  quote: quote.text.trim().slice(0, 200),
+                  speaker: "",
+                  keywords:
+                    quote.highlightWords?.filter(
+                      (word) => word.length > 0 && word.length <= 30 && quote.text.includes(word),
+                    ) ?? [],
+                },
+              },
+            ]
+          : [];
+      }
+      case "DataCounter": {
+        const metrics = nearby
+          .flatMap((cue) => {
+            const value =
+              /(?:^|[^\d.,，])([+-]?\d+(?:\.\d{1,3})?)\s*(%|％|毫秒|秒|分钟|倍|条|个|元|GB|MB)(?![A-Za-z])/i.exec(
+                cue.text,
+              );
+            if (!value || !Number.isFinite(Number(value[1]))) return [];
+            return [
+              {
+                label: cue.text.trim().slice(0, 40),
+                from: 0,
+                to: Number(value[1]),
+                unit: value[2],
+                prefix: "",
+                decimals: value[1].split(".")[1]?.length ?? 0,
+                progress: 100,
+              },
+            ];
+          })
+          .slice(0, 4);
+        return metrics.length
+          ? [
+              {
+                ...clip,
+                label: "数据",
+                props: {
+                  ...clip.props,
+                  headline: title.slice(0, 60),
+                  caption: "",
+                  layout: "cards",
+                  metrics,
+                },
+              },
+            ]
+          : [];
+      }
+      case "SplitCompare": {
+        if (lines.length < 2) return [];
+        return [
+          {
+            ...clip,
+            label: "前后对比",
+            props: {
+              ...clip.props,
+              headline: title.slice(0, 50),
+              before: {
+                ...clip.props.before,
+                badge: "前段",
+                title: lines[0].slice(0, 50),
+                points: [],
+              },
+              after: {
+                ...clip.props.after,
+                badge: "后段",
+                title: lines[lines.length - 1].slice(0, 50),
+                points: [],
+              },
+            },
+          },
+        ];
+      }
+      case "PipOverlay": {
+        const media = project.mediaTrack.find(
+          (entry) =>
+            Math.min(clip.end, entry.end) - Math.max(clip.start, entry.start) >=
+            Math.min(MIN_CLIP_DURATION_SEC, clip.end - clip.start),
+        );
+        if (!media) return [];
+        const start = Math.max(clip.start, media.start);
+        return [
+          {
+            ...clip,
+            label: "画中画",
+            start,
+            end: Math.min(clip.end, media.end),
+            props: {
+              ...clip.props,
+              title: (text || title).slice(0, 60),
+              caption: "",
+              mediaSrc: media.src,
+              mediaType: media.type,
+              mediaInSec:
+                media.type === "video"
+                  ? (media.sourceStart ?? 0) + (start - media.start)
+                  : undefined,
+              calloutBox: undefined,
+            },
+          },
+        ];
+      }
+      case "TechFlowDiagram": {
+        if (lines.length < 2) return [];
+        const nodes = clip.props.nodes.slice(0, lines.length).map((node, index) => ({
+          ...node,
+          title: lines[index].slice(0, 32),
+          subtitle: lines[index].slice(32, 96),
+        }));
+        return [
+          {
+            ...clip,
+            label: "科技流程图",
+            props: {
+              ...clip.props,
+              headline: title.slice(0, 50),
+              badge: "",
+              highlightKeyword: "",
+              nodes,
+            },
+          },
+        ];
+      }
+    }
+  });
+  return { ...style, durationSec: project.durationSec, motionTrack, subtitleTrack: [] };
 }
 
 function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: string): MotionTimeline {
@@ -881,6 +1073,7 @@ function blankMotionClip(clip: MotionClip, index: number): MotionClip {
           caption: "",
           mediaType: "demo",
           mediaSrc: "",
+          mediaInSec: undefined,
           calloutBox: clip.props.calloutBox && {
             ...clip.props.calloutBox,
             label: "",

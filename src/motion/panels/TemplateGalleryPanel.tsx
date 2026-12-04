@@ -4,6 +4,7 @@ import {
   BookmarkPlus,
   Download,
   Layers,
+  Pause,
   Play,
   Sparkles,
   Square,
@@ -21,7 +22,6 @@ import {
   instantiateStyleTemplate,
   instantiateTemplate,
   parseMotionBundle,
-  previewTemplate,
   saveTimelineAsTemplate,
   serializeMotionBundle,
   type SavedStyleTemplateSummary,
@@ -59,6 +59,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
     useState<SavedStyleTemplateSummary | null>(null);
   const [previewTplId, setPreviewTplId] = useState<string | null>(null);
   const [previewTimeSec, setPreviewTimeSec] = useState(0);
+  const [previewPlaying, setPreviewPlaying] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const baseRef = useRef<MotionTimeline | null>(null);
   const hasBgm = timeline.audioTracks.some((clip) => clip.role === "bgm");
@@ -71,11 +72,15 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
 
   const previewTimeline = useMemo(() => {
     if (!previewTplId) return null;
-    return previewTemplate(previewTplId, topic);
-  }, [previewTplId, topic]);
+    const unlocked = timeline.lockedTracks?.motion
+      ? { ...timeline, lockedTracks: { ...timeline.lockedTracks, motion: false } }
+      : timeline;
+    return instantiateTemplate(unlocked, previewTplId, topic, false);
+  }, [previewTplId, timeline, topic]);
+  const previewEnd = previewTimeline?.motionTrack.at(-1)?.end ?? 0;
 
   useEffect(() => {
-    if (!previewTimeline || review) return;
+    if (previewEnd <= 0 || review || !previewPlaying) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -83,13 +88,13 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
       last = now;
       setPreviewTimeSec((prev) => {
         const next = prev + dt;
-        return next >= previewTimeline.durationSec ? 0 : next;
+        return next >= previewEnd ? 0 : next;
       });
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [previewTimeline, review]);
+  }, [previewEnd, review, previewPlaying]);
 
   useEffect(
     () => () => {
@@ -393,6 +398,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
               <strong>{tpl.name}</strong>
               <p>{tpl.description}</p>
               {isPreviewing && (
+                <>
                 <div
                   style={{
                     display: "flex",
@@ -406,12 +412,27 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                 >
                   <MotionStage
                     timeline={previewTimeline}
-                    currentTimeSec={previewTimeSec}
+                    currentTimeSec={Math.min(previewTimeSec, previewEnd)}
                     displayWidth={tpl.aspect === "16:9" ? 220 : 124}
                     displayHeight={tpl.aspect === "16:9" ? 124 : 220}
                     playing={false}
                   />
                 </div>
+                <div className="row items-center gap-2">
+                  <button type="button" className="button subtle small"
+                    aria-label={previewPlaying ? "暂停模板预览" : "播放模板预览"}
+                    onClick={() => setPreviewPlaying((playing) => !playing)}>
+                    {previewPlaying ? <Pause size={13} /> : <Play size={13} />}
+                  </button>
+                  <input type="range" className="flex-1 min-w-0" aria-label="模板预览位置"
+                    min={0} max={previewEnd} step={1 / previewTimeline.fps}
+                    value={Math.min(previewTimeSec, previewEnd)}
+                    onChange={(event) => {
+                      setPreviewPlaying(false);
+                      setPreviewTimeSec(Number(event.currentTarget.value));
+                    }} />
+                </div>
+                </>
               )}
               <div className="template-tags">
                 {tpl.tags.map((tag) => (
@@ -427,6 +448,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                       setPreviewTplId(null);
                     } else {
                       setPreviewTimeSec(0);
+                      setPreviewPlaying(true);
                       setPreviewTplId(tpl.id);
                     }
                   }}

@@ -144,6 +144,60 @@ describe("template gallery", () => {
     expect(base).toEqual(before);
   });
 
+  it("binds catalog effects to each project without publishing demo content", () => {
+    const sample = TimelineSchema.parse({
+      title: "潮汐监测", durationSec: 16.5,
+      mediaTrack: [{ id: "camera", type: "video", src: "/__motion/media/camera.mp4",
+        start: 0, end: 16.5, sourceStart: 1.5 }],
+      subtitleTrack: [
+        { id: "setup", text: "探头放到水面", start: 3.5, end: 5 },
+        { id: "verify", text: "核对采样值", start: 5.5, end: 8.5 },
+        { id: "timing", text: "响应时间 2.75 秒", start: 9.5, end: 11 },
+        { id: "ending", text: "记录来自潮汐站", start: 13.2, end: 15.5, highlightWords: ["潮汐站"] },
+      ],
+    });
+    const tech = instantiateTemplate(sample, "tech-circuit-explainer", undefined, false);
+    expect(tech.motionTrack).toEqual([
+      expect.objectContaining({ component: "TitleHook", props: expect.objectContaining({ title: "潮汐监测", badge: "", subtitle: "" }) }),
+      expect.objectContaining({ component: "TechFlowDiagram", props: expect.objectContaining({ headline: "潮汐监测", nodes: [
+        expect.objectContaining({ title: "探头放到水面" }), expect.objectContaining({ title: "核对采样值" }),
+      ] }) }),
+      expect.objectContaining({ component: "DataCounter", props: expect.objectContaining({ metrics: [
+        expect.objectContaining({ to: 2.75, unit: "秒", decimals: 2 }),
+      ] }) }),
+      expect.objectContaining({ component: "HighlightQuote", props: expect.objectContaining({ quote: "记录来自潮汐站", speaker: "" }) }),
+    ]);
+    const recording = instantiateTemplate(sample, "tutorial-pip-walkthrough", undefined, false);
+    const picture = recording.motionTrack.find((clip) => clip.component === "PipOverlay");
+    expect(picture?.props).toMatchObject({ mediaSrc: sample.mediaTrack[0].src, mediaType: "video", caption: "" });
+    expect(picture?.props.mediaInSec).toBe((picture?.start ?? 0) + 1.5);
+    const comparison = instantiateTemplate(sample, "pain-point-conversion", undefined, false);
+    expect(comparison.motionTrack.find((clip) => clip.component === "SplitCompare")?.props).toMatchObject({
+      before: { title: "探头放到水面", points: [] }, after: { title: "核对采样值", points: [] },
+    });
+    for (const result of [tech, recording, comparison]) {
+      expect(validateTimeline(result).valid).toBe(true);
+      expect(TimelineSchema.safeParse(result).success).toBe(true);
+      expect(result.mediaTrack).toEqual(sample.mediaTrack);
+      expect(result.subtitleTrack).toEqual(sample.subtitleTrack);
+      expect(result.durationSec).toBe(sample.durationSec);
+      expect(JSON.stringify(result.motionTrack)).not.toMatch(/AI WORKFLOW|TECH ARCHITECTURE|ClipForge|5\.5/);
+    }
+  });
+
+  it("preserves the length of a short project and omits effects without source content", () => {
+    const empty = TimelineSchema.parse({ title: "新工程", durationSec: 0.8 });
+    for (const id of ["tech-circuit-explainer", "keynote-product-launch", "pain-point-conversion", "tutorial-pip-walkthrough", "photo-beat-story"]) {
+      const applied = instantiateTemplate(empty, id);
+      expect(applied.durationSec).toBe(0.8);
+      expect(applied.subtitleTrack).toEqual([]);
+      expect(applied.audioTracks).toEqual([]);
+      expect(applied.motionTrack).toEqual([
+        expect.objectContaining({ component: "TitleHook", props: expect.objectContaining({ title: "新工程" }) }),
+      ]);
+    }
+  });
+
   it("leaves the subtitle lane empty and only adds optional music when allowed", () => {
     const base = privateProject();
     const voice = base.audioTracks[0];

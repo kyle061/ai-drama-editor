@@ -32,14 +32,20 @@ export function PipOverlay({
   const zoomT = easeOutCubic(clamp01((localTime - 0.55) / 0.85));
   const zoomScale = 1 + (props.zoomFocus.scale - 1) * zoomT;
   const calloutReveal = easeOutCubic(clamp01((localTime - 0.7) / 0.4));
+  const videoTime = (props.mediaInSec ?? 0) + localTime;
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el || props.mediaType !== "video") return;
-    if (Math.abs(el.currentTime - localTime) > 0.15) {
-      el.currentTime = localTime;
-    }
-  }, [localTime, props.mediaType]);
+    const seek = () => {
+      if (el.readyState < 1) return;
+      const target = Number.isFinite(el.duration) ? Math.min(videoTime, Math.max(0, el.duration - 0.001)) : videoTime;
+      if (Math.abs(el.currentTime - target) > 0.002) el.currentTime = target;
+    };
+    seek();
+    el.addEventListener("loadedmetadata", seek);
+    return () => el.removeEventListener("loadedmetadata", seek);
+  }, [videoTime, props.mediaSrc, props.mediaType]);
 
   return (
     <div
@@ -79,7 +85,7 @@ export function PipOverlay({
           >
             {props.title}
           </strong>
-          <span
+          {props.mediaType === "demo" && <span
             style={{
               padding: `${5 * scaleFactor}px ${12 * scaleFactor}px`,
               borderRadius: 9999,
@@ -91,7 +97,7 @@ export function PipOverlay({
             }}
           >
             {props.zoomFocus.scale.toFixed(2)}x FOCUS
-          </span>
+          </span>}
         </div>
 
         <div
@@ -123,10 +129,12 @@ export function PipOverlay({
               />
             ) : props.mediaSrc && props.mediaType === "video" ? (
               <video
+                key={props.mediaSrc}
                 ref={videoRef}
                 src={props.mediaSrc}
                 muted
                 playsInline
+                preload="auto"
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
             ) : (
