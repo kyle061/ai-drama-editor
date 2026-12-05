@@ -199,7 +199,7 @@ try {
     return response.json();
   };
   const references = await motion("link-folder", { folderPath: referenceDir });
-  assert.equal(references.linked.length, 2);
+  assert.equal(references.linked.length, 2, JSON.stringify(references.errors));
   await fs.rename(referenceDir, relocatedDir);
   const offline = await motion("assets");
   assert(references.linked.every(({ id }) => offline.assets.some((item) => item.id === id && item.missing)));
@@ -231,6 +231,7 @@ try {
   assert(coverFrames.frames.length > 0 && coverFrames.frames.every(({ atSec, jpeg }) =>
     atSec > 0 && atSec < 2.5 && Buffer.from(jpeg, "base64").readUInt16BE(0) === 0xffd8));
   assert.equal((await motion("timeline")).tag, coverTimeline.tag);
+  const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -444,7 +445,7 @@ try {
     projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg }),
     workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
     crossProjectExportFixture: await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path }),
-    motionMonitorFixture: await verifyMotionMonitorPackage({ base, log }),
+    motionMonitorFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

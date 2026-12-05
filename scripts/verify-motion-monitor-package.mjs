@@ -7,6 +7,16 @@ export async function verifyMotionMonitorPackage(context) {
   const { tag, timeline } = await before.json();
   const firstClip = timeline.mediaTrack.find(({ type, start }) => type === "video" && start === 0);
   assert(firstClip, "First-frame video fixture is missing");
+  const loadedTitle = await evaluateInstalledWorkbench(context, async (title) => {
+    let actual;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      actual = document.querySelector('input[aria-label="工程名称"]')?.value;
+      if (actual === title) return actual;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return actual;
+  }, timeline.title);
+  assert.equal(loadedTitle, timeline.title, "Monitor must show the project used by the fixture");
   const sizes = [[960, 680, 1], [768, 544, 1.25], [629, 427, 1.5]];
   for (const [width, height, deviceScaleFactor] of sizes) {
     const actual = await evaluateInstalledWorkbench(context, async () => {
