@@ -32,8 +32,8 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onApplyRoughCut,
   onUpdateSubtitles,
   onGenerateCaptions,
-  generationOpen,
-  onGenerationOpenChange,
+  generationSourceId,
+  onGenerationSourceChange,
   styleOpen,
   onStyleOpenChange,
   onUpdateCaptionOptions,
@@ -53,8 +53,8 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onApplyRoughCut: () => void;
   onUpdateSubtitles: (nextSubs: SubtitleCue[], reason: string, immediate?: boolean) => void;
   onGenerateCaptions: (options: CaptionGenerationInput) => Promise<CaptionGenerationResult>;
-  generationOpen: boolean;
-  onGenerationOpenChange: (open: boolean) => void;
+  generationSourceId?: string;
+  onGenerationSourceChange: (sourceId?: string) => void;
   styleOpen: boolean;
   onStyleOpenChange: (open: boolean) => void;
   onUpdateCaptionOptions: (patch: {
@@ -76,7 +76,6 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [asrLang, setAsrLang] = useState<Extract<CaptionGenerationInput, { mode: "transcribe" }>["language"]>("zh-CN");
   const [targetLanguages, setTargetLanguages] = useState<CaptionLanguage[]>(["en-US"]);
   const [polish, setPolish] = useState(false);
-  const [asrMediaSrc, setAsrMediaSrc] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrStatus, setAsrStatus] = useState<string>("");
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -105,15 +104,16 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   };
 
   const transcribableSources = useMemo(() => captionSources(timeline), [timeline]);
-  const generationSource = transcribableSources.some(({ id }) => id === asrMediaSrc) ? asrMediaSrc : "";
+  const generationOpen = generationSourceId !== undefined;
+  const sourceUnavailable = Boolean(generationSourceId && !transcribableSources.some(({ id }) => id === generationSourceId));
   const handleGenerate = async (translateOnly = false) => {
-    if (asrBusy || locked) return;
+    if (asrBusy || locked || (!translateOnly && sourceUnavailable)) return;
     setAsrBusy(true);
     setAsrStatus("");
     try {
       const result = await onGenerateCaptions(translateOnly
         ? { mode: "translate", translations: targetLanguages }
-        : { mode: "transcribe", sourceId: generationSource || undefined, language: asrLang,
+        : { mode: "transcribe", sourceId: generationSourceId || undefined, language: asrLang,
             translations: targetLanguages, polish });
       if (!result.changed) {
         setAsrStatus(translateOnly ? "已有译文已保留，当前没有需补译的字幕。" : "该范围没有新增字幕。已校对的内容已保留。");
@@ -126,7 +126,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       ].filter(Boolean);
       setAsrStatus(summary.join(" · "));
       setSubMode("edit");
-      onGenerationOpenChange(false);
+      onGenerationSourceChange();
     } catch (error) {
       setAsrStatus(error instanceof Error ? error.message : "字幕处理失败，请检查所选服务。");
     } finally {
@@ -377,7 +377,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         </button>
       </div>
 
-      <button type="button" className="button primary small" onClick={() => onGenerationOpenChange(true)}>
+      <button type="button" className="button primary small" onClick={() => onGenerationSourceChange("")}>
         <Mic size={13} /> AI 字幕生成
       </button>
       {!generationOpen && asrStatus && <p className="motion-empty-tip" role="status">{asrStatus}</p>}
@@ -424,13 +424,14 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       </div>
 
       {generationOpen && (
-        <Modal title="AI 字幕生成" className="caption-generation-dialog" onClose={() => onGenerationOpenChange(false)}>
+        <Modal title="AI 字幕生成" className="caption-generation-dialog" onClose={() => onGenerationSourceChange()}>
           <fieldset className="caption-generation-fields" disabled={asrBusy || locked}>
-            {transcribableSources.length > 0 && (
+            {(transcribableSources.length > 0 || sourceUnavailable) && (
               <label className="motion-field">
                 <span>转写范围</span>
-                <select aria-label="选择转写素材" value={generationSource} onChange={(event) => setAsrMediaSrc(event.target.value)}>
+                <select aria-label="选择转写素材" value={generationSourceId} onChange={(event) => onGenerationSourceChange(event.target.value)}>
                   <option value="">时间线全部人声</option>
+                  {sourceUnavailable && <option value={generationSourceId} disabled>所选片段已不可用</option>}
                   {transcribableSources.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
                 </select>
               </label>
@@ -475,10 +476,10 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             {!transcribableSources.length && <p className="motion-empty-tip">添加带人声的素材后即可转写。</p>}
             <div className="row wrap gap-2">
               <button type="button" className="button primary small"
-                disabled={asrBusy || locked || !transcribableSources.length} onClick={() => void handleGenerate()}>
+                disabled={asrBusy || locked || sourceUnavailable || !transcribableSources.length} onClick={() => void handleGenerate()}>
                 <Mic size={13} /> {asrBusy ? "正在处理字幕…" : ["生成原文字幕", "生成双语字幕"][targetLanguages.length] ?? "生成多语字幕"}
               </button>
-              {timeline.subtitleTrack.some((cue) => targetLanguages.some((language) => !captionTranslation(cue, language)?.text.trim())) && (
+              {!generationSourceId && timeline.subtitleTrack.some((cue) => targetLanguages.some((language) => !captionTranslation(cue, language)?.text.trim())) && (
                 <button type="button" className="button subtle small" disabled={asrBusy || locked} onClick={() => void handleGenerate(true)}>
                   补译已有字幕
                 </button>

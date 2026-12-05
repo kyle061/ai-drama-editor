@@ -41,15 +41,18 @@ export async function verifyMediaFitPackage(context, motion, source) {
     };
 
     await open(title);
-    const fit = await selectShot(0);
-    fit.value = "cover";
-    fit.dispatchEvent(new Event("change", { bubbles: true }));
+    await selectShot(0);
+    await click(".motion-project-menu summary");
+    const fill = await until(() => [...document.querySelectorAll('.motion-project-menu[open] button:not(:disabled)')]
+      .find((item) => item.textContent.trim() === "画面铺满画布"), "更多菜单缺少铺满入口");
+    fill.click();
     const saved = await until(async () => {
       const state = await read();
       const { aspectFitMode, mediaTrack } = state.timeline;
       return aspectFitMode === "contain" && mediaTrack[0]?.aspectFitMode === "cover" &&
         !mediaTrack[1]?.aspectFitMode && state;
     }, "铺满画布没有只保存到所选片段");
+    await until(() => field()?.value === "cover", "菜单铺满没有同步片段属性");
     await until(() => stageFit() === "cover", "第一镜没有铺满预览");
     await selectShot(1);
     await until(() => field()?.value === "" && stageFit() === "contain", "相邻镜头没有继承工程填充");

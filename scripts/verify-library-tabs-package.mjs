@@ -68,6 +68,16 @@ export async function verifyLibraryTabsPackage(context, source) {
     const [voice] = first.timeline.audioTracks;
     if (Math.abs(video.start - 0.5) > 0.04 || voice?.linkedMediaId !== video.id) throw new Error("视频入轨时间或关联原声错误");
     await until(() => media.textContent.includes("已使用"), "入轨后素材状态没有更新");
+    const inspector = () => document.querySelector(".motion-inspector");
+    await click(() => document.querySelector(`[data-ai-target="clip-${CSS.escape(video.id)}"]`), "视频片段不可选择");
+    await click(() => button(inspector(), "属性"), "找不到视频属性");
+    await click(() => button(inspector(), "生成字幕"), "无字幕片段缺少生成入口");
+    const captionDialog = await until(() => document.querySelector('dialog[open][aria-label="AI 字幕生成"]'), "片段字幕窗口没有打开");
+    if (captionDialog.querySelector('[aria-label="选择转写素材"]')?.value !== `media:${video.id}`) {
+      throw new Error("字幕生成未预选所选视频");
+    }
+    captionDialog.querySelector('[aria-label="关闭弹窗"]').click();
+    if ((await current()).tag !== first.tag) throw new Error("打开字幕生成改写了工程");
     await tab("音频");
     await until(() => pane().textContent.includes("推荐配乐"), "音频缺少配乐入口");
 
@@ -180,6 +190,11 @@ export async function verifyLibraryTabsPackage(context, source) {
     await until(() => balance.querySelector('[role="status"]')?.textContent.includes("已测量当前音轨"), "窗口没有自动测量音轨");
     if ((await current()).tag !== ducked.tag) throw new Error("测量响度改写了工程");
     balance.querySelector('[aria-label="关闭弹窗"]').click();
+    await click(() => button(inspector(), "属性"), "找不到配乐属性");
+    await click(() => button(inspector(), "按节拍切画面"), "配乐缺少卡点入口");
+    await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "按音乐节拍切画面",
+      "配乐属性没有填写卡点指令");
+    if ((await current()).tag !== ducked.tag) throw new Error("预填卡点指令改写了工程");
 
     await tab("贴纸");
     await click(() => document.querySelector('[aria-label="锁定画布图层轨"]'), "找不到画布锁定");
@@ -190,10 +205,11 @@ export async function verifyLibraryTabsPackage(context, source) {
       "找不到原工程");
     await until(async () => (await current()).tag === source.tag && !home(), "原工程没有保留");
     return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true,
-      duckingFromClip: true, loudnessFromMenu: true, stickerSearch: true, overlayPhases: true, undo: true, lock: true };
+      captionsFromClip: true, beatPrefill: true, duckingFromClip: true, loudnessFromMenu: true,
+      stickerSearch: true, overlayPhases: true, undo: true, lock: true };
   }, source);
   assert.deepEqual(result, { names: ["素材", "音频", "音效", "贴纸", "文本"], tools: ["模板", "动效", "字幕"],
-    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, duckingFromClip: true,
+    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, captionsFromClip: true, beatPrefill: true, duckingFromClip: true,
     loudnessFromMenu: true, stickerSearch: true, overlayPhases: true, undo: true, lock: true });
   return result;
 }

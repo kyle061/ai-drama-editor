@@ -288,7 +288,7 @@ export function MotionStudio() {
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
   const [leftTab, setLeftTab] = useState<LibraryTab>("media");
-  const [captionGenerationOpen, setCaptionGenerationOpen] = useState(false);
+  const [captionGenerationSource, setCaptionGenerationSource] = useState<string>();
   const [captionStyleOpen, setCaptionStyleOpen] = useState(false);
   const [audioBalanceOpen, setAudioBalanceOpen] = useState(false);
   const [directorSaving, setDirectorSaving] = useState(false);
@@ -2914,6 +2914,7 @@ export function MotionStudio() {
   }
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
+  const selectedMedia = timeline.mediaTrack.find(({ id }) => id === selectedId);
   const selectedOverlay = timeline.canvasOverlays?.find((overlay) => overlay.id === selectedId);
   const canSplit =
     !!selectedClip &&
@@ -3430,7 +3431,7 @@ export function MotionStudio() {
               </button>
               <button type="button" className="button subtle" onClick={() => {
                 selectLibraryTab("transcript");
-                setCaptionGenerationOpen(true);
+                setCaptionGenerationSource("");
               }}>
                 <Sparkles size={14} /> AI 字幕生成
               </button>
@@ -3439,6 +3440,12 @@ export function MotionStudio() {
                 setCaptionStyleOpen(true);
               }}>
                 <Type size={14} /> 字幕样式
+              </button>
+              <button type="button" className="button subtle"
+                disabled={!selectedMedia || selectedMedia.aspectFitMode === "cover" ||
+                  Boolean(videoClipEdit) || timeline.lockedTracks?.media}
+                onClick={() => selectedMedia && handleChangeMediaFit(selectedMedia.id, "cover")}>
+                <Maximize size={14} /> 画面铺满画布
               </button>
               <button type="button" className="button subtle" disabled={!timeline.audioTracks.some((track) => !track.muted && track.volume > 0)}
                 onClick={() => setAudioBalanceOpen(true)}>
@@ -3667,8 +3674,8 @@ export function MotionStudio() {
                     )
                   }
                   onGenerateCaptions={handleGenerateCaptions}
-                  generationOpen={captionGenerationOpen}
-                  onGenerationOpenChange={setCaptionGenerationOpen}
+                  generationSourceId={captionGenerationSource}
+                  onGenerationSourceChange={setCaptionGenerationSource}
                   styleOpen={captionStyleOpen}
                   onStyleOpenChange={setCaptionStyleOpen}
                   onUpdateCaptionOptions={(patch) =>
@@ -4456,6 +4463,10 @@ export function MotionStudio() {
               onCreateTalkingHead={handleCreateTalkingHead}
               onEditVideoClip={handleEditVideoClip}
               onChangeMediaFit={handleChangeMediaFit}
+              onGenerateClipCaptions={(sourceId) => {
+                selectLibraryTab("transcript");
+                setCaptionGenerationSource(sourceId);
+              }}
               videoClipEdit={videoClipEdit}
               canFreezeFrame={!timeline.lockedTracks?.media && timeline.mediaTrack.some(
                 (clip) => clip.id === selectedId && clip.type === "video" && currentTime >= clip.start && currentTime < clip.end,

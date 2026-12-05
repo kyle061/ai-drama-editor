@@ -23,6 +23,7 @@ import {
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
 import { MOTION_FONT_LABELS } from "./stylePreferences";
+import { captionSources } from "./captionGeneration";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
 import { DirectorAgentPanel, type DirectorEditResult, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
 import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
@@ -98,6 +99,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onCreateTalkingHead,
   onEditVideoClip,
   onChangeMediaFit,
+  onGenerateClipCaptions,
   videoClipEdit,
   canFreezeFrame = false,
   onExportTalkingHead,
@@ -139,6 +141,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
   onChangeMediaFit: (clipId: string, fit?: AspectFitMode) => void;
+  onGenerateClipCaptions: (sourceId: string) => void;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
@@ -250,6 +253,13 @@ export const MotionInspector = React.memo(function MotionInspector({
   const errorCount = issues.filter((i) => i.severity === "error").length;
   const selectedMedia = timeline.mediaTrack.find((item) => item.id === selectedClipId);
   const selectedVideo = selectedMedia?.type === "video" ? selectedMedia : undefined;
+  const selectedCaptionSource = selectedVideo &&
+    !timeline.subtitleTrack.some((cue) => cue.start < selectedVideo.end && cue.end > selectedVideo.start) &&
+    captionSources(timeline).find(({ id }) => id === `media:${selectedVideo.id}`);
+  const prefillDirector = (scope: "clip" | "whole", text: string) => {
+    setDirectorPrefill({ scope, text });
+    setTab("chat");
+  };
 
   return (
     <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
@@ -328,10 +338,7 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (overlayProperties?.((text) => {
-            setDirectorPrefill({ scope: "clip", text });
-            setTab("chat");
-          }) ?? (selectedAudio ? (
+          (overlayProperties?.((text) => prefillDirector("clip", text)) ?? (selectedAudio ? (
             <div className="motion-prop-groups">
               <div className="inspector-file">
                 <div>
@@ -342,13 +349,16 @@ export const MotionInspector = React.memo(function MotionInspector({
               <section className="property-group">
                 <span>音量 {Math.round(selectedAudio.volume * 100)}%</span>
                 {selectedAudio.role === "bgm" && onApplyMepBatch && (
-                  <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
-                    onClick={() => {
-                      setDirectorPrefill({ scope: "whole", text: "降低对白期间的配乐" });
-                      setTab("chat");
-                    }}>
-                    <Sparkles size={13} /> 避让人声
-                  </button>
+                  <>
+                    <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                      onClick={() => prefillDirector("whole", "降低对白期间的配乐")}>
+                      <Sparkles size={13} /> 避让人声
+                    </button>
+                    <button type="button" className="button subtle small" disabled={selectedAudio.muted || selectedAudio.volume <= 0}
+                      onClick={() => prefillDirector("whole", "按音乐节拍切画面")}>
+                      <Sparkles size={13} /> 按节拍切画面
+                    </button>
+                  </>
                 )}
               </section>
             </div>
@@ -393,11 +403,15 @@ export const MotionInspector = React.memo(function MotionInspector({
                   </>
                 )}
                 {selectedVideo && onApplyMepBatch && (
-                  <button type="button" className="button subtle small" onClick={() => {
-                    setDirectorPrefill({ scope: "clip", text: "查找选中片段内的停顿" });
-                    setTab("chat");
-                  }}>
+                  <button type="button" className="button subtle small"
+                    onClick={() => prefillDirector("clip", "查找选中片段内的停顿")}>
                     <Sparkles size={13} /> 查找这个片段的停顿
+                  </button>
+                )}
+                {selectedCaptionSource && (
+                  <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.subtitle}
+                    onClick={() => onGenerateClipCaptions(selectedCaptionSource.id)}>
+                    <Sparkles size={13} /> 生成字幕
                   </button>
                 )}
               </section>

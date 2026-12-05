@@ -1512,12 +1512,14 @@ export class MotionWorkspaceService {
     revision: number,
     agentRole: DirectorAgentRole,
     scope: ChatEditScope,
+    selectedAudioId?: string,
   ) {
     const base = { source: "measured-audio" as const, agentRole, batch: null, preview: null };
     const fail = (summary: string) => ({ ...base, ok: false, summary });
     if (scope !== "whole") return fail("卡点涉及切点两侧的片段，请选择整条视频。");
-    const music = timeline.audioTracks.find((clip) => clip.role === "bgm" && !clip.muted && clip.volume > 0);
-    if (!music) return fail("请先添加可用的背景音乐。");
+    const selectedMusic = timeline.audioTracks.find(({ id, role }) => id === selectedAudioId && role === "bgm");
+    const music = selectedMusic ?? timeline.audioTracks.find((clip) => clip.role === "bgm" && !clip.muted && clip.volume > 0);
+    if (!music || music.muted || music.volume <= 0) return fail("请选择可用的背景音乐。");
     if (!this.goBackend?.prepareBeatCuts || !this.goBackend.verifyBeatSources) return fail("本机节拍检测服务未就绪。");
     try {
       const projectId = (await this.readProjectsIndex()).activeProjectId;
@@ -2417,7 +2419,7 @@ export class MotionWorkspaceService {
     }
 
     if (/^(?:请\s*)?(?:把切点对齐到配乐节拍|按(?:音乐|配乐)节拍(?:切画面|卡点|对齐切点)|节拍卡点)[。！!]?$/u.test(textPrompt)) {
-      return this.planBeatAlignment(timeline, audit.revision, agentRole, selection.scope);
+      return this.planBeatAlignment(timeline, audit.revision, agentRole, selection.scope, selection.selectedClipId);
     }
 
     const anchorCommand = textPrompt.match(/^(?:请\s*)?(?:把|将)?(?:选中|当前|这个)?动效(?:绑定到|对齐到|卡在)[「“"]([^」”"]{1,40})[」”"](?:上)?[。！!]?$/u);
