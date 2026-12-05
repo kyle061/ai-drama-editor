@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { VersionTargetSchema } from "../motion/versions.js";
 import { describeMotionAppearanceChange } from "../motion/stylePreferences.js";
+import { captionWordSpans } from "../motion/captionWords.js";
 import {
   MIN_CLIP_DURATION_SEC,
   BeatGridSchema,
@@ -271,6 +272,9 @@ export interface MepPreviewResult {
 export interface MepAuditReceipt {
   id: string;
   projectId?: string;
+  snapshotId?: string;
+  undoTargetTags?: Record<number, string>;
+  undoOf?: { receiptId: string; opIndex: number };
   revision: number;
   baseRevision: number;
   createdAt: string;
@@ -282,6 +286,11 @@ export interface MepAuditReceipt {
   changes: MepChangeEntry[];
   beforeTimeline: MotionTimeline;
   externalAssistant?: { name: string; timelineTag: string };
+}
+
+export function mepPatchTarget(timeline: MotionTimeline, change: MepChangeEntry) {
+  if (change.op === "patchClip") return timeline.motionTrack.find((clip) => clip.id === change.targetId);
+  if (change.op === "patchSubtitle") return timeline.subtitleTrack.find((cue) => cue.id === change.targetId);
 }
 
 function cloneTimeline(tl: MotionTimeline): MotionTimeline {
@@ -446,6 +455,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: checked.data.start,
             description: `更新镜头「${checked.data.label || op.id}」${styleChange ? ` · ${styleChange}` : `(${checked.data.component})`}`,
           });
           break;
@@ -571,7 +581,7 @@ export function previewMepBatch(
           const words = cue.words && Math.abs(end - cue.end - delta) < .000001 && delta !== 0
             ? cue.words.map((word) => ({ ...word, start: word.start + delta, end: word.end + delta }))
             : cue.words;
-          draft.subtitleTrack[idx] = {
+          const nextCue = {
             ...cue,
             start,
             end,
@@ -581,12 +591,19 @@ export function previewMepBatch(
               ? { highlightWords: op.highlightWords }
               : {}),
           };
+          if (nextCue.text !== cue.text) {
+            if (!captionWordSpans(nextCue).length) nextCue.words = undefined;
+            if (cue.translation) nextCue.translationStale = true;
+          }
+          draft.subtitleTrack[idx] = nextCue;
           draft.durationSec = computeTimelineDurationSec(draft, draft.durationSec);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
-            description: `修改字幕 ${op.id}`,
+            atSec: start,
+            description: op.text === undefined ? `修改字幕「${cue.text.slice(0, 28)}」`
+              : `字幕「${cue.text.slice(0, 28)}」→「${op.text.slice(0, 28)}」`,
           });
           break;
         }
@@ -1273,6 +1290,7 @@ export function undoSingleMepOp(
   const nextRevision = currentRevision + 1;
   const receipt: MepAuditReceipt = {
     id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
+    undoOf: { receiptId, opIndex },
     revision: nextRevision,
     baseRevision: currentRevision,
     createdAt: new Date().toISOString(),

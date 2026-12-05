@@ -23,7 +23,7 @@ import {
 import { buildLocalEditPrompt, copyText } from "./clipboard";
 import { MOTION_FONT_LABELS } from "./stylePreferences";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
-import { DirectorAgentPanel, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
+import { DirectorAgentPanel, type DirectorEditResult, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
 import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
@@ -130,7 +130,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   mepReceipts?: MepAuditReceipt[];
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
-  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
+  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
@@ -143,13 +143,13 @@ export const MotionInspector = React.memo(function MotionInspector({
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
   onRollbackReceipt?: (receiptId: string) => void;
-  onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number, reportError?: (message: string) => void) => Promise<void>;
   onMarkIntentionalGap?: (gapId: string) => void;
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
   onRememberStyle?: (clip: MotionClip) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
-  onCompareSnapshot: (id: string) => void;
+  onCompareSnapshot: (id: string, at?: number) => void;
   versionBusy: boolean;
   versionError: string;
 }) {
@@ -306,6 +306,10 @@ export const MotionInspector = React.memo(function MotionInspector({
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
+            receipts={mepReceipts}
+            onCompareSnapshot={onCompareSnapshot}
+            onUndoSingleOp={onUndoSingleOp}
+            versionBusy={versionBusy}
             onInsertIntro={onInsertIntro}
             onCreateTalkingHead={onCreateTalkingHead}
             onExportTalkingHead={onExportTalkingHead}

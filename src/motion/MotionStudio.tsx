@@ -1222,10 +1222,12 @@ export function MotionStudio() {
     }
   }, [refreshMediaAssets, runSavedTimelineEdit]);
 
-  const handleCompareVersion = (id: string) => withSavedVersion(async () => {
+  const handleCompareVersion = (id: string, at?: number) => withSavedVersion(async () => {
+    stopEditFollow();
     setPlaying(false);
+    if (at !== undefined) setCurrentTime(at);
     setVersionSelection({ id, projectId: activeDiskProjectId });
-  });
+  }, at === undefined ? setVersionError : setTimelineEditError);
 
   const handleRestoreVersion = async (comparison: VersionComparison, at: number) => {
     if (applyingProposalRef.current || saveInFlightRef.current || pendingSaveRef.current ||
@@ -1935,7 +1937,7 @@ export function MotionStudio() {
         lastMtimeRef.current = data.mtimeMs || Date.now();
         setSyncStatus("synced");
         void refreshSnapshots();
-        return next;
+        return { timeline: next, receipt };
       } finally {
         applyingProposalRef.current = false;
       }
@@ -2001,12 +2003,13 @@ export function MotionStudio() {
     }
   }, [deepQcBusy, exportLufsTarget]);
 
-  const handleUndoSingleOp = async (receiptId: string, opIndex: number) => {
+  const handleUndoSingleOp = async (receiptId: string, opIndex: number, reportError: (message: string) => void = setTimelineEditError) => {
     try {
-      await runSavedTimelineEdit("/__motion/mep/undo-single", { receiptId, opIndex }, RestoredVersionTimelineSchema, "无法撤回这项修改。");
+      stopEditFollow();
+      await runSavedTimelineEdit("/__motion/mep/undo-single", { receiptId, opIndex }, RestoredVersionTimelineSchema, "无法撤回这项修改。", true);
       await refreshAuditReceipts();
     } catch (error) {
-      setTimelineEditError(error instanceof Error ? error.message : "无法撤回这项修改。");
+      reportError(error instanceof Error ? error.message : "无法撤回这项修改。");
     }
   };
 
@@ -4601,6 +4604,7 @@ export function MotionStudio() {
               mepReceipts={mepReceipts.filter((receipt) => receipt.projectId === activeDiskProjectId)}
               onSelectClip={setSelectedId}
               onSeek={(sec) => {
+                stopEditFollow();
                 setPlaying(false);
                 setCurrentTime(sec);
               }}
@@ -4609,7 +4613,7 @@ export function MotionStudio() {
               onRunDeepMediaQc={() => void handleRunDeepMediaQc()}
               deepQcBusy={deepQcBusy}
               onRollbackReceipt={(id) => void handleRollbackReceipt(id)}
-              onUndoSingleOp={(rid, opIdx) => void handleUndoSingleOp(rid, opIdx)}
+              onUndoSingleOp={handleUndoSingleOp}
               onMarkIntentionalGap={handleMarkIntentionalGap}
               onUpdateClip={(updated, originalId) => {
                 commitTimelineUpdater(
@@ -4637,7 +4641,7 @@ export function MotionStudio() {
                 )
               }
               onCreateSnapshot={(reason) => void handleCreateVersion(reason)}
-              onCompareSnapshot={(id) => void handleCompareVersion(id)}
+              onCompareSnapshot={(id, at) => void handleCompareVersion(id, at)}
               versionBusy={versionBusy}
               versionError={versionError}
             />

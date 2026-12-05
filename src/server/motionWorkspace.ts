@@ -21,6 +21,7 @@ import {
   applyMepBatch,
   MepBatchRequestSchema,
   buildMepContextForExternalAi,
+  mepPatchTarget,
   previewMepBatch,
   undoSingleMepOp,
   type DirectorAgentRole,
@@ -1047,7 +1048,18 @@ export class MotionWorkspaceService {
       const nextRaw = JSON.stringify(preview.nextTimeline, null, 2) + "\n";
       const tag = motionTimelineTag(nextRaw);
       if (assistant) receipt.externalAssistant = { name: assistant.name, timelineTag: tag };
-      await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`);
+      receipt.snapshotId = (await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`)).id;
+      const nextTimeline = preview.nextTimeline;
+      if (batch.ops.every((op) => op.op === "patchClip" || op.op === "patchSubtitle")) {
+        receipt.undoTargetTags = Object.fromEntries(receipt.changes.flatMap((change) => {
+          if (change.opIndex < 0 || receipt.changes.some((other) =>
+            other.opIndex >= 0 && other !== change && other.targetId === change.targetId)) return [];
+          const before = mepPatchTarget(current, change);
+          const after = mepPatchTarget(nextTimeline, change);
+          if (!before || !after || JSON.stringify(before) === JSON.stringify(after)) return [];
+          return [[change.opIndex, motionTimelineTag(JSON.stringify(after))]];
+        }));
+      }
       await this.atomicWriteFile(this.timelinePath, nextRaw);
       const nextAudit = {
         revision: receipt.revision,
@@ -1083,11 +1095,11 @@ export class MotionWorkspaceService {
 
   private async readAuditMutationTarget(expected?: VersionTarget) {
     const { activeProjectId: projectId } = await this.readProjectsIndex();
-    const saved = await this.readTimeline();
-    if (expected && (expected.projectId !== projectId || expected.timelineTag !== saved.tag)) {
+    const raw = await fsp.readFile(this.timelinePath, "utf8");
+    if (expected && (expected.projectId !== projectId || expected.timelineTag !== motionTimelineTag(raw))) {
       throw new Error("工程已更新，请重新查看记录后撤回。");
     }
-    return { projectId, current: TimelineSchema.parse(saved.timeline) };
+    return { projectId, current: TimelineSchema.parse(JSON.parse(raw)), raw };
   }
 
   async rollbackAuditReceipt(receiptId: string, expected?: VersionTarget) {
@@ -1147,11 +1159,21 @@ export class MotionWorkspaceService {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const audit = await this.readAuditState();
-      const { projectId, current } = await this.readAuditMutationTarget(expected);
+      const { projectId, current, raw } = await this.readAuditMutationTarget(expected);
+      const receipts = audit.receipts.filter((receipt) => receipt.projectId === projectId);
+      const target = receipts.find((receipt) => receipt.id === receiptId);
+      const change = target?.changes.find((entry) => entry.opIndex === opIndex);
+      if (target?.undoTargetTags && change && (change.op === "patchClip" || change.op === "patchSubtitle")) {
+        const savedTag = target.undoTargetTags[opIndex];
+        const actual = mepPatchTarget(current, change);
+        if (!savedTag || !actual || motionTimelineTag(JSON.stringify(actual)) !== savedTag) {
+          return { ok: false, dependencyConflict: true, error: "这项改动的目标已有变化，无法单独撤回。可查看修改前版本。" };
+        }
+      }
       const res = undoSingleMepOp(
         current,
         audit.revision,
-        audit.receipts.filter((receipt) => receipt.projectId === projectId),
+        receipts,
         receiptId,
         opIndex,
       );
@@ -1166,11 +1188,16 @@ export class MotionWorkspaceService {
         this.timelinePath,
         JSON.stringify(restored, null, 2) + "\n",
       );
+      try {
+        await this.writeAuditState({
+          revision: res.receipt.revision,
+          receipts: [res.receipt, ...audit.receipts].slice(0, 40),
+        });
+      } catch (error) {
+        await this.atomicWriteFile(this.timelinePath, raw);
+        throw error;
+      }
       await this.syncActiveProjectTimeline(restored);
-      await this.writeAuditState({
-        revision: res.receipt.revision,
-        receipts: [res.receipt, ...audit.receipts].slice(0, 40),
-      });
       await this.appendProvenance("edit", res.receipt.reason);
       const stat = await fsp.stat(this.timelinePath);
       return {
@@ -2487,6 +2514,8 @@ export class MotionWorkspaceService {
             "绑定动效和关联音效到字幕词时用 patchClip 的 wordAnchor:{phrase,offsetSec,cueId?}。cueId 必须为现有字幕 ID。",
             "严格限定改动在用户指定的 scope（whole / clip / range）内，不可越界修改其他片段。",
             "clip 范围只支持修改选中片段及其时间内的字幕。range 范围只修改完全位于起止时间内的片段和字幕。局部裁剪与删除必须设置 magnetic:false。",
+            "一条指令包含多处修改时，分别按每处的时间和对象定位。字幕纠错用 patchSubtitle，字号用 TitleHook 的 props.fontSize，保持其余画面参数和时间不变。",
+            "用户要求字幕和对应画面一起纠错时，分别更新字幕及该区间的动效。如果原文修正为可量化的数字并且需要数字动画，用 DataCounter 的 metrics 表示正确数值（例如破万对应 10000），沿用该镜头原范围。",
             "仅在当前指令的范围内，参考 stylePreferences 的颜色、字体、动画速度、科技流程线宽与风格清单。",
           ].join("\n");
           const userInput = JSON.stringify({

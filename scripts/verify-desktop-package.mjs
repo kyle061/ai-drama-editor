@@ -24,6 +24,7 @@ import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
 import { verifyMotionMonitorPackage } from "./verify-motion-monitor-package.mjs";
 import { verifyProjectHomePackage } from "./verify-project-home-package.mjs";
+import { verifyDirectorReceiptPackage } from "./verify-director-receipt-package.mjs";
 import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
@@ -237,6 +238,9 @@ try {
     sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
   });
   const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
+  const directorReceiptFixture = await verifyDirectorReceiptPackage({ base, log, call, source: {
+    id: activeProjectId, tag: coverTimeline.tag, url: restored.linked[0].url, title: coverTimeline.timeline.title,
+  } });
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -452,6 +456,7 @@ try {
     crossProjectExportFixture: await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path }),
     motionMonitorFixture,
     projectHomeFixture,
+    directorReceiptFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

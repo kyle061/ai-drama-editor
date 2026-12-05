@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ClipboardCopy,
   Code2,
+  Columns2,
   Crosshair,
   Loader2,
   RotateCcw,
@@ -35,6 +36,7 @@ import {
   previewMepBatch,
   type DirectorAgentRole,
   type MeasuredPauseReview,
+  type MepAuditReceipt,
   type MepBatchRequest,
   type MepOperation,
   type MepPreviewResult,
@@ -50,6 +52,7 @@ interface ChatMessage {
   text: string;
   batch?: MepBatchRequest | null;
   preview?: MepPreviewResult | null;
+  receiptId?: string;
   source?: "本地规则" | "在线模型" | "原声检测";
   highlights?: HighlightReport;
   delivery?: ProjectExportResult;
@@ -84,6 +87,11 @@ export interface DirectorStartCommand {
   text: string;
 }
 
+export interface DirectorEditResult {
+  timeline: MotionTimeline;
+  receipt?: MepAuditReceipt;
+}
+
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
   projectId,
@@ -96,6 +104,10 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  receipts,
+  onCompareSnapshot,
+  onUndoSingleOp,
+  versionBusy,
   onInsertIntro,
   onCreateTalkingHead,
   onExportTalkingHead,
@@ -112,7 +124,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   prefillPause?: boolean;
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
-  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
+  onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  receipts: readonly MepAuditReceipt[];
+  onCompareSnapshot: (id: string, at?: number) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number, reportError?: (message: string) => void) => Promise<void>;
+  versionBusy: boolean;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
@@ -319,12 +335,12 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         const preview = previewMepBatch(timeline, revision, batch);
         if (!preview.ok) throw new Error(preview.error || "去停顿方案已过期，请重新查找。");
         setStage("saving");
-        await onApplyMepBatch(batch, preview, timeline, report.target);
+        const { receipt } = await onApplyMepBatch(batch, preview, timeline, report.target);
         setPromptInput("");
         setMessages((prev) => [...prev.slice(-14), userMsg, {
           id: crypto.randomUUID(), sender: "agent", agentRole: batch.agentRole,
           text: "选中的停顿已剪去，后续内容同步前移，可一次撤销。",
-          source: "原声检测", batch, preview,
+          source: "原声检测", batch, preview, receiptId: receipt?.id,
         }]);
         return;
       }
@@ -396,6 +412,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       const pauseReview = data.pauseReview === undefined ? undefined : MeasuredPauseReviewSchema.parse(data.pauseReview);
       let qcFindings = data.qcFindings;
       let qcRecheck: string | undefined;
+      let receiptId: string | undefined;
       if (!data.noOp) {
         if (!data.batch || !data.preview?.ok || !data.preview.changes.length) {
           throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
@@ -405,10 +422,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
         setStage("saving");
         const saved = await onApplyMepBatch(data.batch, data.preview, timeline);
+        receiptId = saved.receipt?.id;
         if (data.recheckPeak) {
           setStage("checking");
           try {
-            const report = await requestDirector("复查音频峰值", saved);
+            const report = await requestDirector("复查音频峰值", saved.timeline);
             qcFindings = report.qcFindings;
             qcRecheck = report.summary;
           } catch {
@@ -424,6 +442,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         text: data.summary,
         batch: data.batch,
         preview: data.preview,
+        receiptId,
         highlights: data.highlights,
         qcFindings,
         qcRecheck,
@@ -459,9 +478,9 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       if (scopeError) throw new Error(scopeError);
       const preview = previewMepBatch(timeline, revision, batch);
       if (!preview.ok) throw new Error(preview.error || "无法应用音频修复。");
-      await onApplyMepBatch(batch, preview, timeline, inspection.target);
+      const { receipt } = await onApplyMepBatch(batch, preview, timeline, inspection.target);
       const response: ChatMessage = {
-        id: crypto.randomUUID(), sender: "agent", agentRole: "qc", batch, preview,
+        id: crypto.randomUUID(), sender: "agent", agentRole: "qc", batch, preview, receiptId: receipt?.id,
         source: "本地规则", text: "音频修复已保存，可一次撤销。",
       };
       if (userMessage) setPromptInput("");
@@ -538,6 +557,23 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       setStage(null);
     }
   };
+
+  const undoReceiptChange = async (receiptId: string, opIndex: number) => {
+    if (!onUndoSingleOp || activeRequest.current) return;
+    activeRequest.current = true;
+    setStage("saving");
+    setSendError("");
+    try {
+      await onUndoSingleOp(receiptId, opIndex, setSendError);
+    } finally {
+      activeRequest.current = false;
+      setStage(null);
+    }
+  };
+  const latestReceipt = receipts.find((receipt) => receipt.snapshotId);
+  const visibleMessages: ChatMessage[] = latestReceipt && !messages.some((message) => message.receiptId === latestReceipt.id)
+    ? [...messages, { id: latestReceipt.id, sender: "agent", text: latestReceipt.reason, receiptId: latestReceipt.id }]
+    : messages;
 
   return (
     <div className="director-panel">
@@ -698,7 +734,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 
       {/* Chat thread and saved changes */}
       <div className="director-chat-log" aria-live="polite">
-        {messages.map((msg) => (
+        {visibleMessages.map((msg) => {
+          const receipt = msg.receiptId ? receipts.find(({ id }) => id === msg.receiptId) : undefined;
+          const changes = receipt?.changes ?? msg.preview?.changes ?? [];
+          const snapshotId = receipt?.snapshotId;
+          return (
           <div key={msg.id} className={`director-msg ${msg.sender}`}>
             <p>{msg.text}</p>
             {msg.delivery && (msg.delivery.ok ? (
@@ -884,20 +924,21 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                 </ul>
               </details>
             )}
-            {msg.preview && msg.batch && (
-              <div className={`director-mep-card ${msg.preview.ok ? "ok" : "err"}`}>
+            {(receipt || (msg.preview && msg.batch)) && (
+              <div className={`director-mep-card ${receipt || msg.preview?.ok ? "ok" : "err"}`}
+                data-director-receipt={receipt?.id}>
                 <div className="director-mep-head">
                   <span className="mono">
-                    MEP/1.0 · r{msg.preview.baseRevision}→r{msg.preview.nextRevision}
+                    {receipt ? `已保存 · r${receipt.revision}` : "改动明细"}
                   </span>
-                  <span className="mono">
-                    {msg.preview.durationBeforeSec.toFixed(1)}s →{" "}
-                    {msg.preview.durationAfterSec.toFixed(1)}s
-                  </span>
+                  {snapshotId && (
+                    <button type="button" className="button subtle small" disabled={Boolean(stage) || versionBusy}
+                      onClick={() => onCompareSnapshot(snapshotId)}>对比修改前</button>
+                  )}
                 </div>
-                {msg.preview.changes.length > 0 && (
+                {changes.length > 0 && (
                   <ul className="director-mep-changes">
-                    {msg.preview.changes.map((ch) => {
+                    {changes.map((ch) => {
                       const op = msg.batch?.ops[ch.opIndex];
                       const draft = msg.preview?.nextTimeline;
                       const clip = resolveDirectorClipTarget(timeline, ch.targetId)?.clip;
@@ -906,10 +947,11 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                         ?? (draft && resolveDirectorClipTarget(draft, ch.targetId)?.clip)
                         ?? draft?.subtitleTrack.find((cue) => cue.id === ch.targetId);
                       const seekSec = op?.op === "splitClip" ? op.atSec : ch.atSec ?? item?.start;
+                      const undone = receipt && receipts.some((entry) =>
+                        entry.undoOf?.receiptId === receipt.id && entry.undoOf.opIndex === ch.opIndex);
                       return (
-                        <li key={`${ch.opIndex}-${ch.op}-${ch.targetId ?? ""}`}>
-                          <code>{ch.op}</code>
-                          <div>
+                        <li key={`${ch.opIndex}-${ch.op}-${ch.targetId ?? ""}`} className="flex-wrap">
+                          <div className="min-w-0 flex-1 break-words">
                             <span>{ch.description}</span>
                             {ch.beatCuts?.map((cut) => (
                               <button
@@ -923,17 +965,32 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                             ))}
                           </div>
                           {seekSec !== undefined && (
-                            <button
-                              type="button"
-                              className="icon-tiny"
-                              aria-label={ch.opIndex < 0 ? "定位联动词锚点" : `定位改动 ${ch.opIndex + 1}`}
-                              title={`跳转到 ${seekSec.toFixed(2)}s`}
-                              onClick={() => {
-                                if (clip) onSelectClip(clip.id);
-                                onSeek(seekSec);
-                              }}
-                            >
-                              <Crosshair size={12} />
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                className="icon-tiny"
+                                aria-label={ch.opIndex < 0 ? "定位联动词锚点" : `定位改动 ${ch.opIndex + 1}`}
+                                title={`跳转到 ${seekSec.toFixed(2)}s`}
+                                onClick={() => {
+                                  if (clip) onSelectClip(clip.id);
+                                  onSeek(seekSec);
+                                }}
+                              >
+                                <Crosshair size={12} />
+                              </button>
+                              {snapshotId && (
+                                <button type="button" className="icon-tiny" disabled={Boolean(stage) || versionBusy}
+                                  aria-label={ch.opIndex < 0 ? "对比词锚点" : `对比改动 ${ch.opIndex + 1}`}
+                                  title="从这一处对比修改前"
+                                  onClick={() => onCompareSnapshot(snapshotId, seekSec)}><Columns2 size={12} /></button>
+                              )}
+                            </div>
+                          )}
+                          {receipt?.undoTargetTags?.[ch.opIndex] && onUndoSingleOp && (
+                            <button type="button" className="button subtle small" disabled={Boolean(stage || undone)}
+                              aria-label={`撤回改动 ${ch.opIndex + 1}`}
+                              onClick={() => void undoReceiptChange(receipt.id, ch.opIndex)}>
+                              {undone ? "已撤回" : "撤回"}
                             </button>
                           )}
                         </li>
@@ -941,15 +998,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                     })}
                   </ul>
                 )}
-                <div className="director-mep-actions">
+                {receipt && msg.source && <div className="director-mep-actions">
                   <span className="director-mep-applied">
-                    <CheckCircle2 size={13} /> {msg.source} · 已执行并保存
+                    <CheckCircle2 size={13} /> {msg.source}
                   </span>
-                </div>
+                </div>}
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {stage && (
