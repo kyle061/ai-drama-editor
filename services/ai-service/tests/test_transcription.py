@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 from app.gateway import GatewayError, GatewayRequest, ModelGateway
-from app.transcription import checked_segments
+from app.transcription import checked_segments, readable_motion_segments
 from app.gateway import execute
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -93,6 +93,62 @@ def test_registered_motion_media_returns_measured_words_with_chunk_offsets(audio
     with pytest.raises(GatewayError, match="素材内容已变化"):
         asyncio.run(gateway.execute(request))
     assert len(calls) == 4
+
+
+def test_motion_splits_long_speech_at_punctuation_and_measured_word_boundaries():
+    text = "上周作品的下载量已经破万了。谢谢大家的支持。Please check the opening titles before exporting this final clip."
+    spoken = [
+        "上周", "作品", "的", "下载量", "已经", "破万", "了", "谢谢", "大家", "的", "支持",
+        "Please", "check", "the", "opening", "titles", "before", "exporting", "this", "final", "clip",
+    ]
+    raw_words = [
+        {"word": word, "start": i * .4, "end": i * .4 + .32}
+        for i, word in enumerate(spoken)
+    ]
+    original, = checked_segments({
+        "segments": [{"text": text, "start": 0, "end": 9}],
+        "words": raw_words,
+    }, 9, include_words=True)
+    result = readable_motion_segments(original)
+    assert [cue["text"] for cue in result[:2]] == ["上周作品的下载量已经破万了。", "谢谢大家的支持。"]
+    assert result[0]["endMs"] == 2720 and result[1]["startMs"] == 2800
+    assert " ".join(cue["text"] for cue in result[2:]) == text[text.index("Please"):]
+    assert [word for cue in result for word in cue["words"]] == original["words"]
+    assert all(cue["startMs"] == cue["words"][0]["startMs"] for cue in result)
+    assert all(cue["endMs"] == cue["words"][-1]["endMs"] for cue in result)
+    assert all(cue["endMs"] - cue["startMs"] <= 6000 for cue in result)
+
+
+def test_motion_long_caption_keeps_a_pause_after_a_short_opening_phrase():
+    original, = checked_segments({
+        "segments": [{"text": "先看这里，接下来核对画面并导出成片。", "start": 0, "end": 7}],
+        "words": [
+            {"word": "先看", "start": 0, "end": .3},
+            {"word": "这里", "start": .3, "end": .8},
+            {"word": "接下来", "start": 1.4, "end": 2},
+            {"word": "核对画面", "start": 2, "end": 3},
+            {"word": "并导出成片", "start": 3, "end": 6.8},
+        ],
+    }, 7, include_words=True)
+    cues = readable_motion_segments(original)
+    assert [(cue["text"], cue["startMs"], cue["endMs"]) for cue in cues] == [
+        ("先看这里，", 0, 800), ("接下来核对画面并导出成片。", 1400, 6800),
+    ]
+
+
+def test_motion_retains_provider_segment_when_word_text_cannot_be_aligned():
+    raw = {"segments": [{
+        "text": "Please keep the entire sentence when the supplier words do not account for all of the text.",
+        "start": 0, "end": 10,
+        "words": [
+            {"word": "Please", "start": 0, "end": .5},
+            {"word": "sentence", "start": 1, "end": 1.5},
+        ],
+    }]}
+    original, = checked_segments(raw, 10, include_words=True)
+    assert readable_motion_segments(original) == [original]
+    del original["words"]
+    assert readable_motion_segments(original) == [original]
 
 
 def test_real_wav_preparation_timestamp_offsets_and_cache_resume(audio_request):

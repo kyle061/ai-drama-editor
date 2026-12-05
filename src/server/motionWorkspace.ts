@@ -3557,7 +3557,7 @@ export class MotionWorkspaceService {
           const result = await this.transcribeMedia({
             mediaSrc: clip.src, language, terminology: terms.data, startSec: clip.sourceStart,
             endSec: clip.sourceStart + clip.end - clip.start, clipStartOnTimeline: clip.start,
-            wordTimings: base.followCaptionWords === true,
+            wordTimings: true,
           }, projectId);
           if (result.source !== "model-gateway-asr") throw new Error("没有获得可用的语音识别结果。");
           hashes[asset.id] = result.sha256;

@@ -13,6 +13,7 @@ import os
 import re
 from pathlib import Path
 import tempfile
+import unicodedata
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .gateway import ModelGateway, GatewayRequest
@@ -149,6 +150,69 @@ def checked_segments(data: dict, limit: float, include_words: bool = False) -> l
     return result
 
 
+def readable_motion_segments(segment: dict) -> list[dict]:
+    """Lay out long captions on real word boundaries while preserving the transcript."""
+    text = segment["text"]
+    words = segment.get("words", [])
+    max_ms, max_columns = 6000, 48
+    columns = [0]
+    for character in text:
+        columns.append(columns[-1] + (2 if unicodedata.east_asian_width(character) in {"F", "W"} else 1))
+    if len(words) < 2 or (segment["endMs"] - segment["startMs"] <= max_ms and columns[-1] <= max_columns):
+        return [segment]
+
+    def separators(value: str) -> bool:
+        return all(c.isspace() or unicodedata.category(c).startswith("P") for c in value)
+
+    starts = []
+    cursor = 0
+    for word in words:
+        spoken = word["text"].strip()
+        at = text.find(spoken, cursor)
+        if at < 0 or not separators(text[cursor:at]):
+            return [segment]
+        starts.append(at)
+        cursor = at + len(spoken)
+    if not separators(text[cursor:]):
+        return [segment]
+    # Leading punctuation belongs to the first cue and inter-word punctuation to the preceding cue.
+    starts[0] = 0
+    starts.append(len(text))
+
+    result = []
+    first = 0
+    while first < len(words):
+        last = first
+        preferred = first
+        while last < len(words):
+            end = words[last]["endMs"]
+            width = columns[starts[last + 1]] - columns[starts[first]]
+            duration = end - words[first]["startMs"]
+            if last > first and (width > max_columns or duration > max_ms):
+                if preferred > first:
+                    last = preferred
+                break
+            token = text[starts[last]:starts[last + 1]].rstrip()
+            punctuation = token.rstrip('”’」』】）")').endswith(("。", "？", "！", ".", "?", "!", "…"))
+            last += 1
+            pause = words[last]["startMs"] - end if last < len(words) else 0
+            if punctuation or pause >= 500:
+                break
+            if (duration >= 1800 or width >= 18) and (
+                pause >= 300 or token.endswith(("，", ",", "、", "；", ";", "：", ":"))
+            ):
+                preferred = last
+
+        result.append({
+            "text": text[starts[first]:starts[last]].strip(),
+            "startMs": words[first]["startMs"],
+            "endMs": words[last - 1]["endMs"],
+            "words": words[first:last],
+        })
+        first = last
+    return result
+
+
 def checked_language(data: dict, requested: str) -> str:
     from .gateway import GatewayError
     language = data.get("language") or requested or "und"
@@ -249,7 +313,10 @@ async def _transcribe(gateway: ModelGateway, request: GatewayRequest) -> dict:
         language = checked_language(result,request.language)
         languages.append(language)
         shift = round(offset * 1000)
-        for row in checked_segments(result, length, request.wordTimings):
+        rows = checked_segments(result, length, request.wordTimings)
+        if request.toolId == "motion-transcribe":
+            rows = [cue for row in rows for cue in readable_motion_segments(row)]
+        for row in rows:
             segment = {**row, "startMs": row["startMs"] + shift, "endMs": row["endMs"] + shift, "language": language}
             if row.get("words"):
                 segment["words"] = [{**word, "startMs": word["startMs"] + shift, "endMs": word["endMs"] + shift} for word in row["words"]]
