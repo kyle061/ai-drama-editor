@@ -76,6 +76,7 @@ function PipSourceField({ clip, assets, locked, onChange }: {
 
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
+  projectId,
   revision = 1,
   selectedClip,
   mediaAssets,
@@ -112,6 +113,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   versionError,
 }: {
   timeline: MotionTimeline;
+  projectId: string;
   revision?: number;
   selectedClip?: MotionClip;
   mediaAssets: readonly WorkspaceMediaAsset[];
@@ -284,6 +286,8 @@ export const MotionInspector = React.memo(function MotionInspector({
       <div className="inspector-content motion-inspector-body">
         {tab === "chat" && onApplyMepBatch && onSelectClip && onSeek && (
           <DirectorAgentPanel
+            key={projectId}
+            projectId={projectId}
             timeline={timeline}
             mediaAssets={mediaAssets}
             revision={revision}

@@ -8,6 +8,7 @@ interface SavedFollow {
   steps: MepFollowStep[];
   index: number;
   active: boolean;
+  source?: string;
 }
 
 export function useMepFollow(
@@ -17,8 +18,8 @@ export function useMepFollow(
 ) {
   const [run, setRun] = useState<SavedFollow>();
   const current = run?.timeline === timeline && run.projectId === projectId ? run : undefined;
-  const start = useCallback((saved: MotionTimeline, ownerId: string, steps: MepFollowStep[]) => {
-    setRun(steps.length ? { projectId: ownerId, timeline: saved, steps, index: 0, active: true } : undefined);
+  const start = useCallback((saved: MotionTimeline, ownerId: string, steps: MepFollowStep[], source?: string) => {
+    setRun(steps.length ? { projectId: ownerId, timeline: saved, steps, source, index: 0, active: true } : undefined);
   }, []);
   const stop = useCallback(() => {
     setRun((previous) => previous?.active ? { ...previous, active: false } : previous);

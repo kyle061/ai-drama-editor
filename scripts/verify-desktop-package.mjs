@@ -22,6 +22,7 @@ import { verifyEditorConversationPackage } from "./verify-editor-conversation-pa
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
+import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
 import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
@@ -435,6 +436,7 @@ try {
     realMedia: true,
     readOnlyFolderRecovery: restored.linked.length,
     localCoverFrameSamples: coverFrames.sampled,
+    motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

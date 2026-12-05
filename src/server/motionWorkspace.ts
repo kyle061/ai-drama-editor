@@ -7,6 +7,9 @@ import path from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
+import { AppError } from "../core/errors.js";
+import { parseAssistantEdit } from "./motionAssistant.js";
+import type { MotionAssistantAction, MotionAssistantConfig } from "../shared/motionAssistant.js";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
@@ -99,15 +102,6 @@ export interface ProvenanceLogEntry {
   summary: string;
   durationMs?: number;
   meta?: Record<string, unknown>;
-}
-
-export interface McpWorkspaceConfig {
-  authorized: boolean;
-  allowedProjectIds: string[];
-  token: string;
-  updatedAt: string;
-  serverCommand: string;
-  serverArgs: string[];
 }
 
 const MAX_AUDIO_DOWNLOAD_BYTES = 25 * 1024 * 1024;
@@ -704,6 +698,10 @@ export interface MotionGoBackendAdapter {
   measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
   verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   resolveWordAnchors?(input: MotionAnchorInput): Promise<MotionAnchorResolution[]>;
+  editAssistantConfig?(projectId: string, action: string, name?: string): Promise<{
+    grant: { id: string; name: string } | null; backupName?: string;
+  }>;
+  authorizeAssistant?(projectId: string, grantId: string): Promise<{ id: string; name: string }>;
   syncProjectTimeline(projectId: string, timeline: MotionTimeline): Promise<unknown>;
   validateMep(payload: {
     baseRevision: number;
@@ -725,8 +723,6 @@ export class MotionWorkspaceService {
   readonly assetsIndexPath: string;
   readonly transcriptCachePath: string;
   readonly provenancePath: string;
-  readonly mcpConfigPath: string;
-  readonly mcpConfigBackupPath: string;
   readonly auditPath: string;
   private readonly seedTimelinePath: string | undefined;
   private readonly aiGateway?: MotionAiGatewayAdapter;
@@ -755,8 +751,6 @@ export class MotionWorkspaceService {
     this.assetsIndexPath = path.join(this.baseDir, "assets.json");
     this.transcriptCachePath = path.join(this.baseDir, "transcript-cache.json");
     this.provenancePath = path.join(this.baseDir, "provenance.json");
-    this.mcpConfigPath = path.join(this.baseDir, "mcp-config.json");
-    this.mcpConfigBackupPath = path.join(this.baseDir, "mcp-config.backup.json");
     this.auditPath = path.join(this.baseDir, "mep-audit.json");
     this.seedTimelinePath = seedTimelinePath;
     this.aiGateway = deps?.aiGateway;
@@ -834,13 +828,15 @@ export class MotionWorkspaceService {
   }
 
   async getMepContext() {
-    const { timeline } = await this.readTimeline();
-    const audit = await this.readAuditState();
-    const { context, prompt } = buildMepContextForExternalAi(
-      timeline as MotionTimeline,
-      audit.revision,
-    );
-    return { revision: audit.revision, context, prompt };
+    return this.enqueueWrite(async () => {
+      const { timeline, tag } = await this.readTimeline();
+      const { activeProjectId } = await this.readProjectsIndex();
+      const audit = await this.readAuditState();
+      const { context, prompt } = buildMepContextForExternalAi(TimelineSchema.parse(timeline), audit.revision, {
+        projectId: activeProjectId, timelineTag: tag,
+      });
+      return { revision: audit.revision, context, prompt };
+    });
   }
 
   private async resolveTimelineAnchors(timeline: MotionTimeline): Promise<MotionTimeline> {
@@ -920,13 +916,14 @@ export class MotionWorkspaceService {
     return crypto.createHmac("sha256", this.sourcePlanKey).update(JSON.stringify([projectId, tag, canonical])).digest();
   }
 
-  async applyMep(rawBatch: unknown, timelineTag?: string, expectedProjectId?: string) {
+  async applyMep(rawBatch: unknown, timelineTag?: string, expectedProjectId?: string, grantId?: string) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const raw = await fsp.readFile(this.timelinePath, "utf8");
       const current = TimelineSchema.parse(JSON.parse(raw));
       const audit = await this.readAuditState();
       const { activeProjectId: projectId } = await this.readProjectsIndex();
+      const assistant = grantId === undefined ? undefined : await this.requireAssistant(expectedProjectId, grantId, projectId);
       if ((timelineTag !== undefined && timelineTag !== motionTimelineTag(raw)) ||
           (expectedProjectId !== undefined && expectedProjectId !== projectId)) {
         return {
@@ -978,13 +975,13 @@ export class MotionWorkspaceService {
           }
         } catch (err) {
           // If Go explicitly returned a 4xx validation/conflict AppError, propagate rejection
-          if (err && typeof err === "object" && "code" in err && err.code !== "backend_unavailable") {
+          if (assistant || (err && typeof err === "object" && "code" in err && err.code !== "backend_unavailable")) {
             return {
               ok: false,
               preview: {
                 ok: false,
                 conflict:
-                  String(err.code).includes("conflict") ||
+                  (err && typeof err === "object" && "code" in err && String(err.code).includes("conflict")) ||
                   (err instanceof Error && err.message.includes("版本冲突")),
                 error: err instanceof Error ? err.message : "Go MEP 校验失败",
                 baseRevision: Number(b.baseRevision ?? -1),
@@ -1046,23 +1043,29 @@ export class MotionWorkspaceService {
           };
         }
       }
+      const nextRaw = JSON.stringify(preview.nextTimeline, null, 2) + "\n";
+      const tag = motionTimelineTag(nextRaw);
+      if (assistant) receipt.externalAssistant = { name: assistant.name, timelineTag: tag };
       await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`);
-      await this.atomicWriteFile(
-        this.timelinePath,
-        JSON.stringify(preview.nextTimeline, null, 2) + "\n",
-      );
-      await this.syncActiveProjectTimeline(preview.nextTimeline);
+      await this.atomicWriteFile(this.timelinePath, nextRaw);
       const nextAudit = {
         revision: receipt.revision,
         receipts: [receipt, ...audit.receipts].slice(0, 40),
       };
-      await this.writeAuditState(nextAudit);
+      try {
+        await this.writeAuditState(nextAudit);
+      } catch (error) {
+        await this.atomicWriteFile(this.timelinePath, raw);
+        throw error;
+      }
+      await this.syncActiveProjectTimeline(preview.nextTimeline);
       await this.appendProvenance("edit", `MEP r${receipt.revision}: ${receipt.reason}`);
       const stat = await fsp.stat(this.timelinePath);
       return {
         ok: true,
         revision: receipt.revision,
         mtimeMs: stat.mtimeMs,
+        tag,
         timeline: preview.nextTimeline,
         receipt,
       };
@@ -2969,79 +2972,69 @@ export class MotionWorkspaceService {
     }
   }
 
-  async getMcpConfig(): Promise<{
-    config: McpWorkspaceConfig;
-    hasBackup: boolean;
-    sampleClientConfig: Record<string, unknown>;
-  }> {
-    await this.ensureInitialized();
-    const index = await this.readProjectsIndex();
-    let config: McpWorkspaceConfig;
-    if (fs.existsSync(this.mcpConfigPath)) {
-      config = JSON.parse(await fsp.readFile(this.mcpConfigPath, "utf8"));
-    } else {
-      config = {
-        authorized: false,
-        allowedProjectIds: [index.activeProjectId],
-        token: crypto.randomBytes(16).toString("hex"),
-        updatedAt: new Date().toISOString(),
-        serverCommand: "node",
-        serverArgs: [
-          path.resolve(process.cwd(), "scripts/mcp_motion_server.mjs"),
-          "--timeline",
-          this.timelinePath,
-        ],
-      };
-      await this.atomicWriteFile(this.mcpConfigPath, JSON.stringify(config, null, 2) + "\n");
-    }
-    const sampleClientConfig = {
-      mcpServers: {
-        "ai-motion-studio": {
-          command: config.serverCommand,
-          args: config.serverArgs,
-          env: {
-            MOTION_MCP_AUTHORIZED: config.authorized ? "1" : "0",
-            MOTION_MCP_TOKEN: config.token,
-            MOTION_ALLOWED_PROJECTS: config.allowedProjectIds.join(","),
-          },
-        },
-      },
-    };
-    return {
-      config,
-      hasBackup: fs.existsSync(this.mcpConfigBackupPath),
-      sampleClientConfig,
-    };
-  }
-
-  async updateMcpConfig(patch: Partial<Pick<McpWorkspaceConfig, "authorized" | "allowedProjectIds">>) {
+  async motionAssistantConfig(
+    projectId: string, action: "view" | MotionAssistantAction, name: string | undefined,
+    command: string, endpointFile: string,
+  ): Promise<MotionAssistantConfig> {
     return this.enqueueWrite(async () => {
-      const { config: prev } = await this.getMcpConfig();
-      await this.atomicWriteFile(
-        this.mcpConfigBackupPath,
-        JSON.stringify(prev, null, 2) + "\n",
-      );
-      const next: McpWorkspaceConfig = {
-        ...prev,
-        ...(patch.authorized !== undefined ? { authorized: Boolean(patch.authorized) } : {}),
-        ...(Array.isArray(patch.allowedProjectIds)
-          ? { allowedProjectIds: patch.allowedProjectIds.map(String) }
-          : {}),
-        updatedAt: new Date().toISOString(),
+      const config = await this.goBackend?.editAssistantConfig?.(projectId, action, name);
+      if (!config) throw new Error("外部助手服务暂不可用");
+      return {
+        projectId,
+        grant: config.grant ? { name: config.grant.name } : null,
+        backupName: config.backupName,
+        sampleClientConfig: config.grant ? {
+          mcpServers: {
+            ClipForge: { command, args: ["--motion-mcp", endpointFile, projectId, config.grant.id] },
+          },
+        } : null,
       };
-      await this.atomicWriteFile(this.mcpConfigPath, JSON.stringify(next, null, 2) + "\n");
-      return this.getMcpConfig();
     });
   }
 
-  async restoreMcpConfigBackup() {
+  private async requireAssistant(projectId: string | undefined, grantId: string, activeProjectId: string) {
+    if (!projectId || projectId !== activeProjectId || !this.goBackend?.authorizeAssistant) {
+      throw new AppError("auth", "助手只能访问已授权且当前打开的工程");
+    }
+    return this.goBackend.authorizeAssistant(projectId, grantId);
+  }
+
+  async callMotionAssistant(projectId: string, grantId: string, action: string, args: unknown) {
+    if (action === "apply_edits") {
+      const { timelineTag, batch } = parseAssistantEdit(args);
+      const result = await this.applyMep(batch, timelineTag, projectId, grantId);
+      if (!result.ok || !result.receipt) throw new Error(result.preview?.error ?? "修改未保存");
+      const { id, revision, changes, externalAssistant } = result.receipt;
+      return { id, revision, changes, assistant: externalAssistant?.name, timelineTag: result.tag };
+    }
     return this.enqueueWrite(async () => {
-      if (!fs.existsSync(this.mcpConfigBackupPath)) {
-        throw new Error("当前没有可恢复的 MCP 配置备份");
+      const { activeProjectId } = await this.readProjectsIndex();
+      await this.requireAssistant(projectId, grantId, activeProjectId);
+      const saved = await this.readTimeline();
+      if (action === "get_edit_context") {
+        const { revision } = await this.readAuditState();
+        const { context } = buildMepContextForExternalAi(TimelineSchema.parse(saved.timeline), revision);
+        return { projectId, timelineTag: saved.tag, ...context };
       }
-      const backup = await fsp.readFile(this.mcpConfigBackupPath, "utf8");
-      await this.atomicWriteFile(this.mcpConfigPath, backup);
-      return this.getMcpConfig();
+      if (action === "preview_edits") {
+        const { timelineTag, batch } = parseAssistantEdit(args);
+        if (timelineTag !== saved.tag) throw new Error("工程版本已变化，请重新读取剪辑上下文");
+        const { nextTimeline: _timeline, ...preview } = await this.previewMep(batch);
+        if (!preview.ok) throw new Error(preview.error || "编辑方案未通过校验");
+        return preview;
+      }
+      throw new Error("未知的 ClipForge 工具");
+    });
+  }
+
+  private async readTimelineForFollow(previousTag?: string) {
+    return this.enqueueWrite(async () => {
+      const saved = await this.readTimeline();
+      if (saved.tag === previousTag) return;
+      const { activeProjectId: projectId } = await this.readProjectsIndex();
+      const { receipts } = await this.readAuditState();
+      const latest = receipts.find((receipt) => receipt.projectId === projectId);
+      return { ...saved, projectId, externalEdit: latest?.externalAssistant?.timelineTag === saved.tag ? latest : undefined };
     });
   }
 
@@ -3268,7 +3261,7 @@ export class MotionWorkspaceService {
     };
   }
 
-  async writeTimeline(timeline: any, reason = "桌面工作台保存") {
+  async writeTimeline(timeline: any, reason = "桌面工作台保存", expectedTag?: string) {
     const validated = TimelineSchema.safeParse(timeline);
     if (!validated.success) {
       const msg = validated.error.issues
@@ -3276,7 +3269,12 @@ export class MotionWorkspaceService {
         .join("; ");
       throw new Error(`时间线校验失败: ${msg}`);
     }
-    return this.enqueueWrite(async () => this.writePreparedTimeline(validated.data, reason));
+    return this.enqueueWrite(async () => {
+      if (expectedTag && (await this.readTimeline()).tag !== expectedTag) {
+        throw new AppError("preview_conflict", "工程已由其他编辑更新，已重新读取时间线。");
+      }
+      return this.writePreparedTimeline(validated.data, reason);
+    });
   }
 
   async insertIntro(target: VersionTarget, durationSec: number) {
@@ -3958,7 +3956,14 @@ export class MotionWorkspaceService {
     };
 
     if (url.pathname === "/__motion/timeline" && req.method === "GET") {
-      json(await this.readTimeline());
+      if (url.searchParams.has("follow")) {
+        const saved = await this.readTimelineForFollow(req.headers["if-none-match"]);
+        res.setHeader("Cache-Control", "no-store");
+        if (saved) json(saved);
+        else res.writeHead(304).end();
+      } else {
+        json(await this.readTimeline());
+      }
       return true;
     }
 
@@ -3968,7 +3973,7 @@ export class MotionWorkspaceService {
         json({ error: "Missing timeline payload" }, 400);
         return true;
       }
-      json(await this.writeTimeline(body.timeline, body.reason));
+      json(await this.writeTimeline(body.timeline, body.reason, req.headers["if-match"]));
       return true;
     }
 
@@ -4370,22 +4375,6 @@ export class MotionWorkspaceService {
           body.meta,
         ),
       });
-      return true;
-    }
-
-    if (url.pathname === "/__motion/mcp-config" && req.method === "GET") {
-      json(await this.getMcpConfig());
-      return true;
-    }
-
-    if (url.pathname === "/__motion/mcp-config" && req.method === "POST") {
-      const body = await readBody(req);
-      json(await this.updateMcpConfig(body));
-      return true;
-    }
-
-    if (url.pathname === "/__motion/mcp-config/restore" && req.method === "POST") {
-      json(await this.restoreMcpConfigBackup());
       return true;
     }
 

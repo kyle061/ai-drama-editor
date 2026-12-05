@@ -44,8 +44,6 @@ import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
 import { applyMepBatch, undoSingleMepOp } from "../src/shared/mepProtocol";
 
 // @ts-expect-error untyped ESM script
-import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
-// @ts-expect-error untyped ESM script
 import { buildPartialRenderPlan, buildConcatFfmpegArgs } from "../scripts/partial_render.mjs";
 // @ts-expect-error untyped ESM script
 import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
@@ -120,67 +118,6 @@ function sampleTimeline(): MotionTimeline {
 }
 
 describe("AI automatic video editing refinements (P0–P4)", () => {
-  it("P0: MCP server handles initialize, incremental patch_clip, validation, and snapshot rollback", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-mcp-"));
-    const timelinePath = path.join(tmp, "timeline.json");
-    const historyDir = path.join(tmp, "history");
-    const cacheDir = path.join(tmp, "cache");
-    fs.writeFileSync(timelinePath, JSON.stringify(sampleTimeline(), null, 2));
-
-    const handle = createMcpHandler({ timelinePath, historyDir, cacheDir });
-
-    const init = await handle({ jsonrpc: "2.0", id: 1, method: "initialize" });
-    expect(init.result.serverInfo.name).toBe("ai-drama-editor-motion-mcp");
-
-    const tools = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(tools.result.tools.map((t: any) => t.name)).toContain("patch_clip");
-
-    const patch = await handle({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: {
-        name: "patch_clip",
-        arguments: { id: "shot_01", props: { title: "新标题" } },
-      },
-    });
-    expect(patch.result.isError).toBeUndefined();
-    const updated = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-    expect(updated.motionTrack[0].props.title).toBe("新标题");
-    expect(updated.motionTrack[1].props.title).toBe("局部增量渲染");
-
-    // Reject overlapping patch
-    const badPatch = await handle({
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: {
-        name: "patch_clip",
-        arguments: { id: "shot_01", end: 6 },
-      },
-    });
-    expect(badPatch.result.isError).toBe(true);
-
-    // Roll back to pre-patch snapshot
-    const snaps = await handle({
-      jsonrpc: "2.0",
-      id: 5,
-      method: "tools/call",
-      params: { name: "list_snapshots" },
-    });
-    const snapList = JSON.parse(snaps.result.content[0].text).snapshots;
-    expect(snapList.length).toBeGreaterThanOrEqual(1);
-
-    await handle({
-      jsonrpc: "2.0",
-      id: 6,
-      method: "tools/call",
-      params: { name: "restore_snapshot", arguments: { id: snapList[0].id } },
-    });
-    const restored = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-    expect(restored.motionTrack[0].props.title).toBe("AI 自动剪辑");
-  });
-
   it("P1: partial render cache detects cached vs dirty segments and generates lossless concat args", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-cache-"));
     const tl = sampleTimeline();

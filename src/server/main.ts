@@ -22,6 +22,7 @@ import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
 import { MotionWorkspaceService } from "./motionWorkspace.js";
+import { assistantCallInput, assistantConfigInput, assistantTools } from "./motionAssistant.js";
 import { prepareMotionExport } from "../motion/exportSettings.js";
 import type { Project } from "../core/types.js";
 
@@ -69,6 +70,7 @@ export async function startServer(
     directory?: string;
     cipher?: Cipher;
     uiDir?: string;
+    localMotionAssistant?: boolean;
   } = {},
 ) {
   const directory =
@@ -106,6 +108,8 @@ export async function startServer(
   );
   const token = randomBytes(32).toString("hex");
   const productionToken = randomBytes(32).toString("hex");
+  const assistantToken = randomBytes(32).toString("hex");
+  let assistantEndpointFile: string | undefined;
   const uiDir =
     options.uiDir ||
     (fs.existsSync(path.join(root, "ui"))
@@ -218,6 +222,17 @@ export async function startServer(
       if (!allowedHosts.has(req.headers.host || ""))
         throw new AppError("host", "无效的本地请求");
       const url = new URL(req.url || "/", "http://127.0.0.1:" + localPort);
+      if (url.pathname === "/internal/motion-assistant") {
+        if (!assistantEndpointFile || req.method !== "POST" || req.headers.origin ||
+            req.headers["sec-fetch-site"] || req.headers.authorization !== "Bearer " + assistantToken) {
+          throw new AppError("auth", "需要 ClipForge 本机助手连接");
+        }
+        const input = assistantCallInput.parse(await jsonBody(req, 1024 * 1024));
+        if (input.action === "tools") return apiJson(res, assistantTools);
+        return apiJson(res, await motionWorkspace.callMotionAssistant(
+          input.projectId, input.grantId, input.action, input.arguments,
+        ));
+      }
       if (url.pathname === "/internal/production-tool") {
         if (
           req.method !== "POST" ||
@@ -297,6 +312,23 @@ export async function startServer(
               ));
           if (!mediaRequest || cookie !== token)
             throw new AppError("auth", "本地会话已失效，请刷新页面");
+        }
+        if (url.pathname === "/api/motion-assistant") {
+          if (!assistantEndpointFile)
+            return apiJson(res, { error: "请在 ClipForge 桌面应用中连接外部助手。" }, 404);
+          if (req.method === "GET") {
+            const projectId = url.searchParams.get("projectId") || "";
+            return apiJson(res, await motionWorkspace.motionAssistantConfig(
+              projectId, "view", undefined, backend.assistantCommand, assistantEndpointFile,
+            ));
+          }
+          if (req.method === "POST") {
+            const input = assistantConfigInput.parse(await jsonBody(req, 4096));
+            return apiJson(res, await motionWorkspace.motionAssistantConfig(
+              input.projectId, input.action, input.name, backend.assistantCommand, assistantEndpointFile,
+            ));
+          }
+          return apiJson(res, { error: "外部助手操作无效" }, 405);
         }
         if (url.pathname === "/api/bootstrap") {
           res.setHeader(
@@ -923,6 +955,14 @@ export async function startServer(
     );
   });
   const port = (server.address() as { port: number }).port;
+  if (options.localMotionAssistant) {
+    try {
+      const result = await backend.configureMotionAssistant("http://127.0.0.1:" + port + "/internal/motion-assistant", assistantToken);
+      assistantEndpointFile = result.file;
+    } catch {
+      console.warn("外部助手服务配置不可用，ClipForge 继续运行");
+    }
+  }
   try {
     await backend.configureProduction(
       "http://127.0.0.1:" + port + "/internal/production-tool",

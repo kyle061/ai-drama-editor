@@ -35,8 +35,6 @@ import {
   evaluateCustomMotionFrame,
 } from "../src/shared/customMotionLayer";
 import { TimelineSchema, type MotionTimeline } from "../src/motion/schema";
-// @ts-expect-error ESM script module without .d.ts
-import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -437,7 +435,7 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(anchored).toMatchObject({ start: 7, end: 10, wordAnchor: { cueId: "sub_2", status: "word" } });
   });
 
-  test("F06/F07/F08/F09/F10/F11/F12: real FFmpeg signal QC, beat detection, custom frame(t), template reuse, real MP4 export + FFprobe verify & MCP auth", async () => {
+  test("F06/F07/F08/F09/F10/F12: real FFmpeg signal QC, beat detection, custom frame(t), template reuse, real MP4 export + FFprobe verification", async () => {
     const imported = await svc.importLocalMedia(fixturePath);
     const { timeline: current } = await svc.readTimeline();
 
@@ -526,33 +524,6 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     expect(exportProbe.fps).toBeCloseTo(30, 0);
     expect(exportProbe.durationSec).toBeGreaterThan(3.5);
     expect(fs.existsSync(exportMp4Path)).toBe(true);
-
-    // F11: MCP authorization check & config backup/restore
-    const unauthMcp = createMcpHandler({
-      timelinePath: svc.timelinePath,
-      historyDir: svc.historyDir,
-      authorized: false,
-    });
-    const readOk = await unauthMcp({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "get_timeline", arguments: {} },
-    });
-    expect(readOk.result.isError).toBeUndefined();
-    const writeBlocked = await unauthMcp({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: { name: "patch_clip", arguments: { id: "shot_01", label: "hack" } },
-    });
-    expect(writeBlocked.result.isError).toBe(true);
-
-    const cfg1 = await svc.updateMcpConfig({ authorized: true });
-    expect(cfg1.config.authorized).toBe(true);
-    expect(cfg1.hasBackup).toBe(true);
-    const cfgRestored = await svc.restoreMcpConfigBackup();
-    expect(cfgRestored.config.authorized).toBe(false);
 
     // F12: Production provenance log recorded workspace actions
     const logs = await svc.listProvenance();

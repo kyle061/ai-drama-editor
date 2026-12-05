@@ -281,6 +281,7 @@ export interface MepAuditReceipt {
   durationAfterSec: number;
   changes: MepChangeEntry[];
   beforeTimeline: MotionTimeline;
+  externalAssistant?: { name: string; timelineTag: string };
 }
 
 function cloneTimeline(tl: MotionTimeline): MotionTimeline {
@@ -934,10 +935,12 @@ export function applyMepBatch(
 export function buildMepContextForExternalAi(
   timeline: MotionTimeline,
   revision: number,
+  target?: { projectId: string; timelineTag: string },
 ) {
   const safeContext = {
     protocolVersion: "mep/1.0",
     revision,
+    ...target,
     project: {
       title: timeline.title,
       width: timeline.width,
@@ -946,6 +949,7 @@ export function buildMepContextForExternalAi(
       durationSec: timeline.durationSec,
       theme: timeline.theme,
     },
+    lockedTracks: timeline.lockedTracks,
     motionTrack: timeline.motionTrack.map((c) => ({
       id: c.id,
       label: c.label,
@@ -954,7 +958,9 @@ export function buildMepContextForExternalAi(
       end: c.end,
       sfx: c.sfx?.name || null,
       wordAnchor: c.wordAnchor || null,
-      props: c.props,
+      props: c.component === "PipOverlay"
+        ? Object.fromEntries(Object.entries(c.props).filter(([key]) => key !== "mediaSrc"))
+        : c.props,
     })),
     mediaTrack: timeline.mediaTrack.map((m) => ({
       id: m.id,
@@ -984,7 +990,7 @@ export function buildMepContextForExternalAi(
   const prompt = [
     "你是 ClipForge 的剪辑助手。使用 MEP v1.0 处理时间线，仅使用用户的工程素材与文案。",
     "请仅返回合法 JSON 对象（不要额外解释），严格遵循如下 MEP 批次格式：",
-    `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明","ops":[...]}`,
+    `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明",${target ? `"projectId":${JSON.stringify(target.projectId)},"timelineTag":${JSON.stringify(target.timelineTag)},` : ""}"ops":[...]}`,
     "可用 ops：addClip, patchClip, moveClip, trimClip, splitClip, removeClip, addSubtitle, patchSubtitle, removeSubtitle, roughCut, setTheme, setCanvas, setBgm, setAudioVolume, packTracks, autoAlign。",
     "规则：仅修改目标片段，严禁破坏前后轨道对齐；如需重新衔接请附加 {\"op\":\"packTracks\"}。",
     "",

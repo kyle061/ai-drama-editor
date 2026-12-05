@@ -14,7 +14,9 @@ import {
   X,
 } from "lucide-react";
 import type { MotionTimeline } from "../schema";
-import type { TalkingHeadSummary, VersionTarget } from "../versions";
+import { api } from "../../ui/api";
+import type { MotionAssistantAction, MotionAssistantConfig } from "../../shared/motionAssistant";
+import { VersionTargetSchema, type TalkingHeadSummary, type VersionTarget } from "../versions";
 import { getDesktopBridge, type ProjectExportResult, type ProjectInspection, type RenderProgressPayload } from "../desktopBridge";
 import { copyText } from "../clipboard";
 import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
@@ -28,7 +30,7 @@ import {
   type ChatEditScope,
 } from "../../shared/directorAgents";
 import {
-  buildMepContextForExternalAi,
+  MepBatchRequestSchema,
   MeasuredPauseReviewSchema,
   previewMepBatch,
   type DirectorAgentRole,
@@ -79,6 +81,7 @@ function audioRepairOp(finding: InspectionFinding, duration: number): MepOperati
 
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
+  projectId,
   revision,
   mediaAssets,
   selectedClipId,
@@ -93,6 +96,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   renderProgress,
 }: {
   timeline: MotionTimeline;
+  projectId: string;
   mediaAssets?: readonly WorkspaceMediaAsset[];
   revision: number;
   selectedClipId: string;
@@ -136,84 +140,34 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [sendError, setSendError] = useState("");
   const latestPauseReview = [...messages].reverse().find((message) => message.pauseReview)?.pauseReview;
   const selectedPauses = pauseSelection(promptInput) ?? [];
-  const [mcpConfigState, setMcpConfigState] = useState<{
-    authorized: boolean;
-    hasBackup: boolean;
-    sampleJson: string;
-    status: string;
-  } | null>(null);
+  const [assistantConfig, setAssistantConfig] = useState<MotionAssistantConfig>();
+  const [assistantName, setAssistantName] = useState("");
+  const [assistantStatus, setAssistantStatus] = useState("");
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const assistantRequest = useRef(false);
+  const sampleClientConfig = assistantConfig?.sampleClientConfig;
+  const sampleJson = sampleClientConfig ? JSON.stringify(sampleClientConfig, null, 2) : "";
+  const hasDesktopAssistant = Boolean(getDesktopBridge()) && Boolean(projectId);
 
-  const loadMcpConfig = async () => {
+  const loadAssistantConfig = async (action?: MotionAssistantAction) => {
+    if (!hasDesktopAssistant || assistantRequest.current) return;
+    assistantRequest.current = true;
+    setAssistantBusy(true);
+    setAssistantStatus("");
     try {
-      const res = await fetch("/__motion/mcp-config");
-      if (!res.ok) return;
-      const data = await res.json();
-      setMcpConfigState({
-        authorized: Boolean(data.config?.authorized),
-        hasBackup: Boolean(data.hasBackup),
-        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
-        status: "",
-      });
-    } catch {
-      // offline static fallback
-      setMcpConfigState({
-        authorized: false,
-        hasBackup: false,
-        sampleJson: JSON.stringify(
-          {
-            mcpServers: {
-              "ai-motion-studio": {
-                command: "node",
-                args: ["scripts/mcp_motion_server.mjs"],
-                env: { MOTION_MCP_AUTHORIZED: "0" },
-              },
-            },
-          },
-          null,
-          2,
-        ),
-        status: "本地预览模式（启动桌面服务后可持久化授权与备份）",
-      });
-    }
-  };
-
-  const handleToggleMcpAuth = async (authorized: boolean) => {
-    try {
-      const res = await fetch("/__motion/mcp-config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ authorized }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      setMcpConfigState({
-        authorized: Boolean(data.config?.authorized),
-        hasBackup: Boolean(data.hasBackup),
-        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
-        status: authorized
-          ? "已授权外部 MCP 助手访问当前工程（已自动备份旧配置）"
-          : "已撤销外部 MCP 助手授权（已自动备份旧配置）",
-      });
-    } catch {
-      setMcpConfigState((prev) =>
-        prev ? { ...prev, authorized, status: "离线模式仅预览配置差异" } : prev,
-      );
-    }
-  };
-
-  const handleRestoreMcpBackup = async () => {
-    try {
-      const res = await fetch("/__motion/mcp-config/restore", { method: "POST" });
-      if (!res.ok) return;
-      const data = await res.json();
-      setMcpConfigState({
-        authorized: Boolean(data.config?.authorized),
-        hasBackup: Boolean(data.hasBackup),
-        sampleJson: JSON.stringify(data.sampleClientConfig || {}, null, 2),
-        status: "已从备份恢复上一份 MCP 配置 ✓",
-      });
-    } catch {
-      // ignore
+      const config = await (action
+        ? api<MotionAssistantConfig>("/motion-assistant", {
+          projectId, action, ...(action === "authorize" ? { name: assistantName.trim() } : {}),
+        })
+        : api<MotionAssistantConfig>("/motion-assistant?projectId=" + encodeURIComponent(projectId)));
+      setAssistantConfig(config);
+      if (action === "revoke") setAssistantStatus("已撤销授权");
+      if (action === "restore") setAssistantStatus("已恢复助手设置，请复制新配置");
+    } catch (error) {
+      setAssistantStatus(error instanceof Error ? error.message : "无法读取外部助手设置。");
+    } finally {
+      assistantRequest.current = false;
+      setAssistantBusy(false);
     }
   };
 
@@ -513,11 +467,19 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   };
 
   const handleCopyExternalContext = async () => {
-    const { prompt } = buildMepContextForExternalAi(timeline, revision);
-    const ok = await copyText(prompt);
-    if (ok) {
+    setExternalResult("");
+    try {
+      const response = await fetch("/__motion/mep/context", { cache: "no-store" });
+      if (!response.ok) throw new Error("无法读取当前工程的剪辑指令。");
+      const { context, prompt } = await response.json();
+      if (context?.projectId !== projectId || typeof prompt !== "string") {
+        throw new Error("工程已切换，请重新复制任务指令。");
+      }
+      if (!await copyText(prompt)) throw new Error("无法访问剪贴板。");
       setCopiedContext(true);
       window.setTimeout(() => setCopiedContext(false), 1800);
+    } catch (error) {
+      setExternalResult(error instanceof Error ? error.message : "复制任务指令失败。");
     }
   };
 
@@ -529,12 +491,16 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setSendError("");
     setExternalResult("");
     try {
-      const batch = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+      const raw = JSON.parse(text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, ""));
+      const expected = raw?.projectId !== undefined || raw?.timelineTag !== undefined
+        ? VersionTargetSchema.parse(raw) : undefined;
+      const batch = MepBatchRequestSchema.parse(raw);
+      batch.agentRole = "external";
       const preview = previewMepBatch(timeline, revision, batch);
       if (!preview.ok || !preview.changes.length) {
         throw new Error(preview.error || "批次中没有可执行的改动。");
       }
-      await onApplyMepBatch(batch, preview, timeline);
+      await onApplyMepBatch(batch, preview, timeline, expected);
       setExternalMepDraft("");
       setExternalResult(`已保存 ${preview.changes.length} 项改动，可通过撤销恢复。`);
     } catch (error) {
@@ -1016,54 +982,55 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         <button
           type="button"
           className="button subtle full small"
+          aria-expanded={showExternalMep}
           onClick={() => {
-            setShowExternalMep((v) => {
-              const next = !v;
-              if (next && !mcpConfigState) void loadMcpConfig();
-              return next;
-            });
+            if (!showExternalMep) void loadAssistantConfig();
+            setShowExternalMep(!showExternalMep);
           }}
         >
           <Code2 size={13} />
-          {showExternalMep ? "收起外部 AI / MCP 配置" : "外部 AI 协议桥接 & MCP 授权"}
+          {showExternalMep ? "收起外部助手" : "外部助手"}
         </button>
         {showExternalMep && (
           <div className="director-mep-bridge-body">
-            {mcpConfigState && (
-              <div className="captions-options-box" style={{ marginBottom: 6 }}>
-                <div className="row between">
-                  <strong style={{ fontSize: 12 }}>
-                    <ShieldCheck size={12} style={{ verticalAlign: -2 }} /> 外部 MCP 助手授权
-                  </strong>
-                  <div className="row" style={{ gap: 4 }}>
-                    <button
-                      type="button"
-                      className={`button small ${mcpConfigState.authorized ? "primary" : "subtle"}`}
-                      onClick={() => void handleToggleMcpAuth(!mcpConfigState.authorized)}
-                    >
-                      {mcpConfigState.authorized ? "已授权 · 点击撤销" : "开启当前工程授权"}
-                    </button>
-                    {mcpConfigState.hasBackup && (
-                      <button
-                        type="button"
-                        className="button subtle small"
-                        onClick={() => void handleRestoreMcpBackup()}
-                        title="恢复上一份 MCP 配置备份"
-                      >
-                        <RotateCcw size={11} /> 恢复备份
-                      </button>
-                    )}
+            {hasDesktopAssistant && (
+              <section className="captions-options-box" aria-label="MCP 直连">
+                <strong className="row"><ShieldCheck size={14} /> MCP 直连</strong>
+                <p className="motion-empty-tip">授权后，助手可读取当前工程并自动保存通过校验的剪辑。</p>
+                {assistantConfig?.grant ? (
+                  <div className="row between">
+                    <span>{assistantConfig.grant.name} · 当前工程</span>
+                    <button type="button" className="button subtle small" disabled={assistantBusy}
+                      onClick={() => void loadAssistantConfig("revoke")}>撤销授权</button>
                   </div>
-                </div>
-                <pre className="mono" style={{ fontSize: 10, maxHeight: 110, overflow: "auto", margin: "4px 0 0", opacity: 0.85 }}>
-                  {mcpConfigState.sampleJson}
-                </pre>
-                {mcpConfigState.status && (
-                  <p className="motion-empty-tip" style={{ margin: "4px 0 0", fontSize: 11 }}>
-                    {mcpConfigState.status}
-                  </p>
+                ) : (
+                  <div className="row wrap">
+                    <input aria-label="助手名称" placeholder="助手名称" maxLength={48}
+                      value={assistantName} onChange={(event) => setAssistantName(event.target.value)} />
+                    <button type="button" className="button primary small"
+                      disabled={!assistantConfig || assistantBusy || !assistantName.trim()}
+                      onClick={() => void loadAssistantConfig("authorize")}>授权当前工程</button>
+                  </div>
                 )}
-              </div>
+                {sampleJson && (
+                  <>
+                    <details>
+                      <summary>查看客户端配置</summary>
+                      <pre className="mono" style={{ fontSize: 12, maxHeight: 130, overflow: "auto" }}>{sampleJson}</pre>
+                    </details>
+                    <button type="button" className="button small" disabled={assistantBusy}
+                      onClick={async () => setAssistantStatus((await copyText(sampleJson)) ? "已复制客户端配置" : "复制失败，请手动选取配置。")}>
+                      <ClipboardCopy size={13} /> 复制配置
+                    </button>
+                  </>
+                )}
+                {assistantConfig?.backupName && (
+                  <button type="button" className="button subtle small" disabled={assistantBusy}
+                    title={`恢复 ${assistantConfig.backupName} 并重新授权当前工程`}
+                    onClick={() => void loadAssistantConfig("restore")}><RotateCcw size={12} /> 恢复并重新授权</button>
+                )}
+                {assistantStatus && <p className="motion-empty-tip" role="status">{assistantStatus}</p>}
+              </section>
             )}
             <button
               type="button"
@@ -1072,8 +1039,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             >
               {copiedContext ? <Check size={12} /> : <ClipboardCopy size={12} />}
               {copiedContext
-                ? "已复制安全 MEP 上下文 ✓"
-                : `复制安全 MEP 上下文 (rev ${revision})`}
+                ? "已复制任务指令"
+                : "复制任务指令"}
             </button>
             <textarea
               rows={4}

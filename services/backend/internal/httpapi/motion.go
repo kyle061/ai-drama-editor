@@ -15,6 +15,8 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		return
 	}
 
+	registerMotionAssistant(mux, store, protect)
+
 	mux.HandleFunc("POST /api/v1/motion/packages/{action}", protect(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			ID        string                        `json:"id"`

@@ -30,9 +30,8 @@ import { toProtocolEdl } from "../core/protocol.js";
 export async function startBackend(directory: string) {
   const name =
     "auto-studio-backend" + (process.platform === "win32" ? ".exe" : "");
-  const binary =
-    process.env.AUTO_STUDIO_BACKEND_BINARY ||
-    path.join(process.cwd(), ".tools/backend", name);
+  const binary = path.resolve(process.env.AUTO_STUDIO_BACKEND_BINARY ||
+    path.join(".tools/backend", name));
   if (!existsSync(binary))
     throw new Error("缺少 Go 业务服务，请先运行 npm run backend:build");
   const token = randomBytes(32).toString("hex");
@@ -387,7 +386,16 @@ export async function startBackend(directory: string) {
         { projectId, path: file, name },
         120000,
       ),
+    assistantCommand: binary,
+    configureMotionAssistant: (url: string, token: string) =>
+      request<{ file: string }>("/motion/assistant/endpoint", { url, token }),
     motion: {
+      editAssistantConfig: (projectId: string, action: string, name?: string) =>
+        request<{ grant: { id: string; name: string } | null; backupName?: string }>(
+          "/motion/assistant/config", { projectId, action, name },
+        ),
+      authorizeAssistant: (projectId: string, grantId: string) =>
+        request<{ id: string; name: string }>("/motion/assistant/check", { projectId, grantId }),
       prepareIntro: (timeline: unknown, durationSec: number) =>
         request<{ timeline: unknown; clipId: string; durationSec: number }>("/motion/intro/prepare", { timeline, durationSec }),
       freezeClip: (timeline: unknown, clipId: string, timeSec: number) =>

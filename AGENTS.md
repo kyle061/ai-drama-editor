@@ -31,6 +31,8 @@
 
 - 主编辑器连续对话复用原`input.editor`/`plan_editor_edit`/Go持久任务，使用可选conversation/inspectFrames/parentTaskId，不新增节点kind、队列、可编辑Store或EDL字段。Go读取当前工程和最多12轮本工程历史；完整回复严格解析message/proposal，问答proposal=null只读，剪辑建议仍经原PrepareAssistant/OperationPreview/confirm。模型失败暂停，由操作者显式重试/换服务，查看/重开/确认不重发。Python仅从Go传入且摘要匹配的本工程常规媒体抽取最多8张960px JPEG，经唯一Gateway的OpenAI/Anthropic/Gemini图片输入适配；每次发送复核文字与frames授权、analyze-video预算，保存源定位时间/图片SHA和真实回执。抽样不代表完整视频检查，不发送音频、不假称ASR/语义高光或模板成片已完成。旧同步ai-edit保留为高级工具，仍只依赖文字/字幕。详细合同见AI_WORKFLOW.md。
 
+- Motion Studio 外部助手由随桌面包发布的 Go 可执行文件提供 stdio MCP。Go 保存当前工程的命名授权和仅含名称的备份。本机私有连接文件存储每会话令牌，客户端配置只包含文件路径和工程授权 ID。项目切换、撤销和恢复均经过同一编辑队列。外部提交复用 MEP、轨道锁、保存、回执和撤销，依据授权记录写入来源。
+
 - Motion Studio 自定义 frame(t) 图层将 Acorn 语法树编译为有限的纯计算。浏览器、桌面渲染、帧复用及工程包校验共用实现。项目和版本保留源码，执行时只读时间、进度和图层参数，输出坐标、缩放、透明度、旋转及文字。禁止直接执行源码、访问宿主资源或在代码中加入不确定行为。
 
 - Motion Studio 画布图层的可见范围由 start/end 控制。可选 animationInSec 与 animationDurationSec 保留源动画时间，未裁切的旧图层仍从起点播放。裁切、分割和实测波纹剪辑保留留存画面的进度。预览、缓存和桌面渲染共用时钟。画布图层锁定独立于动效镜头，重叠图层按原堆叠顺序合成。

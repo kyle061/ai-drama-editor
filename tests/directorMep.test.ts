@@ -29,8 +29,6 @@ import { closeGapInTimeline } from "../src/motion/timelineActions";
 import { mepFollowSteps } from "../src/motion/mepFollow";
 // @ts-expect-error untyped ESM script
 import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
-// @ts-expect-error untyped ESM script
-import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
 
 function baseTimeline(): MotionTimeline {
   return {
@@ -388,7 +386,7 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     expect(afterReport.findings.some((f) => f.category === "audio_level")).toBe(false);
   });
 
-  it("MotionWorkspaceService persists MEP audit receipts, enforces conflict checks, rolls back cleanly, and runs MCP QC", async () => {
+  it("MotionWorkspaceService persists MEP audit receipts, enforces conflict checks, rolls back cleanly, and runs QC", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "adu-director-srv-"));
     const seed = path.join(tmp, "seed.json");
     fs.writeFileSync(seed, JSON.stringify(baseTimeline(), null, 2));
@@ -439,21 +437,6 @@ describe("ADu Director parity: MEP protocol, multi-agent director, templates, an
     // Server QC check
     const qc = await svc.runQc();
     expect(qc.canExportSafely).toBe(true);
-
-    // MCP run_qc tool
-    const mcp = createMcpHandler({
-      timelinePath: svc.timelinePath,
-      historyDir: svc.historyDir,
-      cacheDir: path.join(tmp, "cache"),
-    });
-    const mcpQc = await mcp({
-      jsonrpc: "2.0",
-      id: 99,
-      method: "tools/call",
-      params: { name: "run_qc" },
-    });
-    const parsedMcpQc = JSON.parse(mcpQc.result.content[0].text);
-    expect(parsedMcpQc.canExportSafely).toBe(true);
   });
 
   it("PRD P0 acceptance: track lock rejects conflicting batch (F03), scoped 2–5s caption edit (F04), save-as-template strips footage (F08), SRT/EDL export & intentional black frame (F10)", () => {

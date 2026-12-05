@@ -672,6 +672,7 @@ export function MotionStudio() {
   const saveInFlightRef = useRef(false);
   const saveDrainRef = useRef<Promise<void>>();
   const savedTimelineRef = useRef<MotionTimeline | null>(null);
+  const lastExternalEditRef = useRef<string>();
 
   // Expose deterministic single-frame setter & readiness flag for Electron/Playwright Offscreen Renderer
   useEffect(() => {
@@ -842,47 +843,56 @@ export function MotionStudio() {
     void refreshSnapshots();
   }, [activeDiskProjectId, headlessRender, refreshSnapshots]);
 
-  // Hot-reload polling when external CLI/Agent modifies timeline.json on disk
   useEffect(() => {
-    if (headlessRender) return;
+    if (headlessRender || !activeDiskProjectId) return;
     let active = true;
     let polling = false;
+    let followedTag: string | undefined;
     const timer = window.setInterval(async () => {
       if (polling || applyingProposalRef.current || saveInFlightRef.current || pendingSaveRef.current) return;
       polling = true;
       try {
-        const res = await fetch("/__motion/timeline");
+        const res = await fetch("/__motion/timeline?follow=1", {
+          cache: "no-store", headers: followedTag ? { "If-None-Match": followedTag } : {},
+        });
         if (!res.ok || !active) return;
         const payload = await res.json();
-        if (
-          active &&
-          !applyingProposalRef.current &&
-          !saveInFlightRef.current &&
-          !pendingSaveRef.current &&
-          payload.mtimeMs &&
-          lastMtimeRef.current &&
-          payload.mtimeMs > lastMtimeRef.current
-        ) {
-          const parsed = TimelineSchema.safeParse(payload.timeline);
-          if (parsed.success) {
-            lastMtimeRef.current = payload.mtimeMs;
-            savedTimelineRef.current = parsed.data;
-            setTimeline(parsed.data);
-            setSyncStatus("synced");
-            void refreshSnapshots();
-          }
+        if (!active || applyingProposalRef.current || saveInFlightRef.current || pendingSaveRef.current ||
+            payload.projectId !== activeDiskProjectId) return;
+        followedTag = payload.tag;
+        const receipt: MepAuditReceipt | undefined = payload.externalEdit;
+        const newExternalEdit = receipt && receipt.id !== lastExternalEditRef.current;
+        if (!newExternalEdit && (!lastMtimeRef.current || payload.mtimeMs <= lastMtimeRef.current)) return;
+        const parsed = TimelineSchema.safeParse(payload.timeline);
+        if (!parsed.success) return;
+        lastMtimeRef.current = payload.mtimeMs;
+        if (newExternalEdit) lastExternalEditRef.current = receipt.id;
+        const previous = savedTimelineRef.current;
+        if (previous && JSON.stringify(previous) === JSON.stringify(parsed.data)) return;
+        timelineRef.current = parsed.data;
+        savedTimelineRef.current = parsed.data;
+        setTimeline(parsed.data);
+        setSyncStatus("synced");
+        if (newExternalEdit && receipt.externalAssistant) {
+          const before = TimelineSchema.parse(receipt.beforeTimeline);
+          setHistory((history) => [...history.slice(-29), before]);
+          setFuture([]);
+          startEditFollow(parsed.data, activeDiskProjectId, mepFollowSteps(receipt, parsed.data, []),
+            receipt.externalAssistant.name);
         }
+        void refreshAuditReceipts();
+        void refreshSnapshots();
       } catch {
-        // ignore
+        // The next poll can retry reading saved edits.
       } finally {
         polling = false;
       }
-    }, 1800);
+    }, 1300);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [headlessRender, refreshSnapshots]);
+  }, [activeDiskProjectId, headlessRender, refreshAuditReceipts, refreshSnapshots, startEditFollow]);
 
   // Responsive stage sizing preserving exact aspect ratio
   useEffect(() => {
@@ -951,9 +961,21 @@ export function MotionStudio() {
           }
           setSyncStatus("saving");
           try {
+            const previous = savedTimelineRef.current;
+            let tag: string | undefined;
+            if (previous && getDesktopBridge()) {
+              const current = await readVersionResponse(await fetch("/__motion/timeline", { cache: "no-store" }),
+                SavedVersionTimelineSchema, "无法读取要保存的工程。");
+              if (JSON.stringify(current.timeline) !== JSON.stringify(TimelineSchema.parse(previous))) {
+                pendingSaveRef.current = null;
+                setTimelineEditError("工程已由其他编辑更新。请在同步后重新执行刚才的操作。");
+                continue;
+              }
+              tag = current.tag;
+            }
             const res = await fetch("/__motion/timeline", {
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: { "Content-Type": "application/json", ...(tag ? { "If-Match": tag } : {}) },
               body: JSON.stringify({ timeline: item.timeline, reason: item.reason }),
             });
             if (res.ok) {
@@ -973,6 +995,11 @@ export function MotionStudio() {
               }
               setSyncStatus("synced");
               void refreshSnapshots();
+              continue;
+            }
+            if (res.status === 409) {
+              pendingSaveRef.current = null;
+              setTimelineEditError("工程已由其他编辑更新。请在同步后重新执行刚才的操作。");
               continue;
             }
           } catch {
@@ -4299,6 +4326,7 @@ export function MotionStudio() {
 
             {/* Right Inspector: Docked AI Chat + Properties + QC & Versions (F01) */}
             <MotionInspector
+              projectId={activeDiskProjectId}
               timeline={timeline}
               revision={revision}
               selectedClip={selectedClip}
@@ -4390,7 +4418,7 @@ export function MotionStudio() {
             canRedo={future.length > 0}
             editFollow={editFollow && {
               step: editFollow.steps[editFollow.index], index: editFollow.index,
-              count: editFollow.steps.length, active: editFollow.active,
+              count: editFollow.steps.length, active: editFollow.active, source: editFollow.source,
               onStop: stopEditFollow, onReplay: replayEditFollow,
             }}
             onSeek={(sec) => {

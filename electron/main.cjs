@@ -953,6 +953,7 @@ async function openWindow() {
     };
     service = await startServer({
       port: 0,
+      localMotionAssistant: true,
       directory: path.join(app.getPath("userData"), "workspace"),
       uiDir: path.join(__dirname, "../dist/ui"),
       cipher,

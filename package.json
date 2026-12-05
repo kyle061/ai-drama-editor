@@ -35,7 +35,6 @@
     "motion:sfx": "node scripts/generate_sfx.mjs",
     "motion:frames": "node scripts/render_frames.mjs",
     "motion:render": "node scripts/render_video.mjs",
-    "motion:mcp": "node scripts/mcp_motion_server.mjs",
     "motion:partial": "node scripts/partial_render.mjs plan",
     "motion:qc": "node scripts/qc_verify.mjs"
   },

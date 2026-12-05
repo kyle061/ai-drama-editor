@@ -110,6 +110,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     index: number;
     count: number;
     active: boolean;
+    source?: string;
     onStop: () => void;
     onReplay: () => void;
   };
@@ -828,6 +829,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
         <div className="mep-follow-bar" data-active={editFollow.active}
           style={{ "--mep-follow-color": editFollow.step.color } as CSSProperties}>
           <div className="mep-follow-copy" role="status">
+            {editFollow.source && <span className="mep-follow-description" title={editFollow.source}>{editFollow.source}</span>}
             <span className="mep-follow-kind">{editFollow.step.label}</span>
             <span className="mono">{editFollow.index + 1}/{editFollow.count}</span>
             {editFollow.step.atSec !== undefined && <span className="mono">{formatSec(editFollow.step.atSec)}</span>}

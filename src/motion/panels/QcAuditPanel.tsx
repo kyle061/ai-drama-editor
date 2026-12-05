@@ -192,7 +192,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
               <li key={r.id} className="qc-receipt-item">
                 <div className="qc-receipt-head">
                   <span className="qc-rev-pill mono">r{r.revision}</span>
-                  <span className="qc-role-pill">{r.agentRole}</span>
+                  <span className="qc-role-pill">{r.externalAssistant?.name ?? r.agentRole}</span>
                   <span className="mono qc-dur-diff">
                     {r.durationBeforeSec.toFixed(1)}s→{r.durationAfterSec.toFixed(1)}s
                   </span>
@@ -216,7 +216,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     <button type="button" className="button subtle small" onClick={async () => {
                       const text = [
                         `ClipForge · ${r.beforeTimeline.title}`,
-                        `r${r.baseRevision} → r${r.revision} · ${r.agentRole} · ${r.createdAt}`,
+                        `r${r.baseRevision} → r${r.revision} · ${r.externalAssistant?.name ?? r.agentRole} · ${r.createdAt}`,
                         r.reason,
                         ...r.changes.map((change) => {
                           const time = change.atSec === undefined ? "" : `${change.atSec.toFixed(2)} 秒 · `;
