@@ -74,17 +74,37 @@ export async function verifyLibraryTabsPackage(context, source) {
     await drop(text, overlayLane, 1);
     await until(async () => (await current()).timeline.canvasOverlays?.length === 1, "没有添加文本图层");
     await tab("贴纸");
+    const stickerSearch = await until(() => pane().querySelector('[aria-label="搜索贴纸"]'), "找不到贴纸搜索");
+    const categories = () => pane().querySelector('[aria-label="贴纸分类"]');
+    await click(() => button(categories(), "庆祝"), "找不到庆祝贴纸分类");
+    input(stickerSearch, "爱心");
+    await until(() => pane().querySelector('[aria-label="添加爱心"]') && !pane().querySelector('[aria-label="添加彩带"]'),
+      "庆祝贴纸没有按关键词筛选");
+    await click(() => button(categories(), "科技"), "找不到科技贴纸分类");
+    input(stickerSearch, "");
     const sticker = await until(() => pane().querySelector('[aria-label="添加勾选贴纸"]'), "找不到可拖动的贴纸");
     await drop(sticker, overlayLane, 2);
-    const overlays = await until(async () => {
+    const placedOverlays = await until(async () => {
       const saved = await current();
       return saved.timeline.canvasOverlays?.length === 2 && saved;
     }, "没有添加贴纸");
-    if (overlays.timeline.canvasOverlays.some((item, index) =>
+    if (placedOverlays.timeline.canvasOverlays.some((item, index) =>
       item.type !== ["text", "sticker"][index] || Math.abs(item.start - (index + 1)) > 0.04)) {
       throw new Error("文本和贴纸没有按拖放位置入轨");
     }
     await until(() => document.querySelector(".motion-stage-frame")?.textContent.includes("✓"), "贴纸未在监看画面显示");
+    await click(() => button(document.querySelector(".motion-inspector"), "属性"), "找不到图层属性入口");
+    for (const [label, value] of [["入场动画", "slide-up"], ["退场动画", "fade"]]) {
+      const select = await until(() => [...document.querySelectorAll('[aria-label="画布图层属性"] label')]
+        .find((item) => item.firstChild?.textContent.trim() === label)?.querySelector("select"), `缺少${label}选择`);
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(async () => Object.values((await current()).timeline.canvasOverlays[1].animationPhases ?? {}).includes(value),
+        `没有保存${label}`);
+    }
+    const overlays = await current();
+    const { entrance, exit, loop } = overlays.timeline.canvasOverlays[1].animationPhases;
+    if (entrance !== "slide-up" || exit !== "fade" || loop !== "breathe") throw new Error("图层动画阶段不能组合");
     await tab("音效");
     const effect = await until(() => [...pane().querySelectorAll(".sound-effect-card")]
       .find((item) => item.textContent.includes("清脆提示")), "找不到独立音效卡片");
@@ -132,10 +152,10 @@ export async function verifyLibraryTabsPackage(context, source) {
       "找不到原工程");
     await until(async () => (await current()).tag === source.tag && !home(), "原工程没有保留");
     return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true,
-      duckingFromClip: true, loudnessFromMenu: true, undo: true, lock: true };
+      duckingFromClip: true, loudnessFromMenu: true, stickerSearch: true, overlayPhases: true, undo: true, lock: true };
   }, source);
   assert.deepEqual(result, { names: ["素材", "音频", "音效", "贴纸", "文本"], tools: ["模板", "动效", "字幕"],
     mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, duckingFromClip: true,
-    loudnessFromMenu: true, undo: true, lock: true });
+    loudnessFromMenu: true, stickerSearch: true, overlayPhases: true, undo: true, lock: true });
   return result;
 }

@@ -1180,6 +1180,7 @@ function blankOverlay(overlay: CanvasOverlay, index: number): CanvasOverlay {
     y: overlay.y,
     scale: overlay.scale,
     animation: overlay.animation,
+    animationPhases: overlay.animationPhases,
     animationInSec: overlay.animationInSec,
     animationDurationSec: overlay.animationDurationSec,
     text: overlay.type === "image" ? "替换图片" : "替换图层文字",

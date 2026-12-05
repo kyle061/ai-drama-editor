@@ -304,6 +304,11 @@ export const CanvasOverlaySchema = z.object({
   y: z.number().finite().min(0).max(100).default(22),
   scale: z.number().finite().min(0.3).max(3).default(1),
   animation: z.enum(["entrance", "hold", "exit", "loop"]).default("entrance"),
+  animationPhases: z.object({
+    entrance: z.enum(["none", "pop", "slide-up"]),
+    exit: z.enum(["none", "fade"]),
+    loop: z.enum(["none", "breathe"]),
+  }).optional(),
   animationInSec: z.number().finite().optional(),
   animationDurationSec: z.number().finite().positive().optional(),
   text: z.string().max(160).default("自由标题图层"),

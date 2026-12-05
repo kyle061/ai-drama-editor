@@ -1,4 +1,4 @@
-import { canvasOverlayClock } from "../shared/canvasOverlayClock.js";
+import { canvasOverlayFrame } from "../shared/canvasOverlayClock.js";
 import { evaluateCustomMotionLayer } from "../shared/customMotionLayer.js";
 import type { MediaClip, MotionTimeline } from "./schema.js";
 import { activeCaptionWord, captionWordSpans } from "./captionWords.js";
@@ -125,7 +125,7 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
     const { start, end, imageSrc, code, animationInSec, animationDurationSec, ...style } = item;
     overlayKeys.push([
       style, digest,
-      custom?.value ?? (item.animation === "hold" ? null : canvasOverlayClock(item, time)),
+      custom?.value ?? canvasOverlayFrame(item, time),
     ]);
   }
   const spans = timeline.followCaptionWords && subtitle ? captionWordSpans(subtitle) : [];

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { CanvasOverlayEdit } from "../canvasOverlayActions";
 import { MIN_CLIP_DURATION_SEC, type CanvasOverlay } from "../schema";
+import { canvasAnimationPhases } from "../../shared/canvasOverlayClock";
 import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
 import { CustomMotionCodeEditor, type CustomMotionDraft } from "./CustomMotionCodeEditor";
 
@@ -105,6 +106,7 @@ export function CanvasOverlayProperties({
   const name = overlay.label || overlay.text || "画布图层";
   const availableImages = images.filter((asset) => asset.kind === "image" && !asset.missing);
   const imageSrc = availableImages.some((asset) => asset.src === overlay.imageSrc) ? overlay.imageSrc : "";
+  const phases = canvasAnimationPhases(overlay);
   return (
     <section className="property-group" aria-label="画布图层属性">
       <h3>{name}</h3>
@@ -147,16 +149,33 @@ export function CanvasOverlayProperties({
           <input value={overlay.text} maxLength={160} onChange={(event) => onUpdate(overlay.id, { text: event.target.value })} />
         </label>
         {(overlay.type !== "customCode" || !overlay.code?.trim()) && (
-          <label className="motion-field">
-            <span>动画</span>
-            <select value={overlay.animation}
-              onChange={(event) => onUpdate(overlay.id, { animation: event.target.value as CanvasOverlay["animation"] })}>
-              <option value="entrance">入场</option>
-              <option value="hold">常驻</option>
-              <option value="exit">退场</option>
-              <option value="loop">循环呼吸</option>
-            </select>
-          </label>
+          <div className="property-grid">
+            <label>入场动画
+              <select value={phases.entrance} onChange={(event) => onUpdate(overlay.id, { animationPhases: {
+                ...phases, entrance: event.target.value as typeof phases.entrance,
+              } })}>
+                <option value="none">无</option>
+                <option value="pop">弹出</option>
+                <option value="slide-up">向上滑入</option>
+              </select>
+            </label>
+            <label>退场动画
+              <select value={phases.exit} onChange={(event) => onUpdate(overlay.id, { animationPhases: {
+                ...phases, exit: event.target.value as typeof phases.exit,
+              } })}>
+                <option value="none">无</option>
+                <option value="fade">渐隐</option>
+              </select>
+            </label>
+            <label>循环动画
+              <select value={phases.loop} onChange={(event) => onUpdate(overlay.id, { animationPhases: {
+                ...phases, loop: event.target.value as typeof phases.loop,
+              } })}>
+                <option value="none">无</option>
+                <option value="breathe">呼吸</option>
+              </select>
+            </label>
+          </div>
         )}
         {overlay.type === "customCode" && (
           <CustomMotionCodeEditor key={overlay.code ?? ""} id={overlay.id} value={overlay.code ?? ""}

@@ -12,7 +12,7 @@ import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
-import { canvasOverlayClock } from "../../shared/canvasOverlayClock";
+import { canvasOverlayFrame } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
 type CaptionPosition = { x: number; y: number };
@@ -489,9 +489,6 @@ export const MotionStage = React.memo(function MotionStage({
       {activeOverlays.map((overlay) => {
           const ov = overlayDrag?.id === overlay.id
             ? { ...overlay, ...overlayDrag.patch } : overlay;
-          const { time: localT, duration: dur } = canvasOverlayClock(ov, currentTimeSec);
-          const progress = localT / dur;
-
           let x = ov.x;
           let y = ov.y;
           let scale = ov.scale;
@@ -508,17 +505,7 @@ export const MotionStage = React.memo(function MotionStage({
               text = "动效代码需要修正";
             }
           } else {
-            if (ov.animation === "entrance") {
-              const p = Math.min(1, localT / Math.min(0.45, dur * 0.4));
-              opacity = p;
-              scale = ov.scale * (0.85 + 0.15 * p);
-            } else if (ov.animation === "exit") {
-              const rem = Math.max(0, dur - localT);
-              const p = Math.min(1, rem / Math.min(0.45, dur * 0.4));
-              opacity = p;
-            } else if (ov.animation === "loop") {
-              scale = ov.scale * (1 + Math.sin(progress * Math.PI * 4) * 0.05);
-            }
+            ({ y, scale, opacity } = canvasOverlayFrame(ov, currentTimeSec));
           }
 
           const selected = selectedOverlayId === ov.id;

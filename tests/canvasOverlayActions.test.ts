@@ -3,7 +3,7 @@ import { applyCanvasOverlayEdit } from "../src/motion/canvasOverlayActions";
 import { packTimelineLanes } from "../src/motion/timelineLanes";
 import { TimelineSchema, validateTimeline } from "../src/motion/schema";
 import { closeGapInTimeline, computeTimelineDurationSec } from "../src/motion/timelineActions";
-import { canvasOverlayClock } from "../src/shared/canvasOverlayClock";
+import { canvasOverlayClock, canvasOverlayFrame } from "../src/shared/canvasOverlayClock";
 import { computeMeasuredPauseCut } from "../src/shared/motionRoughCut";
 import { previewMepBatch } from "../src/shared/mepProtocol";
 
@@ -38,6 +38,20 @@ test("crop and split expose the original animation clock at the corresponding fr
   expect(canvasOverlayClock(left, 47 / 24)).toEqual(canvasOverlayClock(original, 47 / 24));
   expect(split.timeline.mediaTrack).toBe(timeline.mediaTrack);
   expect(split.timeline.audioTracks).toBe(timeline.audioTracks);
+});
+
+test("slide, breathe and fade share the same animation across a split", () => {
+  const timeline = fixture();
+  const overlay = timeline.canvasOverlays![1];
+  overlay.animationPhases = { entrance: "slide-up", exit: "fade", loop: "breathe" };
+  const original = canvasOverlayFrame(overlay, 1.2);
+  expect(original.y).toBeGreaterThan(overlay.y);
+  expect(original.opacity).toBeLessThan(1);
+  expect(original.scale).toBeGreaterThan(overlay.scale);
+  const result = applyCanvasOverlayEdit(timeline, overlay, { type: "split", time: 1.75, newId: "tail" })!;
+  const tail = result.timeline.canvasOverlays!.find(({ id }) => id === "tail")!;
+  expect(canvasOverlayFrame(tail, 1.75)).toEqual(canvasOverlayFrame(overlay, 1.75));
+  expect(canvasOverlayFrame(tail, 2.4).opacity).toBeCloseTo(.1 / .45);
 });
 
 test("moves layered clips independently and guards stale ranges and track locks", () => {
