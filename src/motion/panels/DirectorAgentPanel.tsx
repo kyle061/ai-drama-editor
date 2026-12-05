@@ -341,25 +341,37 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }]);
         return;
       }
-      const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板|用素材(?:库)?(?:里)?的口播[，,\s]*按这套(?:口播)?模板(?:做成我的视频|生成口播成片))(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
+      const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板|用素材(?:库)?(?:里|中)?的\s*(?<asset>.+?)[，,\s]*按(?:着)?(?:(?:这|当前)套|它的?)?(?:口播)?模板(?:做成我的视频|生成口播成片))(?<export>并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
       const exportOnly = /^(?:请\s*)?导出(?:口播成片|当前(?:视频|成片)|这条(?:视频|成片)?)(?:\s*MP4)?[。！!]?$/.test(text);
       if ((talkingHead && onCreateTalkingHead) || exportOnly) {
         if (scope !== "whole") throw new Error("口播成片需要整条视频，请切换范围后发送。");
         let result: TalkingHeadSummary | undefined;
+        let source = librarySource;
         if (talkingHead && onCreateTalkingHead) {
-          if (!timeline.mediaTrack.length && !librarySource) {
+          const requested = talkingHead.groups?.asset?.trim();
+          if (requested && requested !== "口播") {
+            if (timeline.mediaTrack.length) throw new Error("画面轨已有素材，可发送「生成口播成片」处理当前时间线。");
+            const normalize = (name: string) => name.normalize("NFKC").trim().toLowerCase();
+            const name = normalize(requested.replace(/^[「『“"'《]|[」』”"'》]$/g, ""));
+            const exact = librarySpeech.filter((asset) => normalize(asset.name) === name);
+            const matches = exact.length ? exact : librarySpeech.filter((asset) => normalize(asset.name.replace(/\.[^.]+$/, "")) === name);
+            if (matches.length > 1) throw new Error(`「${name}」匹配多条有声视频，请在「口播素材」中选择，或在指令里写上完整文件名。`);
+            if (!matches.length) throw new Error(`素材库中找不到名为「${name}」的可用有声视频。`);
+            source = matches[0];
+          }
+          if (!timeline.mediaTrack.length && !source) {
             throw new Error(librarySpeech.length ? "请在「口播素材」中选一条视频。" : "请先向素材库导入一条有声口播视频。");
           }
           setStage("transcribing");
-          result = await onCreateTalkingHead(librarySource?.id);
+          result = await onCreateTalkingHead(source?.id);
         }
-        const delivery = exportOnly || talkingHead?.[1] ? await deliverTalkingHead(result?.exportTarget) : undefined;
+        const delivery = exportOnly || talkingHead?.groups?.export ? await deliverTalkingHead(result?.exportTarget) : undefined;
         setPromptInput("");
         setMessages((prev) => [...prev.slice(-14), userMsg, {
           id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
           source: result?.asrUsed ? "在线模型" : "本地规则",
           text: !result ? "导出已保存的工程版本。" : result.changed
-            ? `口播成片已保存。更新 ${result.captions} 条字幕，添加 ${result.effects} 个动效，可一次撤销。`
+            ? `口播成片已保存。${source ? `素材为「${source.name}」。` : ""}更新 ${result.captions} 条字幕，添加 ${result.effects} 个动效，可一次撤销。`
             : "字幕和口播动效已就绪，工程无需重复修改。",
           delivery,
         }]);
