@@ -1,6 +1,7 @@
 package motion
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -189,11 +190,13 @@ func (s *Store) SaveProjectTimeline(projectID string, rawTimeline json.RawMessag
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	pretty, err := json.MarshalIndent(json.RawMessage(rawTimeline), "", "  ")
-	if err != nil {
+	// Timeline tags hash the persisted bytes, including strings in frame(t) code.
+	var formatted bytes.Buffer
+	if err := json.Indent(&formatted, bytes.TrimSpace(rawTimeline), "", "  "); err != nil {
 		return ProjectMeta{}, err
 	}
-	pretty = append(pretty, '\n')
+	formatted.WriteByte('\n')
+	pretty := formatted.Bytes()
 
 	projFile := filepath.Join(s.projectsDir, filepath.Base(projectID), "timeline.json")
 	if err := writeFileAtomic(projFile, pretty); err != nil {

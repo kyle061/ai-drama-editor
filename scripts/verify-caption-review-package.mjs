@@ -1,79 +1,41 @@
 import assert from "node:assert/strict";
-import fs from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
+import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyCaptionReviewPackage({ base, log, ffmpeg }) {
-  const deadline = Date.now() + 15000;
-  let target;
-  while (!target && Date.now() < deadline) {
-    const output = await fs.readFile(log, "utf8");
-    const port = output.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
-    if (port) {
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
-      target = targets.find((entry) => entry.type === "page" && entry.url.startsWith(base + "/"));
-    }
-    if (!target) await delay(200);
+  const result = await evaluateInstalledWorkbench({ base, log }, reviewCaptionFixture);
+  assert.equal(result?.ok, true, "Packaged inspection did not complete");
+  assert.deepEqual(result.quality.captionReview, { requested: 2, captured: 2, scanned: 2 });
+  const collisions = result.quality.findings.filter((finding) => finding.code === "caption_text_overlap");
+  assert.deepEqual(collisions.map((finding) => finding.startMs), [500], "Wrong caption collision time");
+  assert.equal(result.tagUnchanged, true, "Caption review modified the editable project");
+  assert.deepEqual(result.mixBefore, { startMs: 5500, endMs: 7000, gainDb: -12 });
+  assert.equal(result.mixWarningsAfter, 0, "Range mix output remains imbalanced");
+  assert.equal(result.audioEditOnly, true, "Audio repair modified existing tracks or picture");
+  assert(Math.abs(result.opening.endMs - 4000) < 100, "Quiet opening was not located");
+  assert.equal(result.opening.savedEndMs, result.opening.endMs);
+  assert.equal(result.opening.quietWarningsAfter, 0, "Repaired opening is still silent");
+  assert.equal(result.opening.rejectedStale, true);
+  assert.equal(result.opening.rejectedLocked, true);
+  assert.equal(result.opening.restored, true, "Combined repair did not undo in one step");
+  const { portrait } = result;
+  assert(portrait.ok && portrait.quality.decodable, "4:5 export did not decode");
+  assert.deepEqual([portrait.quality.width, portrait.quality.height, portrait.quality.hasAudio], [720, 900, false]);
+  assert.equal(portrait.quality.findings.some(({ code }) => code === "audio_missing"), false);
+  assert.equal(result.portraitTagUnchanged, true, "Export options changed the source project");
+  const rgb = execFileSync(ffmpeg, [
+    "-v", "error", "-ss", "0.5", "-i", portrait.outputPath, "-frames:v", "1",
+    "-vf", "crop=720:160:0:720", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
+  ]);
+  assert(rgb.length === 720 * 160 * 3 && rgb[2] > rgb[0] + 25, "Blurred picture padding is missing");
+  for (let i = 0; i < rgb.length; i += 3) {
+    assert(rgb[i] < 200 || rgb[i + 1] < 200 || rgb[i + 2] < 200, "White subtitle text remained in the silent export");
   }
-  assert(target?.webSocketDebuggerUrl, "Installed workbench render target is unavailable");
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
-  try {
-    const result = await new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error("Installed caption review timed out")), 90000);
-      const finish = (fn, value) => {
-        clearTimeout(timeout);
-        fn(value);
-      };
-      socket.addEventListener("error", () => finish(reject, new Error("Installed workbench debug socket failed")), { once: true });
-      socket.addEventListener("open", () => socket.send(JSON.stringify({
-        id: 1, method: "Runtime.evaluate", params: {
-          expression: `(${reviewCaptionFixture.toString()})()`,
-          awaitPromise: true, returnByValue: true,
-        },
-      })), { once: true });
-      socket.addEventListener("message", (event) => {
-        const data = JSON.parse(event.data);
-        if (data.id !== 1) return;
-        const error = data.error?.message ?? data.result?.exceptionDetails?.exception?.description;
-        if (error) finish(reject, new Error(error));
-        else finish(resolve, data.result?.result?.value);
-      });
-    });
-    assert.equal(result?.ok, true, "Packaged inspection did not complete");
-    assert.deepEqual(result.quality.captionReview, { requested: 2, captured: 2, scanned: 2 });
-    const collisions = result.quality.findings.filter((finding) => finding.code === "caption_text_overlap");
-    assert.deepEqual(collisions.map((finding) => finding.startMs), [500], "Wrong caption collision time");
-    assert.equal(result.tagUnchanged, true, "Caption review modified the editable project");
-    assert.deepEqual(result.mixBefore, { startMs: 5500, endMs: 7000, gainDb: -12 });
-    assert.equal(result.mixWarningsAfter, 0, "Range mix output remains imbalanced");
-    assert.equal(result.audioEditOnly, true, "Audio repair modified existing tracks or picture");
-    assert(Math.abs(result.opening.endMs - 4000) < 100, "Quiet opening was not located");
-    assert.equal(result.opening.savedEndMs, result.opening.endMs);
-    assert.equal(result.opening.quietWarningsAfter, 0, "Repaired opening is still silent");
-    assert.equal(result.opening.rejectedStale, true);
-    assert.equal(result.opening.rejectedLocked, true);
-    assert.equal(result.opening.restored, true, "Combined repair did not undo in one step");
-    const { portrait } = result;
-    assert(portrait.ok && portrait.quality.decodable, "4:5 export did not decode");
-    assert.deepEqual([portrait.quality.width, portrait.quality.height, portrait.quality.hasAudio], [720, 900, false]);
-    assert.equal(portrait.quality.findings.some(({ code }) => code === "audio_missing"), false);
-    assert.equal(result.portraitTagUnchanged, true, "Export options changed the source project");
-    const rgb = execFileSync(ffmpeg, [
-      "-v", "error", "-ss", "0.5", "-i", portrait.outputPath, "-frames:v", "1",
-      "-vf", "crop=720:160:0:720", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
-    ]);
-    assert(rgb.length === 720 * 160 * 3 && rgb[2] > rgb[0] + 25, "Blurred picture padding is missing");
-    for (let i = 0; i < rgb.length; i += 3) {
-      assert(rgb[i] < 200 || rgb[i + 1] < 200 || rgb[i + 2] < 200, "White subtitle text remained in the silent export");
-    }
-    return {
-      scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true,
-      mixBefore: result.mixBefore, mixWarningsAfter: 0, opening: result.opening,
-      portrait: { width: 720, height: 900, silent: true, blurredPadding: true, subtitleBurnIn: false },
-    };
-  } finally {
-    socket.close();
-  }
+  return {
+    scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true,
+    mixBefore: result.mixBefore, mixWarningsAfter: 0, opening: result.opening,
+    portrait: { width: 720, height: 900, silent: true, blurredPadding: true, subtitleBurnIn: false },
+  };
 }
 
 async function reviewCaptionFixture() {

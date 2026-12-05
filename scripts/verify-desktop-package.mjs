@@ -22,6 +22,7 @@ import { verifyEditorConversationPackage } from "./verify-editor-conversation-pa
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
+import { verifyProjectPackage } from "./verify-project-package.mjs";
 import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
 import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
 
@@ -437,6 +438,7 @@ try {
     readOnlyFolderRecovery: restored.linked.length,
     localCoverFrameSamples: coverFrames.sampled,
     motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
+    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg }),
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,
