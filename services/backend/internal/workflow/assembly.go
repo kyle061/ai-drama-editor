@@ -36,6 +36,7 @@ type AssemblyOptions struct {
 	articleTechTitle   *string
 	articleTechFlow    *string
 	articleVoiceTiming *editor.ArticleVoiceTiming
+	articleMusic       bool
 }
 type AssemblySelection struct {
 	SegmentID  string `json:"segmentId"`
@@ -291,23 +292,39 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 		if err := verifyArticleVoiceCopy(p, req.VoiceCopyID, *options.articleVoice); err != nil {
 			return editor.CommandResult{}, err
 		}
+		if options.articleMusic {
+			return editor.CommandResult{}, verifyArticleMusic(ctx, p, req.VoiceCopyID, total)
+		}
 		return editor.CommandResult{}, ctx.Err()
 	}
 	initial := editor.CommandResult{Project: p, Operations: []editor.AtomicRecord{}}
 	voiceAssetID := options.VoiceAssetID
-	keepVoice := false
+	keepCopies := false
 	if options.articleVoice != nil {
 		voice, file, err := e.importArticleVoice(ctx, p, req.VoiceCopyID, *options.articleVoice)
 		if err != nil {
 			return editor.CommandResult{}, err
 		}
 		defer func() {
-			if !keepVoice {
+			if !keepCopies {
 				_ = os.Remove(file)
 			}
 		}()
 		initial = editor.CommandResult{Project: voice.Project, Operations: voice.Operations}
 		voiceAssetID = voice.Project.Assets[len(voice.Project.Assets)-1].ID
+	}
+	if options.articleMusic {
+		music, file, err := e.importArticleMusic(ctx, initial.Project, req.VoiceCopyID, total)
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+		defer func() {
+			if !keepCopies {
+				_ = os.Remove(file)
+			}
+		}()
+		initial.Project = music.Project
+		initial.Operations = append(initial.Operations, music.Operations...)
 	}
 	commands := []editor.Command{}
 	hasVoiceCues := false
@@ -423,7 +440,7 @@ func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req Assembl
 	if err := ctx.Err(); err != nil {
 		return editor.CommandResult{}, err
 	}
-	keepVoice = true
+	keepCopies = true
 	return result, nil
 }
 

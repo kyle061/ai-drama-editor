@@ -612,7 +612,9 @@ export class OperationService {
         return applyAction(engine, store, draft, action, body, voiceCopyId, automaticArticle);
       },
       voiceCopyId
-        ? [path.join(p.directory, "imports", voiceCopyId + ".wav")]
+        ? [".wav", ".music.wav"].map((suffix) =>
+            path.join(p.directory, "imports", voiceCopyId + suffix),
+          )
         : [],
     );
   }

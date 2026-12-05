@@ -162,16 +162,20 @@ function removeCue(project: Project, cue: Cue, impact: Impact): void {
   }
 }
 
+function sameLane(a: Clip, b: Clip): boolean {
+  return a.track === b.track && (a.audioLayer ?? 0) === (b.audioLayer ?? 0);
+}
+
 function shiftFollowers(
   project: Project,
-  track: Clip["track"],
+  clip: Clip,
   atMs: number,
   deltaMs: number,
   exceptId?: string,
 ): void {
   if (deltaMs === 0) return;
   for (const other of project.clips) {
-    if (other.id === exceptId || other.track !== track) continue;
+    if (other.id === exceptId || !sameLane(other, clip)) continue;
     if (other.timelineInMs >= atMs - 0.5) {
       if (other.locked)
         throw new AppError(
@@ -215,13 +219,13 @@ function addClip(
   const next = structuredClone(clip);
   if (next.timelineInMs < 0) {
     next.timelineInMs = project.clips
-      .filter((item) => item.track === next.track)
+      .filter((item) => sameLane(item, next))
       .reduce(
         (end, item) => Math.max(end, item.timelineInMs + clipDurationMs(item)),
         0,
       );
   }
-  if (ripple) shiftFollowers(project, next.track, next.timelineInMs, duration);
+  if (ripple) shiftFollowers(project, next, next.timelineInMs, duration);
   project.clips.push(next);
   impact.createdIds.push(next.id);
 }
@@ -339,7 +343,7 @@ function trimClip(
   if (command.ripple !== false)
     shiftFollowers(
       project,
-      clip.track,
+      clip,
       clip.timelineInMs + oldDuration,
       newDuration - oldDuration,
       clip.id,
@@ -360,18 +364,18 @@ function moveClip(
   const duration = clipDurationMs(clip);
   const oldStart = clip.timelineInMs;
   project.clips = project.clips.filter((item) => item.id !== clip.id);
-  shiftFollowers(project, clip.track, oldStart + duration, -duration);
+  shiftFollowers(project, clip, oldStart + duration, -duration);
   const target = Math.max(0, command.timelineInMs);
   if (
     project.clips.some(
       (c) =>
-        c.track === clip.track &&
+        sameLane(c, clip) &&
         target > c.timelineInMs &&
         target < c.timelineInMs + clipDurationMs(c),
     )
   )
     throw new AppError("overlap", "请将片段移动到片段边界或空白位置");
-  shiftFollowers(project, clip.track, target, duration);
+  shiftFollowers(project, clip, target, duration);
   clip.timelineInMs = target;
   project.clips.push(clip);
 }
@@ -392,7 +396,7 @@ function deleteClip(
   for (const cue of [...linkedCues(project, clip.id)])
     removeCue(project, cue, impact);
   project.clips = project.clips.filter((item) => item.id !== clip.id);
-  if (ripple) shiftFollowers(project, clip.track, start + duration, -duration);
+  if (ripple) shiftFollowers(project, clip, start + duration, -duration);
   impact.notes.push(
     `删除片段 ${clip.id}${ripple ? "，后续片段已前移" : "，保留空隙"}`,
   );

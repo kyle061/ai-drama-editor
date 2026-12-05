@@ -51,6 +51,7 @@ type Clip struct {
 	AssetID              string      `json:"assetId"`
 	Track                string      `json:"track"`
 	VideoLayer           int         `json:"videoLayer,omitempty"`
+	AudioLayer           int         `json:"audioLayer,omitempty"`
 	Box                  *VideoBox   `json:"box,omitempty"`
 	TimelineInMS         float64     `json:"timelineInMs"`
 	SourceInMS           float64     `json:"sourceInMs"`
@@ -69,6 +70,13 @@ type Clip struct {
 }
 
 func (c Clip) Duration() float64 { return c.SourceOutMS - c.SourceInMS }
+
+func (c Clip) layer() int {
+	if c.Track == "audio" {
+		return c.AudioLayer
+	}
+	return c.VideoLayer
+}
 
 type Cue struct {
 	ID          string          `json:"id"`

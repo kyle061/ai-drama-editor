@@ -168,6 +168,7 @@ export function ProductionPage({
   const autoDeliver = articleFlow && template.version >= 2;
   const matchImages = articleFlow && template.version === 3;
   const useSourceNarration = articleFlow && (draft.sourceNarration ?? knowledgeMode);
+  const useBackgroundMusic = autoDeliver && (draft.backgroundMusic ?? knowledgeMode);
   const imagesReady = project?.assets.some(
     (asset) => asset.kind === "image" && asset.status === "ready",
   );
@@ -349,6 +350,7 @@ export function ProductionPage({
                       asrProviderId: selectedASR,
                       language: productionLanguage.trim().toLowerCase(),
                       ...(useSourceNarration ? { sourceNarration: true } : {}),
+                      ...(useBackgroundMusic ? { backgroundMusic: true } : {}),
                       ...(autoDeliver && openingEffect === "tech-line"
                         ? { techTitle: true }
                         : {}),
@@ -566,6 +568,13 @@ export function ProductionPage({
                 <input type="checkbox" checked={useSourceNarration} disabled={busy}
                   onChange={(e) => setDraft(draftKey, { sourceNarration: e.target.checked })} />
                 按原稿配音
+              </label>
+            )}
+            {autoDeliver && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={useBackgroundMusic} disabled={busy}
+                  onChange={(e) => setDraft(draftKey, { backgroundMusic: e.target.checked })} />
+                添加背景音乐
               </label>
             )}
             <label className="grid gap-2 text-sm">
@@ -1046,6 +1055,11 @@ export function ProductionPage({
                 </div>
               )}
               <div className="production-nodes p-5" aria-label="工作流节点">
+                {articleTask?.backgroundMusic && (
+                  <p className="text-xs text-[var(--muted)]">
+                    背景音乐 · 轻柔脉冲 · 独立配乐轨
+                  </p>
+                )}
                 {articleTask?.sourceNarration && task.input.agent && (
                   <details className="tool-disclosure">
                     <summary>已保存的讲解原稿</summary>

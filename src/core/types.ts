@@ -63,6 +63,7 @@ export interface Clip {
   track: "video" | "audio";
   /** 0 is the main picture; 1..3 are composited above it. */
   videoLayer?: number;
+  audioLayer?: number;
   box?: VideoBox;
   timelineInMs: number;
   sourceInMs: number;

@@ -199,6 +199,7 @@ export interface ProductionTask {
         techTitle?: boolean;
         techFlow?: boolean;
         sourceNarration?: boolean;
+        backgroundMusic?: boolean;
         overrides?: Record<string, string>;
       };
       scriptSource?: {

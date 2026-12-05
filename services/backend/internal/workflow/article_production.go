@@ -30,6 +30,7 @@ type ArticleProduction struct {
 	TechTitle       bool              `json:"techTitle,omitempty"`
 	TechFlow        bool              `json:"techFlow,omitempty"`
 	SourceNarration bool              `json:"sourceNarration,omitempty"`
+	BackgroundMusic bool              `json:"backgroundMusic,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
@@ -89,7 +90,7 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		return false
 	}
 	p := s.Production
-	if ((p.TechTitle || p.TechFlow) && !p.AutoDeliver) || (p.TechTitle && p.TechFlow) {
+	if ((p.TechTitle || p.TechFlow || p.BackgroundMusic) && !p.AutoDeliver) || (p.TechTitle && p.TechFlow) {
 		return false
 	}
 	if p.SourceNarration {
@@ -378,6 +379,7 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 		VoiceAssetID: voice.Result.ArtifactID, DurationMS: duration, Shots: shots,
 		articleVoice: &voice.Result, articleMatch: match, articleMatchSHA: matchSHA,
 		articleTechTitle: techTitle, articleTechFlow: techFlow, articleVoiceTiming: voiceTiming,
+		articleMusic: automatic && task.Input.Agent.Production.BackgroundMusic,
 	}, transcript, nil
 }
 

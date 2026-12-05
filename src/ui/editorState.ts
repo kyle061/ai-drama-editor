@@ -26,6 +26,7 @@ export interface ProductionDraft {
   productionLanguage: string;
   openingEffect: "none" | "tech-line" | "tech-flow";
   sourceNarration?: boolean;
+  backgroundMusic?: boolean;
 }
 export const emptyProductionDraft: ProductionDraft = {
   article: "",

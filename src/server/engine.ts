@@ -47,7 +47,9 @@ export const newClip = (p: Project, a: MediaAsset): Clip => ({
   assetId: a.id,
   track: a.kind === "audio" ? "audio" : "video",
   timelineInMs: timelineDurationMs(
-    p.clips.filter((c) => c.track === (a.kind === "audio" ? "audio" : "video")),
+    p.clips.filter((c) =>
+      c.track === (a.kind === "audio" ? "audio" : "video") && !c.audioLayer,
+    ),
   ),
   sourceInMs: 0,
   sourceOutMs: a.durationMs,
@@ -522,19 +524,27 @@ export class Engine {
     const prepare = this.productionAssembler;
     const request = { ...input, voiceCopyId, automatic };
     const mapped = await prepare(p, request);
-    const registration = mapped.operations.find(({ operationType }) => operationType === "registerAsset");
-    let narration: MediaAsset | undefined;
-    if (registration) {
-      const source = voiceCopyId && path.join(p.directory, "imports", voiceCopyId + ".wav");
-      const canonical = source && await fs.realpath(source);
-      narration = mapped.project.assets.find((asset) =>
-        asset.id === registration.targetId && asset.path === canonical && asset.kind === "audio",
-      );
-      if (!narration) throw new AppError("backend", "配音素材登记与已验证的工程副本不一致");
+    const registrations = mapped.operations.filter(
+      ({ operationType }) => operationType === "registerAsset",
+    );
+    const audioFiles = new Set(
+      voiceCopyId ? [voiceCopyId + ".wav", voiceCopyId + ".music.wav"] : [],
+    );
+    const audioAssets: MediaAsset[] = [];
+    for (const { targetId } of registrations) {
+      const asset = mapped.project.assets.find(({ id }) => id === targetId);
+      const file = asset && path.basename(asset.path);
+      if (!asset || asset.kind !== "audio" || !file || !audioFiles.delete(file) ||
+        asset.path !== await fs.realpath(path.join(p.directory, "imports", file))) {
+        throw new AppError("backend", "音频素材登记与已验证的工程副本不一致");
+      }
+      audioAssets.push(asset);
+    }
+    if (audioAssets.length) {
       this.verifyArticleAssembly = () => prepare(p, { ...request, verifyOnly: true });
     }
     this.snapshot(p);
-    if (narration) p.assets.push(narration);
+    p.assets.push(...audioAssets);
     p.clips = mapped.project.clips;
     p.cues = mapped.project.cues;
     this.invalidate(p);
@@ -542,8 +552,8 @@ export class Engine {
       id: nid("history"),
       at: new Date().toISOString(),
       label: "组合分镜画面、配音和字幕",
-      impact: narration
-        ? "一次应用图片画面、原配音及时间戳字幕"
+      impact: audioAssets.length
+        ? "一次保存画面、独立音频与时间戳字幕"
         : "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
       operations: mapped.operations,
     });

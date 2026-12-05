@@ -49,6 +49,8 @@ import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
 import "./timeline-action-motion.css";
 import "./timeline-workspace.css";
+const laneOf = (clip: Clip) =>
+  clip.track === "audio" ? (clip.audioLayer ?? 0) : layerOf(clip);
 const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
 const rulerSteps = [
   0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600,
@@ -203,7 +205,7 @@ export function Timeline(p: Props) {
     ? cueRange(targetCue, targetClip ? [targetClip] : p.project.clips)
     : targetClip && timelineClipRange(targetClip);
   const targetTrack = targetCue ? "subtitle" : targetClip?.track;
-  const targetLayer = targetCue || !targetClip ? 0 : layerOf(targetClip);
+  const targetLayer = targetCue || !targetClip ? 0 : laneOf(targetClip);
   const upcomingMarkers = (p.upcomingOperations || [])
     .slice(0, 2)
     .flatMap((op) => {
@@ -215,7 +217,7 @@ export function Timeline(p: Props) {
           id: op.operationId,
           at,
           track: cue ? "subtitle" : clip?.track,
-          layer: clip && !cue ? layerOf(clip) : 0,
+          layer: clip && !cue ? laneOf(clip) : 0,
         },
       ];
     });
@@ -247,6 +249,10 @@ export function Timeline(p: Props) {
     ...leavingClips.map(({ item }) => layerOf(item)),
     targetTrack === "video" && !p.operationApplied ? targetLayer : 0,
   );
+  const hasMusicLane =
+    p.project.clips.some((clip) => clip.audioLayer === 1) ||
+    leavingClips.some(({ item }) => item.audioLayer === 1) ||
+    (targetTrack === "audio" && targetLayer === 1);
   const canvasEnd = Math.max(
     seconds,
     ((targetRange?.outMs ?? targetAt ?? 0) + 500) / 1000,
@@ -325,7 +331,7 @@ export function Timeline(p: Props) {
         const lane = node.closest<HTMLElement>(".pro-lane");
         const previousLaneTop =
           before && "track" in before
-            ? startLanes.get(`${before.track}-${layerOf(before)}`)
+            ? startLanes.get(`${before.track}-${laneOf(before)}`)
             : undefined;
         const deltaY =
           lane && previousLaneTop !== undefined
@@ -362,7 +368,7 @@ export function Timeline(p: Props) {
         lane.offsetTop,
       ]),
     );
-  }, [maxLayer, width]);
+  }, [maxLayer, hasMusicLane, width]);
   const tick =
     rulerSteps.find((step) => step * pps >= 68) ??
     Math.ceil(68 / (pps * 3600)) * 3600;
@@ -431,10 +437,11 @@ export function Timeline(p: Props) {
       layer: maxLayer - i,
     })),
     { track: "audio" as const, layer: 0 },
+    ...(hasMusicLane ? [{ track: "audio" as const, layer: 1 }] : []),
     { track: "subtitle" as const, layer: 0 },
   ];
   const matches = (c: Clip, track: string, layer: number) =>
-    c.track === track && (track !== "video" || layerOf(c) === layer);
+    c.track === track && laneOf(c) === layer;
   const rangeStyle = (
     range: { inMs: number; outMs: number },
     minWidth: number,
@@ -443,7 +450,7 @@ export function Timeline(p: Props) {
     width: Math.max(minWidth, ((range.outMs - range.inMs) / 1000) * pps),
   });
   const actionOnLane = (track: string, layer: number) =>
-    track === targetTrack && (track !== "video" || layer === targetLayer);
+    track === targetTrack && layer === targetLayer;
   function actionMarker() {
     if (!activeOperation || targetAt === undefined) return null;
     const left = (targetAt / 1000) * pps;
@@ -838,7 +845,7 @@ export function Timeline(p: Props) {
                       {track === "video"
                         ? `V${layer + 1} ${layer ? "叠加" : "主画面"}`
                         : track === "audio"
-                          ? "音频"
+                          ? (layer === 1 ? "配乐" : "音频")
                           : "字幕"}
                     </span>
                   </div>
@@ -847,7 +854,7 @@ export function Timeline(p: Props) {
                       <button
                         aria-label={
                           (locked ? "解锁" : "锁定") +
-                          (track === "video" ? "视频轨" : "音频轨")
+                          (track === "video" ? "视频轨" : layer === 1 ? "配乐轨" : "音频轨")
                         }
                         className={locked ? "active" : ""}
                         title={locked ? "解锁轨道" : "锁定轨道"}
@@ -869,7 +876,7 @@ export function Timeline(p: Props) {
                       <button
                         aria-label={
                           (muted ? "取消静音" : "静音") +
-                          (track === "video" ? "视频轨" : "音频轨")
+                          (track === "video" ? "视频轨" : layer === 1 ? "配乐轨" : "音频轨")
                         }
                         className={muted ? "active" : ""}
                         title={muted ? "取消轨道静音" : "轨道静音"}
