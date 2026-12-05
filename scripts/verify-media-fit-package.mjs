@@ -140,8 +140,30 @@ export async function verifyMediaFitPackage(context, motion, source) {
       "换图没有刷新监看画面");
     await click('[aria-label="撤销"]:not(:disabled)');
     await until(async () => (await read()).tag === reopened.tag, "换图撤销没有恢复原照片");
+
+    for (const index of [0, 1]) {
+      await selectShot(index);
+      const motion = await until(() => document.querySelector('[aria-label="照片动效"]:not(:disabled)'), "没有照片动效属性");
+      motion.value = "gallery";
+      motion.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(async () => (await read()).timeline.mediaTrack[index].photoMotion === "gallery", "照片动效没有保存");
+    }
+    const gallery = () => document.querySelector(".motion-stage-frame [data-photo-gallery]");
+    await until(() => gallery()?.querySelector('[data-photo-gallery-side="-1"] img'), "监看缺少相邻照片");
+    const photoTransform = () => gallery()?.querySelector("img[data-clipforge-media]")?.parentElement.style.transform;
+    const atStart = photoTransform();
+    const playhead = document.querySelector('[aria-label="播放进度"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(playhead, "1.6");
+    playhead.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => photoTransform() && photoTransform() !== atStart, "画廊没有随播放位置移动");
+    const galleryTag = (await read()).tag;
+    const galleryExport = await desktop.renderProjectMp4({ projectId, timelineTag: galleryTag },
+      { resolution: "original", includeAudio: false });
+    await click('[aria-label="撤销"]:not(:disabled)');
+    await until(async () => !(await read()).timeline.mediaTrack[1].photoMotion, "撤销没有恢复静态照片");
+    await until(() => !gallery(), "撤销后监看仍显示画廊");
     await open(source);
-    return { original, override, coverEdge, overrideCoverEdge, undoRedo: true, reopened: true, locked: true, replacedPhoto: true };
+    return { original, override, galleryExport, coverEdge, overrideCoverEdge, undoRedo: true, reopened: true, locked: true, replacedPhoto: true };
   }, { title, source, projectId: created.project.id, replacement: replacement.url });
 
   const pixel = (file, at) => Array.from(execFileSync(context.ffmpeg, [
@@ -151,14 +173,17 @@ export async function verifyMediaFitPackage(context, motion, source) {
   const bar = (rgb) => rgb.length === 3 && rgb.every((channel) => channel < 16);
   assert(preview.original.ok && preview.original.quality?.decodable, JSON.stringify(preview.original));
   assert(preview.override.ok && preview.override.quality?.decodable, JSON.stringify(preview.override));
+  assert(preview.galleryExport.ok && preview.galleryExport.quality?.decodable, JSON.stringify(preview.galleryExport));
   const edges = [.4, 1.4].map((at) => pixel(preview.original.outputPath, at));
   assert(edges[0][0] > 200 && bar(edges[1]), JSON.stringify(edges));
   const overriddenEdges = [.4, 1.4].map((at) => pixel(preview.override.outputPath, at));
   assert(overriddenEdges.every(bar), JSON.stringify(overriddenEdges));
   assert(preview.coverEdge[0] > 200 && bar(preview.overrideCoverEdge), JSON.stringify([preview.coverEdge, preview.overrideCoverEdge]));
+  const galleryEdge = pixel(preview.galleryExport.outputPath, .4);
+  assert(galleryEdge[0] < 100, JSON.stringify(galleryEdge));
   return {
     preview: "cover → contain", undoRedo: preview.undoRedo, reopened: preview.reopened, locked: preview.locked,
-    replacedPhoto: preview.replacedPhoto,
+    replacedPhoto: preview.replacedPhoto, galleryEdge,
     edges, overriddenEdges, coverEdges: [preview.coverEdge, preview.overrideCoverEdge],
   };
 }

@@ -135,6 +135,26 @@ test("repeated use of the same still only shares frames with the same effective 
   expect(keys[3]).toBe(keys[2]);
 });
 
+test("gallery frames depend on camera time and the displayed neighbor photo", () => {
+  const timeline = TimelineSchema.parse({
+    title: "照片画廊", durationSec: 3,
+    mediaTrack: ["first", "second", "third"].map((src, start) => ({
+      id: src, src, type: "image", start, end: start + 1, photoMotion: "gallery",
+    })),
+  });
+  const digests = new Map(timeline.mediaTrack.map(({ src }) => [src, src]));
+  const key = (time: number) => motionFrameSignature(timeline, time, digests);
+  const first = key(0.2);
+  expect(first).not.toBeNull();
+  expect(first).not.toBe(key(0.6));
+  digests.set("third", "updated");
+  expect(first).toBe(key(0.2));
+  digests.set("second", "updated");
+  expect(first).not.toBe(key(0.2));
+  digests.delete("second");
+  expect(key(0.2)).toBeNull();
+});
+
 test("frame reuse follows actual motion code output and switches at its frame boundary", () => {
   vi.stubGlobal("CSS", { supports: () => true });
   const timeline = TimelineSchema.parse({

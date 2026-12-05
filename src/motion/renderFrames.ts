@@ -19,6 +19,17 @@ export function mediaAspectFit(timeline: MotionTimeline, clip?: MediaClip) {
   return clip?.aspectFitMode ?? timeline.aspectFitMode ?? "cover";
 }
 
+export function photoGalleryFrame(timeline: MotionTimeline, clip: MediaClip | undefined, time: number) {
+  if (clip?.type !== "image" || clip.photoMotion !== "gallery") return undefined;
+  const halfFrame = 0.5 / timeline.fps;
+  const neighbors = timeline.mediaTrack.filter((item) =>
+    item !== clip && item.type === "image" && item.photoMotion === "gallery");
+  const previous = neighbors.find((item) => Math.abs(item.end - clip.start) < halfFrame);
+  const next = neighbors.find((item) => Math.abs(item.start - clip.end) < halfFrame);
+  const phase = Math.min(1, Math.max(0, (time - clip.start) / (clip.end - clip.start)));
+  return { previous, next, phase };
+}
+
 const maxImageBytes = 12 * 1024 * 1024;
 const maxSnapshotBytes = 48 * 1024 * 1024;
 
@@ -105,6 +116,8 @@ function onlyColorValues(value: object): boolean {
 export function motionFrameSignature(timeline: MotionTimeline, time: number, digests: ReadonlyMap<string, string>) {
   const { media, motion, overlays, subtitle } = getMotionFrame(timeline, time, timeline.burnInSubtitles !== false);
   if (media && (media.type === "video" || !digests.has(media.src))) return null;
+  const gallery = photoGalleryFrame(timeline, media, time);
+  if (gallery && [gallery.previous, gallery.next].some((item) => item && !digests.has(item.src))) return null;
   if (motion && !onlyColorValues(motion.props)) return null;
   let motionProps = motion?.props;
   if (motion?.component === "PipOverlay" && motion.props.mediaSrc) {
@@ -132,6 +145,8 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
   const word = activeCaptionWord(spans, time);
   return JSON.stringify([
     media && [digests.get(media.src), media.opacity, mediaAspectFit(timeline, media)],
+    gallery && [gallery.phase, ...[gallery.previous, gallery.next].map((item) =>
+      item && [digests.get(item.src), item.opacity, mediaAspectFit(timeline, item)])],
     motion && [motion.component, motionProps, time - motion.start, motion.end - motion.start],
     overlayKeys,
     subtitle && [

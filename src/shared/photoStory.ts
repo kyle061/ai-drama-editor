@@ -91,6 +91,7 @@ export function composePhotoStory(
       ...photo,
       id: `photo_story_${i + 1}`,
       type: "image",
+      photoMotion: "gallery",
       ...timing.slots[i],
     })),
     motionTrack,

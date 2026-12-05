@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasOverlay, MotionTimeline } from "../schema";
 import { MOTION_FONT_STACKS } from "../stylePreferences";
-import { getMotionFrame, mediaAspectFit } from "../renderFrames";
+import { getMotionFrame, mediaAspectFit, photoGalleryFrame } from "../renderFrames";
 import { activeCaptionWord, captionWordSpans } from "../captionWords";
 import { captionTranslation } from "../captionDisplay";
 import { getThemePalette } from "./easing";
@@ -13,6 +13,7 @@ import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
 import { MotionTextSelection } from "./motionTextTargets";
+import { PhotoGalleryStage } from "./PhotoGalleryStage";
 import { canvasOverlayFrame } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
@@ -91,6 +92,7 @@ export const MotionStage = React.memo(function MotionStage({
     overlays: activeOverlays,
   } = getMotionFrame(timeline, currentTimeSec, showSubtitles);
   const aspectFit = mediaAspectFit(timeline, activeMedia);
+  const gallery = photoGalleryFrame(timeline, activeMedia, currentTimeSec);
 
   const targetVideoTime =
     activeMedia && activeMedia.type === "video"
@@ -437,7 +439,9 @@ export const MotionStage = React.memo(function MotionStage({
         }}
       />
 
-      {activeMedia && (
+      {gallery && activeMedia ? (
+        <PhotoGalleryStage timeline={timeline} current={activeMedia} frame={gallery} width={displayWidth} />
+      ) : activeMedia && (
         <div
           style={{
             position: "absolute",

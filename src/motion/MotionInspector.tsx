@@ -102,6 +102,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onEditVideoClip,
   onChangeMediaFit,
   onReplaceImage,
+  onChangePhotoMotion,
   onGenerateClipCaptions,
   videoClipEdit,
   canFreezeFrame = false,
@@ -146,6 +147,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
   onChangeMediaFit: (clipId: string, fit?: AspectFitMode) => void;
   onReplaceImage: (clipId: string, asset: WorkspaceMediaAsset) => void;
+  onChangePhotoMotion: (clipId: string, motion?: "gallery") => void;
   onGenerateClipCaptions: (sourceId: string) => void;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
@@ -396,10 +398,21 @@ export const MotionInspector = React.memo(function MotionInspector({
               </div>
               <section className="property-group">
                 {selectedMedia.type === "image" && (
-                  <VisualSourceField label="照片素材" src={selectedMedia.src}
-                    assets={mediaAssets.filter((asset) => !asset.missing && asset.kind === "image")}
-                    locked={timeline.lockedTracks?.media === true}
-                    onChange={(asset) => onReplaceImage(selectedMedia.id, asset)} />
+                  <>
+                    <VisualSourceField label="照片素材" src={selectedMedia.src}
+                      assets={mediaAssets.filter((asset) => !asset.missing && asset.kind === "image")}
+                      locked={timeline.lockedTracks?.media === true}
+                      onChange={(asset) => onReplaceImage(selectedMedia.id, asset)} />
+                    <label className="motion-field">
+                      <span>照片动效</span>
+                      <select aria-label="照片动效" disabled={timeline.lockedTracks?.media}
+                        value={selectedMedia.photoMotion ?? ""}
+                        onChange={(event) => onChangePhotoMotion(selectedMedia.id, event.target.value === "gallery" ? "gallery" : undefined)}>
+                        <option value="">静态</option>
+                        <option value="gallery">空间画廊</option>
+                      </select>
+                    </label>
+                  </>
                 )}
                 <label className="motion-field">
                   <span>画布填充</span>
