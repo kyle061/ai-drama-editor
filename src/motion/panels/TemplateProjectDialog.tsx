@@ -9,11 +9,12 @@ export type TemplateProjectSource =
   | { preset: MotionTemplatePreset }
   | { style: MotionTimeline; fileName: string };
 
-export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate }: {
+export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate, onUsePhotoStory }: {
   source: TemplateProjectSource;
   initialTitle: string;
   onClose: () => void;
   onCreate: (timeline: MotionTimeline) => Promise<void>;
+  onUsePhotoStory?: () => void;
 }) {
   const preset = "preset" in source ? source.preset : undefined;
   const sourceName = "preset" in source ? source.preset.name : source.style.title;
@@ -24,12 +25,13 @@ export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate 
   const [error, setError] = useState("");
   const creating = useRef(false);
   const draft = useMemo(() => {
+    if (onUsePhotoStory) return {};
     try {
       return { timeline: createTemplateProject("preset" in source ? source.preset : source.style, title.trim() || sourceName) };
     } catch (cause) {
       return { error: cause instanceof Error ? cause.message : "模板无法使用。" };
     }
-  }, [source, sourceName, title]);
+  }, [source, sourceName, title, onUsePhotoStory]);
   const demo = useMemo(() => preset ? previewTemplate(preset.id) : undefined, [preset]);
   const preview = showDemo && demo ? demo : draft.timeline;
   const slots = draft.timeline ? inspectTemplateEmptySlots(draft.timeline) : [];
@@ -57,7 +59,7 @@ export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate 
       <form onSubmit={(event) => { event.preventDefault(); void create(); }}>
         <div className="template-project-layout">
           <section className="template-project-preview" aria-label="模板预览">
-            {demo && (
+            {demo && !onUsePhotoStory && (
               <div className="template-preview-switch" role="group" aria-label="预览内容">
                 <button type="button" className="button subtle small" aria-pressed={showDemo}
                   onClick={() => setShowDemo(true)}>演示</button>
@@ -85,12 +87,15 @@ export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate 
                   </dd>
                 </>
               )}
+              {onUsePhotoStory && <><dt>画幅</dt><dd>横屏 16:9 或竖屏 9:16</dd></>}
             </dl>
-            <label className="motion-field">
-              <span>新工程名称</span>
-              <input value={title} maxLength={60} required disabled={busy}
-                onChange={(event) => setTitle(event.target.value)} />
-            </label>
+            {onUsePhotoStory ? <p>选择五张照片和一首配乐，按实际节拍生成可编辑工程。</p> : (
+              <label className="motion-field">
+                <span>新工程名称</span>
+                <input value={title} maxLength={60} required disabled={busy}
+                  onChange={(event) => setTitle(event.target.value)} />
+              </label>
+            )}
             {hasMusic && (
               <label className="template-bgm-toggle">
                 <input type="checkbox" checked={music} disabled={busy} onChange={(event) => setMusic(event.target.checked)} />
@@ -113,9 +118,15 @@ export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate 
         {(error || draft.error) && <p className="warning" role="alert">{error || draft.error}</p>}
         <div className="modal-actions">
           <button type="button" className="button subtle" disabled={busy} onClick={close}>取消</button>
-          <button type="submit" className="button primary" disabled={busy || !draft.timeline || !title.trim()}>
-            <Plus size={14} /> {busy ? "正在创建…" : "创建工程"}
-          </button>
+          {onUsePhotoStory ? (
+            <button type="button" className="button primary" onClick={onUsePhotoStory}>
+              <Plus size={14} /> 用五张照片制作
+            </button>
+          ) : (
+            <button type="submit" className="button primary" disabled={busy || !draft.timeline || !title.trim()}>
+              <Plus size={14} /> {busy ? "正在创建…" : "创建工程"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>

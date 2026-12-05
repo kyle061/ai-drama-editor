@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
 import { ArrowRight, Clapperboard, FolderOpen, Plus, Settings2, Sparkles, Upload } from "lucide-react";
 import { MOTION_TEMPLATES, previewTemplate, type MotionTemplatePreset } from "../../shared/motionTemplates";
+import { PHOTO_STORY_TEMPLATE, type PhotoStoryInput } from "../../shared/photoStory";
 import { MotionStage } from "../components/MotionStage";
 import type { MotionTimeline } from "../schema";
 import { readMotionBundleFile } from "../templateFiles";
-import type { BatchImportError } from "./MediaLibraryPanel";
+import type { BatchImportError, WorkspaceMediaAsset } from "./MediaLibraryPanel";
+import { PhotoStoryComposer } from "./PhotoStoryComposer";
 import { TemplateProjectDialog, type TemplateProjectSource } from "./TemplateProjectDialog";
 
 export interface DiskProjectEntry {
@@ -30,21 +32,26 @@ function TemplateStill({ preset }: { preset: MotionTemplatePreset }) {
 }
 
 export function ProjectHome({
-  platform, projects, activeId, activeTitle, ready, onResume, onOpen, onCreate, onImport, onCommand, onSettings,
+  platform, projects, activeId, activeTitle, ready, assets, onResume, onOpen, onCreate, onImport, onCommand, onSettings,
+  onAssetsAdded, onCreatePhotoStory,
 }: {
   platform?: string;
   projects: readonly DiskProjectEntry[];
   activeId: string;
   activeTitle?: string;
   ready: boolean;
+  assets: WorkspaceMediaAsset[];
   onResume: () => void;
   onOpen: (id: string) => Promise<void>;
   onCreate: (timeline?: MotionTimeline) => Promise<void>;
   onImport: (files: File[]) => Promise<BatchImportError[]>;
   onCommand: (text: string) => void;
   onSettings: () => void;
+  onAssetsAdded: (assets: WorkspaceMediaAsset[]) => void;
+  onCreatePhotoStory: (input: PhotoStoryInput) => Promise<void>;
 }) {
   const [selectedTemplate, setSelectedTemplate] = useState<TemplateProjectSource>();
+  const [photoStoryOpen, setPhotoStoryOpen] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -72,7 +79,7 @@ export function ProjectHome({
     }
   };
   const importFiles = (files: File[]) => {
-    if (!files.length || selectedTemplate) return;
+    if (!files.length || selectedTemplate || photoStoryOpen) return;
     const template = files.find((file) => /\.json$/i.test(file.name) || file.type === "application/json");
     if (template) {
       void run("正在读取模板…", async () => {
@@ -94,7 +101,7 @@ export function ProjectHome({
       onDragEnter={(event) => {
         if (!isFileDrag(event)) return;
         dragDepth.current++;
-        if (!disabled && !selectedTemplate) setDragging(true);
+        if (!disabled && !selectedTemplate && !photoStoryOpen) setDragging(true);
       }}
       onDragLeave={(event) => {
         if (!isFileDrag(event)) return;
@@ -106,7 +113,7 @@ export function ProjectHome({
       onDragOver={(event) => {
         if (!isFileDrag(event)) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = disabled || selectedTemplate ? "none" : "copy";
+        event.dataTransfer.dropEffect = disabled || selectedTemplate || photoStoryOpen ? "none" : "copy";
       }}
       onDrop={(event) => {
         if (!event.dataTransfer.files.length) return;
@@ -215,7 +222,16 @@ export function ProjectHome({
       </div>
       {selectedTemplate && (
         <TemplateProjectDialog source={selectedTemplate} initialTitle=""
-          onClose={() => setSelectedTemplate(undefined)} onCreate={onCreate} />
+          onClose={() => setSelectedTemplate(undefined)} onCreate={onCreate}
+          onUsePhotoStory={"preset" in selectedTemplate && selectedTemplate.preset.id === PHOTO_STORY_TEMPLATE
+            ? () => {
+              setSelectedTemplate(undefined);
+              setPhotoStoryOpen(true);
+            } : undefined} />
+      )}
+      {photoStoryOpen && (
+        <PhotoStoryComposer assets={assets} initialTitle=""
+          onAssetsAdded={onAssetsAdded} onClose={() => setPhotoStoryOpen(false)} onCreate={onCreatePhotoStory} />
       )}
     </div>
   );

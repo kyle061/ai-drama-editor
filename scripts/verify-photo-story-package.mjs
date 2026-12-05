@@ -69,8 +69,10 @@ export async function verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe }, mo
     const button = (root, label) => [...(root?.querySelectorAll("button") ?? [])].find((item) => item.textContent.trim() === label && !item.disabled);
     const read = async (route) => (await fetch("/__motion/" + route, { cache: "no-store" })).json();
     await open(title);
-    await click(() => button(document.querySelector(".motion-library"), "模板"), "没有模板入口");
-    await click(() => button(document.querySelector(".motion-library"), "五图卡点"), "没有五图卡点入口");
+    await back();
+    await click(() => document.querySelector('button[aria-label^="预览模板 旅拍照片卡点"]:not(:disabled)'), "首页没有五图模板");
+    const template = await until(() => document.querySelector('dialog[open][aria-label="从模板新建"]'), "五图模板无法预览");
+    await click(() => button(template, "用五张照片制作"), "首页模板没有五图制作入口");
     const dialog = await until(() => document.querySelector('dialog[open][aria-label="五图卡点"]'), "照片表单没有打开");
     const field = (label) => [...dialog.querySelectorAll("label")].find((item) => item.textContent.trim() === label).querySelector("input");
     upload(dialog.querySelector('[aria-label="导入照片"]'), pictures, "image/png");

@@ -2900,6 +2900,13 @@ export function MotionStudio() {
       <>
         <ProjectHome platform={desktop?.platform} projects={diskProjects} activeId={activeDiskProjectId}
           activeTitle={timeline?.title} ready={Boolean(timeline && activeDiskProjectId)}
+          assets={mediaAssets}
+          onAssetsAdded={mergeMediaAssets}
+          onCreatePhotoStory={async (input) => {
+            await handleCreatePhotoStory(input);
+            setLeftTab("media");
+            setShowProjectHome(false);
+          }}
           onResume={() => setShowProjectHome(false)}
           onOpen={async (id) => {
             if (id !== activeDiskProjectId) await openDiskProject({ id }, true);
