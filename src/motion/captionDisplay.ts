@@ -6,6 +6,11 @@ export function captionTranslation(cue: SubtitleCue, language: CaptionDisplayLan
     : cue.translations?.[language];
 }
 
+export function needsCaptionTranslation(cue: SubtitleCue, language: CaptionDisplayLanguage, refreshStale: boolean) {
+  const translation = captionTranslation(cue, language);
+  return !translation?.text.trim() || (refreshStale && translation.stale === true);
+}
+
 export function setCaptionTranslation(cue: SubtitleCue, language: CaptionDisplayLanguage, text: string) {
   if (language === "legacy") return { ...cue, translation: text || undefined, translationStale: false };
   const translations = { ...cue.translations };

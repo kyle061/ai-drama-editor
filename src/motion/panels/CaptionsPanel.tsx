@@ -11,7 +11,7 @@ import {
 import { CaptionDisplayLanguageSchema, CaptionStyleSchema, type CaptionDisplayLanguage, type CaptionLanguage, type CaptionStyle, type MotionTimeline, type SubtitleCue } from "../schema";
 import { CAPTION_LANGUAGES, CaptionLanguageSchema, captionSources, type CaptionGenerationInput, type CaptionGenerationResult } from "../captionGeneration";
 import { captionWordSpans } from "../captionWords";
-import { availableCaptionLanguages, captionTranslation, markCaptionTranslationsStale, setCaptionTranslation } from "../captionDisplay";
+import { availableCaptionLanguages, captionTranslation, markCaptionTranslationsStale, needsCaptionTranslation, setCaptionTranslation } from "../captionDisplay";
 import { CaptionWordEditor } from "./CaptionWordEditor";
 import { Modal } from "../../ui/Modal";
 import { MOTION_FONT_LABELS } from "../stylePreferences";
@@ -479,9 +479,9 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
                 disabled={asrBusy || locked || sourceUnavailable || !transcribableSources.length} onClick={() => void handleGenerate()}>
                 <Mic size={13} /> {asrBusy ? "正在处理字幕…" : ["生成原文字幕", "生成双语字幕"][targetLanguages.length] ?? "生成多语字幕"}
               </button>
-              {!generationSourceId && timeline.subtitleTrack.some((cue) => targetLanguages.some((language) => !captionTranslation(cue, language)?.text.trim())) && (
+              {!generationSourceId && timeline.subtitleTrack.some((cue) => targetLanguages.some((language) => needsCaptionTranslation(cue, language, true))) && (
                 <button type="button" className="button subtle small" disabled={asrBusy || locked} onClick={() => void handleGenerate(true)}>
-                  补译已有字幕
+                  补译或更新译文
                 </button>
               )}
             </div>

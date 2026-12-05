@@ -5,6 +5,59 @@ import path from "node:path";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 
 describe("desktop MotionWorkspaceService", () => {
+  test("refreshes only missing or stale translations in the requested languages", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-refresh-captions-"));
+    let rejectSpanish = true;
+    const chat = vi.fn(async (_task: string, _system: string, input: string) => {
+      const { translation, rows } = JSON.parse(input);
+      expect(rows).toEqual([{ index: 0, text: "原文已校对", polish: false, translate: true }]);
+      if (translation === "es-ES" && rejectSpanish) return '{"rows":[]}';
+      return JSON.stringify({ rows: [{ index: 0, translation: translation === "en-US" ? "Proofread" : "Revisado" }] });
+    });
+    try {
+      const service = new MotionWorkspaceService(tmp, undefined, { aiGateway: {
+        chat,
+        textTaskStatus: () => ({ ready: true }),
+        speechTaskStatus: () => ({ ready: false }),
+        transcribe: async () => { throw new Error("Unexpected speech recognition"); },
+      } });
+      const original = await service.writeTimeline({
+        title: "字幕校对", durationSec: 4, captionDisplayLanguage: "en-US",
+        subtitleTrack: [
+          { id: "corrected", start: 0, end: 1, text: "原文已校对", translations: {
+            "en-US": { text: "Old translation", stale: true },
+            "ja-JP": { text: "古い訳", stale: true },
+          } },
+          { id: "manual", start: 2, end: 3, text: "继续剪辑", translations: {
+            "en-US": { text: "Manually edited" }, "es-ES": { text: "Continuar" },
+          } },
+        ],
+      });
+      const { activeProjectId: projectId } = await service.listProjects();
+      const target = { projectId, timelineTag: original.tag };
+      const options = { mode: "translate", translations: ["en-US", "es-ES"] } as const;
+      const refresh = (timelineTag: string) => service.generateCaptions({ ...target, timelineTag }, {
+        ...options, translations: [...options.translations],
+      });
+      await expect(refresh(original.tag)).rejects.toThrow("字幕批次不完整");
+      expect((await service.readTimeline()).tag).toBe(original.tag);
+      rejectSpanish = false;
+      const updated = await refresh(original.tag);
+      expect(updated.translations).toBe(2);
+      expect(updated.timeline.subtitleTrack).toEqual([
+        { ...original.timeline.subtitleTrack[0], translations: {
+          "en-US": { text: "Proofread" }, "es-ES": { text: "Revisado" }, "ja-JP": { text: "古い訳", stale: true },
+        } },
+        original.timeline.subtitleTrack[1],
+      ]);
+      const saved = await service.readTimeline();
+      expect(await refresh(saved.tag)).toMatchObject({ changed: false, translations: 0 });
+      expect(chat).toHaveBeenCalledTimes(4);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("concurrent first reads share the workspace initialization writes", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-startup-"));
     const service = new MotionWorkspaceService(tmp, undefined);

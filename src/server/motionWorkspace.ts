@@ -16,7 +16,7 @@ import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWo
 import { canvasAnimationPhases } from "../shared/canvasOverlayClock.js";
 import { AudioBalanceInputSchema, AudioBalanceRowsSchema } from "../motion/audioBalance.js";
 import { CaptionGenerationInputSchema, captionSources, captionTranslationLanguages, type CaptionGenerationInput } from "../motion/captionGeneration.js";
-import { captionTranslation, setCaptionTranslation } from "../motion/captionDisplay.js";
+import { needsCaptionTranslation, setCaptionTranslation } from "../motion/captionDisplay.js";
 import { captionLanguageKey, prepareCaptionLanguage } from "./captionLanguage.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, TalkingHeadInputSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
@@ -3626,7 +3626,7 @@ export class MotionWorkspaceService {
           const item = {
             text: cue.text,
             polish: polish && jobIndex === 0 && !previousIds.has(cue.id),
-            translate: Boolean(slot && !captionTranslation(cue, slot)?.text.trim() &&
+            translate: Boolean(slot && needsCaptionTranslation(cue, slot, options.mode === "translate") &&
               (options.mode === "translate" || targetByRange.has(JSON.stringify([original.start, original.end, original.text])))),
           };
           return item.polish || item.translate ? [[cue.id, item] as const] : [];
