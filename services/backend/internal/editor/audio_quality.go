@@ -141,8 +141,8 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 }
 
 type loudnessReading struct {
-	integrated, truePeak *float64
-	err                  error
+	integrated, truePeak, rangeLU *float64
+	err                           error
 }
 
 func readLoudness(source io.Reader) loudnessReading {
@@ -165,6 +165,10 @@ func readLoudness(source io.Reader) loudnessReading {
 		if fields[0] == "Peak:" && fields[2] == "dBFS" {
 			copy := value
 			result.truePeak = &copy
+		}
+		if fields[0] == "LRA:" && fields[2] == "LU" && value >= 0 {
+			copy := value
+			result.rangeLU = &copy
 		}
 	}
 	result.err = scanner.Err()

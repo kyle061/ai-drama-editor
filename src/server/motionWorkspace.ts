@@ -10,6 +10,7 @@ import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
+import { AudioBalanceInputSchema, AudioBalanceRowsSchema } from "../motion/audioBalance.js";
 import { CaptionGenerationInputSchema, captionSources, type CaptionGenerationInput } from "../motion/captionGeneration.js";
 import { captionLanguageKey, prepareCaptionLanguage } from "./captionLanguage.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
@@ -653,6 +654,7 @@ export interface MotionTrackPeakInput {
   durationSec: number;
   volume: number;
 }
+export type MotionAudioBalanceInput = MotionTrackPeakInput & { role: MotionTimeline["audioTracks"][number]["role"] };
 
 export interface MotionTrackPeak {
   truePeakDbtp: number | null;
@@ -689,6 +691,7 @@ export interface MotionGoBackendAdapter {
   verifyHighlightSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   prepareDucking?(voices: DuckingVoice[], signal?: AbortSignal): Promise<DuckingPlan>;
   measureTrackPeaks?(tracks: MotionTrackPeakInput[]): Promise<Record<string, MotionTrackPeak>>;
+  measureAudioBalance?(tracks: MotionAudioBalanceInput[], builtins: Record<string, string>): Promise<unknown>;
   measurePauses?(payload: MotionPauseRequest): Promise<MotionPauseResult>;
   verifyPauseSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   resolveWordAnchors?(input: MotionAnchorInput): Promise<MotionAnchorResolution[]>;
@@ -3512,6 +3515,44 @@ export class MotionWorkspaceService {
     }
   }
 
+  async balanceAudioTracks(target: VersionTarget, apply: boolean) {
+    const requireCurrent = async () => {
+      const saved = await this.readTimeline();
+      if (saved.tag !== target.timelineTag || (await this.readProjectsIndex()).activeProjectId !== target.projectId) {
+        throw new Error("工程在响度测量期间已更新，请重新测量。");
+      }
+      return saved;
+    };
+    const saved = await requireCurrent();
+    const timeline = TimelineSchema.parse(saved.timeline);
+    if (apply && timeline.lockedTracks?.audio) throw new Error("请先解锁音频轨。");
+    const measure = this.goBackend?.measureAudioBalance;
+    if (!measure) throw new Error("本机响度测量服务未就绪。");
+    const tracks = timeline.audioTracks.filter((track) => !track.muted && track.volume > 0);
+    if (!tracks.length) throw new Error("请先添加可播放的音轨。");
+    if (tracks.length > 64) throw new Error("同时测量最多 64 条启用的音轨。");
+    const builtins: Record<string, string> = {};
+    for (const src of new Set(tracks.map((track) => track.src))) {
+      if (!/^\/__motion\/(bgm|sfx)\//.test(src)) continue;
+      const file = await this.resolveLocalAssetFile(src);
+      if (file) builtins[src] = path.basename(file);
+    }
+    const input = tracks.map(({ id, src, start, end, sourceStart, volume, role }) => ({
+      id, src, sourceStart: sourceStart ?? 0, durationSec: end - start, volume, role,
+    }));
+    const rows = AudioBalanceRowsSchema.parse(await measure(input, builtins));
+    await requireCurrent();
+    const ops: MepOperation[] = rows.flatMap(({ id, volume, nextVolume, state }) =>
+      state === "measured" && volume !== nextVolume ? [{ op: "setAudioVolume", id, volume: nextVolume }] : []);
+    if (!apply || !ops.length) return { rows, changed: false, timeline, mtimeMs: saved.mtimeMs };
+    const { revision } = await this.readAuditState();
+    const result = await this.applyMep({
+      protocolVersion: "mep/1.0", baseRevision: revision, agentRole: "qc", reason: "按逐轨实测统一响度", ops,
+    }, target.timelineTag, target.projectId);
+    if (!result.ok || !result.timeline) throw new Error(result.preview?.error || "响度调整未保存。");
+    return { ...result, changed: true, rows };
+  }
+
   private async writePreparedTimeline(next: MotionTimeline, reason: string) {
     await this.ensureInitialized();
     return this.writeResolvedTimeline(await this.resolveTimelineAnchors(next), reason);
@@ -4216,6 +4257,12 @@ export class MotionWorkspaceService {
       } finally {
         res.off("close", abort);
       }
+      return true;
+    }
+
+    if (url.pathname === "/__motion/audio/balance" && req.method === "POST") {
+      const { apply, ...target } = AudioBalanceInputSchema.parse(await readBody(req));
+      json(await this.balanceAudioTracks(target, apply));
       return true;
     }
 

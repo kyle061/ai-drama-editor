@@ -135,6 +135,8 @@ import {
 import { mepFollowSteps, type MepFollowStep } from "./mepFollow";
 import { useMepFollow } from "./useMepFollow";
 import { CaptionsPanel } from "./panels/CaptionsPanel";
+import { AudioBalancePanel } from "./panels/AudioBalancePanel";
+import { AudioBalanceResultSchema } from "./audioBalance";
 import {
   MediaLibraryPanel,
   MEDIA_LIBRARY_DRAG,
@@ -1119,6 +1121,13 @@ export function MotionStudio() {
     setPlaying(false);
     return runSavedTimelineEdit("/__motion/captions/generate", options, CaptionGenerationResultSchema, "无法生成字幕。", true);
   }, [runSavedTimelineEdit]);
+
+  const handleBalanceAudio = useCallback(async (apply: boolean) => {
+    setPlaying(false);
+    const result = await runSavedTimelineEdit("/__motion/audio/balance", { apply }, AudioBalanceResultSchema, "无法测量音轨响度。", true);
+    if (result.changed) await refreshAuditReceipts();
+    return result;
+  }, [refreshAuditReceipts, runSavedTimelineEdit]);
 
   const [videoClipEdit, setVideoClipEdit] = useState<"freeze" | "speed" | null>(null);
   const handleEditVideoClip = useCallback(async (clipId: string, rate?: number) => {
@@ -3565,6 +3574,11 @@ export function MotionStudio() {
                   )}
 
                   {timeline.audioTracks.length > 0 && (
+                    <>
+                    <AudioBalancePanel key={activeDiskProjectId} timeline={timeline} onBalance={handleBalanceAudio} onSeek={(time) => {
+                      setPlaying(false);
+                      setCurrentTime(time);
+                    }} />
                     <div className="audio-mixer-box">
                       <strong className="audio-mixer-title">音轨混音</strong>
                       {timeline.audioTracks.map((trk) => (
@@ -3657,6 +3671,7 @@ export function MotionStudio() {
                         </div>
                       ))}
                     </div>
+                    </>
                   )}
 
                   {!!timeline.mixGainRanges?.length && (

@@ -361,6 +361,20 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, result)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/audio/balance", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.AudioBalanceRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_audio_balance", "error": "逐轨响度请求无效"})
+			return
+		}
+		rows, err := store.MeasureAudioBalance(r.Context(), input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_audio_balance", "error": err.Error()})
+			return
+		}
+		write(w, 200, rows)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/audio/mix-filter", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Ranges []editor.MixGainRange `json:"ranges"`

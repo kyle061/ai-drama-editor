@@ -443,6 +443,8 @@ export async function startBackend(directory: string) {
         request<{ filter: string }>("/motion/audio/mix-filter", { ranges }, 5000, signal),
       measureTrackPeaks: (tracks: import("./motionWorkspace.js").MotionTrackPeakInput[]) =>
         request<Record<string, import("./motionWorkspace.js").MotionTrackPeak>>("/motion/audio/track-peaks", { tracks }, 50000),
+      measureAudioBalance: (tracks: import("./motionWorkspace.js").MotionAudioBalanceInput[], builtins: Record<string, string>) =>
+        request<unknown>("/motion/audio/balance", { tracks, builtins }, 130000),
       masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
         request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
       inspectExport: (path: string, spec: import("../motion/desktopBridge.js").RenderQualitySpec, signal?: AbortSignal) =>
