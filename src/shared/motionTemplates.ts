@@ -869,6 +869,18 @@ function spokenMetric(text: string) {
   };
 }
 
+function spokenClauses(text: string, spans: ReturnType<typeof captionWordSpans>) {
+  const clauses: Array<{ start: number; phrase: string }> = [];
+  let first = spans[0];
+  for (const [index, span] of spans.entries()) {
+    const next = spans[index + 1];
+    if (next && next.start - span.end < 0.32 && !/[，。！？；：,.!?;:\n]/.test(text.slice(span.to, next.from))) continue;
+    clauses.push({ start: first.start, phrase: text.slice(first.from, span.to) });
+    first = next;
+  }
+  return clauses;
+}
+
 function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: string, slots: readonly MotionClip[] = []): MotionTimeline {
   const [defaultOpener, defaultCard, defaultData] = style.motionTrack;
   if (defaultOpener?.component !== "TitleHook" || defaultCard?.component !== "KeyPointCard") {
@@ -898,8 +910,11 @@ function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: 
       start: timed.start, phrase: metric.phrase, metric,
     };
     const measured = count && eligible(count) ? count : undefined;
+    const clauses = spokenClauses(cue.text, spans)
+      .filter((clause) => clause.phrase.length >= 4 && eligible(clause) && cue.end - clause.start >= 0.65)
+      .sort((a, b) => b.phrase.length - a.phrase.length);
     const selected = marked && marked.phrase !== measured?.phrase ? marked
-      : measured ?? words.sort((a, b) => b.phrase.length - a.phrase.length)[0];
+      : measured ?? clauses[0] ?? words.sort((a, b) => b.phrase.length - a.phrase.length)[0];
     return selected ? [{ cue, ...selected }] : [];
   }).sort((a, b) => a.start - b.start);
 

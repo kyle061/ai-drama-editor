@@ -293,6 +293,34 @@ describe("template gallery", () => {
     expect(instantiateTemplate(untimed, preset.id, undefined, false, prepared.slots).motionTrack).toHaveLength(1);
   });
 
+  it("anchors a talking-head card to a readable clause when ASR splits the words", () => {
+    const draft = TimelineSchema.parse({
+      title: "字幕校对", durationSec: 6,
+      subtitleTrack: [{
+        id: "spoken", text: "點開一句，能改開始和結束時間。", start: 1, end: 4,
+        words: [
+          { text: "點", start: 1, end: 1.2 },
+          { text: "開", start: 1.2, end: 1.45 },
+          { text: "一句", start: 1.45, end: 1.65 },
+          { text: "能改", start: 1.9, end: 2.2 },
+          { text: "開始", start: 2.2, end: 2.6 },
+          { text: "和", start: 2.6, end: 2.8 },
+          { text: "結束", start: 2.8, end: 3.3 },
+          { text: "時間", start: 3.3, end: 4 },
+        ],
+      }],
+    });
+    const card = (project: typeof draft) =>
+      instantiateTemplate(project, "viral-talking-head").motionTrack.find(({ component }) => component === "KeyPointCard");
+    expect(card(draft)).toMatchObject({
+      start: 1.9,
+      props: { title: "能改開始和結束時間" },
+      wordAnchor: { phrase: "能改開始和結束時間", status: "word", cueId: "spoken" },
+    });
+    expect(card({ ...draft, subtitleTrack: [{ ...draft.subtitleTrack[0], highlightWords: ["開始"] }] }))
+      .toMatchObject({ start: 2.2, props: { title: "開始" }, wordAnchor: { phrase: "開始" } });
+  });
+
   it("clears private content from new projects made from local style files", () => {
     const style = privateProject();
     const before = JSON.stringify(style);
