@@ -172,9 +172,9 @@ export async function startServer(
         }, signal);
         return { operationId: article.operationId };
       }
-      const article = appliedArticleSource(project, taskId);
-      if (article?.operationId !== operationId)
+      if (!operationId)
         throw new AppError("workflow_stale", "已保存的文章时间线已变化");
+      const article = { taskId, operationId };
       await engine.export(project, "burn-in", article);
       const job = project.jobs.slice().reverse().find((record) =>
         record.articleExport?.taskId === taskId && record.articleExport.operationId === operationId);

@@ -20,6 +20,7 @@ export function ProductionAssembly({
   project,
   disabled,
   exportJob,
+  currentArticle,
   onAssemble,
   onExport,
   onCancelExport,
@@ -31,6 +32,7 @@ export function ProductionAssembly({
   project: Project;
   disabled: boolean;
   exportJob?: Job;
+  currentArticle?: ArticleExportSource;
   onAssemble: (input: AssemblyInput, deliver?: boolean) => Promise<boolean>;
   onExport: (source: ArticleExportSource) => Promise<void>;
   onCancelExport: () => void;
@@ -40,7 +42,9 @@ export function ProductionAssembly({
   const article = task.input.agent?.articleProduction;
   const articleFlow = !!article;
   const source = articleFlow
-    ? appliedArticleSource(project, task.id)
+    ? currentArticle?.taskId === task.id
+      ? currentArticle
+      : appliedArticleSource(project, task.id)
     : undefined;
   const assembly = task.steps.find((step) => step.nodeId === "assembly");
   const timing = articleTimingResult.safeParse(assembly?.output);

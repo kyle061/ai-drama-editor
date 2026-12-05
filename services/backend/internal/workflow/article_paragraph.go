@@ -61,11 +61,11 @@ func paragraphOptions(p editor.Project, task Task) (articleParagraphOptions, err
 		!task.Input.Agent.Production.AutoDeliver || task.ProjectID != p.ID || task.State != Succeeded {
 		return result, problem("workflow_state", "请从已完成的原稿讲解成片重配段落")
 	}
-	result.OperationID = editor.AppliedArticleOperation(p, task.ID)
-	if result.OperationID == "" {
+	active, history := editor.CurrentArticleAssembly(p)
+	if history == nil || active.TaskID != task.ID {
 		return result, problem("workflow_stale", "讲解时间线已变化，请恢复到这次自动成片后再重配段落")
 	}
-	history := p.History[len(p.History)-1]
+	result.OperationID = active.OperationID
 	var record struct {
 		ProductionSource struct {
 			Shots       []AssemblySelection        `json:"shots"`

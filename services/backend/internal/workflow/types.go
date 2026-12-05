@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"auto-studio/backend/internal/editor"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -109,8 +110,14 @@ type Control struct {
 	PublishCopy   *PublishCopy `json:"publishCopy,omitempty"`
 }
 type Overview struct {
-	Templates []Definition `json:"templates"`
-	Tasks     []Task       `json:"tasks"`
+	Templates      []Definition    `json:"templates"`
+	Tasks          []Task          `json:"tasks"`
+	CurrentArticle *CurrentArticle `json:"currentArticle,omitempty"`
+}
+
+type CurrentArticle struct {
+	editor.ArticleExportSource
+	ProjectRevision int64 `json:"projectRevision"`
 }
 type Error struct {
 	Code    string

@@ -137,12 +137,24 @@ export function ProductionPage({
     ["running", "queued", "waiting_approval", "paused"].includes(item.state),
   );
   const activeTaskId = activeTask?.id;
-  const activeView = view ?? (activeTask ? "tasks" : "setup");
+  const currentArticle = project && data?.currentArticle?.projectRevision === project.mutationGeneration
+    ? data.currentArticle
+    : undefined;
+  const currentTask = data?.tasks.find((item) => item.id === currentArticle?.taskId);
+  const recoveredTaskId = currentArticle && project?.history.at(-1)?.id !== currentArticle.operationId
+    ? currentTask?.id
+    : undefined;
+  const activeView = view ?? (activeTask || (knowledgeMode && currentTask) ? "tasks" : "setup");
   useEffect(() => {
     if (view !== null || !activeTaskId) return;
     setView("tasks");
     setSelected(activeTaskId);
   }, [activeTaskId, view]);
+  useEffect(() => {
+    if (recoveredTaskId && activeView === "tasks" && !activeTaskId) {
+      setSelected(recoveredTaskId);
+    }
+  }, [recoveredTaskId, project?.mutationGeneration, activeView, activeTaskId]);
   const creatableTemplates = data?.templates.filter(
     (d) =>
       d.id === "article-production" ||
@@ -154,7 +166,7 @@ export function ProductionPage({
     creatableTemplates?.find((d) => d.id === "project-readiness") ||
     creatableTemplates?.[0];
   const task =
-    data?.tasks.find((t) => t.id === selected) || activeTask || data?.tasks[0];
+    data?.tasks.find((t) => t.id === selected) || activeTask || currentTask || data?.tasks[0];
   const [retryProvider, setRetryProvider] = useState("");
   useEffect(() => setRetryProvider(""), [task?.id]);
   const articleTask = task?.input.agent?.articleProduction;
@@ -1194,7 +1206,7 @@ export function ProductionPage({
                             task={task}
                             nodeId={n.id}
                             output={s.output}
-                            onImport={onImportVoice}
+                            onImport={articleTask ? undefined : onImportVoice}
                             canImport={
                               !articleTask &&
                               project?.id === task.projectId &&
@@ -1237,7 +1249,7 @@ export function ProductionPage({
                               !articleTask &&
                               !busy
                             }
-                            onImport={() => onImportCaptions(task.id, n.id)}
+                            onImport={articleTask ? undefined : () => onImportCaptions(task.id, n.id)}
                           />
                         )}
                       {n.toolId === "transcribe_audio" &&
@@ -1252,6 +1264,7 @@ export function ProductionPage({
                               project={project}
                               disabled={busy || articleIsRunning}
                               exportJob={articleExport}
+                              currentArticle={currentArticle}
                               onAssemble={onAssemble}
                               onExport={onExportArticle}
                               onCancelExport={onCancelExport}
@@ -1415,7 +1428,9 @@ export function ProductionPage({
                 <div className="mx-5 mb-5 rounded-lg border border-[var(--mint)]/25 p-4">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--mint)]">
                     <CheckCircle2 size={17} />
-                    {task.input.agent?.voice
+                    {articleTask
+                      ? "讲解制作报告已保存"
+                      : task.input.agent?.voice
                       ? "配音报告已保存"
                       : transcribesVoice
                         ? "字幕报告已保存"
@@ -1432,7 +1447,9 @@ export function ProductionPage({
                                   : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
-                    {task.input.agent?.voice
+                    {articleTask
+                      ? "分镜、配音和字幕的校验结果已保存。可在组合分镜画面中查看成片状态。"
+                      : task.input.agent?.voice
                       ? "配音已保存，可试听、下载或预览加入音频轨；确认导入后可继续制作时间戳字幕。已有视频可在专业编辑器继续调整和导出。"
                       : transcribesVoice
                         ? "真实时间戳、配音来源和审核记录已保存。可在识别节点预览加入字幕轨，随后在字幕页校对、翻译并导出；确认不会重新请求转写。"
@@ -1693,7 +1710,7 @@ function VoiceResult({
   task: ProductionTask;
   nodeId: string;
   output: unknown;
-  onImport: (audio: Blob, name: string) => Promise<void>;
+  onImport?: (audio: Blob, name: string) => Promise<void>;
   canImport: boolean;
 }) {
   const [audio, setAudio] = useState<{ blob: Blob; url: string }>();
@@ -1764,25 +1781,27 @@ function VoiceResult({
               <Download size={16} />
               下载WAV
             </a>
-            <button
-              className="button primary"
-              disabled={!canImport || busy}
-              onClick={() => {
-                setBusy(true);
-                setError("");
-                void onImport(audio.blob, filename)
-                  .catch((e: unknown) =>
-                    setError(
-                      e instanceof Error ? e.message : "无法准备编辑预览",
-                    ),
-                  )
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {busy ? "正在处理…" : "预览加入音频轨"}
-            </button>
+            {onImport && (
+              <button
+                className="button primary"
+                disabled={!canImport || busy}
+                onClick={() => {
+                  setBusy(true);
+                  setError("");
+                  void onImport(audio.blob, filename)
+                    .catch((e: unknown) =>
+                      setError(
+                        e instanceof Error ? e.message : "无法准备编辑预览",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {busy ? "正在处理…" : "预览加入音频轨"}
+              </button>
+            )}
           </div>
-          {!canImport && (
+          {onImport && !canImport && (
             <p className="text-xs text-[var(--muted)]">
               试听核对并批准报告后，可预览加入当前工程音频轨。
             </p>

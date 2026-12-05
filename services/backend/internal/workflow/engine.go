@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"auto-studio/backend/internal/editor"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -275,8 +276,8 @@ func (e *Engine) SaveTemplate(d Definition) (Definition, error) {
 }
 func (e *Engine) Snapshot(projectID string) (Overview, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if err := e.available(); err != nil {
+		e.mu.Unlock()
 		return Overview{}, err
 	}
 	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
@@ -286,9 +287,19 @@ func (e *Engine) Snapshot(projectID string) (Overview, error) {
 	for _, d := range e.templates {
 		result.Templates = append(result.Templates, copyValue(d))
 	}
+	hasArticle := false
 	for _, t := range e.tasks {
 		if projectID == "" || t.ProjectID == projectID {
 			result.Tasks = append(result.Tasks, copyValue(t))
+			hasArticle = hasArticle || t.Workflow.ID == articleProductionID
+		}
+	}
+	e.mu.Unlock()
+	if projectID != "" && hasArticle {
+		if p, _, err := readProject(e.directory, projectID); err == nil {
+			if source, history := editor.CurrentArticleAssembly(p); history != nil {
+				result.CurrentArticle = &CurrentArticle{ArticleExportSource: source, ProjectRevision: p.Revision}
+			}
 		}
 	}
 	sort.Slice(result.Templates, func(i, j int) bool {

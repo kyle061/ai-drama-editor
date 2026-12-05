@@ -256,4 +256,5 @@ export interface ProductionTask {
 export interface ProductionOverview {
   templates: WorkflowDefinition[];
   tasks: ProductionTask[];
+  currentArticle?: ArticleExportSource & { projectRevision: number };
 }

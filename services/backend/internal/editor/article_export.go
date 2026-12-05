@@ -92,12 +92,21 @@ func AppliedArticleOperation(p Project, taskID string) string {
 }
 
 func AppliedArticleAssembly(p Project, taskID string) (string, *ArticleVoiceTiming) {
-	if len(p.History) == 0 {
+	source, history := CurrentArticleAssembly(p)
+	if history == nil || source.TaskID != taskID {
 		return "", nil
 	}
-	history := p.History[len(p.History)-1]
+	_, voiceTiming := articleAssemblyRecord(history)
+	var timing *ArticleVoiceTiming
+	if len(voiceTiming) > 0 && json.Unmarshal(voiceTiming, &timing) != nil {
+		timing = nil
+	}
+	return history.ID, timing
+}
+
+func articleAssemblyRecord(history *History) (ArticleExportSource, json.RawMessage) {
 	if len(history.Operations) == 0 || history.Operations[0].Type != "registerAsset" {
-		return "", nil
+		return ArticleExportSource{}, nil
 	}
 	var provenance struct {
 		ProductionSource struct {
@@ -107,14 +116,10 @@ func AppliedArticleAssembly(p Project, taskID string) (string, *ArticleVoiceTimi
 		} `json:"productionSource"`
 	}
 	if json.Unmarshal(history.Operations[0].Parameters, &provenance) != nil ||
-		provenance.ProductionSource.TaskID != taskID || provenance.ProductionSource.Timing != "proportional-plan" {
-		return "", nil
+		!renderIdentifier.MatchString(provenance.ProductionSource.TaskID) || provenance.ProductionSource.Timing != "proportional-plan" {
+		return ArticleExportSource{}, nil
 	}
-	var timing *ArticleVoiceTiming
-	if len(provenance.ProductionSource.VoiceTiming) > 0 && json.Unmarshal(provenance.ProductionSource.VoiceTiming, &timing) != nil {
-		timing = nil
-	}
-	return history.ID, timing
+	return ArticleExportSource{TaskID: provenance.ProductionSource.TaskID, OperationID: history.ID}, provenance.ProductionSource.VoiceTiming
 }
 
 func articleExportAssets(p Project) map[string]bool {
