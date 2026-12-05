@@ -18,6 +18,8 @@ import {
   Download,
   Film,
   Layers,
+  Maximize,
+  Minimize,
   Pause,
   Play,
   Plus,
@@ -666,6 +668,8 @@ export function MotionStudio() {
   currentTimeRef.current = currentTime;
   const timelineRef = useRef<MotionTimeline | null>(timeline);
   timelineRef.current = timeline;
+  const monitorRef = useRef<HTMLDivElement>(null);
+  const [monitorFullscreen, setMonitorFullscreen] = useState(false);
   const stageHostRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ w: 320, h: 568 });
   const lastMtimeRef = useRef<number>(0);
@@ -896,13 +900,31 @@ export function MotionStudio() {
     };
   }, [activeDiskProjectId, headlessRender, refreshAuditReceipts, refreshSnapshots, startEditFollow]);
 
+  useEffect(() => {
+    if (headlessRender) return;
+    const update = () => setMonitorFullscreen(document.fullscreenElement !== null && document.fullscreenElement === monitorRef.current);
+    document.addEventListener("fullscreenchange", update);
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, [headlessRender]);
+
+  const handleMonitorFullscreen = async () => {
+    const monitor = monitorRef.current;
+    if (!monitor) return;
+    try {
+      if (document.fullscreenElement === monitor) await document.exitFullscreen();
+      else await monitor.requestFullscreen();
+    } catch {
+      setTimelineEditError("当前窗口无法切换监看全屏。");
+    }
+  };
+
   // Responsive stage sizing preserving exact aspect ratio
   useEffect(() => {
     const el = stageHostRef.current;
     if (!el || !timeline || headlessRender) return;
     const compute = () => {
-      const availW = Math.max(180, el.clientWidth - 28);
-      const availH = Math.max(200, el.clientHeight - 28);
+      const availW = Math.max(1, el.clientWidth - 28);
+      const availH = Math.max(1, el.clientHeight - 28);
       const ratio = timeline.width / timeline.height;
       let w = availW;
       let h = w / ratio;
@@ -910,7 +932,7 @@ export function MotionStudio() {
         h = availH;
         w = h * ratio;
       }
-      setStageSize({ w: Math.round(w), h: Math.round(h) });
+      setStageSize({ w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) });
     };
     compute();
     const obs = new ResizeObserver(compute);
@@ -1047,9 +1069,11 @@ export function MotionStudio() {
     [flushPersistTimeline],
   );
 
-  const withSavedVersion = useCallback(async (action: () => Promise<void>) => {
+  const withSavedVersion = useCallback(async (
+    action: () => Promise<void>, reportError: (message: string) => void = setVersionError,
+  ) => {
     if (applyingProposalRef.current) {
-      setVersionError("当前工程正在保存，请稍后重试。");
+      reportError("当前工程正在保存，请稍后重试。");
       return;
     }
     applyingProposalRef.current = true;
@@ -1064,14 +1088,14 @@ export function MotionStudio() {
       }
       await action();
     } catch (error) {
-      setVersionError(error instanceof Error ? error.message : "版本操作失败。");
+      reportError(error instanceof Error ? error.message : "版本操作失败。");
     } finally {
       applyingProposalRef.current = false;
       setVersionBusy(false);
     }
   }, [activeDiskProjectId, flushPersistTimeline]);
 
-  const handleCreateVersion = useCallback((reason: string) => withSavedVersion(async () => {
+  const handleCreateVersion = useCallback((reason: string, reportError?: (message: string) => void) => withSavedVersion(async () => {
     const saved = await readVersionResponse(
       await fetch("/__motion/timeline"), SavedVersionTimelineSchema, "当前工程版本无法读取。",
     );
@@ -1086,7 +1110,7 @@ export function MotionStudio() {
     });
     await readVersionResponse(response, SnapshotMetaSchema, "保存版本失败。");
     await refreshSnapshots();
-  }), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
+  }, reportError), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
 
   const runSavedTimelineEdit = useCallback(async <T extends { timeline: MotionTimeline; mtimeMs: number; changed?: boolean }>(
     route: string, parameters: Record<string, unknown>, schema: ZodType<T>, failure: string, preservePlayhead = false,
@@ -3360,7 +3384,11 @@ export function MotionStudio() {
           <button
             type="button"
             className="button subtle"
-            onClick={() => void persistTimeline(timeline, "手动保存工程")}
+            disabled={versionBusy}
+            onClick={() => {
+              setTimelineEditError("");
+              void handleCreateVersion("手动保存版本", setTimelineEditError);
+            }}
           >
             <History size={14} />
             保存版本
@@ -4096,7 +4124,7 @@ export function MotionStudio() {
 
             {/* Center Monitor */}
             <section className="preview-column" aria-label="画幅监看器">
-              <div className="preview-player">
+              <div className="preview-player" ref={monitorRef}>
                 <div className="preview-meta">
                   <div className="preview-heading">
                     <strong>实时画布</strong>
@@ -4339,6 +4367,17 @@ export function MotionStudio() {
                         <option value={1.5}>1.5x</option>
                         <option value={2}>2x</option>
                       </select>
+                      {document.fullscreenEnabled && (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          aria-label={monitorFullscreen ? "退出监看全屏" : "监看全屏"}
+                          title={monitorFullscreen ? "退出监看全屏（Esc）" : "监看全屏"}
+                          onClick={() => void handleMonitorFullscreen()}
+                        >
+                          {monitorFullscreen ? <Minimize size={15} /> : <Maximize size={15} />}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function evaluateInstalledWorkbench({ base, log }, operation, input) {
+export async function evaluateInstalledWorkbench({ base, log }, operation, input, { viewport, userGesture = false } = {}) {
   const deadline = Date.now() + 15000;
   let target;
   while (!target && Date.now() < deadline) {
@@ -24,24 +24,42 @@ export async function evaluateInstalledWorkbench({ base, log }, operation, input
         clearTimeout(timeout);
         fn(value);
       };
+      const send = (id, method, params) => socket.send(JSON.stringify({ id, method, params }));
+      const evaluate = () => send(2, "Runtime.evaluate", {
+        expression: `(async () => {
+          if (document.readyState === "loading") {
+            await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+          }
+          return (${operation.toString()})(${JSON.stringify(input)});
+        })()`,
+        awaitPromise: true, returnByValue: true, userGesture,
+      });
+      let evaluation;
       socket.addEventListener("error", () => finish(reject, new Error("Installed workbench debug socket failed")), { once: true });
-      socket.addEventListener("open", () => socket.send(JSON.stringify({
-        id: 1, method: "Runtime.evaluate", params: {
-          expression: `(async () => {
-            if (document.readyState === "loading") {
-              await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
-            }
-            return (${operation.toString()})(${JSON.stringify(input)});
-          })()`,
-          awaitPromise: true, returnByValue: true,
-        },
-      })), { once: true });
+      socket.addEventListener("open", () => {
+        if (viewport) send(1, "Emulation.setDeviceMetricsOverride", { ...viewport, mobile: false });
+        else evaluate();
+      }, { once: true });
       socket.addEventListener("message", (event) => {
         const data = JSON.parse(event.data);
-        if (data.id !== 1) return;
-        const error = data.error?.message ?? data.result?.exceptionDetails?.exception?.description;
+        if (data.id === 1) {
+          if (data.error) finish(reject, new Error(data.error.message));
+          else evaluate();
+          return;
+        }
+        if (data.id === 2) {
+          evaluation = data;
+          if (viewport) {
+            send(3, "Emulation.clearDeviceMetricsOverride");
+            return;
+          }
+        } else if (data.id !== 3) {
+          return;
+        }
+        const error = data.error?.message ?? evaluation?.error?.message ??
+          evaluation?.result?.exceptionDetails?.exception?.description ?? evaluation?.result?.exceptionDetails?.text;
         if (error) finish(reject, new Error(error));
-        else finish(resolve, data.result?.result?.value);
+        else finish(resolve, evaluation?.result?.result?.value);
       });
     });
   } finally {
