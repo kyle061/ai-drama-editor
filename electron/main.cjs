@@ -341,7 +341,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
     throw new Error("桌面引擎尚未就绪");
   }
   const requestedPath = path.resolve(rawOutputPath);
-  let outputPath = inspectOnly ? "" : resolveNonOverwritingPath(requestedPath);
+  let outputPath = "";
   const saved = pinnedTimeline ?? await service.motionWorkspace.readVisualRenderTimeline(
     undefined, options.format === "wav" ? "audio" : "visual",
   );
@@ -454,11 +454,10 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
 
   const outputDirectory = path.dirname(requestedPath);
   await fsp.mkdir(outputDirectory, { recursive: true });
-  const stagingDir = format === "gif"
-    ? null
-    : await fsp.mkdtemp(path.join(outputDirectory, ".jingxu-export-"));
-  const stagedName = format === "wav" ? "audio.wav" : "video.mp4";
-  const encodedPath = stagingDir ? path.join(stagingDir, masterAudio ? "mix.mov" : stagedName) : outputPath;
+  const stagingDir = await fsp.mkdtemp(path.join(outputDirectory, ".jingxu-export-"));
+  const stagedName = format === "wav" ? "audio.wav" : `video.${format}`;
+  const stagedPath = path.join(stagingDir, stagedName);
+  const encodedPath = masterAudio ? path.join(stagingDir, "mix.mov") : stagedPath;
   let offscreen;
   let ffmpeg;
   let ffDone;
@@ -687,24 +686,22 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
       await service.masterMotionExport(encodedPath, lufsTarget, renderToken.master.signal);
       if (renderToken.canceled) throw new Error("RENDER_CANCELED");
     }
-    if (stagingDir) {
-      if (format === "mp4" && pinnedTimeline) {
-        notify(totalFrames, inspectOnly ? "正在检查试渲染的画面和声音…" : "正在核验暂存 MP4…", true);
-        quality = await inspect(path.join(stagingDir, stagedName));
-        if (renderToken.canceled) throw new Error("RENDER_CANCELED");
-        if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
-            (audioInputs.length > 0 && !quality.hasAudio) || (!includeAudio && quality.hasAudio) ||
-            quality.findings.some(({ code }) => code === "duration_mismatch"))) {
-          throw new Error(`成片规格检查失败。预期 ${width}×${height}、${encodedDuration} 秒，` +
-            `实测 ${quality.width}×${quality.height}、${(quality.durationMs / 1000).toFixed(3)} 秒、` +
-            `${quality.hasAudio ? "有音轨" : "无音轨"}、${quality.decodable ? "解码通过" : "解码失败"}。`);
-        }
+    if (format === "mp4" && pinnedTimeline) {
+      notify(totalFrames, inspectOnly ? "正在检查试渲染的画面和声音…" : "正在核验暂存 MP4…", true);
+      quality = await inspect(stagedPath);
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+      if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
+          (audioInputs.length > 0 && !quality.hasAudio) || (!includeAudio && quality.hasAudio) ||
+          quality.findings.some(({ code }) => code === "duration_mismatch"))) {
+        throw new Error(`成片规格检查失败。预期 ${width}×${height}、${encodedDuration} 秒，` +
+          `实测 ${quality.width}×${quality.height}、${(quality.durationMs / 1000).toFixed(3)} 秒、` +
+          `${quality.hasAudio ? "有音轨" : "无音轨"}、${quality.decodable ? "解码通过" : "解码失败"}。`);
       }
-      if (!inspectOnly) {
-        activeRender = null;
-        notify(totalFrames, "正在保存成片…", true);
-        outputPath = await publishRenderedFile(path.join(stagingDir, stagedName), requestedPath);
-      }
+    }
+    if (!inspectOnly) {
+      activeRender = null;
+      notify(totalFrames, "正在保存成片…", true);
+      outputPath = await publishRenderedFile(stagedPath, requestedPath);
     }
   } catch (error) {
     if (ffmpeg && !ffClosed) {
@@ -712,7 +709,6 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
       ffmpeg.kill("SIGTERM");
       await ffDone?.catch(() => undefined);
     }
-    if (ffmpeg && !stagingDir) await fsp.unlink(encodedPath).catch(() => undefined);
     if (renderToken.canceled) {
       notify(0, inspectOnly ? "已取消试渲染并清理临时文件" : "已取消导出并清理临时文件");
       return { ok: false, canceled: true, outputPath, frames: 0, durationSec };
@@ -721,10 +717,8 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   } finally {
     if (activeRender === renderToken) activeRender = null;
     if (offscreen && !offscreen.isDestroyed()) offscreen.destroy();
-    if (stagingDir) {
-      await fsp.rm(stagingDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
-        .catch((error) => console.warn("无法清理导出暂存目录", error.code));
-    }
+    await fsp.rm(stagingDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
+      .catch((error) => console.warn("无法清理导出暂存目录", error.code));
   }
 
 
@@ -838,23 +832,18 @@ function registerDesktopIpc() {
     };
   });
 
-  ipcMain.handle("desktop:save-export-path", async (_event, defaultName) => {
-    const extension = path
-      .extname(typeof defaultName === "string" ? defaultName : "")
-      .toLowerCase();
-    const filter =
-      extension === ".wav"
-        ? { name: "WAV 音频", extensions: ["wav"] }
-        : extension === ".gif"
-          ? { name: "GIF 动图", extensions: ["gif"] }
-          : { name: "MP4 视频", extensions: ["mp4"] };
-    const res = await dialog.showSaveDialog(window, {
-      title: `选择 ${filter.name}保存位置`,
-    defaultPath: defaultName || "ClipForge-Export.mp4",
-      filters: [filter],
+  let exportDirectory;
+  ipcMain.handle("desktop:choose-export-destination", async (_event, defaultName) => {
+    const filename = typeof defaultName === "string" ? path.basename(defaultName) : "";
+    if (!/\.(mp4|wav|gif)$/i.test(filename)) throw new Error("无法识别导出文件格式。");
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "选择导出文件夹",
+      properties: ["openDirectory", "createDirectory"],
+      defaultPath: exportDirectory,
     });
-    if (res.canceled || !res.filePath) return { canceled: true };
-    return { canceled: false, filePath: res.filePath };
+    if (canceled || !filePaths[0]) return { canceled: true };
+    exportDirectory = filePaths[0];
+    return { canceled: false, filePath: path.join(exportDirectory, filename) };
   });
 
   ipcMain.handle("desktop:render-mp4", async (_event, options) => {

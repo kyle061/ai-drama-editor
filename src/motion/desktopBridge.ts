@@ -103,7 +103,7 @@ export interface DesktopBridge {
     name?: string;
     content?: string;
   }>;
-  saveExportPath: (defaultName?: string) => Promise<{
+  chooseExportDestination: (defaultName: string) => Promise<{
     canceled: boolean;
     filePath?: string;
   }>;

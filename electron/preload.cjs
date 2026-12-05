@@ -17,8 +17,8 @@ contextBridge.exposeInMainWorld("autoStudioDesktop", {
   getMediaFilePath: (file) => webUtils.getPathForFile(file),
   openMediaFolder: () => ipcRenderer.invoke("desktop:open-media-folder"),
   openSubtitleFile: () => ipcRenderer.invoke("desktop:open-subtitle"),
-  saveExportPath: (defaultName) =>
-    ipcRenderer.invoke("desktop:save-export-path", defaultName),
+  chooseExportDestination: (defaultName) =>
+    ipcRenderer.invoke("desktop:choose-export-destination", defaultName),
   renderMp4: (options) => ipcRenderer.invoke("desktop:render-mp4", options),
   renderProjectMp4: (target, options) => ipcRenderer.invoke("desktop:render-project-mp4", target, options),
   inspectProjectMp4: (target, options) => ipcRenderer.invoke("desktop:inspect-project-mp4", target, options),

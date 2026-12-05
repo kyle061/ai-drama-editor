@@ -30,9 +30,10 @@ export function ProjectPackagesPanel({
   getSavedTarget, onImported, onOpen,
 }: {
   getSavedTarget: () => Promise<VersionTarget>;
-  onImported: () => Promise<void>;
-  onOpen: (id: string) => void;
+  onImported?: () => Promise<void>;
+  onOpen?: (id: string) => void;
 }) {
+  const canImport = Boolean(onImported && onOpen);
   const fileInput = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController>();
   const staged = useRef<string>();
@@ -114,7 +115,7 @@ export function ProjectPackagesPanel({
       staged.current = undefined;
       setPreview(undefined);
       setImported(result.project);
-      await onImported();
+      await onImported?.();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "工程包导入失败。");
     } finally {
@@ -130,17 +131,17 @@ export function ProjectPackagesPanel({
           <button type="button" className="button small" disabled={!!busy} onClick={() => void exportPackage()}>
             <Download size={14} /> 导出带素材工程包
           </button>
-          <button type="button" className="button small" disabled={!!busy} onClick={() => fileInput.current?.click()}>
+          {canImport && <button type="button" className="button small" disabled={!!busy} onClick={() => fileInput.current?.click()}>
             <Upload size={14} /> 导入工程包
-          </button>
+          </button>}
         </div>
-        <input ref={fileInput} type="file" hidden accept=".zip,application/zip" aria-label="选择工程包"
+        {canImport && <input ref={fileInput} type="file" hidden accept=".zip,application/zip" aria-label="选择工程包"
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = "";
             if (file) void selectFile(file);
           }}
-        />
+        />}
       </div>
       <label className="row gap-2">
         <input type="checkbox" checked={includeVersions} disabled={!!busy}
@@ -152,7 +153,7 @@ export function ProjectPackagesPanel({
       {imported && (
         <div className="row between wrap gap-2" role="status">
           <span>已导入「{imported.title}」</span>
-          <button type="button" className="button small primary" onClick={() => onOpen(imported.id)}>
+          <button type="button" className="button small primary" onClick={() => onOpen?.(imported.id)}>
             打开导入工程
           </button>
         </div>

@@ -53,7 +53,7 @@ import {
   type RenderProgressPayload,
   type RenderQualityReport,
 } from "./desktopBridge";
-import { containedAreaFraction, prepareMotionExport } from "./exportSettings";
+import { containedAreaFraction, prepareMotionExport, type ExportFormat } from "./exportSettings";
 import { CoverFrameResultSchema, type CoverFrame, type CoverFrameResult } from "./coverFrames";
 import {
   MIN_CLIP_DURATION_SEC,
@@ -353,7 +353,7 @@ export function MotionStudio() {
   const autoVideoBusyRef = useRef(false);
   const [analyzingVideo, setAnalyzingVideo] = useState(false);
   const [exportResolution, setExportResolution] = useState<ExportResolution>("original");
-  const [exportFormat, setExportFormat] = useState<"mp4" | "wav" | "gif">("mp4");
+  const [exportFormat, setExportFormat] = useState<ExportFormat | "project">("mp4");
   const [exportLufsTarget, setExportLufsTarget] = useState<number>(-16);
   const [exportAspect, setExportAspect] = useState<ExportAspect>("original");
   const [exportFit, setExportFit] = useState<ExportFit>();
@@ -1695,7 +1695,7 @@ export function MotionStudio() {
 
   const handleNativeExportMp4 = async () => {
     const current = timelineRef.current;
-    if (!desktop || !current || rendering || autoExportPending.current) return;
+    if (!desktop || !current || exportFormat === "project" || rendering || autoExportPending.current) return;
     setRenderError("");
     setRenderOutputPath("");
     setRenderQuality(null);
@@ -1706,8 +1706,9 @@ export function MotionStudio() {
       if (current !== timelineRef.current) throw new Error("工程已更新，请按当前版本重新导出。");
       const settings = prepareMotionExport(current, { ...exportPresentation, format: exportFormat });
       const size = settings.format === "wav" ? "" : `_${settings.width}x${settings.height}`;
-      const picked = await desktop.saveExportPath(
-        `${current.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "ClipForge"}${size}.${exportFormat}`,
+      const name = current.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60) || "ClipForge";
+      const picked = await desktop.chooseExportDestination(
+        `${name}${size}.${exportFormat}`,
       );
       if (picked.canceled || !picked.filePath) return;
       setRendering(true);
@@ -3356,7 +3357,7 @@ export function MotionStudio() {
   const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
   const { timeline: exportPreview, width: exportWidth, height: exportHeight } = prepareMotionExport(
-    timeline, { ...exportPresentation, format: exportFormat },
+    timeline, { ...exportPresentation, format: exportFormat === "project" ? undefined : exportFormat },
   );
   const exportPreviewScale = Math.min(320 / exportWidth, 188 / exportHeight);
   const exportPreviewLastFrame = (Math.ceil(timeline.durationSec * exportPreview.fps) - 1) / exportPreview.fps;
@@ -4877,6 +4878,21 @@ export function MotionStudio() {
           }}
           className="studio-export-dialog"
         >
+          <label className="motion-field mb-3">
+            <span>导出格式</span>
+            <select aria-label="导出格式" disabled={rendering || exportingCover} value={exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as ExportFormat | "project")}>
+              <option value="mp4">MP4 (H.264/AAC)</option>
+              <option value="wav" disabled={!desktop}>纯音频 WAV</option>
+              <option value="gif" disabled={!desktop}>动态 GIF</option>
+              <option value="project">剪辑工程包</option>
+            </select>
+          </label>
+          {exportFormat === "project" ? (
+            <Suspense fallback={<p role="status">正在加载工程包导出…</p>}>
+              <ProjectPackagesPanel getSavedTarget={getSavedTimelineTarget} />
+            </Suspense>
+          ) : (<>
           <div className="motion-export-preview">
             <MotionStage
               timeline={exportPreview}
@@ -4971,19 +4987,6 @@ export function MotionStudio() {
               <option value="720p">720p 轻量</option>
               <option value="1080p">1080p 全高清</option>
               <option value="4k">4K 超清</option>
-            </select>
-            <select
-              aria-label="导出格式"
-              disabled={rendering || !desktop}
-              value={exportFormat}
-              onChange={(e) =>
-                setExportFormat(e.target.value as "mp4" | "wav" | "gif")
-              }
-              style={{ padding: "4px 8px", fontSize: 12 }}
-            >
-              <option value="mp4">MP4 (H.264/AAC)</option>
-              <option value="wav">纯音频 WAV</option>
-              <option value="gif">动态 GIF</option>
             </select>
             <select
               aria-label="发布响度预设"
@@ -5227,7 +5230,7 @@ export function MotionStudio() {
                       ? renderProgress.stage
                       : rendering
                         ? "正在离屏渲染与编码…"
-                        : `选择保存位置并直接导出 ${exportFormat.toUpperCase()}`}
+                        : `选择文件夹并导出 ${exportFormat.toUpperCase()}`}
                 </button>
                 {rendering && !renderProgress?.checking && desktop.cancelRender && (
                   <button
@@ -5265,6 +5268,7 @@ export function MotionStudio() {
               </button>
             </div>
           )}
+          </>)}
         </Modal>
       )}
 
