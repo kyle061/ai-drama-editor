@@ -237,13 +237,28 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
       const { receipts } = await read("mep/audit");
       const styleReceipt = receipts.find((receipt) => receipt.projectId === active && receipt.reason === "换一种风格");
       if (!styleReceipt) throw new Error("找不到已保存的配色回执");
-      await click(() => document.querySelector(`[data-director-receipt="${CSS.escape(styleReceipt.id)}"] [aria-label="撤回改动 1"]:not(:disabled)`),
-        "图层改动不能单独撤回");
-      await until(async () => {
-        const overlay = (await read("timeline")).timeline.canvasOverlays[0];
-        return overlay.bgColor === before.timeline.canvasOverlays[0].bgColor && overlay.animationSpeed === 2;
-      }, "撤回配色时没有保留动画改动");
-      await back();
+      const realFetch = window.fetch;
+      let releaseUndo;
+      const undoResponse = new Promise((resolve) => { releaseUndo = resolve; });
+      window.fetch = async (url, options) => {
+        const response = await realFetch(url, options);
+        if (url === "/__motion/mep/undo-single") await undoResponse;
+        return response;
+      };
+      try {
+        await click(() => document.querySelector(`[data-director-receipt="${CSS.escape(styleReceipt.id)}"] [aria-label="撤回改动 1"]:not(:disabled)`),
+          "图层改动不能单独撤回");
+        await until(async () => {
+          const overlay = (await read("timeline")).timeline.canvasOverlays[0];
+          return overlay.bgColor === before.timeline.canvasOverlays[0].bgColor && overlay.animationSpeed === 2;
+        }, "撤回配色时没有保留动画改动");
+        await back();
+        await until(() => home()?.querySelector(`button.motion-home-recent[title="${CSS.escape(source.title)}"]:disabled`),
+          "撤回回执返回前可切换工程");
+      } finally {
+        releaseUndo();
+        window.fetch = realFetch;
+      }
       await click(() => home()?.querySelector(`button.motion-home-recent[title="${CSS.escape(source.title)}"]:not(:disabled)`),
         "找不到原工程");
       await until(async () => field()?.value === source.title && (await read("timeline")).tag === source.tag, "原工程没有保留");

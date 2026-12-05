@@ -295,6 +295,7 @@ export function MotionStudio() {
   const [captionStyleOpen, setCaptionStyleOpen] = useState(false);
   const [audioBalanceOpen, setAudioBalanceOpen] = useState(false);
   const [directorSaving, setDirectorSaving] = useState(false);
+  const [timelineEditSaving, setTimelineEditSaving] = useState(false);
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
   const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
@@ -1163,6 +1164,7 @@ export function MotionStudio() {
   ) => {
     if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
     applyingProposalRef.current = true;
+    setTimelineEditSaving(true);
     setTimelineEditError("");
     try {
       const queued = pendingSaveRef.current;
@@ -1206,6 +1208,7 @@ export function MotionStudio() {
       return result;
     } finally {
       applyingProposalRef.current = false;
+      setTimelineEditSaving(false);
     }
   }, [activeDiskProjectId, flushPersistTimeline, refreshSnapshots]);
 
@@ -2940,7 +2943,7 @@ export function MotionStudio() {
     return (
       <>
         <ProjectHome platform={desktop?.platform} projects={diskProjects} activeId={activeDiskProjectId}
-          activeTitle={timeline?.title} ready={Boolean(timeline && activeDiskProjectId)}
+          activeTitle={timeline?.title} ready={Boolean(timeline && activeDiskProjectId && !timelineEditSaving && !directorSaving && !versionBusy)}
           assets={mediaAssets}
           onAssetsAdded={mergeMediaAssets}
           onCreatePhotoStory={async (input) => {
