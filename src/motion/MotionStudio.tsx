@@ -1326,6 +1326,19 @@ export function MotionStudio() {
     }, "调整片段画布填充", true);
   }, [commitTimelineUpdater]);
 
+  const handleReplaceImage = useCallback((clipId: string, asset: WorkspaceMediaAsset) => {
+    if (asset.kind !== "image" || asset.missing) return;
+    commitTimelineUpdater((latest) => {
+      const clip = latest.mediaTrack.find(({ id }) => id === clipId);
+      if (latest.lockedTracks?.media || clip?.type !== "image" || clip.src === asset.src) return null;
+      return {
+        ...latest,
+        mediaTrack: latest.mediaTrack.map((item) => item === clip
+          ? { ...clip, src: asset.src, label: asset.name.slice(0, 60), sourceStart: 0 } : item),
+      };
+    }, "替换照片素材", true);
+  }, [commitTimelineUpdater]);
+
   const handleEditClipGain = useCallback<EditClipGain>((original, points) => {
     commitTimelineUpdater((latest) => {
       if (latest.lockedTracks?.audio) return null;
@@ -4463,6 +4476,7 @@ export function MotionStudio() {
               onCreateTalkingHead={handleCreateTalkingHead}
               onEditVideoClip={handleEditVideoClip}
               onChangeMediaFit={handleChangeMediaFit}
+              onReplaceImage={handleReplaceImage}
               onGenerateClipCaptions={(sourceId) => {
                 selectLibraryTab("transcript");
                 setCaptionGenerationSource(sourceId);

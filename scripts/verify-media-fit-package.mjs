@@ -8,13 +8,17 @@ export async function verifyMediaFitPackage(context, motion, source) {
     "-vf", "drawbox=x=0:y=0:w=80:h=180:color=blue:t=fill", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1",
   ]);
   const asset = await motion("upload-media", { name: "Canvas fit.png", dataBase64: photo.toString("base64") });
+  const blue = execFileSync(context.ffmpeg, [
+    "-v", "error", "-f", "lavfi", "-i", "color=blue:size=320x180", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "pipe:1",
+  ]);
+  const replacement = await motion("upload-media", { name: "Canvas replacement.png", dataBase64: blue.toString("base64") });
   const title = "Installed canvas fit fixture";
   const created = await motion("projects", { title, timeline: {
     title, width: 360, height: 640, fps: 15, durationSec: 2, aspectFitMode: "contain",
     mediaTrack: [0, 1].map((start) => ({ id: `shot-${start}`, type: "image", src: asset.url, start, end: start + 1 })),
   } });
 
-  const preview = await evaluateInstalledWorkbench(context, async ({ title, source, projectId }) => {
+  const preview = await evaluateInstalledWorkbench(context, async ({ title, source, projectId, replacement }) => {
     const until = async (check, description) => {
       for (let attempt = 0; attempt < 100; attempt++) {
         const value = await check();
@@ -41,6 +45,10 @@ export async function verifyMediaFitPackage(context, motion, source) {
     };
 
     await open(title);
+    const mediaTab = await until(() => [...document.querySelectorAll('[role="tablist"][aria-label="素材分类"] [role="tab"]')]
+      .find((item) => item.textContent.trim() === "素材"), "找不到素材分类");
+    mediaTab.click();
+    await click('[aria-label="刷新素材状态"]');
     await selectShot(0);
     await click(".motion-project-menu summary");
     const fill = await until(() => [...document.querySelectorAll('.motion-project-menu[open] button:not(:disabled)')]
@@ -108,9 +116,33 @@ export async function verifyMediaFitPackage(context, motion, source) {
     const target = { projectId, timelineTag: reopened.tag };
     const original = await desktop.renderProjectMp4(target, { resolution: "original", includeAudio: false });
     const override = await desktop.renderProjectMp4(target, { resolution: "original", includeAudio: false, fit: "contain" });
+
+    await selectShot(1);
+    const slot = await until(() => document.querySelector('[aria-label="照片素材"]')?.closest("label"), "缺少照片素材替换入口");
+    const thumbnail = await until(() => slot.querySelector("img")?.complete && slot.querySelector("img"), "缺少当前照片预览");
+    const card = await until(() => [...document.querySelectorAll(".media-asset-card")]
+      .find((item) => item.textContent.includes("Canvas replacement.png")), "替换照片未出现在素材库");
+    const dataTransfer = new DataTransfer();
+    card.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer }));
+    if (!dataTransfer.types.length) throw new Error("替换照片未提供拖放数据");
+    thumbnail.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+    thumbnail.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+    card.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer }));
+    const replaced = await until(async () => {
+      const saved = await read();
+      return saved.timeline.mediaTrack[1].src === replacement && saved;
+    }, "拖入照片没有保存替换");
+    if (JSON.stringify(replaced.timeline.mediaTrack[0]) !== JSON.stringify(reopened.timeline.mediaTrack[0]) ||
+        replaced.timeline.mediaTrack[1].start !== 1 || replaced.timeline.mediaTrack[1].end !== 2) {
+      throw new Error("换图改变了剪辑节奏或相邻镜头");
+    }
+    await until(() => document.querySelector(".motion-stage-frame img[data-clipforge-media]")?.getAttribute("src") === replacement,
+      "换图没有刷新监看画面");
+    await click('[aria-label="撤销"]:not(:disabled)');
+    await until(async () => (await read()).tag === reopened.tag, "换图撤销没有恢复原照片");
     await open(source);
-    return { original, override, coverEdge, overrideCoverEdge, undoRedo: true, reopened: true, locked: true };
-  }, { title, source, projectId: created.project.id });
+    return { original, override, coverEdge, overrideCoverEdge, undoRedo: true, reopened: true, locked: true, replacedPhoto: true };
+  }, { title, source, projectId: created.project.id, replacement: replacement.url });
 
   const pixel = (file, at) => Array.from(execFileSync(context.ffmpeg, [
     "-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1",
@@ -126,6 +158,7 @@ export async function verifyMediaFitPackage(context, motion, source) {
   assert(preview.coverEdge[0] > 200 && bar(preview.overrideCoverEdge), JSON.stringify([preview.coverEdge, preview.overrideCoverEdge]));
   return {
     preview: "cover → contain", undoRedo: preview.undoRedo, reopened: preview.reopened, locked: preview.locked,
+    replacedPhoto: preview.replacedPhoto,
     edges, overriddenEdges, coverEdges: [preview.coverEdge, preview.overrideCoverEdge],
   };
 }

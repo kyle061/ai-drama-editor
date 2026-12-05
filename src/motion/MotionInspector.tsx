@@ -39,19 +39,18 @@ import type { ProjectExportResult, ProjectInspection, RenderProgressPayload } fr
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
-function PipSourceField({ clip, assets, locked, onChange }: {
-  clip: Extract<MotionClip, { component: "PipOverlay" }>;
+function VisualSourceField({ label, src, assets, locked, onChange }: {
+  label: string;
+  src?: string;
   assets: readonly WorkspaceMediaAsset[];
   locked: boolean;
-  onChange: (patch: Record<string, unknown>) => void;
+  onChange: (asset: WorkspaceMediaAsset) => void;
 }) {
-  const visual = assets.filter((asset) => !asset.missing && (asset.kind === "video" || asset.kind === "image"));
-  const current = visual.find(({ src }) => src === clip.props.mediaSrc);
+  const current = assets.find((asset) => asset.src === src);
   const assign = (id: string) => {
     if (locked) return;
-    const chosen = visual.find((asset) => asset.id === id);
-    if (!chosen || chosen.src === clip.props.mediaSrc) return;
-    onChange({ mediaSrc: chosen.src, mediaType: chosen.kind, mediaInSec: undefined });
+    const chosen = assets.find((asset) => asset.id === id);
+    if (chosen && chosen.src !== src) onChange(chosen);
   };
   return (
     <label className="motion-field pip-source-field"
@@ -66,11 +65,13 @@ function PipSourceField({ clip, assets, locked, onChange }: {
         event.preventDefault();
         assign(id);
       }}>
-      <span>画中画素材</span>
-      <select aria-label="画中画素材" disabled={locked || !visual.length} value={current?.id ?? ""}
+      <span>{label}</span>
+      {current?.kind === "image" &&
+        <img className="h-20 w-full rounded-md object-contain" src={current.src} alt="" draggable={false} />}
+      <select aria-label={label} disabled={locked || !assets.length} value={current?.id ?? ""}
         onChange={(event) => assign(event.target.value)}>
-        <option value="" disabled>{clip.props.mediaSrc ? "当前素材未列出" : "从素材库拖入或选择"}</option>
-        {visual.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+        <option value="" disabled>{src ? "当前素材未列出" : "从素材库拖入或选择"}</option>
+        {assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
       </select>
     </label>
   );
@@ -99,6 +100,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onCreateTalkingHead,
   onEditVideoClip,
   onChangeMediaFit,
+  onReplaceImage,
   onGenerateClipCaptions,
   videoClipEdit,
   canFreezeFrame = false,
@@ -141,6 +143,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
   onChangeMediaFit: (clipId: string, fit?: AspectFitMode) => void;
+  onReplaceImage: (clipId: string, asset: WorkspaceMediaAsset) => void;
   onGenerateClipCaptions: (sourceId: string) => void;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
@@ -371,6 +374,12 @@ export const MotionInspector = React.memo(function MotionInspector({
                 </div>
               </div>
               <section className="property-group">
+                {selectedMedia.type === "image" && (
+                  <VisualSourceField label="照片素材" src={selectedMedia.src}
+                    assets={mediaAssets.filter((asset) => !asset.missing && asset.kind === "image")}
+                    locked={timeline.lockedTracks?.media === true}
+                    onChange={(asset) => onReplaceImage(selectedMedia.id, asset)} />
+                )}
                 <label className="motion-field">
                   <span>画布填充</span>
                   <select aria-label="画布填充" value={selectedMedia.aspectFitMode ?? ""}
@@ -808,8 +817,10 @@ export const MotionInspector = React.memo(function MotionInspector({
 
                 {selectedClip.component === "PipOverlay" && (
                   <>
-                    <PipSourceField clip={selectedClip} assets={mediaAssets}
-                      locked={timeline.lockedTracks?.motion === true} onChange={updateProps} />
+                    <VisualSourceField label="画中画素材" src={selectedClip.props.mediaSrc}
+                      assets={mediaAssets.filter((asset) => !asset.missing && (asset.kind === "image" || asset.kind === "video"))}
+                      locked={timeline.lockedTracks?.motion === true}
+                      onChange={(asset) => updateProps({ mediaSrc: asset.src, mediaType: asset.kind, mediaInSec: undefined })} />
                     <label className="motion-field">
                       <span>画中画标题</span>
                       <input

@@ -100,7 +100,12 @@ export function TemplateProjectDialog({ source, initialTitle, onClose, onCreate 
             {slots.length > 0 && (
               <div className="template-project-slots">
                 <strong>待填素材</strong>
-                <ul>{slots.map(({ id, slotName }) => <li key={id}>{slotName}</li>)}</ul>
+                <ul>{slots.map(({ id, slotName, hint }) => (
+                  <li key={id}>
+                    <span>{slotName}</span>
+                    <span className="muted block">{hint}</span>
+                  </li>
+                ))}</ul>
               </div>
             )}
           </section>
