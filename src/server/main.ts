@@ -120,6 +120,19 @@ export async function startServer(
     undefined,
     { aiGateway: ai, goBackend: backend.motion },
   );
+  const exportPlayback = new Map<string, { file: string; size: number; ino: number; mtimeMs: number }>();
+  const registerMotionExportPlayback = async (file: string) => {
+    if (!options.localMotionAssistant || path.extname(file) !== ".mp4") return;
+    const stat = await fsp.lstat(file).catch(() => undefined);
+    if (!stat?.isFile() || stat.size === 0) return;
+    if (exportPlayback.size >= 64) {
+      const oldest = exportPlayback.keys().next();
+      if (!oldest.done) exportPlayback.delete(oldest.value);
+    }
+    const id = randomBytes(24).toString("hex");
+    exportPlayback.set(id, { file, size: stat.size, ino: stat.ino, mtimeMs: stat.mtimeMs });
+    return "/__motion/exports/play/" + id;
+  };
   const mutations = new Set<string>();
   const apiJson = (res: ServerResponse, data: unknown, status = 200) => {
     res.writeHead(status, {
@@ -870,6 +883,23 @@ export async function startServer(
         if (req.headers["sec-fetch-site"] === "cross-site")
           throw new AppError("origin", "拒绝跨站请求");
       }
+      if (url.pathname.startsWith("/__motion/exports/play/")) {
+        const id = url.pathname.slice("/__motion/exports/play/".length);
+        const saved = req.method === "GET" ? exportPlayback.get(id) : undefined;
+        const file = saved && await fsp.open(saved.file, "r").catch(() => undefined);
+        try {
+          const stat = await file?.stat();
+          if (!saved || !file || !stat?.isFile() || stat.size !== saved.size || stat.ino !== saved.ino || stat.mtimeMs !== saved.mtimeMs) {
+            return apiJson(res, { error: "成片已移动或更改，请从最新导出结果打开。" }, 404);
+          }
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+          await sendFile(req, res, saved.file, false, file);
+          return;
+        } finally {
+          await file?.close();
+        }
+      }
       if (
         await motionWorkspace.handleHttp(
           req,
@@ -979,6 +1009,7 @@ export async function startServer(
     operations,
     motionWorkspace,
     prepareMotionExport,
+    registerMotionExportPlayback,
     changeMotionExportQueue: backend.motion.changeExportQueue,
     masterMotionExport: backend.motion.masterExport,
     inspectMotionExport: backend.motion.inspectExport,
@@ -992,8 +1023,9 @@ async function sendFile(
   res: ServerResponse,
   file: string,
   attachment: boolean,
+  opened?: fsp.FileHandle,
 ) {
-  const stat = await fsp.stat(file);
+  const stat = await (opened?.stat() ?? fsp.stat(file));
   if (!stat.isFile()) throw new AppError("not_file", "文件不存在");
   const ext = path.extname(file).toLowerCase();
   const type: Record<string, string> = {
@@ -1040,7 +1072,10 @@ async function sendFile(
   }
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Content-Length", end - start + 1);
-  await pipeline(fs.createReadStream(file, { start, end }), res);
+  const stream = opened
+    ? opened.createReadStream({ start, end, autoClose: false })
+    : fs.createReadStream(file, { start, end });
+  await pipeline(stream, res);
 }
 
 if (

@@ -876,6 +876,7 @@ function registerDesktopIpc() {
       throw error;
     }
     await finish(result.ok ? "done" : "canceled");
+    if (result.ok && !queueId) result.playbackUrl = await service.registerMotionExportPlayback(result.outputPath);
     return result;
   });
 

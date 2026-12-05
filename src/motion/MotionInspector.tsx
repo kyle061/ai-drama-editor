@@ -111,6 +111,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   videoClipEdit,
   canFreezeFrame = false,
   onExportTalkingHead,
+  onPausePlayback,
   onInspectProject,
   renderProgress,
   onAutoFixQc,
@@ -157,6 +158,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onGenerateClipCaptions: (sourceId: string) => void;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
+  onPausePlayback: () => void;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
   onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
@@ -367,6 +369,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             onInsertIntro={onInsertIntro}
             onCreateTalkingHead={onCreateTalkingHead}
             onExportTalkingHead={onExportTalkingHead}
+            onPausePlayback={onPausePlayback}
             onInspectProject={onInspectProject}
             renderProgress={renderProgress}
           />

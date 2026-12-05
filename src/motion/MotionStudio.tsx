@@ -2344,7 +2344,10 @@ export function MotionStudio() {
       if (!result.ok) throw new Error(result.canceled ? "已取消导出。" : "MP4 导出失败。");
       setRenderOutputPath(result.outputPath);
       setRenderQuality(result.quality ?? null);
-      return { ok: true, outputPath: result.outputPath, findings: result.quality?.findings.length ?? 0 };
+      return {
+        ok: true, outputPath: result.outputPath, playbackUrl: result.playbackUrl,
+        findings: result.quality?.findings.length ?? 0,
+      };
     } catch (error) {
       const message = error instanceof Error
         ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
@@ -4554,6 +4557,10 @@ export function MotionStudio() {
                 (clip) => clip.id === selectedId && clip.type === "video" && currentTime >= clip.start && currentTime < clip.end,
               )}
               onExportTalkingHead={desktop ? handleExportTalkingHead : undefined}
+              onPausePlayback={() => {
+                stopEditFollow();
+                setPlaying(false);
+              }}
               onInspectProject={desktop ? handleInspectProject : undefined}
               renderProgress={renderProgress}
               overlayProperties={selectedOverlay && ((onDirector) => (

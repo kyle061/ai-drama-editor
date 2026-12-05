@@ -24,6 +24,7 @@ import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mj
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
 import { verifyMotionMonitorPackage } from "./verify-motion-monitor-package.mjs";
+import { verifyFirstDeliveryPackage } from "./verify-first-delivery-package.mjs";
 import { verifyProjectHomePackage } from "./verify-project-home-package.mjs";
 import { verifyLibraryTabsPackage } from "./verify-library-tabs-package.mjs";
 import { verifyDirectorReceiptPackage } from "./verify-director-receipt-package.mjs";
@@ -278,6 +279,9 @@ try {
     sourceProjectId: activeProjectId, sourceTag: coverTimeline.tag,
     sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
   });
+  const firstDeliveryFixture = await verifyFirstDeliveryPackage({
+    base, log, directory, ffmpeg, ffprobe: ffprobe.path, call,
+  }, motion);
   const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
   const libraryTabsFixture = await verifyLibraryTabsPackage({ base, log }, {
     id: activeProjectId, title: coverTimeline.timeline.title, tag: coverTimeline.tag,
@@ -512,6 +516,7 @@ try {
 
     motionMonitorFixture,
     projectHomeFixture,
+    firstDeliveryFixture,
     libraryTabsFixture,
     directorReceiptFixture,
     exportDeliveryFixture,

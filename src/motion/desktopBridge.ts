@@ -11,13 +11,14 @@ export type { ExportAspect, ExportFit, ExportResolution } from "./exportSettings
 type RenderFrameWork = { reused: number; captured: number };
 
 export type ProjectExportResult =
-  | { ok: true; outputPath: string; findings: number }
+  | { ok: true; outputPath: string; findings: number; playbackUrl?: string }
   | { ok: false; error: string; target?: VersionTarget };
 
 interface RenderResult {
   ok: boolean;
   canceled?: boolean;
   outputPath: string;
+  playbackUrl?: string;
   frames: number;
   durationSec: number;
   frameWork?: RenderFrameWork;

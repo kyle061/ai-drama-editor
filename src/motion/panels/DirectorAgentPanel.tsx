@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { BeatGridSchema, MIN_CLIP_DURATION_SEC, type BeatGrid, type MotionTimeline } from "../schema";
 import { api } from "../../ui/api";
+import { Modal } from "../../ui/Modal";
 import type { MotionAssistantAction, MotionAssistantConfig } from "../../shared/motionAssistant";
 import { VersionTargetSchema, readSavedProjectTimeline, type TalkingHeadSummary, type VersionTarget } from "../versions";
 import { motionAppearanceOf, preferredMotionProps } from "../stylePreferences";
@@ -116,6 +117,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onInsertIntro,
   onCreateTalkingHead,
   onExportTalkingHead,
+  onPausePlayback,
   onInspectProject,
   renderProgress,
 }: {
@@ -138,6 +140,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   versionBusy: boolean;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
+  onPausePlayback: () => void;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
   onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
@@ -170,6 +173,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const activeRequest = useRef(false);
   const [stage, setStage] = useState<"planning" | "saving" | "transcribing" | "exporting" | "checking" | "inspecting" | null>(null);
   const [sendError, setSendError] = useState("");
+  const [playingDelivery, setPlayingDelivery] = useState<string>();
+  const [deliveryPlaybackError, setDeliveryPlaybackError] = useState(false);
   const latestPauseReview = [...messages].reverse().find((message) => message.pauseReview)?.pauseReview;
   const selectedPauses = pauseSelection(promptInput) ?? [];
   const [assistantConfig, setAssistantConfig] = useState<MotionAssistantConfig>();
@@ -467,7 +472,9 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           setStage("transcribing");
           result = await onCreateTalkingHead(source?.id);
         }
-        const delivery = exportOnly || talkingHead?.groups?.export ? await deliverTalkingHead(result?.exportTarget) : undefined;
+        const shouldExport = exportOnly || talkingHead?.groups?.export ||
+          (talkingHead?.groups?.asset && onExportTalkingHead);
+        const delivery = shouldExport ? await deliverTalkingHead(result?.exportTarget) : undefined;
         setPromptInput("");
         setMessages((prev) => [...prev.slice(-14), userMsg, {
           id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
@@ -834,10 +841,19 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
               <div className="director-mep-card ok">
                 <strong>{msg.delivery.outputPath.split(/[\\/]/).at(-1)}</strong>
                 <p>{msg.delivery.findings ? `MP4 已导出，质检有 ${msg.delivery.findings} 项提示。` : "MP4 已导出，完整解码通过。"}</p>
-                <button type="button" className="button subtle small"
-                  onClick={() => { if (msg.delivery?.ok) void getDesktopBridge()?.revealInFolder(msg.delivery.outputPath); }}>
-                  在文件夹中显示
-                </button>
+                <div className="row wrap gap-2">
+                  {msg.delivery.playbackUrl && <button type="button" className="button primary small"
+                    onClick={() => {
+                      if (!msg.delivery?.ok || !msg.delivery.playbackUrl) return;
+                      onPausePlayback();
+                      setDeliveryPlaybackError(false);
+                      setPlayingDelivery(msg.delivery.playbackUrl);
+                    }}>播放成片</button>}
+                  <button type="button" className="button subtle small"
+                    onClick={() => { if (msg.delivery?.ok) void getDesktopBridge()?.revealInFolder(msg.delivery.outputPath); }}>
+                    在文件夹中显示
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="director-mep-card err">
@@ -1156,6 +1172,14 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           {stage ? <Loader2 size={15} className="spin" /> : <Send size={15} />}
         </button>
       </form>
+
+      {playingDelivery && (
+        <Modal title="播放成片" className="studio-export-dialog" onClose={() => setPlayingDelivery(undefined)}>
+          <video src={playingDelivery} className="motion-delivery-player" aria-label="已导出的视频"
+            autoPlay controls playsInline onError={() => setDeliveryPlaybackError(true)} />
+          {deliveryPlaybackError && <p role="alert">无法打开成片。文件可能已移动或更改。</p>}
+        </Modal>
+      )}
 
       {/* External AI MEP Bridge & MCP Authorization (F11) */}
       <div className="director-mep-bridge">

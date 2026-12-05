@@ -3033,3 +3033,13 @@
     min-height: 0;
   }
 }
+
+.motion-delivery-player {
+  display: block;
+  width: 100%;
+  max-height: calc(100dvh - 140px);
+  min-height: 0;
+  background: #000;
+  border-radius: 8px;
+  object-fit: contain;
+}
