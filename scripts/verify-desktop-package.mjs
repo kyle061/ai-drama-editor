@@ -31,6 +31,7 @@ import { verifyExportDeliveryPackage } from "./verify-export-delivery-package.mj
 import { verifyMediaFitPackage } from "./verify-media-fit-package.mjs";
 import { verifyPhotoStoryPackage } from "./verify-photo-story-package.mjs";
 import { verifyBeatCutsPackage } from "./verify-beat-cuts-package.mjs";
+import { verifyTechIntroPackage } from "./verify-tech-intro-package.mjs";
 import { verifyStyleReferencePackage } from "./verify-style-reference-package.mjs";
 import { verifyCrossProjectExportPackage, resumeCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
@@ -290,6 +291,10 @@ try {
   const photoStoryFixture = await verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe: ffprobe.path }, motion);
   const beatCutsFixture = await verifyBeatCutsPackage({ base, log, ffmpeg }, motion);
   const styleReferenceFixture = await verifyStyleReferencePackage({ base, log }, motion);
+  const beforeIntro = await motion("timeline");
+  const techIntroFixture = await verifyTechIntroPackage({
+    base, log, ffmpeg, ffprobe: ffprobe.path, originalTitle: beforeIntro.timeline.title, originalTag: beforeIntro.tag,
+  }, motion);
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -512,6 +517,7 @@ try {
     photoStoryFixture,
     beatCutsFixture,
     styleReferenceFixture,
+    techIntroFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,
