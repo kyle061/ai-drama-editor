@@ -54,7 +54,8 @@ import {
   type RenderQualityReport,
 } from "./desktopBridge";
 import { containedAreaFraction, prepareMotionExport, type ExportFormat } from "./exportSettings";
-import { CoverFrameResultSchema, type CoverFrame, type CoverFrameResult } from "./coverFrames";
+import type { CoverStyle } from "./coverDesign";
+import { CoverDesigner } from "./panels/CoverDesigner";
 import {
   MIN_CLIP_DURATION_SEC,
   autoAlignTimeline,
@@ -655,20 +656,8 @@ export function MotionStudio() {
   const [renderQuality, setRenderQuality] = useState<RenderQualityReport | null>(null);
   const [renderQualityError, setRenderQualityError] = useState("");
   const [renderError, setRenderError] = useState("");
-  const [coverError, setCoverError] = useState("");
   const [exportingCover, setExportingCover] = useState(false);
-  const [coverTitle, setCoverTitle] = useState("");
-  const [coverStyle, setCoverStyle] = useState<"clean" | "tech">("clean");
-  const [preparedCover, setPreparedCover] = useState<{ key: string; url: string }>();
-  const [coverFrames, setCoverFrames] = useState<(CoverFrameResult & { key: string; selected: number })>();
-  const [findingCover, setFindingCover] = useState(false);
-  const coverRequest = useRef<AbortController>();
-  const coverScope = useRef("");
-
-  useEffect(() => () => {
-    if (preparedCover) URL.revokeObjectURL(preparedCover.url);
-  }, [preparedCover]);
-  useEffect(() => () => coverRequest.current?.abort(), []);
+  const [coverStyle, setCoverStyle] = useState<CoverStyle>("clean");
 
   const desktop = useMemo(() => getDesktopBridge(), []);
   const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender, mediaRevision);
@@ -2627,93 +2616,6 @@ export function MotionStudio() {
     return errors;
   };
 
-  const handlePrepareCover = async (
-    current: MotionTimeline, at: number, width: number, height: number, key: string, frame?: CoverFrame,
-  ) => {
-    setCoverError("");
-    setExportingCover(true);
-    try {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) throw new Error("无法创建封面画布。");
-      const active = current.mediaTrack.find((clip) => at >= clip.start && at < clip.end);
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, width, height);
-      if (active) {
-        let source: HTMLImageElement | HTMLVideoElement;
-        let sourceWidth: number;
-        let sourceHeight: number;
-        if (active.type === "image") {
-          const picture = new Image();
-          picture.src = active.src;
-          await picture.decode();
-          source = picture;
-          sourceWidth = picture.naturalWidth;
-          sourceHeight = picture.naturalHeight;
-        } else {
-          const video = document.querySelector<HTMLVideoElement>(".motion-export-preview video[data-clipforge-media]");
-          const expected = (active.sourceStart ?? 0) + at - active.start;
-          if (!video || video.readyState < 2 || video.seeking || video.getAttribute("src") !== active.src ||
-              Math.abs(video.currentTime - Math.min(expected, Math.max(0, video.duration - 0.02))) > 0.05)
-            throw new Error("当前画面仍在解码，请在画面显示后再导出封面。");
-          source = video;
-          sourceWidth = video.videoWidth;
-          sourceHeight = video.videoHeight;
-        }
-        if (!sourceWidth || !sourceHeight) throw new Error("当前素材无法读取。");
-        const fill = Math.max(width / sourceWidth, height / sourceHeight);
-        const contain = Math.min(width / sourceWidth, height / sourceHeight);
-        const draw = (scale: number, x = .5, y = .5) => {
-          const w = sourceWidth * scale;
-          const h = sourceHeight * scale;
-          ctx.drawImage(source, (width - w) * x, (height - h) * y, w, h);
-        };
-        if (current.aspectFitMode === "blur") {
-          ctx.save();
-          ctx.filter = `blur(${Math.min(width, height) * 0.045}px) brightness(0.72)`;
-          draw(fill * 1.16);
-          ctx.restore();
-        }
-        if (current.aspectFitMode === "cover") draw(fill, frame?.x, frame?.y);
-        else draw(contain);
-      } else {
-        const background = ctx.createLinearGradient(0, 0, width, height);
-        background.addColorStop(0, "#0b0d14");
-        background.addColorStop(1, "#162033");
-        ctx.fillStyle = background;
-        ctx.fillRect(0, 0, width, height);
-      }
-      const shade = ctx.createLinearGradient(0, height * .68, 0, height);
-      shade.addColorStop(0, "rgba(0,0,0,0)");
-      shade.addColorStop(1, "rgba(0,0,0,0.76)");
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, height * .68, width, height * .32);
-      if (coverStyle === "tech") {
-        const unit = Math.min(width, height);
-        ctx.strokeStyle = current.stylePreferences?.accentColor ?? "#64d2ff";
-        ctx.lineWidth = Math.max(2, unit * 0.004);
-        ctx.beginPath();
-        ctx.moveTo(width * .07, height * .745);
-        ctx.lineTo(width * .15, height * .745);
-        ctx.lineTo(width * .17, height * .73);
-        ctx.lineTo(width * .93, height * .73);
-        ctx.stroke();
-      }
-      ctx.fillStyle = "#fff";
-      ctx.font = `700 ${Math.round(Math.min(width, height) * .055)}px -apple-system, BlinkMacSystemFont, sans-serif`;
-      ctx.fillText(coverTitle.trim() || current.title, width * .07, height * .86, width * .86);
-      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-      if (!png) throw new Error("无法生成封面 PNG。");
-      setPreparedCover({ key, url: URL.createObjectURL(png) });
-    } catch (error) {
-      setCoverError(error instanceof Error && error.name !== "EncodingError" ? error.message : "无法导出当前画面的封面。");
-    } finally {
-      setExportingCover(false);
-    }
-  };
-
   const handleAddMediaAssetToTimeline = useCallback(
     (asset: WorkspaceMediaAsset, atSec?: number) => {
       if (asset.missing || asset.kind === "subtitle") return;
@@ -3367,57 +3269,6 @@ export function MotionStudio() {
   const emptyArea = previewAsset?.width && previewAsset.height
     ? Math.max(0, 1 - containedAreaFraction(previewAsset.width, previewAsset.height, exportWidth, exportHeight))
     : 0;
-  const coverScopeKey = showRenderModal ? JSON.stringify([
-    activeDiskProjectId, timeline.durationSec, timeline.mediaTrack, mediaRevision,
-    exportWidth, exportHeight, exportPreview.fps, exportPreview.aspectFitMode,
-  ]) : "";
-  coverScope.current = coverScopeKey;
-  const recommendations = coverFrames?.key === coverScopeKey ? coverFrames : undefined;
-  const selectedCoverFrame = recommendations?.selected === exportPreviewTime
-    ? recommendations?.frames.find((frame) => frame.atSec === exportPreviewTime)
-    : undefined;
-  const coverKey = JSON.stringify([
-    activeDiskProjectId, timeline.title, coverTitle, coverStyle, exportWidth, exportHeight, exportPreviewTime,
-    exportPreview.aspectFitMode, previewMedia?.src, previewMedia?.start, previewMedia?.sourceStart,
-    timeline.stylePreferences?.accentColor, mediaRevision, selectedCoverFrame?.x, selectedCoverFrame?.y,
-  ]);
-  const coverResult = preparedCover?.key === coverKey ? preparedCover : undefined;
-
-  async function recommendCoverFrames() {
-    if (coverRequest.current) return;
-    const controller = new AbortController();
-    coverRequest.current = controller;
-    setCoverError("");
-    setFindingCover(true);
-    try {
-      const target = await getSavedTimelineTarget();
-      if (controller.signal.aborted || coverScope.current !== coverScopeKey) return;
-      const response = await fetch("/__motion/cover-frames", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          ...target, width: exportWidth, height: exportHeight,
-          fps: exportPreview.fps, fit: exportPreview.aspectFitMode,
-        }),
-      });
-      const data = await readVersionResponse(response, CoverFrameResultSchema, "无法推荐封面画面");
-      if (controller.signal.aborted || coverScope.current !== coverScopeKey) return;
-      const first = data.frames[0];
-      if (!first) throw new Error("没有找到清晰的候选画面，可以手动定位到封面帧。");
-      setCoverFrames({ ...data, key: coverScopeKey, selected: first.atSec });
-      setExportPreviewAt(first.atSec);
-    } catch (error) {
-      if (!controller.signal.aborted && coverScope.current === coverScopeKey) {
-        setCoverError(error instanceof Error ? error.message : "无法推荐封面画面。");
-      }
-    } finally {
-      if (coverRequest.current === controller) {
-        coverRequest.current = undefined;
-        setFindingCover(false);
-      }
-    }
-  }
 
   return (
     <div
@@ -4868,13 +4719,6 @@ export function MotionStudio() {
             if (rendering || exportingCover) return;
             setShowRenderModal(false);
             setExportPreviewAt(undefined);
-            setPreparedCover(undefined);
-            coverRequest.current?.abort();
-            coverRequest.current = undefined;
-            setFindingCover(false);
-            setCoverFrames(undefined);
-            setCoverTitle("");
-            setCoverError("");
           }}
           className="studio-export-dialog"
         >
@@ -5031,67 +4875,11 @@ export function MotionStudio() {
           {exportFormat === "mp4" && Math.min(exportWidth, exportHeight) > Math.min(timeline.width, timeline.height) && (
             <p className="muted small">输出规格高于工程清晰度。放大画布会增加文件体积，素材细节保持原样。</p>
           )}
-          <details className="motion-cover-designer">
-            <summary>设计封面</summary>
-            <div className="motion-export-options">
-              <label>
-                封面标题
-                <input value={coverTitle} maxLength={120} placeholder={timeline.title} disabled={exportingCover}
-                  onChange={(event) => setCoverTitle(event.target.value)} />
-              </label>
-              <label>
-                封面样式
-                <select aria-label="封面样式" value={coverStyle} disabled={exportingCover}
-                  onChange={(event) => setCoverStyle(event.target.value === "tech" ? "tech" : "clean")}>
-                  <option value="clean">简洁标题</option>
-                  <option value="tech">科技线条</option>
-                </select>
-              </label>
-              <button type="button" className="button small"
-                disabled={rendering || exportingCover || findingCover || !activeDiskProjectId || !timeline.mediaTrack.length}
-                onClick={() => void recommendCoverFrames()}>
-                <Sparkles size={12} /> {findingCover ? "正在本机选帧…" : "推荐封面画面"}
-              </button>
-              <button type="button" className="button small" disabled={rendering || exportingCover}
-                onClick={() => void handlePrepareCover(exportPreview, exportPreviewTime, exportWidth, exportHeight, coverKey, selectedCoverFrame)}>
-                {exportingCover ? "正在生成封面…" : "预览当前帧封面"}
-              </button>
-              {coverResult && (
-                <a className="button small" href={coverResult.url}
-                  download={`${timeline.title.replace(/[^\w\u4e00-\u9fa5-]+/g, "_") || "ClipForge"}_${exportWidth}x${exportHeight}_${String(exportCounter).padStart(2, "0")}.png`}
-                  onClick={() => setExportCounter((n) => n + 1)}>
-                  <Download size={12} /> 下载封面 PNG
-                </a>
-              )}
-            </div>
-            {recommendations && (
-              <div className="my-2 grid grid-cols-3 gap-2" role="group" aria-label="推荐封面候选">
-                {recommendations.frames.map((frame) => (
-                  <button type="button" key={frame.atSec}
-                    className={`button min-w-0 flex-col p-1 text-xs ${selectedCoverFrame === frame ? "primary" : ""}`}
-                    aria-pressed={selectedCoverFrame === frame}
-                    disabled={rendering || exportingCover}
-                    onClick={() => {
-                      setCoverFrames({ ...recommendations, selected: frame.atSec });
-                      setExportPreviewAt(frame.atSec);
-                      setCoverError("");
-                    }}>
-                    <span className="grid h-20 w-full place-items-center overflow-hidden rounded bg-black">
-                      <img alt="" src={`data:image/jpeg;base64,${frame.jpeg}`}
-                        style={{
-                          width: `min(100%, ${80 * exportWidth / exportHeight}px)`,
-                          aspectRatio: exportWidth / exportHeight,
-                          objectFit: exportPreview.aspectFitMode === "cover" ? "cover" : "contain",
-                          objectPosition: `${frame.x * 100}% ${frame.y * 100}%`,
-                        }} />
-                    </span>
-                    <span>{frame.person ? "人物" : "画面"} · {formatClock(frame.atSec)}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-            {coverResult && <img className="motion-cover-preview" src={coverResult.url} alt="封面预览" />}
-          </details>
+          <CoverDesigner timeline={timeline} at={exportPreviewTime} width={exportWidth} height={exportHeight}
+            previewFps={exportPreview.fps} fit={exportPreview.aspectFitMode ?? "cover"}
+            projectId={activeDiskProjectId} mediaRevision={mediaRevision} rendering={rendering} sequence={exportCounter}
+            style={coverStyle} onStyleChange={setCoverStyle} onSeek={setExportPreviewAt} onBusyChange={setExportingCover}
+            onDownload={() => setExportCounter((n) => n + 1)} getSavedTarget={getSavedTimelineTarget} />
 
           {/* Pre-Export Automated Safety & QC Gate */}
           <div
@@ -5141,7 +4929,6 @@ export function MotionStudio() {
             )}
           </div>
 
-          {coverError && <p className="warning" role="alert">{coverError}</p>}
           {desktop ? (
             <div className="motion-render-box">
               {renderProgress && (

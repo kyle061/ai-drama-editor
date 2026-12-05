@@ -48,12 +48,71 @@ export async function verifyExportDeliveryPackage({ base, log, directory, ffmpeg
     format.value = "mp4";
     format.dispatchEvent(new Event("change", { bubbles: true }));
     const folderAction = Boolean(await until(() => byName(dialog, "选择文件夹并导出 MP4"), "缺少文件夹导出动作"));
+    const select = (label, value) => {
+      const field = dialog.querySelector(`[aria-label="${label}"]`);
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    select("导出画幅", "4:5");
+    select("导出帧率", "30");
+    const playhead = dialog.querySelector('[aria-label="导出预览位置"]');
+    const previewAt = playhead.value;
+    const designer = dialog.querySelector(".motion-cover-designer");
+    designer.open = true;
+    const coverBlobs = new Map();
+    const createUrl = URL.createObjectURL;
+    URL.createObjectURL = function (blob) {
+      const url = createUrl.call(this, blob);
+      if (blob.type === "image/png") coverBlobs.set(url, blob);
+      return url;
+    };
+    const generate = async (label) => {
+      (await until(() => byName(designer, `设计${label}`), "找不到独立封面设计入口")).click();
+      return until(() => {
+        const img = designer.querySelector(`img[alt="${label}封面预览"]`);
+        return img?.naturalWidth ? img : undefined;
+      }, `未生成${label}封面`);
+    };
+    let coversRetained = false;
+    const output = [];
+    try {
+      const landscape = await generate("横版");
+      const landscapeSrc = landscape.src;
+      const portrait = await generate("竖版");
+      const portraitSrc = portrait.src;
+      if (dialog.querySelector('[aria-label="导出画幅"]').value !== "4:5" ||
+          dialog.querySelector('[aria-label="导出帧率"]').value !== "30" || playhead.value !== previewAt) {
+        throw new Error("生成封面改变了成片导出设置或预览位置");
+      }
+      select("导出画幅", "1:1");
+      coversRetained = landscape.isConnected && portrait.isConnected && landscape.src === landscapeSrc && portrait.src === portraitSrc;
+      for (const [label, image] of [["横版", landscape], ["竖版", portrait]]) {
+        const link = [...designer.querySelectorAll("a")].find((entry) => entry.textContent.trim() === `下载${label} PNG`);
+        const blob = coverBlobs.get(link?.href);
+        if (!blob) throw new Error("未找到封面下载文件");
+        const data = new Uint8Array(await blob.arrayBuffer());
+        if (data[0] !== 0x89 || data[1] !== 0x50 || data[2] !== 0x4e || data[3] !== 0x47) throw new Error("封面不是可下载的 PNG");
+        const canvas = document.createElement("canvas");
+        canvas.width = 12;
+        canvas.height = 12;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0, 12, 12);
+        const pixels = context.getImageData(0, 0, 12, 6).data;
+        if (!pixels.some((channel, index) => index % 4 === 0 &&
+            Math.max(channel, pixels[index + 1], pixels[index + 2]) - Math.min(channel, pixels[index + 1], pixels[index + 2]) > 65)) {
+          throw new Error("封面未包含实际视频画面");
+        }
+        output.push([image.naturalWidth, image.naturalHeight]);
+      }
+    } finally {
+      URL.createObjectURL = createUrl;
+    }
     dialog.querySelector('[aria-label="关闭弹窗"]').click();
     const current = await (await fetch("/__motion/timeline", { cache: "no-store" })).json();
-    return { formats, packageDownloaded: true, folderAction, projectPreserved: current.tag === timelineTag };
+    return { formats, packageDownloaded: true, folderAction, covers: output, coversRetained, projectPreserved: current.tag === timelineTag };
   }, target);
   assert.deepEqual(packageResult, { formats: ["mp4", "wav", "gif", "project"], packageDownloaded: true,
-    folderAction: true, projectPreserved: true });
+    folderAction: true, covers: [[1280, 720], [720, 1280]], coversRetained: true, projectPreserved: true });
 
   const exportFolder = await fs.mkdtemp(path.join(directory, "所选导出目录-"));
   const outputPath = path.join(exportFolder, "项目回看.gif");
