@@ -52,8 +52,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch,
   onInsertIntro,
   onCreateTalkingHead,
-  onFreezeFrame,
-  freezingFrame = false,
+  onEditVideoClip,
+  videoClipEdit,
   canFreezeFrame = false,
   onExportTalkingHead,
   onInspectProject,
@@ -87,8 +87,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
-  onFreezeFrame?: (clipId: string) => Promise<void>;
-  freezingFrame?: boolean;
+  onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
+  videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
   onInspectProject?: () => Promise<ProjectInspection>;
@@ -268,12 +268,25 @@ export const MotionInspector = React.memo(function MotionInspector({
                 </div>
               </div>
               {selectedVideo && <section className="property-group">
-                {onFreezeFrame && (
-                  <button type="button" className="button small" disabled={!canFreezeFrame || freezingFrame}
-                    title="用播放头所在帧覆盖整个片段，原声作为独立音轨保留"
-                    onClick={() => void onFreezeFrame(selectedVideo.id)}>
-                    {freezingFrame ? "正在定格…" : "定格当前帧"}
-                  </button>
+                {onEditVideoClip && (
+                  <>
+                    <label className="motion-field">
+                      <span>片段变速</span>
+                      <select aria-label="片段变速" value="" disabled={Boolean(videoClipEdit) || timeline.lockedTracks?.media}
+                        title="按当前片段的速度调整，后续时间同步移动"
+                        onChange={(event) => {
+                          if (event.target.value) void onEditVideoClip(selectedVideo.id, Number(event.target.value));
+                        }}>
+                        <option value="">{videoClipEdit === "speed" ? "正在变速…" : "选择倍速"}</option>
+                        {[0.5, 0.75, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="button small" disabled={!canFreezeFrame || Boolean(videoClipEdit)}
+                      title="用播放头所在帧覆盖整个片段，原声作为独立音轨保留"
+                      onClick={() => void onEditVideoClip(selectedVideo.id)}>
+                      {videoClipEdit === "freeze" ? "正在定格…" : "定格当前帧"}
+                    </button>
+                  </>
                 )}
                 {onApplyMepBatch && (
                   <button type="button" className="button subtle small" onClick={() => {

@@ -672,6 +672,7 @@ interface MotionQcScope {
 export interface MotionGoBackendAdapter {
   prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
   freezeClip?(timeline: MotionTimeline, clipId: string, timeSec: number): Promise<{ timeline: unknown }>;
+  changeClipSpeed?(timeline: MotionTimeline, clipId: string, rate: number): Promise<{ timeline: unknown }>;
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
   exportProjectPackage?(input: {
     id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
@@ -3292,22 +3293,24 @@ export class MotionWorkspaceService {
     });
   }
 
-  async freezeClip(target: VersionTarget, clipId: string, timeSec: number) {
+  async editVideoClip(target: VersionTarget, clipId: string, edit: { timeSec: number } | { rate: number }) {
     return this.enqueueWrite(async () => {
       const { activeProjectId } = await this.readProjectsIndex();
       const saved = await this.readTimeline();
       if (target.projectId !== activeProjectId || target.timelineTag !== saved.tag) {
-        throw new Error("工程已更新，请重新选择定格画面。");
+        throw new Error("工程已更新，请重新选择视频片段。");
       }
-      if (!this.goBackend?.freezeClip) throw new Error("本机定格服务暂不可用。");
-      const planned = await this.goBackend.freezeClip(TimelineSchema.parse(saved.timeline), clipId, timeSec);
+      const speed = "rate" in edit;
+      const prepare = speed ? this.goBackend?.changeClipSpeed : this.goBackend?.freezeClip;
+      if (!prepare) throw new Error(speed ? "本机变速服务暂不可用。" : "本机定格服务暂不可用。");
+      const planned = await prepare(TimelineSchema.parse(saved.timeline), clipId, speed ? edit.rate : edit.timeSec);
       const next = TimelineSchema.parse(planned.timeline);
       const invalid = validateTimeline(next).issues.find((issue) => issue.severity === "error");
       if (invalid) throw new Error(invalid.message);
       if ((await this.readTimeline()).tag !== saved.tag) {
-        throw new Error("工程已更新，请重新选择定格画面。");
+        throw new Error("工程已更新，请重新选择视频片段。");
       }
-      return this.writeResolvedTimeline(next, "使用当前源画面定格视频片段");
+      return this.writeResolvedTimeline(next, speed ? `视频片段按 ${edit.rate} 倍变速` : "使用当前源画面定格视频片段");
     });
   }
 
@@ -3803,7 +3806,14 @@ export class MotionWorkspaceService {
     if (url.pathname === "/__motion/clip/freeze" && req.method === "POST") {
       const input = VersionTargetSchema.extend({ clipId: z.string().min(1), timeSec: z.number().finite().nonnegative() })
         .strict().parse(await readBody(req));
-      json(await this.freezeClip(input, input.clipId, input.timeSec));
+      json(await this.editVideoClip(input, input.clipId, { timeSec: input.timeSec }));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/clip/speed" && req.method === "POST") {
+      const input = VersionTargetSchema.extend({ clipId: z.string().min(1), rate: z.number().min(0.5).max(2) })
+        .strict().parse(await readBody(req));
+      json(await this.editVideoClip(input, input.clipId, { rate: input.rate }));
       return true;
     }
 

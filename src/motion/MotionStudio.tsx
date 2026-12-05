@@ -1193,21 +1193,24 @@ export function MotionStudio() {
     "/__motion/talking-head", {}, TalkingHeadResultSchema, "无法生成口播成片。",
   ), [runSavedTimelineEdit]);
 
-  const [freezingFrame, setFreezingFrame] = useState(false);
-  const handleFreezeFrame = useCallback(async (clipId: string) => {
+  const [videoClipEdit, setVideoClipEdit] = useState<"freeze" | "speed" | null>(null);
+  const handleEditVideoClip = useCallback(async (clipId: string, rate?: number) => {
     if (applyingProposalRef.current) return;
     const timeSec = currentTimeRef.current;
-    setFreezingFrame(true);
+    const operation = rate === undefined ? "freeze" : "speed";
+    const failure = operation === "freeze" ? "无法定格当前画面。" : "无法变速当前片段。";
+    setVideoClipEdit(operation);
     setPlaying(false);
     try {
-      await runSavedTimelineEdit("/__motion/clip/freeze", { clipId, timeSec }, RestoredVersionTimelineSchema, "无法定格当前画面。");
+      const result = await runSavedTimelineEdit(`/__motion/clip/${operation}`,
+        rate === undefined ? { clipId, timeSec } : { clipId, rate }, RestoredVersionTimelineSchema, failure);
       setSelectedId(clipId);
-      setCurrentTime(timeSec);
+      setCurrentTime(operation === "freeze" ? timeSec : result.timeline.mediaTrack.find((clip) => clip.id === clipId)?.start ?? 0);
       void refreshMediaAssets();
     } catch (error) {
-      setTimelineEditError(error instanceof Error ? error.message : "无法定格当前画面。");
+      setTimelineEditError(error instanceof Error ? error.message : failure);
     } finally {
-      setFreezingFrame(false);
+      setVideoClipEdit(null);
     }
   }, [refreshMediaAssets, runSavedTimelineEdit]);
 
@@ -4199,8 +4202,8 @@ export function MotionStudio() {
               selectedOverlayId={selectedOverlay?.id}
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
-              onFreezeFrame={handleFreezeFrame}
-              freezingFrame={freezingFrame}
+              onEditVideoClip={handleEditVideoClip}
+              videoClipEdit={videoClipEdit}
               canFreezeFrame={!timeline.lockedTracks?.media && timeline.mediaTrack.some(
                 (clip) => clip.id === selectedId && clip.type === "video" && currentTime >= clip.start && currentTime < clip.end,
               )}

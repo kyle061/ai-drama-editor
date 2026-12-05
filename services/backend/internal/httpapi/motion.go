@@ -85,6 +85,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, result)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/clip-speed", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.ClipSpeedRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_speed", "error": "变速请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 165*time.Second)
+		defer cancel()
+		result, err := store.ChangeClipSpeed(ctx, input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_speed", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/projects", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, store.ListProjects())
 	}))
