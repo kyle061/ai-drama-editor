@@ -1912,16 +1912,16 @@ export function MotionStudio() {
       if (applyingProposalRef.current) {
         throw new Error("正在保存剪辑方案。");
       }
-      if (saveInFlightRef.current || pendingSaveRef.current) {
-        throw new Error("正在保存当前工程，请稍后执行。");
-      }
       applyingProposalRef.current = true;
       try {
-        const saved = await fetch("/__motion/timeline");
+        const queued = pendingSaveRef.current;
+        if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+        else await saveDrainRef.current;
+        const saved = await fetch("/__motion/timeline", { cache: "no-store" });
         const payload = saved.ok ? await saved.json() : null;
         const base = TimelineSchema.safeParse(payload?.timeline);
         if (!base.success || typeof payload?.tag !== "string" ||
-            timelineRef.current !== current ||
+            timelineRef.current !== savedTimelineRef.current ||
             JSON.stringify(base.data) !== JSON.stringify(TimelineSchema.parse(current))) {
           throw new Error("工程已变化或尚未保存，请重新下达指令。");
         }
@@ -1958,7 +1958,7 @@ export function MotionStudio() {
         applyingProposalRef.current = false;
       }
     },
-    [activeDiskProjectId, revision, startEditFollow],
+    [activeDiskProjectId, flushPersistTimeline, revision, startEditFollow],
   );
 
   const handleRollbackReceipt = async (id: string) => {

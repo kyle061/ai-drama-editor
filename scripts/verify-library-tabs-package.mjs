@@ -124,13 +124,30 @@ export async function verifyLibraryTabsPackage(context, source) {
     await click(() => button(pane(), "自动裁剪并应用"), "找不到配乐应用按钮");
     const music = await until(async () => (await current()).timeline.audioTracks.find(({ role }) => role === "bgm"),
       "配乐没有加入时间线");
-    await click(() => pane().querySelector('.motion-bgm-ducking input:checked'), "找不到自动避让开关");
-    await until(async () => (await current()).timeline.audioDucking === false, "关闭避让没有保存");
-    await click(() => document.querySelector(`[data-ai-target="clip-${CSS.escape(music.id)}"] button.clip-label`), "配乐片段不可选择");
-    await click(() => button(document.querySelector(".motion-inspector"), "避让人声"), "配乐属性缺少避让入口");
-    await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "降低对白期间的配乐",
-      "配乐属性没有填写导演指令");
-    await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "配乐避让指令不可发送");
+    const realFetch = window.fetch;
+    let releaseSave;
+    const saveAcknowledged = new Promise((resolve) => { releaseSave = resolve; });
+    window.fetch = async (url, options) => {
+      const response = await realFetch(url, options);
+      if (url === "/__motion/timeline" && options?.method === "POST" && JSON.parse(options.body).timeline.audioDucking === false) {
+        await saveAcknowledged;
+      }
+      if (url === "/__motion/director-chat") setTimeout(releaseSave, 250);
+      return response;
+    };
+    try {
+      await click(() => pane().querySelector('.motion-bgm-ducking input:checked'), "找不到自动避让开关");
+      await until(async () => (await current()).timeline.audioDucking === false, "关闭避让没有保存");
+      await click(() => document.querySelector(`[data-ai-target="clip-${CSS.escape(music.id)}"] button.clip-label`), "配乐片段不可选择");
+      await click(() => button(document.querySelector(".motion-inspector"), "避让人声"), "配乐属性缺少避让入口");
+      await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "降低对白期间的配乐",
+        "配乐属性没有填写导演指令");
+      await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "配乐避让指令不可发送");
+      await until(async () => (await current()).timeline.audioDucking === true, "发送后人声避让没有直接保存");
+    } finally {
+      releaseSave();
+      window.fetch = realFetch;
+    }
     const ducked = await until(async () => {
       const saved = await current();
       return saved.timeline.audioDucking === true && saved;

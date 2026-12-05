@@ -230,7 +230,11 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
           JSON.stringify(appearance.timeline.canvasOverlays[1]) !== JSON.stringify(before.timeline.canvasOverlays[1])) {
         throw new Error("图层快捷指令改动了其它内容或片段时间");
       }
-      await click(() => document.querySelector('[data-director-receipt] [aria-label="撤回改动 1"]'), "图层改动不能单独撤回");
+      const { receipts } = await read("mep/audit");
+      const styleReceipt = receipts.find((receipt) => receipt.projectId === active && receipt.reason === "换一种风格");
+      if (!styleReceipt) throw new Error("找不到已保存的配色回执");
+      await click(() => document.querySelector(`[data-director-receipt="${CSS.escape(styleReceipt.id)}"] [aria-label="撤回改动 1"]:not(:disabled)`),
+        "图层改动不能单独撤回");
       await until(async () => {
         const overlay = (await read("timeline")).timeline.canvasOverlays[0];
         return overlay.bgColor === before.timeline.canvasOverlays[0].bgColor && overlay.animationSpeed === 2;
