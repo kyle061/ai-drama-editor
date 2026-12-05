@@ -288,6 +288,8 @@ export function MotionStudio() {
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
   const [leftTab, setLeftTab] = useState<LibraryTab>("media");
+  const [captionGenerationOpen, setCaptionGenerationOpen] = useState(false);
+  const [captionStyleOpen, setCaptionStyleOpen] = useState(false);
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
   const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
@@ -3418,6 +3420,18 @@ export function MotionStudio() {
                 <Plus size={14} /> 新建工程
               </button>
               <button type="button" className="button subtle" onClick={() => {
+                selectLibraryTab("transcript");
+                setCaptionGenerationOpen(true);
+              }}>
+                <Sparkles size={14} /> AI 字幕生成
+              </button>
+              <button type="button" className="button subtle" onClick={() => {
+                selectLibraryTab("transcript");
+                setCaptionStyleOpen(true);
+              }}>
+                <Type size={14} /> 字幕样式
+              </button>
+              <button type="button" className="button subtle" onClick={() => {
                 setBatchModalOpened(true);
                 setShowBatchModal(true);
               }}>
@@ -3640,6 +3654,10 @@ export function MotionStudio() {
                     )
                   }
                   onGenerateCaptions={handleGenerateCaptions}
+                  generationOpen={captionGenerationOpen}
+                  onGenerationOpenChange={setCaptionGenerationOpen}
+                  styleOpen={captionStyleOpen}
+                  onStyleOpenChange={setCaptionStyleOpen}
                   onUpdateCaptionOptions={(patch) =>
                     commitTimelineUpdater(
                       (latest) => ({ ...latest, ...patch }),

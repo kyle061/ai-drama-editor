@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyCaptionReviewPackage({ base, log, ffmpeg }) {
+  const entry = await evaluateInstalledWorkbench({ base, log }, verifyCaptionTools);
+  assert.deepEqual(entry, { original: "zh-CN", translation: "English", polish: false, reusedDialog: true, styleShortcut: true, unchanged: true });
   const result = await evaluateInstalledWorkbench({ base, log }, reviewCaptionFixture);
   assert.equal(result?.ok, true, "Packaged inspection did not complete");
   assert.deepEqual(result.quality.captionReview, { requested: 2, captured: 2, scanned: 2 });
@@ -33,9 +35,45 @@ export async function verifyCaptionReviewPackage({ base, log, ffmpeg }) {
   }
   return {
     scannedFrames: 2, overlapAtMs: 500, projectUnchanged: true,
+    entry,
     mixBefore: result.mixBefore, mixWarningsAfter: 0, opening: result.opening,
     portrait: { width: 720, height: 900, silent: true, blurredPadding: true, subtitleBurnIn: false },
   };
+}
+
+async function verifyCaptionTools() {
+  const until = async (find, description) => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const value = find();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    }
+    throw new Error(description);
+  };
+  const timelineTag = async () => (await (await fetch("/__motion/timeline", { cache: "no-store" })).json()).tag;
+  const before = await timelineTag();
+  const menu = await until(() => document.querySelector(".motion-project-menu"), "找不到更多菜单");
+  const byName = (root, selector, name) => [...root.querySelectorAll(selector)].find((item) => item.textContent.trim() === name);
+  const openFromMenu = (name) => {
+    menu.querySelector("summary").click();
+    byName(menu, "button", name).click();
+  };
+  const openDialog = () => document.querySelector('dialog[open][aria-label="AI 字幕生成"]');
+  const closeDialog = () => openDialog().querySelector('[aria-label="关闭弹窗"]').click();
+  openFromMenu("AI 字幕生成");
+  const dialog = await until(openDialog, "更多菜单没有打开字幕生成窗口");
+  const original = dialog.querySelector('[aria-label="转写语言"]').value;
+  const translation = dialog.querySelector('input[type="radio"]:checked').closest("label").textContent.trim();
+  const polish = dialog.querySelector('input[type="checkbox"]').checked;
+  closeDialog();
+  const panel = await until(() => document.querySelector(".captions-panel"), "字幕栏没有打开");
+  byName(panel, "button", "AI 字幕生成").click();
+  const reusedDialog = Boolean(await until(openDialog, "字幕栏没有打开同一个生成窗口"));
+  closeDialog();
+  openFromMenu("字幕样式");
+  const styleShortcut = Boolean(await until(() => panel.querySelector('details[open] [aria-label="字幕预设"]'), "字幕样式没有展开"));
+  byName(document, '.motion-left-tabs [role="tab"]', "素材").click();
+  return { original, translation, polish, reusedDialog, styleShortcut, unchanged: (await timelineTag()) === before };
 }
 
 async function reviewCaptionFixture() {

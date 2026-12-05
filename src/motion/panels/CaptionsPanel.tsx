@@ -31,6 +31,10 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onApplyRoughCut,
   onUpdateSubtitles,
   onGenerateCaptions,
+  generationOpen,
+  onGenerationOpenChange,
+  styleOpen,
+  onStyleOpenChange,
   onUpdateCaptionOptions,
   onUpdateCaptionStyle,
   onRemapWordAnchors,
@@ -48,6 +52,10 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onApplyRoughCut: () => void;
   onUpdateSubtitles: (nextSubs: SubtitleCue[], reason: string, immediate?: boolean) => void;
   onGenerateCaptions: (options: CaptionGenerationInput) => Promise<CaptionGenerationResult>;
+  generationOpen: boolean;
+  onGenerationOpenChange: (open: boolean) => void;
+  styleOpen: boolean;
+  onStyleOpenChange: (open: boolean) => void;
   onUpdateCaptionOptions: (patch: {
     showBilingualCaptions?: boolean;
     burnInSubtitles?: boolean;
@@ -100,6 +108,8 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         result.cached ? `${result.cached} 个片段复用转写缓存` : "",
       ].filter(Boolean);
       setAsrStatus(summary.join(" · "));
+      setSubMode("edit");
+      onGenerationOpenChange(false);
     } catch (error) {
       setAsrStatus(error instanceof Error ? error.message : "字幕处理失败，请检查所选服务。");
     } finally {
@@ -341,7 +351,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         </button>
       </div>
 
-      {/* Terminology & Display Options (F05) */}
+      <button type="button" className="button primary small" onClick={() => onGenerationOpenChange(true)}>
+        <Mic size={13} /> AI 字幕生成
+      </button>
+      {!generationOpen && asrStatus && <p className="motion-empty-tip" role="status">{asrStatus}</p>}
+
       <div className="captions-options-box">
         <div className="row wrap" style={{ gap: 8 }}>
           <label className="template-bgm-toggle">
@@ -380,76 +394,80 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
             <Link2 size={11} /> 重新核对词锚点
           </button>
         </div>
-        <input
-          type="text"
-          className="captions-term-input"
-          value={termDraft}
-          aria-label="转写术语"
-          placeholder="人名、产品名与术语"
-          onChange={(e) => {
-            setTermDraft(e.target.value);
-            onUpdateCaptionOptions({
-              terminology: e.target.value
-                .split(/[,，、\n]/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            });
-          }}
-        />
-        <div className="caption-time-fields">
-          <label>
-            <span>原文语言</span>
-            <select aria-label="转写语言" value={asrLang} disabled={asrBusy}
-              onChange={(event) => {
+      </div>
+
+      {generationOpen && (
+        <Modal title="AI 字幕生成" className="caption-generation-dialog" onClose={() => onGenerationOpenChange(false)}>
+          <fieldset className="caption-generation-fields" disabled={asrBusy || locked}>
+            {transcribableSources.length > 0 && (
+              <label className="motion-field">
+                <span>转写范围</span>
+                <select aria-label="选择转写素材" value={generationSource} onChange={(event) => setAsrMediaSrc(event.target.value)}>
+                  <option value="">时间线全部人声</option>
+                  {transcribableSources.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="motion-field">
+              <span>原文语言</span>
+              <select aria-label="转写语言" value={asrLang} onChange={(event) => {
                 const language = event.target.value === "auto" ? "auto" : CaptionLanguageSchema.parse(event.target.value);
                 setAsrLang(language);
                 if (language === targetLanguage) setTargetLanguage(language === "en-US" ? "zh-CN" : "en-US");
               }}>
-              {Object.entries(CAPTION_LANGUAGES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-              <option value="auto">自动检测</option>
-            </select>
-          </label>
-          <label>
-            <span>译文语言</span>
-            <select aria-label="译文语言" value={targetLanguage} disabled={asrBusy}
-              onChange={(event) => setTargetLanguage(event.target.value ? CaptionLanguageSchema.parse(event.target.value) : "")}>
-              <option value="">仅原文</option>
-              {Object.entries(CAPTION_LANGUAGES).filter(([value]) => value !== asrLang)
-                .map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-            </select>
-          </label>
-        </div>
-        {transcribableSources.length > 0 && (
-          <select className="apple-select small" aria-label="选择转写素材" value={generationSource}
-            disabled={asrBusy} onChange={(event) => setAsrMediaSrc(event.target.value)}>
-            <option value="">全部含人声素材</option>
-            {transcribableSources.map((source) => <option key={source.id} value={source.id}>{source.label}</option>)}
-          </select>
-        )}
-        <label className="template-bgm-toggle">
-          <input type="checkbox" checked={polish} disabled={asrBusy || locked}
-            onChange={(event) => setPolish(event.target.checked)} />
-          <span>润色新转写的原文</span>
-        </label>
-        <div className="row wrap" style={{ gap: 6 }}>
-          <button type="button" className="button primary small"
-            disabled={asrBusy || locked || !transcribableSources.length} onClick={() => void handleGenerate()}>
-            <Mic size={13} /> {asrBusy ? "正在处理字幕…" : targetLanguage ? "生成双语字幕" : "生成原文字幕"}
-          </button>
-          {targetLanguage && timeline.subtitleTrack.some((cue) => !cue.translation?.trim()) && (
-            <button type="button" className="button subtle small" disabled={asrBusy || locked} onClick={() => void handleGenerate(true)}>
-              补译已有字幕
-            </button>
-          )}
-        </div>
-        {asrStatus && (
-          <p className="motion-empty-tip" role="status" style={{ margin: "4px 0 0", fontSize: 12 }}>
-            {asrStatus}
-          </p>
-        )}
-      </div>
+                {Object.entries(CAPTION_LANGUAGES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                <option value="auto">自动检测</option>
+              </select>
+            </label>
+            <fieldset className="caption-language-field">
+              <legend>译文语言</legend>
+              <div className="caption-language-options">
+                <label className="button small">
+                  <input type="radio" name="caption-translation-language" checked={targetLanguage === ""}
+                    onChange={() => setTargetLanguage("")} /> 仅原文
+                </label>
+                {CaptionLanguageSchema.options.filter((language) => language !== asrLang).map((language) => (
+                  <label key={language} className="button small">
+                    <input type="radio" name="caption-translation-language" checked={targetLanguage === language}
+                      onChange={() => setTargetLanguage(language)} /> {CAPTION_LANGUAGES[language]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <label className="motion-field">
+              <span>人名、产品名与术语</span>
+              <input type="text" className="captions-term-input" value={termDraft}
+                aria-label="转写术语" placeholder="用顿号或逗号分隔"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setTermDraft(value);
+                  onUpdateCaptionOptions({ terminology: value.split(/[,，、\n]/).map((term) => term.trim()).filter(Boolean) });
+                }} />
+            </label>
+            <label className="template-bgm-toggle">
+              <input type="checkbox" checked={polish} onChange={(event) => setPolish(event.target.checked)} />
+              <span>润色原文措辞</span>
+            </label>
+            {!transcribableSources.length && <p className="motion-empty-tip">添加带人声的素材后即可转写。</p>}
+            <div className="row wrap gap-2">
+              <button type="button" className="button primary small"
+                disabled={asrBusy || locked || !transcribableSources.length} onClick={() => void handleGenerate()}>
+                <Mic size={13} /> {asrBusy ? "正在处理字幕…" : targetLanguage ? "生成双语字幕" : "生成原文字幕"}
+              </button>
+              {targetLanguage && timeline.subtitleTrack.some((cue) => !cue.translation?.trim()) && (
+                <button type="button" className="button subtle small" disabled={asrBusy || locked} onClick={() => void handleGenerate(true)}>
+                  补译已有字幕
+                </button>
+              )}
+            </div>
+          </fieldset>
+          {locked && <p className="motion-empty-tip">请先解锁字幕轨。</p>}
+          {asrStatus && <p className="motion-empty-tip" role="status">{asrStatus}</p>}
+        </Modal>
+      )}
 
-      <details className="captions-options-box caption-style-options">
+      <details className="captions-options-box caption-style-options" open={styleOpen}
+        onToggle={(event) => onStyleOpenChange(event.currentTarget.open)}>
         <summary>字幕样式</summary>
         <div className="caption-time-fields">
           <label>

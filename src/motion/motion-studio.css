@@ -2229,6 +2229,43 @@
   min-width: 0;
 }
 
+.caption-generation-dialog.modal {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.caption-generation-fields,
+.caption-language-field {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.caption-generation-fields {
+  display: grid;
+  gap: 14px;
+}
+
+.caption-language-field legend {
+  padding: 0 0 6px;
+  font-size: 12px;
+}
+
+.caption-language-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.caption-language-options label {
+  justify-content: start;
+  cursor: pointer;
+}
+
+.caption-language-options label:has(input:checked) {
+  border-color: var(--accent);
+}
+
 .caption-review-dialog.modal {
   width: min(720px, calc(100vw - 32px));
 }
