@@ -2199,7 +2199,8 @@
 }
 
 .caption-edit-card textarea,
-.caption-time-fields input {
+.caption-time-fields input,
+.caption-time-fields select {
   width: 100%;
   padding: 5px 7px;
   border-radius: 7px;
@@ -2236,6 +2237,15 @@
 .caption-review-dialog .caption-parallel,
 .caption-time-fields {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.caption-style-options summary {
+  cursor: pointer;
+}
+
+.caption-style-options[open] summary,
+.caption-style-options .caption-time-fields {
+  margin-bottom: 8px;
 }
 
 .caption-review-dialog .captions-list {

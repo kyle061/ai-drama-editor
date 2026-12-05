@@ -9,10 +9,11 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { SubtitleCueSchema, type MotionTimeline, type SubtitleCue } from "../schema";
+import { CaptionStyleSchema, SubtitleCueSchema, type CaptionStyle, type MotionTimeline, type SubtitleCue } from "../schema";
 import { captionWordSpans } from "../captionWords";
 import { CaptionWordEditor } from "./CaptionWordEditor";
 import { Modal } from "../../ui/Modal";
+import { MOTION_FONT_LABELS } from "../stylePreferences";
 import type {
   AnnotatedTranscriptSegment,
   RoughCutResult,
@@ -31,6 +32,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onUpdateSubtitles,
   onApplyTranscription,
   onUpdateCaptionOptions,
+  onUpdateCaptionStyle,
   onRemapWordAnchors,
   getPlayheadTime,
   onSeek,
@@ -53,6 +55,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     terminology?: string[];
   }) => void;
   onRemapWordAnchors: () => void;
+  onUpdateCaptionStyle: (patch: CaptionStyle) => void;
   getPlayheadTime: () => number;
   onSeek: (sec: number) => void;
 }) {
@@ -68,6 +71,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [captionDraft, setCaptionDraft] = useState("");
   const [reviewError, setReviewError] = useState("");
   const locked = timeline.lockedTracks?.subtitle === true;
+  const appearance = timeline.captionStyle;
+  const updateStyle = (patch: unknown) => {
+    const parsed = CaptionStyleSchema.safeParse(patch);
+    if (parsed.success) onUpdateCaptionStyle(parsed.data);
+  };
 
   const transcribableSources = useMemo(() => {
     const out: Array<{ id: string; label: string; src: string; start: number; end: number; sourceStart: number }> = [];
@@ -480,6 +488,53 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           </p>
         )}
       </div>
+
+      <details className="captions-options-box caption-style-options">
+        <summary>字幕样式</summary>
+        <div className="caption-time-fields">
+          <label>
+            <span>预设</span>
+            <select value={appearance?.preset ?? "glass"} disabled={locked} aria-label="字幕预设"
+              onChange={(event) => updateStyle({ preset: event.target.value })}>
+              <option value="glass">玻璃底</option>
+              <option value="outline">细描边</option>
+              <option value="bar">底色条</option>
+              <option value="warm">暖黄色</option>
+            </select>
+          </label>
+          <label>
+            <span>字体</span>
+            <select value={appearance?.fontFamily ?? ""} disabled={locked} aria-label="字幕字体"
+              onChange={(event) => updateStyle({ fontFamily: event.target.value || undefined })}>
+              <option value="">跟随画布</option>
+              {Object.entries(MOTION_FONT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label>
+            <span>字号</span>
+            <input key={appearance?.fontSize ?? 32} type="number" min={16} max={80} step={1}
+              defaultValue={appearance?.fontSize ?? 32} disabled={locked} aria-label="字幕字号"
+              onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+              onBlur={(event) => {
+                if (event.currentTarget.validity.valid && Number.isFinite(event.currentTarget.valueAsNumber)) {
+                  if (event.currentTarget.valueAsNumber !== (appearance?.fontSize ?? 32)) updateStyle({ fontSize: event.currentTarget.valueAsNumber });
+                } else event.currentTarget.value = String(appearance?.fontSize ?? 32);
+              }} />
+          </label>
+          <label>
+            <span>字重</span>
+            <select value={appearance?.fontWeight ?? 620} disabled={locked} aria-label="字幕字重"
+              onChange={(event) => updateStyle({ fontWeight: Number(event.target.value) })}>
+              <option value={400}>常规</option>
+              <option value={620}>中粗</option>
+              <option value={700}>粗体</option>
+              <option value={800}>特粗</option>
+            </select>
+          </label>
+        </div>
+        <button className="button subtle small" type="button" disabled={locked || (appearance?.x === undefined && appearance?.y === undefined)}
+          onClick={() => updateStyle({ x: undefined, y: undefined })}>恢复字幕位置</button>
+      </details>
 
       {subMode === "edit" ? (
         <>

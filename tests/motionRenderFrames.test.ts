@@ -124,3 +124,19 @@ test("frame reuse follows actual motion code output and switches at its frame bo
   timeline.canvasOverlays![0].code = "return { x: Math.random() };";
   expect(key(.25)).toBeNull();
 });
+
+test("caption appearance changes invalidate only frames with visible captions", () => {
+  const timeline = TimelineSchema.parse({
+    title: "字幕样式",
+    durationSec: 2,
+    subtitleTrack: [{ id: "cue", start: 0, end: 1, text: "字幕" }],
+  });
+  const frames = (sample: typeof timeline) => [0.5, 1.5].map((time) =>
+    motionFrameSignature(sample, time, new Map()));
+  const baseline = frames(timeline);
+  const styled = { ...timeline, captionStyle: { preset: "warm" as const, x: 42, y: 62 } };
+  const changed = frames(styled);
+  expect(changed[0]).not.toBe(baseline[0]);
+  expect(changed[1]).toBe(baseline[1]);
+  expect(frames({ ...styled, burnInSubtitles: false })).toEqual([baseline[1], baseline[1]]);
+});

@@ -14,6 +14,15 @@ export const MotionThemeSchema = z.enum([
 export type MotionTheme = z.infer<typeof MotionThemeSchema>;
 
 export const MotionFontFamilySchema = z.enum(["sf-pro", "pingfang", "serif", "mono"]);
+export const CaptionStyleSchema = z.object({
+  preset: z.enum(["glass", "outline", "bar", "warm"]).optional(),
+  fontFamily: MotionFontFamilySchema.optional(),
+  fontSize: z.number().finite().min(16).max(80).optional(),
+  fontWeight: z.union([z.literal(400), z.literal(620), z.literal(700), z.literal(800)]).optional(),
+  x: z.number().finite().min(6).max(94).optional(),
+  y: z.number().finite().min(4).max(98).optional(),
+});
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
 export const MotionAnimationSpeedSchema = z.number().finite().min(0.5).max(2.5);
 export const MotionStrokeWidthSchema = z.number().finite().min(1.5).max(6);
 const motionAppearance = {
@@ -318,6 +327,7 @@ export const TimelineSchema = z.object({
   }).optional(),
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
+  captionStyle: CaptionStyleSchema.optional(),
   followCaptionWords: z.boolean().optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
   audioDucking: z.boolean().optional(),

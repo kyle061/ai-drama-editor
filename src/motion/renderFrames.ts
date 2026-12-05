@@ -133,6 +133,7 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
       subtitle.text, spans.length ? undefined : subtitle.highlightWords,
       timeline.showBilingualCaptions !== false && subtitle.translation,
       word && [word.from, word.to],
+      timeline.captionStyle,
     ],
   ]);
 }

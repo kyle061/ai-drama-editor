@@ -14,6 +14,8 @@ import { TechFlowDiagram } from "./TechFlowDiagram";
 import { canvasOverlayClock } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
+type CaptionPosition = { x: number; y: number };
+
 export const MotionStage = React.memo(function MotionStage({
   timeline,
   currentTimeSec,
@@ -25,6 +27,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSubtitles = true,
   onSelectOverlay,
   onUpdateOverlay,
+  onMoveCaption,
 }: {
   timeline: MotionTimeline;
   currentTimeSec: number;
@@ -36,6 +39,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSubtitles?: boolean;
   onSelectOverlay?: (overlayId: string) => void;
   onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
+  onMoveCaption?: (position: CaptionPosition) => void;
 }) {
   const palette = getThemePalette(timeline.theme);
   const scaleFactor = displayWidth / timeline.width;
@@ -43,6 +47,14 @@ export const MotionStage = React.memo(function MotionStage({
   const backdropVideoRef = useRef<HTMLVideoElement | null>(null);
   const playPendingRef = useRef(new WeakSet<HTMLVideoElement>());
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const [captionDrag, setCaptionDrag] = useState<CaptionPosition>();
+  const captionDragRef = useRef<{
+    x: number; y: number; clientX: number; clientY: number; pointerId: number; position?: CaptionPosition;
+  }>();
+  const clearCaptionDrag = () => {
+    captionDragRef.current = undefined;
+    setCaptionDrag(undefined);
+  };
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
   const [overlayDrag, setOverlayDrag] = useState<{ id: string; x: number; y: number }>();
   const dragOverlayRef = useRef<{
@@ -231,35 +243,84 @@ export const MotionStage = React.memo(function MotionStage({
 
   const renderSubtitle = () => {
     if (!activeSub || !subtitleTokens) return null;
+    const style = timeline.captionStyle;
+    const x = captionDrag?.x ?? style?.x ?? 50;
+    const y = captionDrag?.y ?? style?.y ?? 92;
+    const preset = style?.preset ?? "glass";
+    const glass = preset === "glass";
+    const outline = preset === "outline" || preset === "warm";
+    const fontSize = (style?.fontSize ?? 32) * scaleFactor;
+    const canDrag = !!onMoveCaption && !playing;
 
     return (
       <div
         style={{
           position: "absolute",
-          left: "6%",
-          right: "6%",
-          bottom: "8%",
-          display: "flex",
-          justifyContent: "center",
+          left: `${x}%`,
+          top: `${y}%`,
+          transform: "translate(-50%, -100%)",
+          width: "max-content",
+          maxWidth: `${Math.min(88, 2 * Math.min(x, 100 - x) - 4)}%`,
           pointerEvents: "none",
           zIndex: 4,
         }}
       >
         <div
           data-clipforge-caption={activeSub.id}
+          onPointerDown={canDrag ? (event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            captionDragRef.current = { x, y, pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY };
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } : undefined}
+          onPointerMove={canDrag ? (event) => {
+            const drag = captionDragRef.current;
+            const stage = stageRef.current?.getBoundingClientRect();
+            if (!drag || drag.pointerId !== event.pointerId || !stage || !stage.width || !stage.height) return;
+            const dx = event.clientX - drag.clientX;
+            const dy = event.clientY - drag.clientY;
+            if (!drag.position && Math.hypot(dx, dy) < 3) return;
+            const box = event.currentTarget.getBoundingClientRect();
+            const half = Math.min(50, Math.max(6, box.width / stage.width * 50 + 2));
+            const minimumY = Math.min(98, Math.max(4, box.height / stage.height * 100 + 2));
+            const clamp = (value: number, min: number, max: number) => Number(Math.max(min, Math.min(max, value)).toFixed(1));
+            const position = {
+              x: clamp(drag.x + dx / stage.width * 100, half, 100 - half),
+              y: clamp(drag.y + dy / stage.height * 100, minimumY, 98),
+            };
+            drag.position = position;
+            setCaptionDrag(position);
+          } : undefined}
+          onPointerUp={canDrag ? (event) => {
+            const drag = captionDragRef.current;
+            if (drag?.pointerId !== event.pointerId) return;
+            clearCaptionDrag();
+            if (drag.position) onMoveCaption?.(drag.position);
+          } : undefined}
+          onPointerCancel={clearCaptionDrag}
+          onLostPointerCapture={clearCaptionDrag}
           style={{
-            padding: `${12 * scaleFactor}px ${22 * scaleFactor}px`,
-            borderRadius: 16 * scaleFactor,
-            background: palette.subtitleBg,
-            border: "1px solid rgba(255, 255, 255, 0.14)",
-            backdropFilter: "blur(14px)",
-            WebkitBackdropFilter: "blur(14px)",
-            color: palette.subtitleText,
-            fontSize: 32 * scaleFactor,
-            fontWeight: 620,
+            pointerEvents: canDrag ? "auto" : "none",
+            cursor: canDrag ? captionDrag ? "grabbing" : "grab" : undefined,
+            touchAction: canDrag ? "none" : undefined,
+            userSelect: canDrag ? "none" : undefined,
+            padding: outline ? 0 : `${12 * scaleFactor}px ${22 * scaleFactor}px`,
+            borderRadius: (glass ? 16 : 3) * scaleFactor,
+            background: glass ? palette.subtitleBg : preset === "bar" ? "rgba(0,0,0,0.82)" : "transparent",
+            border: glass ? "1px solid rgba(255, 255, 255, 0.14)" : undefined,
+            backdropFilter: glass ? "blur(14px)" : undefined,
+            WebkitBackdropFilter: glass ? "blur(14px)" : undefined,
+            color: glass ? palette.subtitleText : preset === "warm" ? "#ffda74" : "#ffffff",
+            WebkitTextStroke: outline ? `${Math.max(0.6, 1.5 * scaleFactor)}px rgba(0,0,0,0.92)` : undefined,
+            paintOrder: outline ? "stroke fill" : undefined,
+            fontSize,
+            fontFamily: style?.fontFamily ? MOTION_FONT_STACKS[style.fontFamily] : undefined,
+            fontWeight: style?.fontWeight ?? 620,
             lineHeight: 1.4,
             textAlign: "center",
-            boxShadow: `0 ${10 * scaleFactor}px ${28 * scaleFactor}px rgba(0,0,0,0.45)`,
+            overflowWrap: "anywhere",
+            boxShadow: glass ? `0 ${10 * scaleFactor}px ${28 * scaleFactor}px rgba(0,0,0,0.45)` : undefined,
           }}
         >
           {wordSpans.length > 0 ? (
@@ -291,7 +352,7 @@ export const MotionStage = React.memo(function MotionStage({
             <div
               style={{
                 marginTop: 4 * scaleFactor,
-                fontSize: 22 * scaleFactor,
+                fontSize: fontSize * 22 / 32,
                 fontWeight: 500,
                 opacity: 0.84,
               }}

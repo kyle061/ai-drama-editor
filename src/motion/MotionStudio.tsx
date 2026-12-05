@@ -58,6 +58,7 @@ import {
   type BeatGrid,
   validateTimeline,
   type CanvasOverlay,
+  type CaptionStyle,
   type LockedTracks,
   type MediaClip,
   type MotionClip,
@@ -2156,6 +2157,13 @@ export function MotionStudio() {
     [commitTimelineUpdater],
   );
 
+  const handleUpdateCaptionStyle = useCallback((patch: CaptionStyle) => {
+    commitTimelineUpdater((latest) => latest.lockedTracks?.subtitle ? null : {
+      ...latest,
+      captionStyle: { ...latest.captionStyle, ...patch },
+    }, "更新字幕样式与位置", true);
+  }, [commitTimelineUpdater]);
+
   const handleEditCanvasOverlay = useCallback((
     overlay: Pick<CanvasOverlay, "id" | "start" | "end">, edit: CanvasOverlayEdit,
   ) => {
@@ -3496,6 +3504,7 @@ export function MotionStudio() {
                     )
                   }
                   onRemapWordAnchors={handleRemapWordAnchors}
+                  onUpdateCaptionStyle={handleUpdateCaptionStyle}
                   getPlayheadTime={() => currentTimeRef.current}
                   onSeek={(sec) => {
                     setPlaying(false);
@@ -4037,6 +4046,7 @@ export function MotionStudio() {
                       showSafeArea={showSafeArea}
                       onSelectOverlay={setSelectedId}
                       onUpdateOverlay={timeline.lockedTracks?.overlay ? undefined : handleUpdateOverlay}
+                      onMoveCaption={timeline.lockedTracks?.subtitle ? undefined : handleUpdateCaptionStyle}
                     />
                   </div>
 
