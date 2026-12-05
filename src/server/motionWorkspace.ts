@@ -668,11 +668,17 @@ interface MotionQcScope {
   selectedClipId?: string;
 }
 
+export interface ReferenceRelinkResult {
+  linked: MotionAssetRecord[];
+  errors: { file: string; error: string }[];
+}
+
 export interface MotionGoBackendAdapter {
   prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
   freezeClip?(timeline: MotionTimeline, clipId: string, timeSec: number): Promise<{ timeline: unknown }>;
   changeClipSpeed?(timeline: MotionTimeline, clipId: string, rate: number): Promise<{ timeline: unknown }>;
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
+  relinkReferences?(input: { id?: string; ids?: string[]; source: string }, signal?: AbortSignal): Promise<ReferenceRelinkResult>;
   exportProjectPackage?(input: {
     id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
   }): Promise<{ title: string }>;
@@ -2007,10 +2013,10 @@ export class MotionWorkspaceService {
 
   async listAssets(): Promise<MotionAssetRecord[]> {
     const records = await this.readAssetsIndex();
-    return records.map((r) => ({
-      ...r,
-      missing: !fs.existsSync(r.localPath),
-    }));
+    return Promise.all(records.map(async (record) => ({
+      ...record,
+      missing: !(await fsp.stat(record.localPath).catch(() => undefined))?.isFile(),
+    })));
   }
 
   async linkReadOnlyFolder(folderPath: string) {
@@ -2085,27 +2091,24 @@ export class MotionWorkspaceService {
         await this.appendProvenance("import", `恢复原素材「${restored.asset.name}」`);
         return restored;
       }
-      const ext = path.extname(abs).toLowerCase();
-      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-        throw new Error(`不支持的媒体格式: ${ext || "未知"}`);
-      }
-      const probe = await probeMediaFile(abs);
-      if (!probe.ok) {
-        throw new Error(probe.error || "新文件无法解析或已损坏");
-      }
-      const sha256 = await computeFileSha256(abs);
-      const updated: MotionAssetRecord = {
-        ...assets[idx],
-        localPath: abs,
-        name: path.basename(abs),
-        sha256,
-        probe,
-        missing: false,
-      };
-      assets[idx] = updated;
-      await this.writeAssetsIndex(assets);
+      if (!this.goBackend?.relinkReferences) throw new Error("本机只读引用恢复服务未就绪。");
+      const result = await this.goBackend.relinkReferences({ id: assetId, source: newFilePath });
+      const updated = result.linked[0];
+      if (!updated) throw new Error(result.errors[0]?.error || "无法重新链接原素材。");
       await this.appendProvenance("import", `重新链接素材「${updated.name}」`);
       return { ok: true, asset: updated };
+    });
+  }
+
+  async relinkFolder(source: string, ids: string[], signal?: AbortSignal) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      if (!this.goBackend?.relinkReferences) throw new Error("本机只读引用恢复服务未就绪。");
+      const result = await this.goBackend.relinkReferences({ ids, source }, signal);
+      if (result.linked.length) {
+        await this.appendProvenance("import", `恢复只读引用 ${result.linked.length} 项`);
+      }
+      return result;
     });
   }
 
@@ -4255,6 +4258,18 @@ export class MotionWorkspaceService {
           String(body.filePath || ""),
         ),
       );
+      return true;
+    }
+
+    if (url.pathname === "/__motion/assets/relink-folder" && req.method === "POST") {
+      const body = z.object({
+        source: z.string().min(1),
+        ids: z.array(z.string().min(1)).min(1),
+      }).strict().parse(await readBody(req));
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      const result = await this.relinkFolder(body.source, body.ids, controller.signal);
+      if (!controller.signal.aborted) json(result);
       return true;
     }
 

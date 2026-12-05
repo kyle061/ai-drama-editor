@@ -1,6 +1,6 @@
 // Temporary transport/lifecycle adapter while the existing editor service is
 // migrated. Configuration rules and persistence belong exclusively to Go.
-import type { MotionAssetRecord, MotionProjectMeta } from "./motionWorkspace.js";
+import type { MotionAssetRecord, MotionProjectMeta, ReferenceRelinkResult } from "./motionWorkspace.js";
 import type { MotionPackageMedia, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -396,6 +396,8 @@ export async function startBackend(directory: string) {
         request<{ timeline: unknown }>("/motion/clip-speed", { timeline, clipId, rate }, 175000),
       restoreCopiedAsset: (id: string, source: string) =>
         request<{ ok: true; asset: MotionAssetRecord }>("/motion/assets/restore", { id, source }, 175000),
+      relinkReferences: (input: { id?: string; ids?: string[]; source: string }, signal?: AbortSignal) =>
+        request<ReferenceRelinkResult>("/motion/assets/relink", input, 175000, signal),
       exportProjectPackage: (input: {
         id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
       }) =>

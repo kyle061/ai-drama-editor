@@ -3337,6 +3337,7 @@ export function MotionStudio() {
                     setMediaImportErrors(errors);
                   }}
                   onAssetRelinked={() => setMediaRevision((revision) => revision + 1)}
+                  onRefreshAssets={refreshMediaAssets}
                   onAddAssetToTimeline={handleAddMediaAssetToTimeline}
                   onImportSrtAsset={(asset) => void handleImportSrtAsset(asset)}
                 />

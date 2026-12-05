@@ -160,6 +160,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, map[string]any{"assets": store.ListAssets()})
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/assets/relink", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.ReferenceRelinkRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": "素材重连请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 165*time.Second)
+		defer cancel()
+		result, err := store.RelinkReferences(ctx, input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_asset", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/assets", protect(func(w http.ResponseWriter, r *http.Request) {
 		var rec motion.AssetRecord
 		if err := decode(w, r, &rec); err != nil {

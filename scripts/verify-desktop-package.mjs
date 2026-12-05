@@ -173,6 +173,38 @@ try {
     { stdio: "pipe" },
   );
   const original = await fs.readFile(source);
+  const referenceDir = path.join(directory, "原素材 目录");
+  const relocatedDir = path.join(directory, "新素材 目录");
+  await fs.mkdir(referenceDir);
+  for (const name of ["原始画面.mp4", "第二镜头.mp4"]) {
+    await fs.copyFile(source, path.join(referenceDir, name));
+  }
+  const motion = async (route, body) => {
+    const response = await fetch(base + "/__motion/" + route, body === undefined ? undefined : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert(response.ok, await response.clone().text());
+    return response.json();
+  };
+  const references = await motion("link-folder", { folderPath: referenceDir });
+  assert.equal(references.linked.length, 2);
+  await fs.rename(referenceDir, relocatedDir);
+  const offline = await motion("assets");
+  assert(references.linked.every(({ id }) => offline.assets.some((item) => item.id === id && item.missing)));
+  const restored = await motion("assets/relink-folder", {
+    source: relocatedDir, ids: references.linked.map(({ id }) => id),
+  });
+  assert.equal(restored.linked.length, 2);
+  assert.deepEqual(restored.errors, []);
+  for (const asset of restored.linked) {
+    const old = references.linked.find(({ id }) => id === asset.id);
+    assert(old && old.url === asset.url && old.sha256 === asset.sha256);
+    const media = await fetch(base + asset.url);
+    assert(media.ok);
+    assert.equal(digest(Buffer.from(await media.arrayBuffer())), digest(original));
+  }
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -380,6 +412,7 @@ try {
     revision: process.env.GITHUB_SHA ?? null,
     noKey: true,
     realMedia: true,
+    readOnlyFolderRecovery: restored.linked.length,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

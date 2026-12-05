@@ -272,11 +272,8 @@ func (s *Store) ListAssets() []AssetRecord {
 	}
 	for i := range records {
 		if records[i].LocalPath != "" {
-			if _, statErr := os.Stat(records[i].LocalPath); statErr != nil {
-				records[i].Missing = true
-			} else {
-				records[i].Missing = false
-			}
+			info, err := os.Stat(records[i].LocalPath)
+			records[i].Missing = err != nil || !info.Mode().IsRegular()
 		}
 	}
 	return records

@@ -9,6 +9,7 @@ import {
   List,
   Music,
   Plus,
+  RefreshCw,
   Search,
   Upload,
 } from "lucide-react";
@@ -159,6 +160,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   importErrors,
   onAssetsAdded,
   onAssetRelinked,
+  onRefreshAssets,
   onAddAssetToTimeline,
   onImportSrtAsset,
 }: {
@@ -172,6 +174,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   onAddAssetToTimeline: (asset: WorkspaceMediaAsset) => void;
   onImportSrtAsset: (asset: WorkspaceMediaAsset) => void;
   onAssetRelinked: () => void;
+  onRefreshAssets: () => Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof LIBRARY_FILTERS)[number][0]>("all");
@@ -180,12 +183,14 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
   const importingRef = useRef(false);
   const [dragOver, setDragOver] = useState(false);
   const [folderPath, setFolderPath] = useState("");
-  const [linkingFolder, setLinkingFolder] = useState(false);
+  const [folderAction, setFolderAction] = useState<"link" | "relink" | null>(null);
+  const [restoredCount, setRestoredCount] = useState(0);
   const [relinkId, setRelinkId] = useState<string | null>(null);
   const [relinkPath, setRelinkPath] = useState("");
   const [relinking, setRelinking] = useState(false);
   const desktop = getDesktopBridge();
   const inputRef = useRef<HTMLInputElement>(null);
+  const missingReferences = assets.filter((asset) => asset.missing && asset.mode === "linked");
 
   const usedSrcs = useMemo(() => {
     const set = new Set<string>();
@@ -239,17 +244,21 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
     }
   };
 
-  const handleLinkFolder = async () => {
-    if (linkingFolder) return;
-    setLinkingFolder(true);
+  const handleFolder = async (action: "link" | "relink") => {
+    if (folderAction || relinking) return;
+    setFolderAction(action);
+    setRestoredCount(0);
     let selectedPath = folderPath.trim();
     try {
       if (desktop?.openMediaFolder) selectedPath = await desktop.openMediaFolder() ?? "";
       if (!selectedPath) return;
-      const res = await fetch("/__motion/link-folder", {
+      const repairing = action === "relink";
+      const res = await fetch(repairing ? "/__motion/assets/relink-folder" : "/__motion/link-folder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ folderPath: selectedPath }),
+        body: JSON.stringify(repairing
+          ? { source: selectedPath, ids: missingReferences.map((asset) => asset.id) }
+          : { folderPath: selectedPath }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -262,7 +271,10 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
         }));
         onAssetsAdded(linked, errs);
         setFolderPath("");
-        if (linked.length) {
+        if (repairing && linked.length) {
+          setRestoredCount(linked.length);
+          onAssetRelinked();
+        } else if (linked.length) {
           setFilter("all");
           setQuery("");
         }
@@ -270,12 +282,12 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
     } catch {
       onAssetsAdded([], [{ fileName: selectedPath || "引用文件夹", reason: "无法读取此文件夹，请检查路径和访问权限。" }]);
     } finally {
-      setLinkingFolder(false);
+      setFolderAction(null);
     }
   };
 
   const handleRelink = async (asset: WorkspaceMediaAsset, source?: string) => {
-    if (relinking) return;
+    if (relinking || folderAction) return;
     setRelinking(true);
     try {
       const filePath = source?.trim() || (await desktop?.openMediaFile())?.filePath;
@@ -356,6 +368,15 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
           <button type="button" aria-label="缩略图" title="缩略图" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
             <Grid2X2 size={13} />
           </button>
+          <button
+            type="button"
+            aria-label="刷新素材状态"
+            title="刷新素材状态"
+            disabled={Boolean(folderAction) || relinking}
+            onClick={() => void onRefreshAssets()}
+          >
+            <RefreshCw size={13} />
+          </button>
           <button type="button" aria-label="列表" title="列表" aria-pressed={view === "list"} onClick={() => setView("list")}>
             <List size={13} />
           </button>
@@ -407,7 +428,9 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                 }}
               >
                 <div className="media-asset-thumb">
-                  {asset.kind === "image" ? (
+                  {asset.missing ? (
+                    <Link2 size={18} />
+                  ) : asset.kind === "image" ? (
                     <img src={asset.src} alt="" loading="lazy" draggable={false} />
                   ) : asset.kind === "video" ? (
                     <video src={asset.src} muted playsInline preload="metadata" />
@@ -446,10 +469,10 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                         <button
                           type="button"
                           className="button subtle small"
-                          disabled={relinking}
+                          disabled={relinking || Boolean(folderAction)}
                           onClick={() => void handleRelink(asset)}
                         >
-                          <Link2 size={12} /> {asset.mode === "copy" ? "选择原文件恢复" : "选择新文件重新链接"}
+                          <Link2 size={12} /> {asset.mode === "copy" ? "选择原文件恢复" : "定位原素材"}
                         </button>
                       ) : relinkId === asset.id ? (
                         <>
@@ -463,7 +486,7 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
                           <button
                             type="button"
                             className="button primary small"
-                            disabled={relinking || !relinkPath.trim()}
+                            disabled={relinking || Boolean(folderAction) || !relinkPath.trim()}
                             onClick={() => void handleRelink(asset, relinkPath)}
                           >
                             确认
@@ -517,12 +540,24 @@ export const MediaLibraryPanel = React.memo(function MediaLibraryPanel({
         <button
           type="button"
           className="button subtle small"
-          disabled={linkingFolder || (!desktop?.openMediaFolder && !folderPath.trim())}
-          onClick={() => void handleLinkFolder()}
+          disabled={Boolean(folderAction) || relinking || (!desktop?.openMediaFolder && !folderPath.trim())}
+          onClick={() => void handleFolder("link")}
           title="素材保留在原文件夹，以只读方式加入工作区"
         >
-          <FolderOpen size={13} /> {linkingFolder ? "正在读取文件夹…" : "引用文件夹"}
+          <FolderOpen size={13} /> {folderAction === "link" ? "正在读取文件夹…" : "引用文件夹"}
         </button>
+        {missingReferences.length > 0 && (
+          <button
+            type="button"
+            className="button subtle small"
+            disabled={Boolean(folderAction) || relinking || (!desktop?.openMediaFolder && !folderPath.trim())}
+            onClick={() => void handleFolder("relink")}
+            title="选择搬移后的目录，恢复内容相同的离线引用"
+          >
+            <Link2 size={13} /> {folderAction === "relink" ? "正在核对素材…" : "恢复离线引用"}
+          </button>
+        )}
+        {restoredCount > 0 && <span className="text-xs text-[var(--muted)]" role="status">已恢复 {restoredCount} 项只读引用</span>}
       </div>
     </div>
   );
