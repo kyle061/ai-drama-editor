@@ -7,6 +7,7 @@ import {
   instantiateStyleTemplate,
   instantiateTemplate,
   parseMotionBundle,
+  prepareTalkingHeadDraft,
   previewTemplate,
   saveTimelineAsTemplate,
 } from "../src/shared/motionTemplates";
@@ -257,6 +258,39 @@ describe("template gallery", () => {
       expect(project.audioTracks).toEqual([expect.objectContaining({ role: "bgm" })]);
       expect(validateTimeline(project).valid).toBe(true);
     }
+  });
+
+  it("replaces stock talking-head slots with data keyed to the spoken metric", () => {
+    const preset = MOTION_TEMPLATES.find(({ id }) => id === "viral-talking-head")!;
+    const draft = createTemplateProject(preset, "工程标题");
+    const styled = {
+      ...draft,
+      motionTrack: draft.motionTrack.map((clip) => clip.component === "DataCounter"
+        ? { ...clip, props: { ...clip.props, accentColor: "#30d158" } } : clip),
+    };
+    const prepared = prepareTalkingHeadDraft(styled);
+    expect(prepared.timeline.motionTrack).toEqual([]);
+    expect(prepared.music?.id).toBe("bgm_cyber-drift");
+    expect(prepareTalkingHeadDraft({ ...styled, talkingHeadDraft: undefined }).slots).toHaveLength(4);
+    const readied = TimelineSchema.parse({
+      ...prepared.timeline, durationSec: 6,
+      subtitleTrack: [{
+        id: "cue-data", start: 1, end: 3, text: "模板下载量破万。",
+        words: [
+          { text: "模板下载量", start: 1.2, end: 1.6 },
+          { text: "破", start: 1.8, end: 2.1 },
+          { text: "万", start: 2.1, end: 2.4 },
+        ],
+      }],
+    });
+    const result = instantiateTemplate(readied, preset.id, undefined, false, prepared.slots);
+    expect(result.motionTrack).toHaveLength(2);
+    expect(result.motionTrack[1]).toMatchObject({
+      component: "DataCounter", start: 1.8, wordAnchor: { phrase: "破万", status: "word" },
+      props: { headline: "模板下载量", accentColor: "#30d158", metrics: [{ to: 10000, unit: "+", groupDigits: true }] },
+    });
+    const untimed = { ...readied, subtitleTrack: readied.subtitleTrack.map((cue) => ({ ...cue, words: undefined })) };
+    expect(instantiateTemplate(untimed, preset.id, undefined, false, prepared.slots).motionTrack).toHaveLength(1);
   });
 
   it("clears private content from new projects made from local style files", () => {

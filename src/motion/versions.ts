@@ -61,6 +61,8 @@ export const InsertIntroResultSchema = RestoredVersionTimelineSchema.extend({
   durationSec: z.number().positive(),
 });
 
+export const TalkingHeadInputSchema = VersionTargetSchema.extend({ assetId: VersionIdSchema.optional() }).strict();
+
 export const TalkingHeadResultSchema = RestoredVersionTimelineSchema.extend({
   changed: z.boolean(),
   asrUsed: z.boolean(),

@@ -17,6 +17,7 @@ import type { MotionTimeline } from "../schema";
 import type { TalkingHeadSummary, VersionTarget } from "../versions";
 import { getDesktopBridge, type ProjectExportResult, type ProjectInspection, type RenderProgressPayload } from "../desktopBridge";
 import { copyText } from "../clipboard";
+import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
 import {
   DIRECTOR_AGENTS,
   directorBatchScopeError,
@@ -79,6 +80,7 @@ function audioRepairOp(finding: InspectionFinding, duration: number): MepOperati
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
   revision,
+  mediaAssets,
   selectedClipId,
   prefillPause = false,
   onSelectClip,
@@ -91,6 +93,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   renderProgress,
 }: {
   timeline: MotionTimeline;
+  mediaAssets?: readonly WorkspaceMediaAsset[];
   revision: number;
   selectedClipId: string;
   prefillPause?: boolean;
@@ -98,7 +101,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
-  onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
+  onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
   onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
@@ -109,6 +112,12 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [rangeStart, setRangeStart] = useState(2);
   const [rangeEnd, setRangeEnd] = useState(5);
   const [locatorQuery, setLocatorQuery] = useState("");
+  const [talkingHeadAssetId, setTalkingHeadAssetId] = useState("");
+  const librarySpeech = useMemo(() => timeline.mediaTrack.length ? [] : (mediaAssets ?? [])
+    .filter((asset) => asset.kind === "video" && asset.hasAudio && !asset.missing),
+  [mediaAssets, timeline.mediaTrack.length]);
+  const librarySource = librarySpeech.find(({ id }) => id === talkingHeadAssetId) ??
+    (librarySpeech.length === 1 ? librarySpeech[0] : undefined);
   const [promptInput, setPromptInput] = useState(prefillPause ? "查找选中片段内的停顿" : "");
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -369,14 +378,17 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }]);
         return;
       }
-      const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板)(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
+      const talkingHead = /^(?:请\s*)?(?:(?:自动)?(?:生成|制作)口播成片|自动转写并套用口播模板|用素材(?:库)?(?:里)?的口播[，,\s]*按这套(?:口播)?模板(?:做成我的视频|生成口播成片))(并导出(?:\s*MP4)?)?[。！!]?$/.exec(text);
       const exportOnly = /^(?:请\s*)?导出(?:口播成片|当前(?:视频|成片)|这条(?:视频|成片)?)(?:\s*MP4)?[。！!]?$/.test(text);
       if ((talkingHead && onCreateTalkingHead) || exportOnly) {
         if (scope !== "whole") throw new Error("口播成片需要整条视频，请切换范围后发送。");
         let result: TalkingHeadSummary | undefined;
         if (talkingHead && onCreateTalkingHead) {
+          if (!timeline.mediaTrack.length && !librarySource) {
+            throw new Error(librarySpeech.length ? "请在「口播素材」中选一条视频。" : "请先向素材库导入一条有声口播视频。");
+          }
           setStage("transcribing");
-          result = await onCreateTalkingHead();
+          result = await onCreateTalkingHead(librarySource?.id);
         }
         const delivery = exportOnly || talkingHead?.[1] ? await deliverTalkingHead(result?.exportTarget) : undefined;
         setPromptInput("");
@@ -580,7 +592,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         )}
       </div>
 
-      {/* 5 Specialized ADu Director Agents */}
+      {/* AI director roles */}
       <div className="director-agent-bar" role="tablist" aria-label="AI 导演团队角色">
         {DIRECTOR_AGENTS.map((agent) => (
           <button
@@ -960,6 +972,17 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           onClick={() => void getDesktopBridge()?.cancelRender?.()}>取消试渲染</button>
       )}
       {sendError && <p className="warning" role="alert">{sendError}</p>}
+
+      {scope === "whole" && onCreateTalkingHead && librarySpeech.length > 0 && (
+        <label className="director-library-source">
+          <span>口播素材</span>
+          <select aria-label="口播素材" value={librarySource?.id ?? ""} disabled={Boolean(stage)}
+            onChange={(event) => setTalkingHeadAssetId(event.target.value)}>
+            <option value="" disabled>选一条素材库视频</option>
+            {librarySpeech.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+      )}
 
       {/* Prompt Composer */}
       <form

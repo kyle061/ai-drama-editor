@@ -85,9 +85,13 @@ export function DataCounter({
       >
         {props.metrics.map((m, idx) => {
           const delay = idx * 0.14;
-          const t = easeOutCubic(clamp01((localTime - delay) / 0.95));
+          const countDuration = m.groupDigits ? Math.min(0.95, duration * 0.7) : 0.95;
+          const t = easeOutCubic(clamp01((localTime - delay) / countDuration));
           const current = m.from + (m.to - m.from) * t;
-          const formatted = `${m.prefix}${current.toFixed(m.decimals)}${m.unit}`;
+          const digits = m.groupDigits
+            ? current.toLocaleString("en-US", { minimumFractionDigits: m.decimals, maximumFractionDigits: m.decimals })
+            : current.toFixed(m.decimals);
+          const formatted = `${m.prefix}${digits}${m.unit}`;
           const barWidth = m.progress * t;
 
           return (

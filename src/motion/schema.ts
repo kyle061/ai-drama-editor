@@ -75,6 +75,7 @@ export const DataCounterMetricSchema = z.object({
   prefix: z.string().max(8).default(""),
   decimals: z.number().int().min(0).max(3).default(0),
   progress: z.number().finite().min(0).max(100).default(80),
+  groupDigits: z.boolean().optional(),
 });
 
 export const DataCounterPropsSchema = z.object({
@@ -339,6 +340,10 @@ export const TimelineSchema = z.object({
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
   terminology: z.array(z.string()).optional(),
+  talkingHeadDraft: z.object({
+    motionIds: z.array(z.string().min(1)).max(4),
+    musicId: z.string().min(1).optional(),
+  }).optional(),
   canvasOverlays: z.array(CanvasOverlaySchema).default([]).optional(),
   audioTracks: z.array(AudioClipSchema).default([]),
   subtitleTrack: z.array(SubtitleCueSchema).default([]),

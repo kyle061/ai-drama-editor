@@ -11,6 +11,7 @@ import {
   type SubtitleCue,
 } from "../motion/schema.js";
 import { captionWordSpans } from "../motion/captionWords.js";
+import { computeTimelineDurationSec } from "../motion/timelineActions.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 
 export interface MotionTemplatePreset {
@@ -644,12 +645,13 @@ export function instantiateTemplate(
   templateId: string,
   topic?: string,
   includeBgm = true,
+  draftSlots?: readonly MotionClip[],
 ): MotionTimeline {
   const tpl = findTemplate(templateId);
   const title = topic?.trim() || baseTimeline.title.trim() || "未命名工程";
   const example = buildTemplatePreview(tpl, title);
   const style = tpl.id === "viral-talking-head"
-    ? bindTalkingHead(baseTimeline, example, title)
+    ? bindTalkingHead(baseTimeline, example, title, draftSlots)
     : bindCatalogStyle(baseTimeline, example, title);
   const preset = BGM_LIBRARY.find((b) => b.id === tpl.bgmPresetId);
   const musicEnd = Math.min(baseTimeline.durationSec, tpl.durationSec);
@@ -847,21 +849,58 @@ function bindCatalogStyle(
   return { ...style, durationSec: project.durationSec, motionTrack, subtitleTrack: [] };
 }
 
-function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: string): MotionTimeline {
-  const [opener, card] = style.motionTrack;
-  if (opener?.component !== "TitleHook" || card?.component !== "KeyPointCard") {
+function spokenMetric(text: string) {
+  const match = /(?:突破|超过|破)(\d+(?:\.\d{1,3})?)?(十万|百万|千万|万|亿)|(?<![\d.+−-])(\d+(?:\.\d{1,3})?)\s*(%|％|毫秒|秒|分钟|倍|条|个|元|GB|MB)(?![A-Za-z])/i.exec(text);
+  if (!match) return;
+  const [phrase, count, scale, amount, unit] = match;
+  const multipliers: Record<string, number> = { 万: 1e4, 十万: 1e5, 百万: 1e6, 千万: 1e7, 亿: 1e8 };
+  const multiplier = multipliers[scale];
+  const value = multiplier ? Number(count ?? 1) * multiplier : Number(amount);
+  if (!(value > 0 && value <= Number.MAX_SAFE_INTEGER)) return;
+  const context = text.slice(0, match.index).split(/[。！？，、；：,.!?;:]/).at(-1)?.trim();
+  return {
+    from: match.index, phrase,
+    label: context?.slice(-32) || phrase,
+    metric: {
+      from: 0, to: value, unit: multiplier ? "+" : unit, prefix: "",
+      decimals: multiplier ? 0 : amount.split(".")[1]?.length ?? 0,
+      progress: 100, groupDigits: true,
+    },
+  };
+}
+
+function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: string, slots: readonly MotionClip[] = []): MotionTimeline {
+  const [defaultOpener, defaultCard, defaultData] = style.motionTrack;
+  if (defaultOpener?.component !== "TitleHook" || defaultCard?.component !== "KeyPointCard") {
     throw new Error("口播模板缺少片头或要点样式。");
   }
-  const wordMarks = project.subtitleTrack.flatMap((cue) => {
-    const words = captionWordSpans(cue).map((word) => ({
-      start: word.start,
-      phrase: cue.text.slice(word.from, word.to),
-    })).filter(({ start, phrase }) => start >= MIN_CLIP_DURATION_SEC &&
+  const draftOpener = slots.find((clip) => clip.component === "TitleHook");
+  const draftCard = slots.find((clip) => clip.component === "KeyPointCard");
+  const draftData = slots.find((clip) => clip.component === "DataCounter");
+  const data = defaultData?.component === "DataCounter" && (draftData
+    ? { ...defaultData, props: draftData.props, sfx: draftData.sfx } : defaultData);
+  const opener = draftOpener ? { ...defaultOpener, props: draftOpener.props, sfx: draftOpener.sfx } : defaultOpener;
+  const card = draftCard ? { ...defaultCard, props: draftCard.props, sfx: draftCard.sfx } : defaultCard;
+  const wordMarks = project.subtitleTrack.flatMap<{
+    cue: SubtitleCue; start: number; phrase: string; metric?: ReturnType<typeof spokenMetric>;
+  }>((cue) => {
+    const spans = captionWordSpans(cue);
+    const eligible = ({ start, phrase }: { start: number; phrase: string }) => start >= MIN_CLIP_DURATION_SEC &&
       Math.min(cue.end, project.durationSec) - start >= MIN_CLIP_DURATION_SEC && phrase.length <= 40 &&
-      cue.text.indexOf(phrase) === cue.text.lastIndexOf(phrase));
+      cue.text.indexOf(phrase) === cue.text.lastIndexOf(phrase);
+    const words = spans.map((word) => ({
+      start: word.start, phrase: cue.text.slice(word.from, word.to),
+    })).filter(eligible);
     const marked = words.find(({ phrase }) => cue.highlightWords?.includes(phrase));
-    const keyword = marked ?? words.sort((a, b) => b.phrase.length - a.phrase.length)[0];
-    return keyword ? [{ cue, ...keyword }] : [];
+    const metric = data ? spokenMetric(cue.text) : undefined;
+    const timed = metric && spans.find(({ from, to }) => from <= metric.from && metric.from < to);
+    const count = metric && timed && {
+      start: timed.start, phrase: metric.phrase, metric,
+    };
+    const measured = count && eligible(count) ? count : undefined;
+    const selected = marked && marked.phrase !== measured?.phrase ? marked
+      : measured ?? words.sort((a, b) => b.phrase.length - a.phrase.length)[0];
+    return selected ? [{ cue, ...selected }] : [];
   }).sort((a, b) => a.start - b.start);
 
   const end = Math.min(opener.end, project.durationSec, wordMarks[0]?.start ?? Infinity);
@@ -872,9 +911,25 @@ function bindTalkingHead(project: MotionTimeline, style: MotionTimeline, title: 
     end,
     props: { ...opener.props, title: title.trim().slice(0, 60) || "未命名工程", badge: "", subtitle: "", highlight: "", shake: false },
   }];
-  for (const [index, { cue, phrase, start }] of wordMarks.entries()) {
-    const stop = Math.min(cue.end, project.durationSec, start + 1.5, wordMarks[index + 1]?.start ?? Infinity);
+  for (const [index, { cue, phrase, start, metric }] of wordMarks.entries()) {
+    const stop = Math.min(metric ? Infinity : cue.end, project.durationSec, start + 1.5, wordMarks[index + 1]?.start ?? Infinity);
     if (stop - start < MIN_CLIP_DURATION_SEC) continue;
+    if (metric && data) {
+      motionTrack.push({
+        ...data,
+        id: `${data.id}_${cue.id}`,
+        label: "口播数据",
+        start,
+        end: stop,
+        sfx: project.lockedTracks?.audio ? undefined : data.sfx,
+        wordAnchor: { cueId: cue.id, phrase, offsetSec: 0, status: "word" },
+        props: {
+          ...data.props, headline: metric.label, caption: "", layout: "cards",
+          metrics: [{ ...metric.metric, label: metric.phrase }],
+        },
+      });
+      continue;
+    }
     motionTrack.push({
       ...card,
       sfx: project.lockedTracks?.audio ? undefined : card.sfx,
@@ -1203,9 +1258,55 @@ export function createTemplateProject(
   };
   const preset = "build" in source && BGM_LIBRARY.find(({ id }) => id === source.bgmPresetId);
   const next = preset ? applyBgmToTimeline(draft, preset) : draft;
+  if ("build" in source && source.id === "viral-talking-head") {
+    next.talkingHeadDraft = {
+      motionIds: next.motionTrack.map(({ id }) => id),
+      musicId: next.audioTracks.find(({ role }) => role === "bgm")?.id,
+    };
+  }
   const issue = validateTimeline(next).issues.find(({ severity }) => severity === "error");
   if (issue) throw new Error(issue.message);
   return next;
+}
+
+export function prepareTalkingHeadDraft(original: MotionTimeline): {
+  timeline: MotionTimeline;
+  slots: MotionClip[];
+  music?: AudioClip;
+} {
+  let draft = original.talkingHeadDraft;
+  if (!draft) {
+    // Recognize the intact stock slots created before the explicit draft field.
+    const clips = original.motionTrack;
+    const opener = clips.find(({ id }) => id === "tpl_slot_1");
+    const card = clips.find(({ id }) => id === "tpl_slot_2");
+    const data = clips.find(({ id }) => id === "tpl_slot_3");
+    const quote = clips.find(({ id }) => id === "tpl_slot_4");
+    if (opener?.component === "TitleHook" && card?.component === "KeyPointCard" && card.props.title === "替换要点" &&
+        data?.component === "DataCounter" && data.props.headline === "替换数据标题" &&
+        quote?.component === "HighlightQuote" && quote.props.quote === "替换金句") {
+      draft = { motionIds: [opener.id, card.id, data.id, quote.id], musicId: "bgm_cyber-drift" };
+    }
+  }
+  if (!draft) return { timeline: original, slots: [] };
+  const slots = original.motionTrack.filter(({ id }) => draft.motionIds.includes(id));
+  const bgm = original.audioTracks.filter(({ role }) => role === "bgm");
+  const music = !original.lockedTracks?.audio && bgm.length === 1 && bgm.find((clip) => clip.id === draft.musicId &&
+    clip.start === 0 && !clip.sourceStart && !clip.gainPoints?.length && !clip.muted &&
+    /^\/__motion\/bgm\/cyber-drift(?:\.wav)?\?duration=13\.5$/.test(clip.src)) || undefined;
+  const timeline = {
+    ...original, talkingHeadDraft: undefined,
+    motionTrack: original.motionTrack.filter((clip) => !slots.includes(clip)),
+    audioTracks: original.audioTracks.filter((clip) => clip !== music),
+  };
+  const floor = Math.max(MIN_CLIP_DURATION_SEC, ...(timeline.mixGainRanges ?? []).map(({ end }) => end));
+  return { timeline: { ...timeline, durationSec: computeTimelineDurationSec(timeline, floor) }, slots, music };
+}
+
+export function fitTalkingHeadMusic(timeline: MotionTimeline, music?: AudioClip): MotionTimeline {
+  const preset = music && BGM_LIBRARY.find(({ id }) => id === "cyber-drift");
+  return preset && timeline.durationSec >= 1
+    ? applyBgmToTimeline(timeline, preset, { volume: music.volume, endSec: Math.min(180, timeline.durationSec) }) : timeline;
 }
 
 /**

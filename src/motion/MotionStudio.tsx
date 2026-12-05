@@ -1114,8 +1114,8 @@ export function MotionStudio() {
     }
   }, [runSavedTimelineEdit]);
 
-  const handleCreateTalkingHead = useCallback(() => runSavedTimelineEdit(
-    "/__motion/talking-head", {}, TalkingHeadResultSchema, "无法生成口播成片。",
+  const handleCreateTalkingHead = useCallback((assetId?: string) => runSavedTimelineEdit(
+    "/__motion/talking-head", { assetId }, TalkingHeadResultSchema, "无法生成口播成片。",
   ), [runSavedTimelineEdit]);
 
   const handleGenerateCaptions = useCallback((options: CaptionGenerationInput) => {

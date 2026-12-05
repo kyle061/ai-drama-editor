@@ -126,7 +126,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSeek?: (sec: number) => void;
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
-  onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
+  onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
@@ -285,6 +285,7 @@ export const MotionInspector = React.memo(function MotionInspector({
         {tab === "chat" && onApplyMepBatch && onSelectClip && onSeek && (
           <DirectorAgentPanel
             timeline={timeline}
+            mediaAssets={mediaAssets}
             revision={revision}
             selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
             prefillPause={pausePrefillClipId !== undefined && pausePrefillClipId === selectedClipId}

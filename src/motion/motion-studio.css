@@ -2787,3 +2787,17 @@
   border: 1px dashed color-mix(in srgb, currentColor 23%, transparent);
   border-radius: 8px;
 }
+
+.director-library-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.director-library-source select {
+  min-width: 0;
+  width: 100%;
+}

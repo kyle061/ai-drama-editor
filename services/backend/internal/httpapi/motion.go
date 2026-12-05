@@ -220,6 +220,19 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		}
 		write(w, 200, result)
 	}))
+	mux.HandleFunc("POST /api/v1/motion/talking-head/source", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.TalkingHeadSourceRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"error": "无效的口播素材请求"})
+			return
+		}
+		timeline, err := store.PrepareTalkingHeadSource(input)
+		if err != nil {
+			write(w, 422, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]json.RawMessage{"timeline": timeline})
+	}))
 	mux.HandleFunc("POST /api/v1/motion/photo-story/prepare", protect(func(w http.ResponseWriter, r *http.Request) {
 		var input motion.PhotoStoryRequest
 		if err := decode(w, r, &input); err != nil {
