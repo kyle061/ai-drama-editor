@@ -339,7 +339,7 @@ export class ModelGateway {
     language: string,
     editorAssistant = false,
     signal?: AbortSignal,
-    motion?: { sourceHash: string; wordTimings: boolean },
+    motion?: { sourceHash: string; wordTimings: boolean; terminology?: string[] },
   ) {
     const provider = this.getProvider(
       this.store.settings.assignments.transcribe,
@@ -357,7 +357,8 @@ export class ModelGateway {
           mediaPath,
           language,
           ...(motion
-            ? { toolId: "motion-transcribe", motionSourceHash: motion.sourceHash, wordTimings: motion.wordTimings }
+            ? { toolId: "motion-transcribe", motionSourceHash: motion.sourceHash, wordTimings: motion.wordTimings,
+                ...(motion.terminology?.length ? { motionTerminology: motion.terminology } : {}) }
             : editorAssistant ? { toolId: "editor-assist" } : {}),
         },
         signal,
@@ -373,10 +374,10 @@ export class ModelGateway {
       cachedChunks: number;
     };
   }
-  transcribeMotion(projectId: string, asset: { id: string; localPath: string; sha256: string }, language: string, wordTimings: boolean) {
+  transcribeMotion(projectId: string, asset: { id: string; localPath: string; sha256: string }, language: string, wordTimings: boolean, terminology?: string[]) {
     const primary = language.toLowerCase().split("-")[0];
     return this.transcribe(projectId, asset.id, asset.localPath, primary === "auto" ? "" : primary, true, undefined, {
-      sourceHash: asset.sha256, wordTimings,
+      sourceHash: asset.sha256, wordTimings, terminology,
     });
   }
   async storyboard(

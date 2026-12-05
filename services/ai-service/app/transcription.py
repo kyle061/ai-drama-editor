@@ -210,6 +210,8 @@ async def _transcribe(gateway: ModelGateway, request: GatewayRequest) -> dict:
         identity = {"version":1,"hash":digest,"provider":request.provider.id,"kind":request.provider.kind,"base":request.provider.baseUrl,"model":request.provider.model,"language":request.language,"offset":offset,"length":length}
         if request.wordTimings:
             identity["wordTimings"] = True
+        if request.toolId == "motion-transcribe" and request.motionTerminology:
+            identity["terminology"] = request.motionTerminology
         key = hashlib.sha256(json.dumps(identity,sort_keys=True).encode()).hexdigest()
         target = cache / (key + ".json")
         result = None

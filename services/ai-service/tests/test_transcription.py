@@ -60,7 +60,7 @@ def test_registered_motion_media_returns_measured_words_with_chunk_offsets(audio
     }]), encoding="utf-8")
     request = audio_request.model_copy(update={
         "toolId": "motion-transcribe", "assetId": "motion-audio", "mediaPath": str(copied),
-        "wordTimings": True, "motionSourceHash": digest,
+        "wordTimings": True, "motionSourceHash": digest, "motionTerminology": ["ClipForge", "时间线"],
     })
     calls = []
 
@@ -68,6 +68,7 @@ def test_registered_motion_media_returns_measured_words_with_chunk_offsets(audio
         calls.append(req)
         assert req.content.count(b'name="timestamp_granularities[]"') == 2
         assert b"\r\nword\r\n" in req.content and b"\r\nsegment\r\n" in req.content
+        assert b'name="prompt"' in req.content and "ClipForge、".encode() in req.content
         return httpx.Response(200, json={"language": "zh", "segments": [
             {"start": .1, "end": .8, "text": "打开，打开"},
         ], "words": [
@@ -81,13 +82,17 @@ def test_registered_motion_media_returns_measured_words_with_chunk_offsets(audio
     assert first["segments"][1]["words"][1] == {"startMs": 300450, "endMs": 300700, "text": "打开"}
     repeat = asyncio.run(gateway.execute(request))
     assert repeat["cachedChunks"] == 2 and len(calls) == 2
+    changed_terms = request.model_copy(update={"motionTerminology": ["ClipForge", "节拍"]})
+    revised = asyncio.run(gateway.execute(changed_terms))
+    assert revised["cachedChunks"] == 0 and len(calls) == 4
+    assert "ClipForge、节拍".encode() in calls[-1].content
     with pytest.raises(GatewayError, match="已登记"):
         asyncio.run(gateway.execute(request.model_copy(update={"mediaPath": str(original)})))
     with copied.open("ab") as changed:
         changed.write(b"changed")
     with pytest.raises(GatewayError, match="素材内容已变化"):
         asyncio.run(gateway.execute(request))
-    assert len(calls) == 2
+    assert len(calls) == 4
 
 
 def test_real_wav_preparation_timestamp_offsets_and_cache_resume(audio_request):

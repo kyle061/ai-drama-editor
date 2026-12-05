@@ -10,6 +10,8 @@ import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
+import { CaptionGenerationInputSchema, captionSources, type CaptionGenerationInput } from "../motion/captionGeneration.js";
+import { captionLanguageKey, prepareCaptionLanguage } from "./captionLanguage.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
   applyMepBatch,
@@ -548,7 +550,7 @@ export interface MotionAiGatewayAdapter {
       language?: string;
     }>;
   }>;
-  transcribeMotion?(projectId: string, asset: MotionAssetRecord, language: string, wordTimings: boolean): Promise<unknown>;
+  transcribeMotion?(projectId: string, asset: MotionAssetRecord, language: string, wordTimings: boolean, terminology?: string[]): Promise<unknown>;
   safeError?(e: unknown): string;
 }
 
@@ -725,6 +727,7 @@ export class MotionWorkspaceService {
   private readonly goBackend?: MotionGoBackendAdapter;
   private readonly sourcePlanKey = crypto.randomBytes(32);
   private readonly activeTalkingHeads = new Set<string>();
+  private readonly activeCaptionGenerations = new Set<string>();
   private writeChain: Promise<unknown> = Promise.resolve();
   private legacyAuditOwners?: Promise<Map<string, string>>;
 
@@ -2736,7 +2739,7 @@ export class MotionWorkspaceService {
       let normalized = rawLine;
       for (const term of terminology) {
         const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        normalized = normalized.replace(new RegExp(escaped, "gi"), term);
+        normalized = normalized.replace(new RegExp(escaped, "gi"), () => term);
       }
       return normalized;
     };
@@ -2749,7 +2752,7 @@ export class MotionWorkspaceService {
       const { activeProjectId } = await this.readProjectsIndex();
       if (expectedProjectId && activeProjectId !== expectedProjectId) throw new Error("工程已切换，请重新发起转写。");
       const result = motionTranscriptSchema.parse(await this.aiGateway.transcribeMotion(
-        activeProjectId, asset, language, payload.wordTimings === true,
+        activeProjectId, asset, language, payload.wordTimings === true, terminology,
       ));
       if (result.sourceHash !== asset.sha256 || (await this.readProjectsIndex()).activeProjectId !== activeProjectId) {
         throw new Error("工程或素材已变化，请重新发起转写。");
@@ -3391,6 +3394,127 @@ export class MotionWorkspaceService {
       });
     } finally {
       this.activeTalkingHeads.delete(target.projectId);
+    }
+  }
+
+  async generateCaptions(target: VersionTarget, options: CaptionGenerationInput) {
+    const { projectId, timelineTag } = target;
+    if (this.activeCaptionGenerations.has(projectId)) throw new Error("当前工程正在生成字幕。");
+    this.activeCaptionGenerations.add(projectId);
+    const requireCurrent = async () => {
+      const saved = await this.readTimeline();
+      if (saved.tag !== timelineTag || (await this.readProjectsIndex()).activeProjectId !== projectId) {
+        throw new Error("工程在字幕处理期间已更新。请查看当前版本后重试。");
+      }
+      return saved;
+    };
+    try {
+      const saved = await requireCurrent();
+      const base = TimelineSchema.parse(saved.timeline);
+      if (base.lockedTracks?.subtitle) throw new Error("请先解锁字幕轨。");
+      const language = options.mode === "transcribe" ? options.language : "auto";
+      const polish = options.mode === "transcribe" && options.polish;
+      if (options.translation === language) throw new Error("请选择与原文不同的译文语言。");
+      const terms = z.array(z.string().min(1).max(120)).max(100).safeParse(
+        [...new Set((base.terminology ?? []).map((value) => value.trim()).filter(Boolean))],
+      );
+      if (!terms.success) throw new Error("最多填写 100 个术语，每个术语最多 120 字。");
+      const gateway = this.aiGateway;
+      if (polish || options.translation) {
+        const status = gateway?.textTaskStatus("translate");
+        if (!status?.ready) throw new Error(status?.message || "请先配置具备文字授权的字幕翻译服务。");
+      }
+
+      const recognized: SubtitleCue[] = [];
+      const hashes: Record<string, string> = {};
+      let sources = 0;
+      let cached = 0;
+      const verify = this.goBackend?.verifyBeatSources;
+      if (options.mode === "transcribe") {
+        if (!gateway?.transcribeMotion || !verify) throw new Error("本机语音识别服务未就绪。");
+        const assets = new Map((await this.listAssets()).map((item) => [item.url, item]));
+        const clips = captionSources(base).filter((item) => !options.sourceId || item.id === options.sourceId);
+        for (const clip of clips) {
+          const asset = assets.get(clip.src);
+          if (!asset?.probe.hasAudio || asset.missing) {
+            if (options.sourceId) throw new Error("该素材缺失或没有可识别的音轨。");
+            continue;
+          }
+          await requireCurrent();
+          const result = await this.transcribeMedia({
+            mediaSrc: clip.src, language, terminology: terms.data, startSec: clip.sourceStart,
+            endSec: clip.sourceStart + clip.end - clip.start, clipStartOnTimeline: clip.start,
+            wordTimings: base.followCaptionWords === true,
+          }, projectId);
+          if (result.source !== "model-gateway-asr") throw new Error("没有获得可用的语音识别结果。");
+          hashes[asset.id] = result.sha256;
+          recognized.push(...result.segments);
+          sources++;
+          if (result.cached) cached++;
+        }
+        if (!sources) throw new Error("请先将含人声的已登记素材添加到时间线。");
+      }
+
+      const merged = mergeCaptionTranscription(base.subtitleTrack, recognized);
+      const previousIds = new Set(base.subtitleTrack.map((cue) => cue.id));
+      const targetByRange = new Set(recognized.map((cue) => JSON.stringify([cue.start, cue.end, cue.text])));
+      const languageItems = new Map(merged.cues.flatMap((cue) => {
+        const item = {
+          text: cue.text,
+          polish: polish && !previousIds.has(cue.id),
+          translate: Boolean(options.translation && !cue.translation?.trim() &&
+            (options.mode === "translate" || targetByRange.has(JSON.stringify([cue.start, cue.end, cue.text])))),
+        };
+        return item.polish || item.translate ? [[cue.id, item] as const] : [];
+      }));
+      const translated = languageItems.size && gateway ? await prepareCaptionLanguage(
+        [...languageItems.values()], language, options.translation, terms.data,
+        async (system, input) => {
+          await requireCurrent();
+          return gateway.chat("translate", system, input, true);
+        },
+      ) : null;
+      let translations = 0;
+      const subtitleTrack = merged.cues.map((cue) => {
+        const item = languageItems.get(cue.id);
+        const row = item && translated?.get(captionLanguageKey(item));
+        if (!row) return cue;
+        const text = row.corrected ?? cue.text;
+        const next = { ...cue, text };
+        if (text !== cue.text && !captionWordSpans(next).length) next.words = undefined;
+        if (row.translation) {
+          next.translation = row.translation;
+          next.translationStale = false;
+          translations++;
+        }
+        return next;
+      });
+      const receipt = { sources, cached, captions: merged.applied, translations };
+      return await this.enqueueWrite(async () => {
+        await requireCurrent();
+        if (!merged.applied && !translations) return { ...receipt, changed: false, timeline: base, mtimeMs: saved.mtimeMs };
+        if (verify && sources) {
+          try {
+            const entries = Object.entries(hashes);
+            for (let offset = 0; offset < entries.length; offset += 200) {
+              await verify(Object.fromEntries(entries.slice(offset, offset + 200)));
+            }
+          } catch {
+            throw new Error("转写素材已变化或无法核对，请检查素材后重试。");
+          }
+        }
+        const next = TimelineSchema.parse({
+          ...base, subtitleTrack, ...(translations ? { showBilingualCaptions: true } : {}),
+        });
+        const resolved = await this.resolveTimelineAnchors(next);
+        const issue = validateTimeline(resolved).issues.find((item) => item.severity === "error");
+        if (issue) throw new Error(issue.message);
+        await requireCurrent();
+        const written = await this.writeResolvedTimeline(resolved, translations ? "生成双语字幕" : "生成语音字幕");
+        return { ...written, ...receipt, changed: true };
+      });
+    } finally {
+      this.activeCaptionGenerations.delete(projectId);
     }
   }
 
@@ -4123,6 +4247,13 @@ export class MotionWorkspaceService {
       const result = await this.handleDirectorChat(body);
       const retryable = "retryable" in result && result.retryable;
       json(result, result.ok ? 200 : retryable ? 502 : 400);
+      return true;
+    }
+
+    if (url.pathname === "/__motion/captions/generate" && req.method === "POST") {
+      const body = await readBody(req);
+      const { projectId, timelineTag, ...options } = VersionTargetSchema.passthrough().parse(body);
+      json(await this.generateCaptions({ projectId, timelineTag }, CaptionGenerationInputSchema.parse(options)));
       return true;
     }
 

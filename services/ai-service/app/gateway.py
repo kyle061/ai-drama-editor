@@ -1,7 +1,7 @@
 """The sole supplier adapter. No project state or editing authority lives here."""
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from urllib.parse import quote, urlsplit
 
 import os
@@ -9,7 +9,7 @@ import asyncio
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints
 
 
 class GatewayError(Exception):
@@ -97,6 +97,7 @@ class GatewayRequest(BaseModel):
     assetId: str = Field(default="", max_length=128)
     language: str = Field(default="", max_length=12, pattern=r"^[a-z-]*$")
     wordTimings: bool = False
+    motionTerminology: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]] = Field(default_factory=list, max_length=100)
     motionSourceHash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     remoteId: str = Field(default="", max_length=1000)
     idempotencyKey: str = Field(default="", max_length=200)
@@ -152,6 +153,8 @@ class ModelGateway:
         fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":["segment","word"] if request.wordTimings else "segment"}
         if request.language:
             fields["language"] = request.language
+        if request.toolId == "motion-transcribe" and request.motionTerminology:
+            fields["prompt"] = "、".join(request.motionTerminology)
         try:
             async with httpx.AsyncClient(transport=self.transport,timeout=request.provider.timeoutMs/1000,follow_redirects=False,trust_env=False) as client:
                 response = await client.post(base+"audio/transcriptions",headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})

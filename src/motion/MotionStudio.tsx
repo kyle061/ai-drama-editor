@@ -79,7 +79,7 @@ import {
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
-import { mergeCaptionTranscription } from "./captionWords";
+import { CaptionGenerationResultSchema, type CaptionGenerationInput } from "./captionGeneration";
 import { MotionInspector } from "./MotionInspector";
 import { motionAppearanceOf, preferredMotionProps, type WorkspacePreferences } from "./stylePreferences";
 import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
@@ -1132,7 +1132,7 @@ export function MotionStudio() {
   }), [activeDiskProjectId, refreshSnapshots, withSavedVersion]);
 
   const runSavedTimelineEdit = useCallback(async <T extends { timeline: MotionTimeline; mtimeMs: number; changed?: boolean }>(
-    route: string, parameters: Record<string, unknown>, schema: ZodType<T>, failure: string,
+    route: string, parameters: Record<string, unknown>, schema: ZodType<T>, failure: string, preservePlayhead = false,
   ) => {
     if (applyingProposalRef.current) throw new Error("请等待当前编辑保存。");
     applyingProposalRef.current = true;
@@ -1163,8 +1163,10 @@ export function MotionStudio() {
       setHistory((history) => [...history.slice(-29), current]);
       setFuture([]);
       setExcludedCueIds([]);
-      setSelectedId(result.timeline.motionTrack[0]?.id || "");
-      setCurrentTime(0);
+      if (!preservePlayhead) {
+        setSelectedId(result.timeline.motionTrack[0]?.id || "");
+        setCurrentTime(0);
+      }
       setPlaying(false);
       setSyncStatus("synced");
       lastMtimeRef.current = result.mtimeMs;
@@ -1193,6 +1195,11 @@ export function MotionStudio() {
   const handleCreateTalkingHead = useCallback(() => runSavedTimelineEdit(
     "/__motion/talking-head", {}, TalkingHeadResultSchema, "无法生成口播成片。",
   ), [runSavedTimelineEdit]);
+
+  const handleGenerateCaptions = useCallback((options: CaptionGenerationInput) => {
+    setPlaying(false);
+    return runSavedTimelineEdit("/__motion/captions/generate", options, CaptionGenerationResultSchema, "无法生成字幕。", true);
+  }, [runSavedTimelineEdit]);
 
   const [videoClipEdit, setVideoClipEdit] = useState<"freeze" | "speed" | null>(null);
   const handleEditVideoClip = useCallback(async (clipId: string, rate?: number) => {
@@ -3469,6 +3476,7 @@ export function MotionStudio() {
                 </>
               ) : leftTab === "transcript" ? (
                 <CaptionsPanel
+                  key={activeDiskProjectId}
                   timeline={timeline}
                   segments={transcriptSegments}
                   excludedSet={excludedSet}
@@ -3485,18 +3493,7 @@ export function MotionStudio() {
                       immediate,
                     )
                   }
-                  onApplyTranscription={(base, cues) => {
-                    if (timelineRef.current !== base || applyingProposalRef.current || base.lockedTracks?.subtitle) {
-                      throw new Error("工程在转写期间已修改，请重新选择片段后复用转写结果。");
-                    }
-                    const { cues: next, applied } = mergeCaptionTranscription(base.subtitleTrack, cues);
-                    if (applied) commitTimelineUpdater(
-                      (latest) => ({ ...latest, subtitleTrack: next }),
-                      "保存转写字幕",
-                      true,
-                    );
-                    return applied;
-                  }}
+                  onGenerateCaptions={handleGenerateCaptions}
                   onUpdateCaptionOptions={(patch) =>
                     commitTimelineUpdater(
                       (latest) => ({ ...latest, ...patch }),
