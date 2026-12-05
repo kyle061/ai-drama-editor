@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { ZodType } from "zod";
 import {
+  ArrowLeft,
   AlertTriangle,
   CheckCircle2,
   Clapperboard,
@@ -88,6 +89,9 @@ import { MotionStage } from "./components/MotionStage";
 import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { CaptionGenerationResultSchema, type CaptionGenerationInput } from "./captionGeneration";
 import { MotionInspector } from "./MotionInspector";
+import { placeMediaAsset } from "./mediaPlacement";
+import { ProjectHome, type DiskProjectEntry } from "./panels/ProjectHome";
+import type { DirectorStartCommand } from "./panels/DirectorAgentPanel";
 import { motionAppearanceOf, preferredMotionProps, type WorkspacePreferences } from "./stylePreferences";
 import type { CustomMotionDraft } from "./panels/CustomMotionCodeEditor";
 import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
@@ -256,6 +260,15 @@ export function MotionStudio() {
   const headlessRender =
     params.get("render") === "1" || params.get("headless") === "1";
   const injectedRender = headlessRender && params.get("snapshot") === "1";
+  const [showProjectHome, setShowProjectHome] = useState(!headlessRender && params.get("home") === "1");
+  const [homeCommand, setHomeCommand] = useState<DirectorStartCommand>();
+  const unsentHomeCommand = useRef<DirectorStartCommand>();
+  const takeHomeCommand = useCallback((request: DirectorStartCommand) => {
+    if (unsentHomeCommand.current !== request) return false;
+    unsentHomeCommand.current = undefined;
+    setHomeCommand(undefined);
+    return true;
+  }, []);
 
   const [timeline, setTimeline] = useState<MotionTimeline | null>(null);
   const [history, setHistory] = useState<MotionTimeline[]>([]);
@@ -360,9 +373,8 @@ export function MotionStudio() {
   const [scanningBeats, setScanningBeats] = useState(false);
   const beatScanRef = useRef(false);
   const [audioMeasureText, setAudioMeasureText] = useState("");
-  const [diskProjects, setDiskProjects] = useState<
-    Array<{ id: string; title: string; width: number; height: number; durationSec: number; updatedAt: string }>
-  >([]);
+  const [diskProjects, setDiskProjects] = useState<DiskProjectEntry[]>([]);
+  const projectListRequest = useRef(0);
   const [activeDiskProjectId, setActiveDiskProjectId] = useState<string>("");
   const aiTimersRef = useRef<number[]>([]);
 
@@ -662,7 +674,7 @@ export function MotionStudio() {
   const { hasVoices, result: currentDucking } = useMotionDucking(timeline, !headlessRender, mediaRevision);
   useMotionPreviewAudio({
     timeline, time: currentTime, playing, rate, muted, ducking: currentDucking?.plan,
-    enabled: !headlessRender && !versionSelection, mediaRevision,
+    enabled: !headlessRender && !showProjectHome && !versionSelection, mediaRevision,
   });
   const currentTimeRef = useRef<number>(currentTime);
   currentTimeRef.current = currentTime;
@@ -921,7 +933,7 @@ export function MotionStudio() {
   // Responsive stage sizing preserving exact aspect ratio
   useEffect(() => {
     const el = stageHostRef.current;
-    if (!el || !timeline || headlessRender) return;
+    if (!el || !timeline || headlessRender || showProjectHome) return;
     const compute = () => {
       const availW = Math.max(1, el.clientWidth - 28);
       const availH = Math.max(1, el.clientHeight - 28);
@@ -938,7 +950,7 @@ export function MotionStudio() {
     const obs = new ResizeObserver(compute);
     obs.observe(el);
     return () => obs.disconnect();
-  }, [timeline?.width, timeline?.height, headlessRender]);
+  }, [timeline?.width, timeline?.height, headlessRender, showProjectHome]);
 
   // Playback loop (avoids side-effects inside state updater)
   useEffect(() => {
@@ -1737,7 +1749,7 @@ export function MotionStudio() {
   };
 
   useEffect(() => {
-    if (!desktop || headlessRender) return;
+    if (!desktop || headlessRender || showProjectHome) return;
     return desktop.onMenuAction((action) => {
       const current = timelineRef.current;
       if (!current) return;
@@ -1754,6 +1766,7 @@ export function MotionStudio() {
   }, [
     desktop,
     headlessRender,
+    showProjectHome,
     handleImportMediaDesktop,
     handleImportSubtitleDesktop,
     handleCreateVersion,
@@ -1789,7 +1802,7 @@ export function MotionStudio() {
 
   // Global keyboard shortcuts (uses refs so listener is NOT torn down at 60fps during playback)
   useEffect(() => {
-    if (headlessRender) return;
+    if (headlessRender || showProjectHome) return;
     const onKey = (e: KeyboardEvent) => {
       const current = timelineRef.current;
       if (!current) return;
@@ -1823,7 +1836,7 @@ export function MotionStudio() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [headlessRender, handleRedo, handleUndo]);
+  }, [headlessRender, showProjectHome, handleRedo, handleUndo]);
 
   const validation = useMemo(
     () => (timeline ? validateTimeline(timeline) : { valid: true, issues: [] }),
@@ -2190,11 +2203,13 @@ export function MotionStudio() {
   }, [commitTimelineUpdater]);
 
   const refreshDiskProjects = useCallback(async () => {
+    if (applyingProposalRef.current) return;
+    const request = ++projectListRequest.current;
     try {
-      const res = await fetch("/__motion/projects");
+      const res = await fetch("/__motion/projects", { cache: "no-store" });
       if (!res.ok) return;
       const data = await res.json();
-      if (Array.isArray(data.projects)) {
+      if (request === projectListRequest.current && Array.isArray(data.projects)) {
         setDiskProjects(data.projects);
         setActiveDiskProjectId(String(data.activeProjectId || ""));
       }
@@ -2287,6 +2302,7 @@ export function MotionStudio() {
       return;
     }
     applyingProposalRef.current = true;
+    projectListRequest.current++;
     try {
       const queued = pendingSaveRef.current;
       if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
@@ -2326,7 +2342,14 @@ export function MotionStudio() {
     }
   }, [flushPersistTimeline]);
 
-  const handleSwitchDiskProject = useCallback((id: string) => openDiskProject({ id }), [openDiskProject]);
+  const handleSwitchDiskProject = async (id: string) => {
+    try {
+      await openDiskProject({ id }, true);
+      setShowProjectHome(false);
+    } catch (error) {
+      setProjectError(error instanceof Error ? error.message : "工程切换失败。");
+    }
+  };
 
   const readBatchExportTimeline = async (projectId: string, timelineTag?: string) =>
     readVersionResponse(await fetch("/__motion/exports/timeline?projectId=" + encodeURIComponent(projectId), {
@@ -2527,18 +2550,77 @@ export function MotionStudio() {
     notes: workspacePrefs.notes?.trim() || undefined,
   };
 
+  const buildBlankProject = () => TimelineSchema.parse({
+    version: "1.0",
+    title: `未命名工程 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`,
+    width: 1080,
+    height: 1920,
+    fps: 30,
+    durationSec: 10,
+    theme: workspacePrefs.defaultTheme,
+    stylePreferences: workspaceStylePreferences,
+  });
+
   const handleNewBlankProject = () => {
-    const blank = TimelineSchema.parse({
-      version: "1.0",
-      title: `未命名工程 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`,
-      width: 1080,
-      height: 1920,
-      fps: 30,
-      durationSec: 10,
-      theme: workspacePrefs.defaultTheme,
-      stylePreferences: workspaceStylePreferences,
-    });
-    void openDiskProject({ title: blank.title, timeline: blank });
+    const blank = buildBlankProject();
+    if (showProjectHome) {
+      void createFromProjectHome(blank).catch((error) => {
+        setProjectError(error instanceof Error ? error.message : "无法新建工程。");
+      });
+    } else {
+      void openDiskProject({ title: blank.title, timeline: blank });
+    }
+  };
+
+  const createFromProjectHome = async (draft = buildBlankProject()) => {
+    await openDiskProject({ title: draft.title, timeline: draft }, true);
+    setMediaImportErrors([]);
+    setLeftTab("media");
+    setShowProjectHome(false);
+  };
+
+  const importFromProjectHome = async (files: File[]): Promise<BatchImportError[]> => {
+    const assets: WorkspaceMediaAsset[] = [];
+    const errors: BatchImportError[] = [];
+    for (const file of files) {
+      if (/\.(srt|vtt)$/i.test(file.name)) {
+        errors.push({ fileName: file.name, reason: "请在剪辑台的「字幕」页导入字幕。" });
+        continue;
+      }
+      const result = await tryUploadToDisk(file);
+      if (result.asset) assets.push(result.asset);
+      if (result.error) errors.push(result.error);
+    }
+    const first = assets[0];
+    if (!first) return errors;
+    mergeMediaAssets(assets);
+    const visual = assets.find(({ kind, width, height }) => kind !== "audio" && width && height);
+    const blank = buildBlankProject();
+    let draft: MotionTimeline = {
+      ...blank,
+      title: first.name.replace(/\.[^.]+$/, "").trim().slice(0, 120) || blank.title,
+      durationSec: MIN_CLIP_DURATION_SEC,
+      aspectFitMode: "contain",
+    };
+    if (visual?.width && visual.height && visual.width >= visual.height) {
+      draft.width = visual.width > visual.height ? 1920 : 1080;
+      draft.height = 1080;
+    }
+    let end = 0;
+    for (const asset of assets) {
+      const placed = placeMediaAsset(draft, asset, end);
+      if ("error" in placed) {
+        errors.push({ fileName: asset.name, reason: placed.error });
+        continue;
+      }
+      draft = placed.timeline;
+      end = draft.durationSec;
+    }
+    if (end > 0) {
+      await createFromProjectHome(draft);
+      setMediaImportErrors(errors);
+    }
+    return errors;
   };
 
   const handlePrepareCover = async (
@@ -2631,68 +2713,15 @@ export function MotionStudio() {
   const handleAddMediaAssetToTimeline = useCallback(
     (asset: WorkspaceMediaAsset, atSec?: number) => {
       if (asset.missing || asset.kind === "subtitle") return;
-      const id = `${asset.kind === "audio" ? "aud" : "med"}_${crypto.randomUUID()}`;
+      let id = "";
       const saved = commitTimelineUpdater((latest) => {
-        if (asset.kind === "audio") {
-          const start = atSec ?? 0;
-          const end = Number(
-            (start + Math.max(MIN_CLIP_DURATION_SEC, asset.durationSec ?? latest.durationSec)).toFixed(3),
-          );
-          const nextAudio = [
-            ...latest.audioTracks,
-            {
-              id,
-              src: asset.src,
-              label: asset.name.slice(0, 60),
-              role: "voice" as const,
-              start,
-              end,
-              sourceStart: 0,
-              volume: 1,
-              lufsTarget: -16,
-            },
-          ];
-          return {
-            ...latest,
-            audioTracks: nextAudio,
-            durationSec: computeTimelineDurationSec(
-              { ...latest, audioTracks: nextAudio },
-              latest.durationSec,
-            ),
-          };
-        }
-        if (latest.lockedTracks?.media) {
-          setTimelineEditError("画面轨已锁定，请解锁后添加素材。");
+        const placed = placeMediaAsset(latest, asset, atSec);
+        if ("error" in placed) {
+          setTimelineEditError(placed.error);
           return null;
         }
-        const lastEnd = latest.mediaTrack.length
-          ? Math.max(...latest.mediaTrack.map((m) => m.end))
-          : 0;
-        const dur = Math.max(MIN_CLIP_DURATION_SEC, asset.durationSec ?? 4);
-        const start = atSec ?? Number(lastEnd.toFixed(3));
-        const end = Number((start + dur).toFixed(3));
-        if (latest.mediaTrack.some((item) => start < item.end - 0.001 && end > item.start + 0.001)) {
-          setTimelineEditError("该位置空间不足，请将素材拖到空隙或片尾。");
-          return null;
-        }
-        const clip: MediaClip = {
-          id,
-          type: asset.kind === "image" ? "image" : "video",
-          src: asset.src,
-          label: asset.name.slice(0, 60),
-          start,
-          end,
-          sourceStart: 0,
-          opacity: 1,
-        };
-        const next = {
-          ...latest,
-          mediaTrack: [...latest.mediaTrack, clip],
-          audioTracks: clip.type === "video" && asset.hasAudio
-            ? [...latest.audioTracks, createVideoOriginalAudio(clip)]
-            : latest.audioTracks,
-        };
-        return { ...next, durationSec: computeTimelineDurationSec(next, latest.durationSec) };
+        id = placed.id;
+        return placed.timeline;
       }, `添加素材「${asset.name}」至时间线`, true);
       if (saved && atSec !== undefined) {
         setPlaying(false);
@@ -2771,6 +2800,149 @@ export function MotionStudio() {
     a.click();
     URL.revokeObjectURL(url);
   };
+
+  const projectSettings = showProjectsModal && timeline && (
+    <Modal
+      title="项目与工作区偏好"
+      onClose={() => setShowProjectsModal(false)}
+      className="studio-export-dialog"
+    >
+      <div className="projects-modal-body">
+        <div className="row between wrap" style={{ gap: 8 }}>
+          <strong>工程与本地快照</strong>
+          <div className="row" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="button small"
+              onClick={handleSaveCurrentProjectToList}
+            >
+              <Save size={12} /> 保存当前工程到列表
+            </button>
+            <button
+              type="button"
+              className="button primary small"
+              onClick={handleNewBlankProject}
+            >
+              <Plus size={12} /> 新建空白项目
+            </button>
+          </div>
+        </div>
+        <Suspense fallback={null}>
+          <ProjectPackagesPanel
+            getSavedTarget={getSavedTimelineTarget}
+            onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
+            onOpen={(id) => void handleSwitchDiskProject(id)}
+          />
+        </Suspense>
+        <div className="projects-list">
+          {diskProjects.length > 0 &&
+            diskProjects.map((dp) => (
+              <div key={`disk-${dp.id}`} className="project-row-card">
+                <div>
+                  <strong>
+                    {dp.title} {dp.id === activeDiskProjectId ? "（当前）" : ""}
+                  </strong>
+                  <span className="mono">
+                    磁盘工程 · {dp.width}×{dp.height} · {dp.durationSec.toFixed(1)}s ·{" "}
+                    {new Date(dp.updatedAt).toLocaleString("zh-CN")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="button small"
+                  disabled={dp.id === activeDiskProjectId}
+                  onClick={() => void handleSwitchDiskProject(dp.id)}
+                >
+                  {dp.id === activeDiskProjectId ? "打开中" : "切换"}
+                </button>
+              </div>
+            ))}
+          {projectError && <p className="warning" role="alert">{projectError}</p>}
+          {savedProjects.map((proj) => (
+            <div key={proj.id} className="project-row-card">
+              <div>
+                <strong>{proj.name}</strong>
+                <span className="mono">
+                  本地快照 · {proj.timeline.width}×{proj.timeline.height} ·{" "}
+                  {proj.timeline.durationSec.toFixed(1)}s ·{" "}
+                  {new Date(proj.updatedAt).toLocaleString("zh-CN")}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button small"
+                onClick={() => {
+                  commitTimeline(proj.timeline, `打开项目 ${proj.name}`, true);
+                  setSelectedId(proj.timeline.motionTrack[0]?.id || "");
+                  setCurrentTime(0);
+                  setShowProjectsModal(false);
+                }}
+              >
+                打开
+              </button>
+            </div>
+          ))}
+        </div>
+        <Suspense fallback={<p role="status">正在加载偏好…</p>}>
+          <WorkspacePreferencesPanel
+            key={activeDiskProjectId}
+            project={timeline.stylePreferences}
+            workspace={workspacePrefs}
+            onUpdateWorkspace={handleUpdateWorkspacePrefs}
+            onUpdateProject={(patch) => commitTimelineUpdater((current) => ({
+              ...current,
+              stylePreferences: { ...current.stylePreferences, ...patch },
+            }), "更新工程偏好")}
+            onApplyWorkspace={() => commitTimelineUpdater((current) => ({
+              ...current,
+              theme: workspacePrefs.defaultTheme,
+              stylePreferences: workspaceStylePreferences,
+            }), "应用工作区偏好")}
+            onPromoteProject={() => handleUpdateWorkspacePrefs({
+              defaultTheme: timeline.theme,
+              defaultAccentColor: timeline.stylePreferences?.accentColor ?? workspacePrefs.defaultAccentColor,
+              defaultFontFamily: timeline.stylePreferences?.fontFamily ?? workspacePrefs.defaultFontFamily,
+              defaultAnimationSpeed: timeline.stylePreferences?.animationSpeed ?? workspacePrefs.defaultAnimationSpeed,
+              defaultStrokeWidth: timeline.stylePreferences?.strokeWidth ?? workspacePrefs.defaultStrokeWidth,
+              notes: timeline.stylePreferences?.notes,
+            })}
+          />
+        </Suspense>
+      </div>
+    </Modal>
+  );
+
+  const showProjectSettings = () => {
+    if (!showProjectHome) handleSaveCurrentProjectToList();
+    void refreshDiskProjects();
+    setProjectError("");
+    setShowProjectsModal(true);
+  };
+
+  if (showProjectHome) {
+    return (
+      <>
+        <ProjectHome platform={desktop?.platform} projects={diskProjects} activeId={activeDiskProjectId}
+          activeTitle={timeline?.title} ready={Boolean(timeline && activeDiskProjectId)}
+          onResume={() => setShowProjectHome(false)}
+          onOpen={async (id) => {
+            if (id !== activeDiskProjectId) await openDiskProject({ id }, true);
+            setShowProjectHome(false);
+          }}
+          onCreate={createFromProjectHome}
+          onImport={importFromProjectHome}
+          onCommand={(text) => {
+            if (applyingProposalRef.current || !activeDiskProjectId || unsentHomeCommand.current) return;
+            const request = { projectId: activeDiskProjectId, text };
+            unsentHomeCommand.current = request;
+            setHomeCommand(request);
+            setShowProjectHome(false);
+          }}
+          onSettings={showProjectSettings} />
+        {projectSettings}
+      </>
+    );
+  }
 
   if (!timeline || !bgmRec || !roughCutPreview || !qcReport) {
     return (
@@ -3250,6 +3422,17 @@ export function MotionStudio() {
     >
       <header className="titlebar">
         <div className="brand">
+          <button type="button" className="button subtle" aria-label="返回项目列表" title="返回项目列表"
+            onClick={() => {
+              stopEditFollow();
+              setPlaying(false);
+              stopAudioPreview();
+              setPreviewAudioId("");
+              void refreshDiskProjects();
+              setShowProjectHome(true);
+            }}>
+            <ArrowLeft size={15} />
+          </button>
           <span className="brand-mark">
             <Clapperboard />
           </span>
@@ -3328,12 +3511,7 @@ export function MotionStudio() {
             type="button"
             className="button subtle"
             title="管理项目列表与工作区偏好"
-            onClick={() => {
-              handleSaveCurrentProjectToList();
-              void refreshDiskProjects();
-              setProjectError("");
-              setShowProjectsModal(true);
-            }}
+            onClick={showProjectSettings}
           >
             <FolderOpen size={14} />
             项目 ({Math.max(1, diskProjects.length || savedProjects.length)})
@@ -4387,6 +4565,8 @@ export function MotionStudio() {
             {/* Right Inspector: Docked AI Chat + Properties + QC & Versions (F01) */}
             <MotionInspector
               projectId={activeDiskProjectId}
+              startupCommand={homeCommand}
+              onTakeStartupCommand={takeHomeCommand}
               timeline={timeline}
               revision={revision}
               selectedClip={selectedClip}
@@ -5093,116 +5273,7 @@ export function MotionStudio() {
         />
       )}
 
-      {showProjectsModal && (
-        <Modal
-          title="项目与工作区偏好"
-          onClose={() => setShowProjectsModal(false)}
-          className="studio-export-dialog"
-        >
-          <div className="projects-modal-body">
-            <div className="row between wrap" style={{ gap: 8 }}>
-              <strong>工程与本地快照</strong>
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="button small"
-                  onClick={handleSaveCurrentProjectToList}
-                >
-                  <Save size={12} /> 保存当前工程到列表
-                </button>
-                <button
-                  type="button"
-                  className="button primary small"
-                  onClick={handleNewBlankProject}
-                >
-                  <Plus size={12} /> 新建空白项目
-                </button>
-              </div>
-            </div>
-            <Suspense fallback={null}>
-              <ProjectPackagesPanel
-                getSavedTarget={getSavedTimelineTarget}
-                onImported={async () => { await Promise.all([refreshDiskProjects(), refreshMediaAssets()]); }}
-                onOpen={(id) => void handleSwitchDiskProject(id)}
-              />
-            </Suspense>
-            <div className="projects-list">
-              {diskProjects.length > 0 &&
-                diskProjects.map((dp) => (
-                  <div key={`disk-${dp.id}`} className="project-row-card">
-                    <div>
-                      <strong>
-                        {dp.title} {dp.id === activeDiskProjectId ? "（当前）" : ""}
-                      </strong>
-                      <span className="mono">
-                        磁盘工程 · {dp.width}×{dp.height} · {dp.durationSec.toFixed(1)}s ·{" "}
-                        {new Date(dp.updatedAt).toLocaleString("zh-CN")}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="button small"
-                      disabled={dp.id === activeDiskProjectId}
-                      onClick={() => void handleSwitchDiskProject(dp.id)}
-                    >
-                      {dp.id === activeDiskProjectId ? "打开中" : "切换"}
-                    </button>
-                  </div>
-                ))}
-              {projectError && <p className="warning" role="alert">{projectError}</p>}
-              {savedProjects.map((proj) => (
-                <div key={proj.id} className="project-row-card">
-                  <div>
-                    <strong>{proj.name}</strong>
-                    <span className="mono">
-                      本地快照 · {proj.timeline.width}×{proj.timeline.height} ·{" "}
-                      {proj.timeline.durationSec.toFixed(1)}s ·{" "}
-                      {new Date(proj.updatedAt).toLocaleString("zh-CN")}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="button small"
-                    onClick={() => {
-                      commitTimeline(proj.timeline, `打开项目 ${proj.name}`, true);
-                      setSelectedId(proj.timeline.motionTrack[0]?.id || "");
-                      setCurrentTime(0);
-                      setShowProjectsModal(false);
-                    }}
-                  >
-                    打开
-                  </button>
-                </div>
-              ))}
-            </div>
-            <Suspense fallback={<p role="status">正在加载偏好…</p>}>
-              <WorkspacePreferencesPanel
-                key={activeDiskProjectId}
-                project={timeline.stylePreferences}
-                workspace={workspacePrefs}
-                onUpdateWorkspace={handleUpdateWorkspacePrefs}
-                onUpdateProject={(patch) => commitTimelineUpdater((current) => ({
-                  ...current,
-                  stylePreferences: { ...current.stylePreferences, ...patch },
-                }), "更新工程偏好")}
-                onApplyWorkspace={() => commitTimelineUpdater((current) => ({
-                  ...current,
-                  theme: workspacePrefs.defaultTheme,
-                  stylePreferences: workspaceStylePreferences,
-                }), "应用工作区偏好")}
-                onPromoteProject={() => handleUpdateWorkspacePrefs({
-                  defaultTheme: timeline.theme,
-                  defaultAccentColor: timeline.stylePreferences?.accentColor ?? workspacePrefs.defaultAccentColor,
-                  defaultFontFamily: timeline.stylePreferences?.fontFamily ?? workspacePrefs.defaultFontFamily,
-                  defaultAnimationSpeed: timeline.stylePreferences?.animationSpeed ?? workspacePrefs.defaultAnimationSpeed,
-                  defaultStrokeWidth: timeline.stylePreferences?.strokeWidth ?? workspacePrefs.defaultStrokeWidth,
-                  notes: timeline.stylePreferences?.notes,
-                })}
-              />
-            </Suspense>
-          </div>
-        </Modal>
-      )}
+      {projectSettings}
 
       {batchModalOpened && (
         <Suspense fallback={null}>

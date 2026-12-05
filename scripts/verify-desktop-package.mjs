@@ -23,6 +23,7 @@ import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mj
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
 import { verifyMotionMonitorPackage } from "./verify-motion-monitor-package.mjs";
+import { verifyProjectHomePackage } from "./verify-project-home-package.mjs";
 import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
@@ -231,6 +232,10 @@ try {
   assert(coverFrames.frames.length > 0 && coverFrames.frames.every(({ atSec, jpeg }) =>
     atSec > 0 && atSec < 2.5 && Buffer.from(jpeg, "base64").readUInt16BE(0) === 0xffd8));
   assert.equal((await motion("timeline")).tag, coverTimeline.tag);
+  const projectHomeFixture = await verifyProjectHomePackage({ base, log }, {
+    sourceProjectId: activeProjectId, sourceTag: coverTimeline.tag,
+    sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
+  });
   const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
@@ -446,6 +451,7 @@ try {
     workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
     crossProjectExportFixture: await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path }),
     motionMonitorFixture,
+    projectHomeFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

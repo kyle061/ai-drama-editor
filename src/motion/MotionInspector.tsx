@@ -23,7 +23,7 @@ import {
 import { buildLocalEditPrompt, copyText } from "./clipboard";
 import { MOTION_FONT_LABELS } from "./stylePreferences";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
-import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
+import { DirectorAgentPanel, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
 import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
@@ -77,6 +77,8 @@ function PipSourceField({ clip, assets, locked, onChange }: {
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
   projectId,
+  startupCommand,
+  onTakeStartupCommand,
   revision = 1,
   selectedClip,
   mediaAssets,
@@ -114,6 +116,8 @@ export const MotionInspector = React.memo(function MotionInspector({
 }: {
   timeline: MotionTimeline;
   projectId: string;
+  startupCommand?: DirectorStartCommand;
+  onTakeStartupCommand?: (request: DirectorStartCommand) => boolean;
   revision?: number;
   selectedClip?: MotionClip;
   mediaAssets: readonly WorkspaceMediaAsset[];
@@ -185,6 +189,10 @@ export const MotionInspector = React.memo(function MotionInspector({
   useEffect(() => {
     if (selectedOverlayId || selectedClip?.component === "PipOverlay") setTab("props");
   }, [selectedOverlayId, selectedClip?.component, selectedClip?.id]);
+
+  useEffect(() => {
+    if (startupCommand) setTab("chat");
+  }, [startupCommand]);
 
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyText(value);
@@ -288,6 +296,8 @@ export const MotionInspector = React.memo(function MotionInspector({
           <DirectorAgentPanel
             key={projectId}
             projectId={projectId}
+            startupCommand={startupCommand}
+            onTakeStartupCommand={onTakeStartupCommand}
             timeline={timeline}
             mediaAssets={mediaAssets}
             revision={revision}

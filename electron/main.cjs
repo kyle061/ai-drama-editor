@@ -1051,7 +1051,7 @@ async function openWindow() {
     window = undefined;
     void recording.discard();
   });
-  await window.loadURL(service.url);
+  await window.loadURL(`${service.url}/?home=1`);
 }
 
 function handleStartupError(error) {

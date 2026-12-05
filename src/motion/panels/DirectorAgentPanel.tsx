@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -79,9 +79,16 @@ function audioRepairOp(finding: InspectionFinding, duration: number): MepOperati
   }
 }
 
+export interface DirectorStartCommand {
+  projectId: string;
+  text: string;
+}
+
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
   projectId,
+  startupCommand,
+  onTakeStartupCommand,
   revision,
   mediaAssets,
   selectedClipId,
@@ -97,6 +104,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }: {
   timeline: MotionTimeline;
   projectId: string;
+  startupCommand?: DirectorStartCommand;
+  onTakeStartupCommand?: (request: DirectorStartCommand) => boolean;
   mediaAssets?: readonly WorkspaceMediaAsset[];
   revision: number;
   selectedClipId: string;
@@ -482,6 +491,13 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       setExternalResult(error instanceof Error ? error.message : "复制任务指令失败。");
     }
   };
+
+  useEffect(() => {
+    if (!startupCommand || startupCommand.projectId !== projectId || activeRequest.current ||
+        selectionError || !onTakeStartupCommand?.(startupCommand)) return;
+    setPromptInput(startupCommand.text);
+    void handleSend(startupCommand.text);
+  }, [startupCommand, projectId, selectionError, onTakeStartupCommand, handleSend]);
 
   const handleExecuteExternalMep = async () => {
     const text = externalMepDraft.trim();
