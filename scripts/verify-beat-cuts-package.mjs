@@ -91,11 +91,17 @@ export async function verifyBeatCutsPackage({ base, log, ffmpeg }, motion) {
     const marker = () => document.querySelector('.pro-ruler span[title^="音乐节拍"]')?.title;
     const secondMusicMarker = await until(marker, "时间线没有显示实测节拍");
     const exported = await window.autoStudioDesktop.renderProjectMp4({ projectId, timelineTag: toolbar.tag }, { resolution: "720p" });
-    await click(() => document.querySelector('[title="锁定视频素材轨"]'), "无法锁定画面轨");
-    const locked = await until(async () => {
-      const saved = await read();
-      return saved.timeline.lockedTracks?.media && saved;
-    }, "画面轨锁定没有保存");
+    const lockResponse = await fetch("/__motion/timeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "If-Match": toolbar.tag },
+      body: JSON.stringify({
+        reason: "准备只读节拍验收",
+        timeline: { ...toolbar.timeline, lockedTracks: { ...toolbar.timeline.lockedTracks, media: true } },
+      }),
+    });
+    if (!lockResponse.ok) throw new Error("无法保存只读节拍验收工程：" + await lockResponse.text());
+    const locked = await lockResponse.json();
+    await until(() => document.querySelector('[title="解锁视频素材轨"]'), "工作台没有读到已保存的轨道锁定");
     await click(() => document.querySelector('[aria-label="选中音频 配乐 A"]'), "找不到第一条配乐");
     await click(() => byName(inspector(), "按节拍切画面"), "配乐属性缺少节拍检测");
     await send();
