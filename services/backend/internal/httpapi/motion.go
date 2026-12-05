@@ -69,6 +69,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, result)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/freeze", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.FreezeRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_freeze", "error": "定格请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		result, err := store.FreezeClip(ctx, input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_freeze", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/projects", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, store.ListProjects())
 	}))

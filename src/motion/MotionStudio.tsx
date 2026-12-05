@@ -1193,6 +1193,24 @@ export function MotionStudio() {
     "/__motion/talking-head", {}, TalkingHeadResultSchema, "无法生成口播成片。",
   ), [runSavedTimelineEdit]);
 
+  const [freezingFrame, setFreezingFrame] = useState(false);
+  const handleFreezeFrame = useCallback(async (clipId: string) => {
+    if (applyingProposalRef.current) return;
+    const timeSec = currentTimeRef.current;
+    setFreezingFrame(true);
+    setPlaying(false);
+    try {
+      await runSavedTimelineEdit("/__motion/clip/freeze", { clipId, timeSec }, RestoredVersionTimelineSchema, "无法定格当前画面。");
+      setSelectedId(clipId);
+      setCurrentTime(timeSec);
+      void refreshMediaAssets();
+    } catch (error) {
+      setTimelineEditError(error instanceof Error ? error.message : "无法定格当前画面。");
+    } finally {
+      setFreezingFrame(false);
+    }
+  }, [refreshMediaAssets, runSavedTimelineEdit]);
+
   const handleCompareVersion = (id: string) => withSavedVersion(async () => {
     setPlaying(false);
     setVersionSelection({ id, projectId: activeDiskProjectId });
@@ -4181,6 +4199,11 @@ export function MotionStudio() {
               selectedOverlayId={selectedOverlay?.id}
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
+              onFreezeFrame={handleFreezeFrame}
+              freezingFrame={freezingFrame}
+              canFreezeFrame={!timeline.lockedTracks?.media && timeline.mediaTrack.some(
+                (clip) => clip.id === selectedId && clip.type === "video" && currentTime >= clip.start && currentTime < clip.end,
+              )}
               onExportTalkingHead={desktop ? handleExportTalkingHead : undefined}
               onInspectProject={desktop ? handleInspectProject : undefined}
               renderProgress={renderProgress}

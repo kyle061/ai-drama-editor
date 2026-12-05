@@ -390,6 +390,8 @@ export async function startBackend(directory: string) {
     motion: {
       prepareIntro: (timeline: unknown, durationSec: number) =>
         request<{ timeline: unknown; clipId: string; durationSec: number }>("/motion/intro/prepare", { timeline, durationSec }),
+      freezeClip: (timeline: unknown, clipId: string, timeSec: number) =>
+        request<{ timeline: unknown }>("/motion/freeze", { timeline, clipId, timeSec }, 65000),
       restoreCopiedAsset: (id: string, source: string) =>
         request<{ ok: true; asset: MotionAssetRecord }>("/motion/assets/restore", { id, source }, 175000),
       exportProjectPackage: (input: {

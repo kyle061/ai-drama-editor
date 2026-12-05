@@ -52,6 +52,9 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch,
   onInsertIntro,
   onCreateTalkingHead,
+  onFreezeFrame,
+  freezingFrame = false,
+  canFreezeFrame = false,
   onExportTalkingHead,
   onInspectProject,
   renderProgress,
@@ -84,6 +87,9 @@ export const MotionInspector = React.memo(function MotionInspector({
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<MotionTimeline>;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: () => Promise<TalkingHeadSummary>;
+  onFreezeFrame?: (clipId: string) => Promise<void>;
+  freezingFrame?: boolean;
+  canFreezeFrame?: boolean;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
   onInspectProject?: () => Promise<ProjectInspection>;
   renderProgress?: RenderProgressPayload | null;
@@ -182,7 +188,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   };
 
   const errorCount = issues.filter((i) => i.severity === "error").length;
-  const selectedVideo = timeline.mediaTrack.find((item) => item.type === "video" && item.id === selectedClipId);
+  const selectedMedia = timeline.mediaTrack.find((item) => item.id === selectedClipId);
+  const selectedVideo = selectedMedia?.type === "video" ? selectedMedia : undefined;
 
   return (
     <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
@@ -252,22 +259,31 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (overlayProperties ?? (selectedVideo && onApplyMepBatch ? (
+          (overlayProperties ?? (selectedMedia ? (
             <div className="motion-prop-groups">
               <div className="inspector-file">
                 <div>
-                  <strong>{selectedVideo.label || "视频片段"}</strong>
-                  <span>{selectedVideo.start.toFixed(2)}–{selectedVideo.end.toFixed(2)} 秒</span>
+                  <strong>{selectedMedia.label || (selectedVideo ? "视频片段" : "图片片段")}</strong>
+                  <span>{selectedMedia.start.toFixed(2)}–{selectedMedia.end.toFixed(2)} 秒</span>
                 </div>
               </div>
-              <section className="property-group">
-                <button type="button" className="button subtle small" onClick={() => {
-                  setPausePrefillClipId(selectedVideo.id);
-                  setTab("chat");
-                }}>
-                  <Sparkles size={13} /> 查找这个片段的停顿
-                </button>
-              </section>
+              {selectedVideo && <section className="property-group">
+                {onFreezeFrame && (
+                  <button type="button" className="button small" disabled={!canFreezeFrame || freezingFrame}
+                    title="用播放头所在帧覆盖整个片段，原声作为独立音轨保留"
+                    onClick={() => void onFreezeFrame(selectedVideo.id)}>
+                    {freezingFrame ? "正在定格…" : "定格当前帧"}
+                  </button>
+                )}
+                {onApplyMepBatch && (
+                  <button type="button" className="button subtle small" onClick={() => {
+                    setPausePrefillClipId(selectedVideo.id);
+                    setTab("chat");
+                  }}>
+                    <Sparkles size={13} /> 查找这个片段的停顿
+                  </button>
+                )}
+              </section>}
             </div>
           ) : !selectedClip ? (
             <div className="inspector-empty">

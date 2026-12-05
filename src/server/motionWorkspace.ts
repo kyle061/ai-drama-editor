@@ -671,6 +671,7 @@ interface MotionQcScope {
 
 export interface MotionGoBackendAdapter {
   prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
+  freezeClip?(timeline: MotionTimeline, clipId: string, timeSec: number): Promise<{ timeline: unknown }>;
   restoreCopiedAsset?(id: string, source: string): Promise<{ ok: true; asset: MotionAssetRecord }>;
   exportProjectPackage?(input: {
     id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
@@ -3291,6 +3292,25 @@ export class MotionWorkspaceService {
     });
   }
 
+  async freezeClip(target: VersionTarget, clipId: string, timeSec: number) {
+    return this.enqueueWrite(async () => {
+      const { activeProjectId } = await this.readProjectsIndex();
+      const saved = await this.readTimeline();
+      if (target.projectId !== activeProjectId || target.timelineTag !== saved.tag) {
+        throw new Error("工程已更新，请重新选择定格画面。");
+      }
+      if (!this.goBackend?.freezeClip) throw new Error("本机定格服务暂不可用。");
+      const planned = await this.goBackend.freezeClip(TimelineSchema.parse(saved.timeline), clipId, timeSec);
+      const next = TimelineSchema.parse(planned.timeline);
+      const invalid = validateTimeline(next).issues.find((issue) => issue.severity === "error");
+      if (invalid) throw new Error(invalid.message);
+      if ((await this.readTimeline()).tag !== saved.tag) {
+        throw new Error("工程已更新，请重新选择定格画面。");
+      }
+      return this.writeResolvedTimeline(next, "使用当前源画面定格视频片段");
+    });
+  }
+
   async createTalkingHead(target: VersionTarget) {
     if (this.activeTalkingHeads.has(target.projectId)) throw new Error("当前工程正在生成口播成片。");
     this.activeTalkingHeads.add(target.projectId);
@@ -3777,6 +3797,13 @@ export class MotionWorkspaceService {
       const input = VersionTargetSchema.extend({ durationSec: z.number().min(1).max(10).default(3) })
         .strict().parse(await readBody(req));
       json(await this.insertIntro(input, input.durationSec));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/clip/freeze" && req.method === "POST") {
+      const input = VersionTargetSchema.extend({ clipId: z.string().min(1), timeSec: z.number().finite().nonnegative() })
+        .strict().parse(await readBody(req));
+      json(await this.freezeClip(input, input.clipId, input.timeSec));
       return true;
     }
 
