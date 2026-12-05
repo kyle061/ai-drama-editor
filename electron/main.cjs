@@ -580,7 +580,6 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
 
       const keyBatchSize = 60;
       let keys = [];
-      let lastCapturedFrame = -1;
       for (let i = 0; i < totalFrames; i++) {
         if (renderToken.canceled) {
           throw new Error("RENDER_CANCELED");
@@ -601,63 +600,21 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
         if (png && !checkCaption) {
           frameWork.reused++;
         } else {
-          // Leave any previously mounted video before entering an uncached shot.
-          const skippedPreviousFrame = !key && lastCapturedFrame < i - 1;
-          const ready = await offscreen.webContents.executeJavaScript(
-            `(async () => {
-              const nextPaint = () => new Promise(requestAnimationFrame);
-              if (${skippedPreviousFrame}) {
-                window.__setMotionTime?.(${(i - 1) / fps});
-                await nextPaint();
-                await nextPaint();
-              }
-              window.__setMotionTime?.(${i / fps});
-              await nextPaint();
-              await nextPaint();
-              const stage = document.querySelector('[data-motion-stage="true"]');
-              if (!stage) return false;
-              const videos = [...stage.querySelectorAll("video")];
-              if (videos.length) {
-                await Promise.all(videos.map(video => new Promise(resolve => {
-                  const done = () => {
-                    clearTimeout(timer);
-                    video.removeEventListener("seeked", ready);
-                    video.removeEventListener("loadeddata", ready);
-                    video.removeEventListener("error", done);
-                    resolve();
-                  };
-                  const ready = () => {
-                    if (video.readyState >= 2 && !video.seeking) done();
-                  };
-                  const timer = setTimeout(done, 1000);
-                  video.addEventListener("seeked", ready);
-                  video.addEventListener("loadeddata", ready);
-                  video.addEventListener("error", done);
-                  ready();
-                })));
-                await nextPaint();
-              }
-              if (!${Boolean(key)}) return false;
-              let timeout;
-              const loaded = await Promise.race([
-                Promise.all([document.fonts.ready, ...Array.from(stage.querySelectorAll("img"), img => img.decode())])
-                  .then(() => true, () => false),
-                new Promise(resolve => { timeout = setTimeout(() => resolve(false), 1000); }),
-              ]);
-              clearTimeout(timeout);
-              await nextPaint();
-              return loaded;
-            })()`,
+          const frame = await offscreen.webContents.executeJavaScript(
+            `window.__prepareMotionFrame(${i / fps}, ${Boolean(key)}).then(
+              ready => ({ ready }),
+              error => ({ error: error instanceof Error ? error.message : "读取源画面失败。" }),
+            )`,
           );
+          if (frame.error) throw new Error(`无法绘制第 ${i + 1} 帧（${(i / fps).toFixed(3)} 秒）。${frame.error}`);
           const image = await capture();
           const dimensions = image.getSize();
           if (dimensions.width !== width || dimensions.height !== height) {
             throw new Error(`离屏取帧为 ${dimensions.width}×${dimensions.height}，输出需要 ${width}×${height}。`);
           }
           png = image.toPNG();
-          lastCapturedFrame = i;
           if (frameWork) frameWork.captured++;
-          if (key && ready) rememberMotionFrame(key, png);
+          if (key && frame.ready) rememberMotionFrame(key, png);
           if (checkCaption) {
             const sample = await captureCaptionCheck(offscreen, i, capture).catch(() => null);
             if (sample) captionCaptures.push(sample);

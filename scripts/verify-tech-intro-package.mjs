@@ -4,8 +4,10 @@ import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, originalTitle, originalTag }, motion) {
   const source = execFileSync(ffmpeg, [
-    "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=2",
+    "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=320x180:r=24:d=0.125",
+    "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=24:d=1.875",
     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+    "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-map", "2:a",
     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov",
     "-f", "mp4", "pipe:1",
   ]);
@@ -72,8 +74,9 @@ export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, origi
     await until(() => document.querySelector(".motion-stage-frame .motion-intro-lines")?.style.color === "rgb(244, 114, 182)",
       "片头配色未同步到监看");
 
-    const rendered = await window.autoStudioDesktop.renderProjectMp4({ projectId: id, timelineTag: recolored.tag },
-      { resolution: "720p", fps: 24 });
+    const target = { projectId: id, timelineTag: recolored.tag };
+    const rendered = await window.autoStudioDesktop.renderProjectMp4(target, { resolution: "720p", fps: 24 });
+    const repeated = await window.autoStudioDesktop.renderProjectMp4(target, { resolution: "720p", fps: 24 });
     const undo = () => until(() => document.querySelector('[aria-label="撤销"]:not(:disabled)'), "缺少撤销入口");
     (await undo()).click();
     await until(async () => (await read()).tag === inserted.tag, "撤销配色未恢复");
@@ -81,16 +84,17 @@ export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, origi
     await until(async () => (await read()).tag === tag, "撤销片头未恢复原声画");
     await open(originalTitle);
     await until(async () => (await read()).tag === originalTag, "原工程版本变化");
-    return { rendered, timeline: inserted.timeline };
+    return { rendered, repeated, timeline: inserted.timeline };
   }, { title, id: project.id, tag: original.tag, originalTitle, originalTag });
 
-  const { timeline, rendered } = result;
+  const { timeline, rendered, repeated } = result;
   assert.deepEqual([timeline.motionTrack[0].start, timeline.motionTrack[0].end, timeline.durationSec], [0, 3, 4.5]);
   for (const track of ["mediaTrack", "audioTracks"]) {
     assert.deepEqual([timeline[track][0].start, timeline[track][0].end, timeline[track][0].sourceStart], [3, 4.5, 0.25]);
   }
   assert.deepEqual(timeline.subtitleTrack[0].words[0], { text: "观察", start: 3.25, end: 3.75 });
   assert(rendered?.ok && rendered.quality?.decodable && rendered.quality.hasAudio, JSON.stringify(rendered));
+  assert(repeated?.ok && repeated.quality?.decodable && repeated.frameWork?.reused >= 72, JSON.stringify(repeated));
   const probe = JSON.parse(execFileSync(ffprobe, [
     "-v", "error", "-show_streams", "-of", "json", rendered.outputPath,
   ], { encoding: "utf8" }));
@@ -99,8 +103,8 @@ export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, origi
     ["h264", 1280, 720, "24/1", 108]);
   assert.equal(probe.streams.find(({ codec_type }) => codec_type === "audio").codec_name, "aac");
 
-  const rgb = (frame, crop = "") => execFileSync(ffmpeg, [
-    "-v", "error", "-i", rendered.outputPath, "-vf", `select=eq(n\\,${frame})${crop}`,
+  const rgb = (frame, crop = "", file = rendered.outputPath) => execFileSync(ffmpeg, [
+    "-v", "error", "-i", file, "-vf", `select=eq(n\\,${frame})${crop}`,
     "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1",
   ], { maxBuffer: 4 * 1024 * 1024 });
   let pink = 0;
@@ -109,8 +113,14 @@ export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, origi
     if (picture[i] > 110 && picture[i] - picture[i + 1] > 35 && picture[i + 2] > 75) pink++;
   }
   assert(pink > 250, "Visible dot color was not rendered");
-  assert(rgb(71, ",crop=2:2:0:0")[2] < 90);
-  assert(rgb(72, ",crop=2:2:0:0")[2] > 180);
+  const corner = ",crop=2:2:0:0";
+  for (const { outputPath } of [rendered, repeated]) {
+    const lastIntro = rgb(71, corner, outputPath);
+    const firstSource = rgb(72, corner, outputPath);
+    assert(lastIntro[2] < 90, `Last intro frame: ${[...lastIntro.subarray(0, 3)]}`);
+    assert(firstSource[2] > 180 && firstSource[0] < 50,
+      `First source frame must be blue at the source in-point: ${[...firstSource.subarray(0, 3)]}`);
+  }
   const rms = (time) => {
     const audio = execFileSync(ffmpeg, ["-v", "error", "-ss", String(time), "-i", rendered.outputPath,
       "-t", "0.2", "-vn", "-ac", "1", "-f", "f32le", "pipe:1"]);
@@ -119,5 +129,5 @@ export async function verifyTechIntroPackage({ base, log, ffmpeg, ffprobe, origi
     return Math.sqrt(sum / (audio.length / 4));
   };
   assert(rms(2.5) < 0.003 && rms(3.2) > 0.04, "The original sound did not start after the intro");
-  return { frames: 108, firstSourceFrame: 72, previewAnimated: true, customColorEncoded: true, linkedAudio: true, undo: true };
+  return { frames: 108, firstSourceFrame: 72, repeatedIntroFrames: repeated.frameWork.reused, previewAnimated: true, customColorEncoded: true, linkedAudio: true, undo: true };
 }

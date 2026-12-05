@@ -8,6 +8,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { flushSync } from "react-dom";
 import type { ZodType } from "zod";
 import {
   ArrowLeft,
@@ -88,6 +89,7 @@ import {
   type BgmPreset,
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
+import { paintMotionVideoFrames } from "./components/MotionVideoFrame";
 import { getMotionFrame, mediaAspectFit, motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { CaptionGenerationResultSchema, type CaptionGenerationInput } from "./captionGeneration";
 import { MotionInspector } from "./MotionInspector";
@@ -719,6 +721,24 @@ export function MotionStudio() {
 
   useEffect(() => {
     if (!injectedRender) return;
+    window.__prepareMotionFrame = async (sec, cacheable) => {
+      flushSync(() => setCurrentTime(sec));
+      const stage = document.querySelector<HTMLElement>('[data-motion-stage="true"]');
+      if (!stage) throw new Error("离屏舞台未就绪。");
+      await paintMotionVideoFrames(stage);
+      let loaded = false;
+      if (cacheable) {
+        let timeout: number | undefined;
+        loaded = await Promise.race([
+          Promise.all([document.fonts.ready, ...Array.from(stage.querySelectorAll("img"), (img) => img.decode())])
+            .then(() => true, () => false),
+          new Promise<boolean>((resolve) => { timeout = window.setTimeout(() => resolve(false), 1000); }),
+        ]);
+        window.clearTimeout(timeout);
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      return loaded;
+    };
     window.__readCaptionTextBoxes = async (image, width, height) =>
       (await import("./captionRecognition")).readCaptionTextBoxes(image, width, height);
     window.__setMotionSnapshot = async (source, reuseFrames) => {
@@ -743,6 +763,7 @@ export function MotionStudio() {
       setTimeline(snapshot);
     };
     return () => {
+      delete window.__prepareMotionFrame;
       delete window.__setMotionSnapshot;
       delete window.__describeMotionFrames;
       delete window.__readCaptionTextBoxes;
@@ -2961,6 +2982,7 @@ export function MotionStudio() {
           currentTimeSec={currentTime}
           displayWidth={injectedRender ? window.innerWidth : timeline.width}
           displayHeight={injectedRender ? window.innerHeight : timeline.height}
+          captureFrames={injectedRender}
           playing={false}
           showSubtitles={timeline.burnInSubtitles !== false}
         />

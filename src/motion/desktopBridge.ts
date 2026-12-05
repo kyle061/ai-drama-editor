@@ -128,6 +128,7 @@ declare global {
   interface Window {
     autoStudioDesktop?: DesktopBridge;
     __setMotionTime?: (sec: number) => void;
+    __prepareMotionFrame?: (sec: number, cacheable: boolean) => Promise<boolean>;
     __setMotionSnapshot?: (timeline: MotionTimeline, reuseFrames: boolean) => Promise<void>;
     __describeMotionFrames?: (start: number, count: number) => Array<string | null>;
     __readCaptionTextBoxes?: (image: string, width: number, height: number) => Promise<number[][]>;

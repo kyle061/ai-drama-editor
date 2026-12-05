@@ -1,5 +1,6 @@
 import { useMotionTextTargets } from "./motionTextTargets";
 import { useEffect, useRef } from "react";
+import { MotionVideoFrame } from "./MotionVideoFrame";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -15,6 +16,7 @@ export function PipOverlay({
   clip,
   localTime,
   sourceTime,
+  captureFrames,
   duration,
   theme,
   scaleFactor,
@@ -22,6 +24,7 @@ export function PipOverlay({
   clip: PipOverlayClip;
   localTime: number;
   sourceTime: number;
+  captureFrames?: boolean;
   duration: number;
   theme: MotionTheme;
   scaleFactor: number;
@@ -40,7 +43,7 @@ export function PipOverlay({
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || props.mediaType !== "video") return;
+    if (captureFrames || !el || props.mediaType !== "video") return;
     const seek = () => {
       if (el.readyState < 1) return;
       const target = Number.isFinite(el.duration) ? Math.min(videoTime, Math.max(0, el.duration - 0.001)) : videoTime;
@@ -49,7 +52,7 @@ export function PipOverlay({
     seek();
     el.addEventListener("loadedmetadata", seek);
     return () => el.removeEventListener("loadedmetadata", seek);
-  }, [videoTime, props.mediaSrc, props.mediaType]);
+  }, [videoTime, props.mediaSrc, props.mediaType, captureFrames]);
 
   return (
     <div
@@ -132,6 +135,9 @@ export function PipOverlay({
                 alt={props.title}
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
               />
+            ) : props.mediaSrc && props.mediaType === "video" && captureFrames ? (
+              <MotionVideoFrame key={props.mediaSrc} src={props.mediaSrc} time={videoTime}
+                style={{ width: "100%", height: "100%", objectFit: "cover" }} />
             ) : props.mediaSrc && props.mediaType === "video" ? (
               <video
                 key={props.mediaSrc}

@@ -13,6 +13,7 @@ import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
 import { MotionTextSelection } from "./motionTextTargets";
+import { MotionVideoFrame } from "./MotionVideoFrame";
 import { PhotoGalleryStage } from "./PhotoGalleryStage";
 import { canvasOverlayFrame } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
@@ -40,6 +41,7 @@ export const MotionStage = React.memo(function MotionStage({
   displayWidth,
   displayHeight,
   playing = false,
+  captureFrames = false,
   playbackRate = 1,
   showSafeArea = false,
   showSubtitles = true,
@@ -54,6 +56,7 @@ export const MotionStage = React.memo(function MotionStage({
   displayWidth: number;
   displayHeight: number;
   playing?: boolean;
+  captureFrames?: boolean;
   playbackRate?: number;
   showSafeArea?: boolean;
   showSubtitles?: boolean;
@@ -104,7 +107,7 @@ export const MotionStage = React.memo(function MotionStage({
       : 0;
 
   useEffect(() => {
-    if (activeMedia?.type !== "video") return;
+    if (captureFrames || activeMedia?.type !== "video") return;
     const syncVideo = (el: HTMLVideoElement) => {
       const applySeek = () => {
         if (el.readyState < 1) return;
@@ -148,7 +151,7 @@ export const MotionStage = React.memo(function MotionStage({
     };
     const cleanups = [videoRef.current, backdropVideoRef.current].flatMap((el) => el ? [syncVideo(el)] : []);
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate, aspectFit]);
+  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate, aspectFit, captureFrames]);
 
   const subtitleTokens = useMemo(() => {
     if (!activeSub) return null;
@@ -244,6 +247,7 @@ export const MotionStage = React.memo(function MotionStage({
             clip={activeMotion}
             localTime={localTime}
             sourceTime={sourceTime}
+            captureFrames={captureFrames}
             duration={duration}
             theme={timeline.theme}
             scaleFactor={scaleFactor}
@@ -452,6 +456,8 @@ export const MotionStage = React.memo(function MotionStage({
         >
           {aspectFit === "blur" && (activeMedia.type === "image" ? (
             <img src={activeMedia.src} alt="" style={backdropStyle} aria-hidden="true" />
+          ) : captureFrames ? (
+            <MotionVideoFrame key={activeMedia.src} src={activeMedia.src} time={targetVideoTime} style={backdropStyle} />
           ) : (
             <video ref={backdropVideoRef} key={`blur-${activeMedia.src}`} src={activeMedia.src}
               muted playsInline preload="auto" style={backdropStyle} aria-hidden="true" />
@@ -468,6 +474,9 @@ export const MotionStage = React.memo(function MotionStage({
                 objectFit: foregroundFit,
               }}
             />
+          ) : captureFrames ? (
+            <MotionVideoFrame key={activeMedia.src} src={activeMedia.src} time={targetVideoTime}
+              style={{ position: "relative", width: "100%", height: "100%", objectFit: foregroundFit }} />
           ) : (
             <video
               data-clipforge-media=""
