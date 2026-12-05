@@ -228,7 +228,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const libraryDropTime = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const raw = Math.max(0, (event.clientX - rect.left) / pps);
-    const clips = track === "media" ? timeline.mediaTrack : timeline.audioTracks;
+    const clips = track === "media" ? timeline.mediaTrack : [...timeline.mediaTrack, ...timeline.audioTracks];
     const anchors = [0, currentTimeSec, ...clips.flatMap(({ start, end }) => [start, end])];
     const nearest = anchors.reduce((best, sec) => Math.abs(sec - raw) < Math.abs(best - raw) ? sec : best);
     const aligned = snap && Math.abs(nearest - raw) * pps <= 12 ? nearest : Math.round(raw * timeline.fps) / timeline.fps;

@@ -426,6 +426,7 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(bgm?.start).toBe(0);
     expect(bgm?.end).toBe(tl.durationSec);
     expect(bgm?.src).toContain("/__motion/bgm/tech-pulse?duration=12");
+    expect([bgm?.fadeInSec, bgm?.fadeOutSec]).toEqual([0.3, 1.2]);
 
     // Verify real WAV generation on desktop workspace server
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-bgm-"));

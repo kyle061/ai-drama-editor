@@ -37,6 +37,7 @@ import {
   History,
   ChevronDown,
 } from "lucide-react";
+import { SFX_LIBRARY, sfxSource } from "../shared/sfxLibrary";
 import { useMotionDucking, useMotionPreviewAudio } from "./useMotionPreviewAudio";
 import {
   getDesktopBridge,
@@ -65,6 +66,8 @@ import {
   type MotionComponentType,
   type MotionTheme,
   type MotionTimeline,
+  type SfxName,
+  SfxNameSchema,
 } from "./schema";
 import {
   applyAiVideoPlan,
@@ -134,6 +137,8 @@ import { useMepFollow } from "./useMepFollow";
 import { CaptionsPanel } from "./panels/CaptionsPanel";
 import {
   MediaLibraryPanel,
+  MEDIA_LIBRARY_DRAG,
+  tryUploadToDisk,
   fileToBase64,
   workspaceMediaAsset,
   type BatchImportError,
@@ -294,8 +299,9 @@ export function MotionStudio() {
   const applyingProposalRef = useRef(false);
   const [revision, setRevision] = useState(1);
   const [mepReceipts, setMepReceipts] = useState<MepAuditReceipt[]>([]);
-  const [previewBgmId, setPreviewBgmId] = useState("");
-  const bgmPreviewRef = useRef<{ stop: () => void } | null>(null);
+  const [previewAudioId, setPreviewAudioId] = useState("");
+  const [audioLibraryTab, setAudioLibraryTab] = useState<"music" | "sfx">("music");
+  const [musicMood, setMusicMood] = useState<BgmPreset["category"] | "">("");
   const [onlineMusicQuery, setOnlineMusicQuery] = useState("electronic tech");
   const [onlineMusicLoading, setOnlineMusicLoading] = useState(false);
   const [onlineMusicError, setOnlineMusicError] = useState("");
@@ -311,9 +317,7 @@ export function MotionStudio() {
     }>
   >([]);
   const [downloadingTrackId, setDownloadingTrackId] = useState("");
-  const onlineAudioRef = useRef<HTMLAudioElement | null>(null);
-  const previewAudioCtxRef = useRef<AudioContext | null>(null);
-  const objectUrlsRef = useRef<string[]>([]);
+  const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const copiedCmdTimerRef = useRef<number | null>(null);
   const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
   const [trimLongPauses, setTrimLongPauses] = useState(true);
@@ -354,168 +358,64 @@ export function MotionStudio() {
   const [activeDiskProjectId, setActiveDiskProjectId] = useState<string>("");
   const aiTimersRef = useRef<number[]>([]);
 
-  const stopAllBgmPreviews = useCallback(() => {
-    bgmPreviewRef.current?.stop();
-    bgmPreviewRef.current = null;
-    if (onlineAudioRef.current) {
-      onlineAudioRef.current.pause();
-      onlineAudioRef.current.removeAttribute("src");
-      onlineAudioRef.current.load();
-      onlineAudioRef.current = null;
+  const stopAudioPreview = useCallback(() => {
+    const audio = audioPreviewRef.current;
+    audioPreviewRef.current = null;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
     }
   }, []);
 
   useEffect(
     () => () => {
       aiTimersRef.current.forEach((t) => window.clearTimeout(t));
-      stopAllBgmPreviews();
-      if (previewAudioCtxRef.current) {
-        void previewAudioCtxRef.current.close().catch(() => undefined);
-        previewAudioCtxRef.current = null;
-      }
+      stopAudioPreview();
       if (copiedCmdTimerRef.current !== null) {
         window.clearTimeout(copiedCmdTimerRef.current);
       }
-      for (const url of objectUrlsRef.current) {
-        URL.revokeObjectURL(url);
-      }
-      objectUrlsRef.current = [];
     },
-    [stopAllBgmPreviews],
+    [stopAudioPreview],
   );
 
-  const handleTogglePreviewBgm = (preset: BgmPreset) => {
-    stopAllBgmPreviews();
-    if (previewBgmId === preset.id) {
-      setPreviewBgmId("");
-      return;
+  useEffect(() => {
+    if (leftTab !== "music" || playing) {
+      stopAudioPreview();
+      setPreviewAudioId("");
     }
-    setPreviewBgmId(preset.id);
-    // Reuse a single AudioContext across previews to stay well under browser limits
-    const Ctx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext })
-        .webkitAudioContext;
-    if (!Ctx) return;
-    if (!previewAudioCtxRef.current || previewAudioCtxRef.current.state === "closed") {
-      previewAudioCtxRef.current = new Ctx();
-    }
-    const ctx = previewAudioCtxRef.current;
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => undefined);
-    }
-    const gain = ctx.createGain();
-    gain.gain.value = 0.14;
-    gain.connect(ctx.destination);
-    const notes =
-      preset.id === "tech-pulse"
-        ? [220, 261.63, 329.63, 392]
-        : preset.id === "cyber-drift"
-          ? [196, 233.08, 293.66, 349.23]
-          : [261.63, 329.63, 392, 493.88];
-    let step = 0;
-    let stopped = false;
-    const playStep = () => {
-      if (stopped || ctx.state === "closed") return;
-      const osc = ctx.createOscillator();
-      const env = ctx.createGain();
-      osc.type = preset.id === "tech-pulse" || preset.id === "cyber-drift" ? "triangle" : "sine";
-      osc.frequency.value = notes[step % notes.length];
-      env.gain.setValueAtTime(0.001, ctx.currentTime);
-      env.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + 0.04);
-      env.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.42);
-      osc.connect(env);
-      env.connect(gain);
-      osc.onended = () => {
-        osc.disconnect();
-        env.disconnect();
-      };
-      osc.start();
-      osc.stop(ctx.currentTime + 0.45);
-      step++;
-    };
-    playStep();
-    const interval = window.setInterval(playStep, Math.round((60 / preset.bpm) * 1000));
-    const autoStop = window.setTimeout(() => {
-      stopped = true;
-      window.clearInterval(interval);
-      gain.disconnect();
-      setPreviewBgmId("");
-    }, 6000);
-    bgmPreviewRef.current = {
-      stop: () => {
-        stopped = true;
-        window.clearInterval(interval);
-        window.clearTimeout(autoStop);
-        gain.disconnect();
-      },
-    };
+  }, [leftTab, playing, stopAudioPreview]);
+
+  const handleApplyBgmPreset = (preset: BgmPreset) => {
+    stopAudioPreview();
+    setPreviewAudioId("");
+    commitTimelineUpdater((latest) => applyBgmToTimeline(latest, preset), `应用配乐：${preset.name}`, true);
   };
 
-  const handleApplyBgmPreset = (preset: BgmPreset, withVisual = true) => {
-    if (!timeline) return;
-    if (!withVisual) {
-      commitTimelineUpdater(
-        (latest) =>
-          applyBgmToTimeline(latest, preset, {
-            startSec: 0,
-            endSec: latest.durationSec,
-          }),
-        `配乐并自动裁剪：${preset.name}`,
-      );
+  const handleImportLocalBgm = async (file: File) => {
+    const base = timelineRef.current;
+    if (!base || base.lockedTracks?.audio) return;
+    setAudioMeasureText("");
+    const result = await tryUploadToDisk(file);
+    if (result.asset) mergeMediaAssets([result.asset]);
+    const asset = result.asset;
+    if (asset?.kind !== "audio" || !asset.durationSec) {
+      setAudioMeasureText(result.error?.reason || "请选择可解码的音频文件。");
       return;
     }
-    runAiVisualSequence(
-      `AI 智能配乐 · ${preset.name}`,
-      [
-        {
-          targetSelector: ".pro-lane.audio",
-          badge: "1/2 匹配情绪与节拍",
-          detail: `加载 ${preset.name} (${preset.bpm} BPM) 并启用侧链避让`,
-          color: preset.accentColor,
-        },
-        {
-          targetSelector: '[data-ai-target="timeline-pack"]',
-          badge: "2/2 自动裁剪对齐时长",
-          detail: `精准裁剪至 0.0s–${timeline.durationSec.toFixed(1)}s（含淡入淡出）`,
-          color: "#30d158",
-        },
-      ],
-      () =>
-        commitTimelineUpdater(
-          (latest) =>
-            applyBgmToTimeline(latest, preset, {
-              startSec: 0,
-              endSec: latest.durationSec,
-            }),
-          `AI 配乐并自动裁剪：${preset.name}`,
-        ),
-    );
-  };
-
-  const handleImportLocalBgm = (file: File) => {
-    if (!timeline) return;
-    const url = URL.createObjectURL(file);
-    objectUrlsRef.current.push(url);
-    commitTimelineUpdater((latest) => {
-      const kept = latest.audioTracks.filter((a) => a.role !== "bgm");
-      return {
-        ...latest,
-        audioTracks: [
-          ...kept,
-          {
-            id: `bgm_local_${Date.now()}`,
-            src: url,
-            label: `BGM · ${file.name}`.slice(0, 60),
-            role: "bgm",
-            start: 0,
-            end: latest.durationSec,
-            volume: 0.25,
-            lufsTarget: -16,
-          },
-        ],
-      };
-    }, `导入本地背景音乐 ${file.name}`);
+    if (timelineRef.current !== base) {
+      setAudioMeasureText("工程在导入期间已改变，音频已保存到素材库。");
+      return;
+    }
+    const duration = Math.min(base.durationSec, asset.durationSec);
+    commitTimelineUpdater((latest) => ({
+      ...latest,
+      audioTracks: [...latest.audioTracks.filter((track) => track.role !== "bgm"), {
+        id: `bgm_local_${crypto.randomUUID()}`, label: asset.name.slice(0, 60), src: asset.src,
+        role: "bgm", start: 0, end: duration, volume: .25, lufsTarget: -16,
+        fadeOutSec: Math.min(1.2, duration / 4),
+      }],
+    }), `使用本地配乐：${asset.name}`, true);
   };
 
   const handleSearchOnlineMusic = async (customQuery?: string) => {
@@ -562,19 +462,38 @@ export function MotionStudio() {
     }
   };
 
-  const handlePreviewOnlineTrack = (trackId: string, audioUrl: string) => {
-    stopAllBgmPreviews();
-    if (previewBgmId === trackId) {
-      setPreviewBgmId("");
+  const playAudioPreview = (id: string, src: string, volume = .45) => {
+    stopAudioPreview();
+    if (previewAudioId === id) {
+      setPreviewAudioId("");
       return;
     }
-    setPreviewBgmId(trackId);
-    const audio = new Audio(audioUrl);
-    audio.volume = 0.45;
-    audio.onended = () => setPreviewBgmId("");
-    audio.onerror = () => setPreviewBgmId("");
-    onlineAudioRef.current = audio;
-    void audio.play().catch(() => setPreviewBgmId(""));
+    setPlaying(false);
+    setAudioMeasureText("");
+    const audio = new Audio(src);
+    audio.volume = volume;
+    audioPreviewRef.current = audio;
+    setPreviewAudioId(id);
+    const end = () => {
+      if (audioPreviewRef.current === audio) {
+        audioPreviewRef.current = null;
+        setPreviewAudioId("");
+      }
+    };
+    const fail = () => {
+      if (audioPreviewRef.current !== audio) return;
+      end();
+      setAudioMeasureText("无法试听此音频，请检查素材。");
+    };
+    audio.onended = end;
+    audio.onerror = fail;
+    void audio.play().catch(fail);
+  };
+
+  const handleTogglePreviewBgm = (preset: BgmPreset) => {
+    if (!timeline) return;
+    const sample = applyBgmToTimeline(timeline, preset).audioTracks.at(-1);
+    if (sample) playAudioPreview(preset.id, sample.src, preset.defaultVolume);
   };
 
   const handleApplyOnlineTrack = async (track: {
@@ -2683,6 +2602,30 @@ export function MotionStudio() {
     [commitTimelineUpdater],
   );
 
+  const handleAddSoundEffect = useCallback((name: SfxName, at = currentTimeRef.current) => {
+    const preset = SFX_LIBRARY[name];
+    const saved = commitTimelineUpdater((latest) => {
+      if (latest.lockedTracks?.audio) {
+        setTimelineEditError("音频轨已锁定，请解锁后添加音效。");
+        return null;
+      }
+      const start = Number(Math.max(0, Math.min(at, latest.durationSec)).toFixed(3));
+      const end = Number((start + preset.duration).toFixed(3));
+      return {
+        ...latest,
+        durationSec: Math.max(latest.durationSec, end),
+        audioTracks: [...latest.audioTracks, {
+          id: `sfx_${crypto.randomUUID()}`, role: "sfx", label: preset.label,
+          src: sfxSource(name), start, end, sourceStart: 0, volume: .65, lufsTarget: -16,
+        }],
+      };
+    }, `添加音效「${preset.label}」`, true);
+    if (saved) {
+      setPlaying(false);
+      setCurrentTime(Number(Math.max(0, Math.min(at, saved.durationSec)).toFixed(3)));
+    }
+  }, [commitTimelineUpdater]);
+
   const handleImportSrtAsset = useCallback(
     async (asset: WorkspaceMediaAsset) => {
       if (!asset.srtText) return;
@@ -3510,10 +3453,41 @@ export function MotionStudio() {
                 />
               ) : (
                 <div className="motion-bgm-panel">
+                  <div className="asset-filter-group" role="group" aria-label="声音素材">
+                    <button type="button" aria-pressed={audioLibraryTab === "music"} onClick={() => { stopAudioPreview(); setPreviewAudioId(""); setAudioLibraryTab("music"); }}>配乐</button>
+                    <button type="button" aria-pressed={audioLibraryTab === "sfx"} onClick={() => { stopAudioPreview(); setPreviewAudioId(""); setAudioLibraryTab("sfx"); }}>音效</button>
+                  </div>
+                  {audioLibraryTab === "sfx" ? (
+                    <div className="motion-bgm-list">
+                      {SfxNameSchema.options.map((name) => {
+                        const preset = SFX_LIBRARY[name];
+                        const previewId = `sfx:${name}`;
+                        const auditioning = previewAudioId === previewId;
+                        return (
+                          <div className="motion-bgm-card sound-effect-card" key={name} draggable={!timeline.lockedTracks?.audio}
+                            onDragStart={(event) => {
+                              event.dataTransfer.setData(MEDIA_LIBRARY_DRAG.audio, previewId);
+                              event.dataTransfer.effectAllowed = "copy";
+                            }}>
+                            <div className="row between"><strong>{preset.label}</strong><span>{preset.category} · {preset.duration}s</span></div>
+                            <div className="row between">
+                              <button type="button" className="button subtle small" aria-label={`${auditioning ? "停止试听" : "试听"} ${preset.label}`}
+                                onClick={() => playAudioPreview(previewId, sfxSource(name))}>
+                                {auditioning ? <Pause size={13} /> : <Play size={13} />}
+                              </button>
+                              <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                                aria-label={`在播放头添加 ${preset.label}`} onClick={() => handleAddSoundEffect(name)}>
+                                <Plus size={13} /> 添加
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (<>
                   <div className="motion-bgm-rec">
                     <div className="row between">
-                      <strong>✨ AI 推荐配乐</strong>
-                      <span className="motion-bgm-score">{bgmRec.score}% 匹配</span>
+                      <strong>推荐配乐</strong>
                     </div>
                     <p>{bgmRec.reason}</p>
                     <div className="row" style={{ gap: 6 }}>
@@ -3521,7 +3495,8 @@ export function MotionStudio() {
                         type="button"
                         className="button primary"
                         style={{ flex: 1 }}
-                        onClick={() => handleApplyBgmPreset(bgmRec.preset, true)}
+                        disabled={timeline.lockedTracks?.audio}
+                        onClick={() => handleApplyBgmPreset(bgmRec.preset)}
                       >
                         <Sparkles size={13} />
                         一键配乐并裁剪 ({timeline.durationSec.toFixed(1)}s)
@@ -3532,19 +3507,66 @@ export function MotionStudio() {
                           type="file"
                           accept="audio/*"
                           style={{ display: "none" }}
+                          disabled={timeline.lockedTracks?.audio}
                           onChange={(e) => {
                             const f = e.target.files?.[0];
-                            if (f) handleImportLocalBgm(f);
+                            if (f) void handleImportLocalBgm(f);
                             e.currentTarget.value = "";
                           }}
                         />
                       </label>
                     </div>
                   </div>
+                  <div className="motion-bgm-list">
+                    <div className="asset-filter-group" role="group" aria-label="配乐情绪">
+                      {(["", "专注", "动感", "温暖"] as const).map((mood) => (
+                        <button type="button" key={mood} aria-pressed={mood === musicMood} onClick={() => setMusicMood(mood)}>{mood || "全部"}</button>
+                      ))}
+                    </div>
+                    {BGM_LIBRARY.filter((preset) => !musicMood || preset.category === musicMood).map((preset) => {
+                      const isCurrent = activeBgm?.id === `bgm_${preset.id}`;
+                      const isPlaying = previewAudioId === preset.id;
+                      return (
+                        <div
+                          key={preset.id}
+                          className={"motion-bgm-card" + (isCurrent ? " active" : "")}
+                        >
+                          <div className="row between">
+                            <strong>{preset.name}</strong>
+                            <span className="mono">{preset.bpm} BPM</span>
+                          </div>
+                          <span className="motion-bgm-mood">{preset.mood}</span>
+                          <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                            <button
+                              type="button"
+                              className="button subtle"
+                              aria-label={`${isPlaying ? "停止试听" : "试听"} ${preset.name}`}
+                              onClick={() => handleTogglePreviewBgm(preset)}
+                            >
+                              {isPlaying ? "停止试听" : "试听"}
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              style={{ flex: 1 }}
+                              disabled={timeline.lockedTracks?.audio}
+                              onClick={() => handleApplyBgmPreset(preset)}
+                            >
+                              {isCurrent ? "已应用 ✓" : "自动裁剪并应用"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  </>)}
+                  {audioMeasureText && (
+                    <p role="status" className="motion-empty-tip mono" style={{ margin: "4px 0 0" }}>{audioMeasureText}</p>
+                  )}
 
                   {timeline.audioTracks.length > 0 && (
                     <div className="audio-mixer-box">
-                      <strong className="audio-mixer-title">独立音轨混音 (F06)</strong>
+                      <strong className="audio-mixer-title">音轨混音</strong>
                       {timeline.audioTracks.map((trk) => (
                         <div key={trk.id} className="audio-mixer-row">
                           <div className="row between">
@@ -3570,6 +3592,13 @@ export function MotionStudio() {
                             >
                               {trk.muted ? "已静音" : "发声"}
                             </button>
+                            {trk.role === "sfx" && (
+                              <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                                aria-label={`移除音效 ${trk.label || trk.id}`}
+                                onClick={() => commitTimelineUpdater((latest) => ({
+                                  ...latest, audioTracks: latest.audioTracks.filter(({ id }) => id !== trk.id),
+                                }), "移除音效", true)}>移除</button>
+                            )}
                           </div>
                           <div className="property-grid">
                             <label>
@@ -3627,11 +3656,6 @@ export function MotionStudio() {
                           </button>
                         </div>
                       ))}
-                      {audioMeasureText && (
-                        <p className="motion-empty-tip mono" style={{ margin: "4px 0 0", fontSize: 11 }}>
-                          {audioMeasureText}
-                        </p>
-                      )}
                     </div>
                   )}
 
@@ -3750,6 +3774,7 @@ export function MotionStudio() {
                     </div>
                   )}
 
+                  {audioLibraryTab === "music" && <>
                   <div className="motion-bgm-online">
                     <div className="row between">
                       <strong>🌐 在线免版权搜歌 (CC0 / 无版权)</strong>
@@ -3810,10 +3835,10 @@ export function MotionStudio() {
                                 type="button"
                                 className="button subtle"
                                 onClick={() =>
-                                  handlePreviewOnlineTrack(tr.id, tr.audioUrl)
+                                  playAudioPreview(tr.id, tr.audioUrl)
                                 }
                               >
-                                {previewBgmId === tr.id ? "停止" : "试听"}
+                                {previewAudioId === tr.id ? "停止" : "试听"}
                               </button>
                               <button
                                 type="button"
@@ -3840,41 +3865,7 @@ export function MotionStudio() {
                     </div>
                   </div>
 
-                  <div className="motion-bgm-list">
-                    {BGM_LIBRARY.map((preset) => {
-                      const isCurrent = activeBgm?.id === `bgm_${preset.id}`;
-                      const isPlaying = previewBgmId === preset.id;
-                      return (
-                        <div
-                          key={preset.id}
-                          className={"motion-bgm-card" + (isCurrent ? " active" : "")}
-                        >
-                          <div className="row between">
-                            <strong>{preset.name}</strong>
-                            <span className="mono">{preset.bpm} BPM</span>
-                          </div>
-                          <span className="motion-bgm-mood">{preset.mood}</span>
-                          <div className="row" style={{ gap: 6, marginTop: 6 }}>
-                            <button
-                              type="button"
-                              className="button subtle"
-                              onClick={() => handleTogglePreviewBgm(preset)}
-                            >
-                              {isPlaying ? "停止试听" : "试听"}
-                            </button>
-                            <button
-                              type="button"
-                              className="button"
-                              style={{ flex: 1 }}
-                              onClick={() => handleApplyBgmPreset(preset, true)}
-                            >
-                              {isCurrent ? "已应用 ✓" : "自动裁剪并应用"}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  </>}
                 </div>
               )}
 
@@ -4311,6 +4302,11 @@ export function MotionStudio() {
             onSplitMediaAt={handleSplitMediaAt}
             onDeleteMedia={handleDeleteMedia}
             onDropLibraryAsset={(id, start, track) => {
+              const effect = SfxNameSchema.safeParse(id.startsWith("sfx:") ? id.slice(4) : null);
+              if (track === "audio" && effect.success) {
+                handleAddSoundEffect(effect.data, start);
+                return;
+              }
               const asset = mediaAssets.find((candidate) => candidate.id === id);
               if (asset && (track === "audio" ? asset.kind === "audio" : asset.kind === "image" || asset.kind === "video")) {
                 handleAddMediaAssetToTimeline(asset, start);

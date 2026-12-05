@@ -8,7 +8,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { customMotionLayerIssues, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
+import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
 import { CaptionGenerationInputSchema, captionSources, type CaptionGenerationInput } from "../motion/captionGeneration.js";
 import { captionLanguageKey, prepareCaptionLanguage } from "./captionLanguage.js";
@@ -62,6 +62,7 @@ import { preferredMotionProps } from "../motion/stylePreferences.js";
 import type { MotionPackageMedia, MotionPackagePreview, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { composePhotoStory, type PhotoStoryInput, type PhotoStoryTiming } from "../shared/photoStory.js";
 import { instantiateTemplate } from "../shared/motionTemplates.js";
+import { SFX_LIBRARY } from "../shared/sfxLibrary.js";
 
 export interface MotionProjectMeta {
   id: string;
@@ -288,16 +289,9 @@ function encodeWavMono16(samples: Float32Array, sampleRate = 44100): Buffer {
   return buffer;
 }
 
-const SFX_DURATION_SEC: Record<string, number> = {
-  whoosh: 0.42,
-  pop: 0.14,
-  ding: 0.55,
-  tap: 0.08,
-  swoosh: 0.34,
-};
-
 function synthSfx(name: string, sampleRate = 44100): Float32Array {
-  const dur = SFX_DURATION_SEC[name] || 0.25;
+  const preset = SfxNameSchema.safeParse(name);
+  const dur = preset.success ? SFX_LIBRARY[preset.data].duration : 0.25;
   const len = Math.floor(dur * sampleRate);
   const out = new Float32Array(len);
   let lp = 0;
@@ -2415,7 +2409,7 @@ export class MotionWorkspaceService {
               const start = Math.max(0, clip.start + clip.sfx.offsetMs / 1000);
               const duration = clip.sfx.src
                 ? assets.get(clip.sfx.src)?.probe?.durationSec || Math.max(1, clip.end - start)
-                : SFX_DURATION_SEC[clip.sfx.name];
+                : SFX_LIBRARY[clip.sfx.name].duration;
               return [{ start, end: start + duration, kind: "sfx" as const }];
             }),
           ],
