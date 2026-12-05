@@ -4,14 +4,15 @@ import {
   BookmarkPlus,
   Download,
   Layers,
-  Pause,
   Play,
+  Plus,
   Sparkles,
   Square,
   Upload,
 } from "lucide-react";
 import { validateTimeline, type MotionTimeline } from "../schema";
-import { MotionStage } from "../components/MotionStage";
+import { TemplatePreviewPlayer } from "./TemplatePreviewPlayer";
+import { TemplateProjectDialog, type TemplateProjectSource } from "./TemplateProjectDialog";
 import { Modal } from "../../ui/Modal";
 import { PHOTO_STORY_TEMPLATE, type PhotoStoryInput } from "../../shared/photoStory";
 import { PhotoStoryComposer } from "./PhotoStoryComposer";
@@ -28,13 +29,14 @@ import {
 } from "../../shared/motionTemplates";
 
 type TemplateReview =
-  | { kind: "template"; name: string; timeline: MotionTimeline }
+  | { kind: "template"; name: string; timeline: MotionTimeline; source: TemplateProjectSource }
   | { kind: "project"; name: string; timeline: MotionTimeline };
 
 export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   timeline,
   revision,
   onApplyTemplate,
+  onCreateTemplateProject,
   onImportBundle,
   assets,
   onAssetsAdded,
@@ -43,6 +45,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   timeline: MotionTimeline;
   revision: number;
   onApplyTemplate: (nextTimeline: MotionTimeline, templateName: string) => void;
+  onCreateTemplateProject: (timeline: MotionTimeline) => Promise<void>;
   onImportBundle: (nextTimeline: MotionTimeline) => void;
   assets: WorkspaceMediaAsset[];
   onAssetsAdded: (assets: WorkspaceMediaAsset[]) => void;
@@ -58,8 +61,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   const [savedSummary, setSavedSummary] =
     useState<SavedStyleTemplateSummary | null>(null);
   const [previewTplId, setPreviewTplId] = useState<string | null>(null);
-  const [previewTimeSec, setPreviewTimeSec] = useState(0);
-  const [previewPlaying, setPreviewPlaying] = useState(true);
+  const [projectSource, setProjectSource] = useState<TemplateProjectSource>();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const baseRef = useRef<MotionTimeline | null>(null);
   const hasBgm = timeline.audioTracks.some((clip) => clip.role === "bgm");
@@ -78,23 +80,6 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
     return instantiateTemplate(unlocked, previewTplId, topic, false);
   }, [previewTplId, timeline, topic]);
   const previewEnd = previewTimeline?.motionTrack.at(-1)?.end ?? 0;
-
-  useEffect(() => {
-    if (previewEnd <= 0 || review || !previewPlaying) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const dt = (now - last) / 1000;
-      last = now;
-      setPreviewTimeSec((prev) => {
-        const next = prev + dt;
-        return next >= previewEnd ? 0 : next;
-      });
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [previewEnd, review, previewPlaying]);
 
   useEffect(
     () => () => {
@@ -160,9 +145,15 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
         );
       }
       if (parsed.kind === "style") {
+        const source = { style: parsed.timeline, fileName: file.name };
+        if (timeline.lockedTracks?.motion) {
+          setProjectSource(source);
+          return;
+        }
         showReview({
           kind: "template",
           name: parsed.timeline.title,
+          source,
           timeline: instantiateStyleTemplate(
             timeline,
             parsed.timeline,
@@ -203,7 +194,19 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
 
   return (
     <div className="template-gallery-panel">
-      <div className="template-header-box">
+      <div className="template-header-box"
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          if (event.dataTransfer.files.length !== 1) {
+            setImportError("请逐个导入模板或工程文件。");
+            return;
+          }
+          void handleFileChange(event.dataTransfer.files[0]);
+        }}>
         <div className="template-topic-field">
           <label>
             <span>模板标题</span>
@@ -255,7 +258,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
             className="button small"
             onClick={() => fileInputRef.current?.click()}
           >
-            <Upload size={12} /> 导入模板或工程 JSON
+            <Upload size={12} /> 拖入或选择 Motion JSON
           </button>
           <input
             ref={fileInputRef}
@@ -397,42 +400,8 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
               </div>
               <strong>{tpl.name}</strong>
               <p>{tpl.description}</p>
-              {isPreviewing && (
-                <>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "center",
-                    margin: "6px 0",
-                    borderRadius: 10,
-                    overflow: "hidden",
-                    border: "1px solid rgba(255,255,255,0.14)",
-                    background: "#000",
-                  }}
-                >
-                  <MotionStage
-                    timeline={previewTimeline}
-                    currentTimeSec={Math.min(previewTimeSec, previewEnd)}
-                    displayWidth={tpl.aspect === "16:9" ? 220 : 124}
-                    displayHeight={tpl.aspect === "16:9" ? 124 : 220}
-                    playing={false}
-                  />
-                </div>
-                <div className="row items-center gap-2">
-                  <button type="button" className="button subtle small"
-                    aria-label={previewPlaying ? "暂停模板预览" : "播放模板预览"}
-                    onClick={() => setPreviewPlaying((playing) => !playing)}>
-                    {previewPlaying ? <Pause size={13} /> : <Play size={13} />}
-                  </button>
-                  <input type="range" className="flex-1 min-w-0" aria-label="模板预览位置"
-                    min={0} max={previewEnd} step={1 / previewTimeline.fps}
-                    value={Math.min(previewTimeSec, previewEnd)}
-                    onChange={(event) => {
-                      setPreviewPlaying(false);
-                      setPreviewTimeSec(Number(event.currentTarget.value));
-                    }} />
-                </div>
-                </>
+              {isPreviewing && !review && !projectSource && (
+                <TemplatePreviewPlayer timeline={previewTimeline} end={previewEnd} maxWidth={220} maxHeight={220} />
               )}
               <div className="template-tags">
                 {tpl.tags.map((tag) => (
@@ -443,15 +412,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                 <button
                   type="button"
                   className="button subtle small"
-                  onClick={() => {
-                    if (previewTplId === tpl.id) {
-                      setPreviewTplId(null);
-                    } else {
-                      setPreviewTimeSec(0);
-                      setPreviewPlaying(true);
-                      setPreviewTplId(tpl.id);
-                    }
-                  }}
+                  onClick={() => setPreviewTplId(isPreviewing ? null : tpl.id)}
                 >
                   {isPreviewing ? <Square size={11} /> : <Play size={11} />}
                   {isPreviewing ? "停止预览" : "实时预览"}
@@ -482,6 +443,10 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
                   <Sparkles size={12} /> 套用模板
                 </button>
               </div>
+              <button type="button" className="button small"
+                onClick={() => setProjectSource({ preset: tpl })}>
+                <Plus size={12} /> 从模板新建
+              </button>
               {tpl.id === PHOTO_STORY_TEMPLATE && (
                 <button
                   type="button"
@@ -506,6 +471,11 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
             setShowPhotoStory(false);
           }}
         />
+      )}
+      {projectSource && (
+        <TemplateProjectDialog source={projectSource} initialTitle={topic}
+          onClose={() => setProjectSource(undefined)}
+          onCreate={onCreateTemplateProject} />
       )}
       {review && (
         <Modal
@@ -554,6 +524,14 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
             </p>
           )}
           <div className="modal-actions">
+            {review.kind === "template" && (
+              <button type="button" className="button subtle mr-auto" onClick={() => {
+                closeReview();
+                setProjectSource(review.source);
+              }}>
+                从模板新建
+              </button>
+            )}
             <button
               type="button"
               className="button subtle"

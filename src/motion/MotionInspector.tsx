@@ -24,6 +24,7 @@ import { buildLocalEditPrompt, copyText } from "./clipboard";
 import { MOTION_FONT_LABELS } from "./stylePreferences";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
 import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
+import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
   MepAuditReceipt,
@@ -36,10 +37,48 @@ import type { ProjectExportResult, ProjectInspection, RenderProgressPayload } fr
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
+function PipSourceField({ clip, assets, locked, onChange }: {
+  clip: Extract<MotionClip, { component: "PipOverlay" }>;
+  assets: readonly WorkspaceMediaAsset[];
+  locked: boolean;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const visual = assets.filter((asset) => !asset.missing && (asset.kind === "video" || asset.kind === "image"));
+  const current = visual.find(({ src }) => src === clip.props.mediaSrc);
+  const assign = (id: string) => {
+    if (locked) return;
+    const chosen = visual.find((asset) => asset.id === id);
+    if (!chosen || chosen.src === clip.props.mediaSrc) return;
+    onChange({ mediaSrc: chosen.src, mediaType: chosen.kind, mediaInSec: undefined });
+  };
+  return (
+    <label className="motion-field pip-source-field"
+      onDragOver={(event) => {
+        if (locked || !event.dataTransfer.types.includes(MEDIA_LIBRARY_DRAG.media)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        const id = event.dataTransfer.getData(MEDIA_LIBRARY_DRAG.media);
+        if (locked || !id) return;
+        event.preventDefault();
+        assign(id);
+      }}>
+      <span>画中画素材</span>
+      <select aria-label="画中画素材" disabled={locked || !visual.length} value={current?.id ?? ""}
+        onChange={(event) => assign(event.target.value)}>
+        <option value="" disabled>{clip.props.mediaSrc ? "当前素材未列出" : "从素材库拖入或选择"}</option>
+        {visual.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
   revision = 1,
   selectedClip,
+  mediaAssets,
   selectedClipId,
   selectedOverlayId,
   overlayProperties,
@@ -75,6 +114,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   timeline: MotionTimeline;
   revision?: number;
   selectedClip?: MotionClip;
+  mediaAssets: readonly WorkspaceMediaAsset[];
   selectedClipId?: string;
   selectedOverlayId?: string;
   overlayProperties?: React.ReactNode;
@@ -141,8 +181,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   }, [selectedClip]);
 
   useEffect(() => {
-    if (selectedOverlayId) setTab("props");
-  }, [selectedOverlayId]);
+    if (selectedOverlayId || selectedClip?.component === "PipOverlay") setTab("props");
+  }, [selectedOverlayId, selectedClip?.component, selectedClip?.id]);
 
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyText(value);
@@ -684,6 +724,8 @@ export const MotionInspector = React.memo(function MotionInspector({
 
                 {selectedClip.component === "PipOverlay" && (
                   <>
+                    <PipSourceField clip={selectedClip} assets={mediaAssets}
+                      locked={timeline.lockedTracks?.motion === true} onChange={updateProps} />
                     <label className="motion-field">
                       <span>画中画标题</span>
                       <input

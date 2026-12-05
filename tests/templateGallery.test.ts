@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { TimelineSchema, validateTimeline } from "../src/motion/schema";
 import {
+  MOTION_TEMPLATES,
+  createTemplateProject,
+  inspectTemplateEmptySlots,
   instantiateStyleTemplate,
   instantiateTemplate,
   parseMotionBundle,
@@ -236,6 +239,36 @@ describe("template gallery", () => {
         "tech-circuit-explainer",
       ),
     ).toThrow("动效轨已锁定");
+  });
+
+  it("creates each catalog project with timed, editable slots and the source format", () => {
+    for (const template of MOTION_TEMPLATES) {
+      const demo = previewTemplate(template.id);
+      const project = createTemplateProject(template, "新的一期");
+      expect([project.width, project.height, project.fps, project.durationSec]).toEqual(
+        [demo.width, demo.height, demo.fps, demo.durationSec],
+      );
+      expect(project.motionTrack.map(({ start, end, component }) => ({ start, end, component }))).toEqual(
+        demo.motionTrack.map(({ start, end, component }) => ({ start, end, component })),
+      );
+      expect(project.motionTrack.find(({ component }) => component === "TitleHook")?.props).toMatchObject({ title: "新的一期" });
+      expect(project.subtitleTrack).toEqual([]);
+      expect(project.mediaTrack).toEqual([]);
+      expect(project.audioTracks).toEqual([expect.objectContaining({ role: "bgm" })]);
+      expect(validateTimeline(project).valid).toBe(true);
+    }
+  });
+
+  it("clears private content from new projects made from local style files", () => {
+    const style = privateProject();
+    const before = JSON.stringify(style);
+    const project = createTemplateProject(style, "独立教学");
+    expect(JSON.stringify(style)).toBe(before);
+    expect(JSON.stringify(project)).not.toMatch(/private-|Private production|\/__motion\/media\//);
+    expect(project.audioTracks).toEqual([]);
+    expect(inspectTemplateEmptySlots(project).map(({ id }) => id)).toEqual(expect.arrayContaining([
+      "slot_main_media", "slot_pip_tpl_slot_1", "slot_overlay_tpl_overlay_1", "slot_subtitles",
+    ]));
   });
 
   it("saves only reusable style data and applies it without overwriting another project's tracks", () => {

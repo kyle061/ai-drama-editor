@@ -2700,3 +2700,90 @@
 .motion-canvas-scale-handle:focus-visible::after {
   background: #fff;
 }
+
+.template-player-stage {
+  display: grid;
+  place-content: center;
+  background: #08090b;
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.template-player-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+}
+
+.template-player-controls input {
+  flex: 1;
+  min-width: 0;
+}
+
+.modal.template-project-dialog {
+  max-width: 680px;
+}
+
+.template-project-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.template-project-preview,
+.template-project-settings {
+  min-width: 0;
+}
+
+.template-preview-switch {
+  display: flex;
+  gap: 4px;
+  margin-block-end: 8px;
+}
+
+.template-preview-switch [aria-pressed="true"] {
+  color: #a4e7ff;
+  background: #213c4d;
+}
+
+.template-project-settings h3,
+.template-project-settings p {
+  margin: 0 0 8px;
+}
+
+.template-project-spec {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 12px;
+  font-size: 12px;
+}
+
+.template-project-spec dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.template-project-slots {
+  margin-block: 8px;
+  font-size: 12px;
+}
+
+.template-project-slots ul {
+  margin-block: 4px;
+  padding-inline-start: 18px;
+}
+
+@media (max-width: 620px) {
+  .template-project-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pip-source-field {
+  padding: 8px;
+  border: 1px dashed color-mix(in srgb, currentColor 23%, transparent);
+  border-radius: 8px;
+}

@@ -566,9 +566,19 @@ export function inspectTemplateEmptySlots(
           id: `slot_pip_${clip.id}`,
           slotName: `画中画槽位「${clip.label || clip.id}」`,
           kind: "pip",
-          hint: `在 ${clip.start.toFixed(1)}s–${clip.end.toFixed(1)}s 替换为真实录屏或照片`,
+          hint: `在 ${clip.start.toFixed(1)}s–${clip.end.toFixed(1)}s 的镜头属性中拖入或选择录屏、照片`,
         });
       }
+    }
+  }
+  for (const overlay of timeline.canvasOverlays ?? []) {
+    if (overlay.type === "image" && !overlay.imageSrc) {
+      slots.push({
+        id: `slot_overlay_${overlay.id}`,
+        slotName: `图片槽位「${overlay.label || overlay.text}」`,
+        kind: "media",
+        hint: "选中画布图层，在属性中选择已导入的图片",
+      });
     }
   }
   if (timeline.subtitleTrack.length === 0) {
@@ -1176,6 +1186,26 @@ function blankStyleTimeline(
       .map(blankOverlay),
     audioTracks: parsed.audioTracks.flatMap(reusableBgm),
   };
+}
+
+export function createTemplateProject(
+  source: MotionTemplatePreset | MotionTimeline,
+  name: string,
+): MotionTimeline {
+  const title = name.trim().slice(0, 60);
+  if (!title) throw new Error("请输入工程名称。");
+  const style = "build" in source ? buildTemplatePreview(source) : source;
+  const settings = blankStyleTimeline(style, title);
+  const draft: MotionTimeline = {
+    ...settings,
+    motionTrack: settings.motionTrack.map((clip) => clip.component === "TitleHook"
+      ? { ...clip, label: "片头", props: { ...clip.props, title } } : clip),
+  };
+  const preset = "build" in source && BGM_LIBRARY.find(({ id }) => id === source.bgmPresetId);
+  const next = preset ? applyBgmToTimeline(draft, preset) : draft;
+  const issue = validateTimeline(next).issues.find(({ severity }) => severity === "error");
+  if (issue) throw new Error(issue.message);
+  return next;
 }
 
 /**

@@ -2219,8 +2219,14 @@ export function MotionStudio() {
     }
   };
 
-  const openDiskProject = useCallback(async (action: { id: string } | { title: string; timeline: MotionTimeline }) => {
-    if (applyingProposalRef.current) return;
+  const openDiskProject = useCallback(async (
+    action: { id: string } | { title: string; timeline: MotionTimeline },
+    surfaceError = false,
+  ) => {
+    if (applyingProposalRef.current) {
+      if (surfaceError) throw new Error("正在保存当前工程，请稍后再试。");
+      return;
+    }
     applyingProposalRef.current = true;
     try {
       const queued = pendingSaveRef.current;
@@ -2253,6 +2259,7 @@ export function MotionStudio() {
       if (Array.isArray(data.index?.projects)) setDiskProjects(data.index.projects);
       setShowProjectsModal(false);
     } catch (error) {
+      if (surfaceError) throw error;
       setProjectError(error instanceof Error ? error.message : "工程切换失败。");
       setShowProjectsModal(true);
     } finally {
@@ -3338,6 +3345,10 @@ export function MotionStudio() {
                   timeline={timeline}
                   revision={revision}
                   onApplyTemplate={handleApplyTemplatePreset}
+                  onCreateTemplateProject={async (next) => {
+                    await openDiskProject({ title: next.title, timeline: next }, true);
+                    setLeftTab("media");
+                  }}
                   assets={mediaAssets}
                   onAssetsAdded={mergeMediaAssets}
                   onCreatePhotoStory={handleCreatePhotoStory}
@@ -4229,6 +4240,7 @@ export function MotionStudio() {
               timeline={timeline}
               revision={revision}
               selectedClip={selectedClip}
+              mediaAssets={mediaAssets}
               selectedClipId={selectedId}
               selectedOverlayId={selectedOverlay?.id}
               onInsertIntro={handleInsertIntro}
