@@ -2,6 +2,7 @@ import { z } from "zod";
 import { VersionTargetSchema } from "../motion/versions.js";
 import { describeMotionAppearanceChange } from "../motion/stylePreferences.js";
 import { captionWordSpans } from "../motion/captionWords.js";
+import { markCaptionTranslationsStale } from "../motion/captionDisplay.js";
 import {
   MIN_CLIP_DURATION_SEC,
   BeatGridSchema,
@@ -593,9 +594,8 @@ export function previewMepBatch(
           };
           if (nextCue.text !== cue.text) {
             if (!captionWordSpans(nextCue).length) nextCue.words = undefined;
-            if (cue.translation) nextCue.translationStale = true;
           }
-          draft.subtitleTrack[idx] = nextCue;
+          draft.subtitleTrack[idx] = nextCue.text !== cue.text ? markCaptionTranslationsStale(nextCue) : nextCue;
           draft.durationSec = computeTimelineDurationSec(draft, draft.durationSec);
           changes.push({
             opIndex,

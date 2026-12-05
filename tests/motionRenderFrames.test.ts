@@ -64,6 +64,26 @@ test("visual changes invalidate only frames where the edited layers are shown", 
   expect(key(3)).toBeNull();
 });
 
+test("only the visible translation affects rendered frame reuse", () => {
+  const timeline = TimelineSchema.parse({
+    title: "多语字幕", durationSec: 3, captionDisplayLanguage: "en-US",
+    subtitleTrack: [{
+      id: "line", start: 0, end: 2, text: "开始剪辑", translation: "既有译文",
+      translations: { "en-US": { text: "Start editing" }, "es-ES": { text: "Empieza a editar" } },
+    }],
+  });
+  const key = () => motionFrameSignature(timeline, 1, new Map());
+  const english = key();
+  timeline.subtitleTrack[0].translations!["es-ES"] = { text: "Ahora edita" };
+  expect(key()).toBe(english);
+  timeline.captionDisplayLanguage = "es-ES";
+  expect(key()).not.toBe(english);
+  timeline.showBilingualCaptions = false;
+  const original = key();
+  timeline.captionDisplayLanguage = "legacy";
+  expect(key()).toBe(original);
+});
+
 test("only pinned still-image bytes can qualify a media frame for reuse", async () => {
   const png = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",

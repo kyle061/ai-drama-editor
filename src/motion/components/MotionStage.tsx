@@ -3,6 +3,7 @@ import type { CanvasOverlay, MotionTimeline } from "../schema";
 import { MOTION_FONT_STACKS } from "../stylePreferences";
 import { getMotionFrame, mediaAspectFit } from "../renderFrames";
 import { activeCaptionWord, captionWordSpans } from "../captionWords";
+import { captionTranslation } from "../captionDisplay";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
 import { KeyPointCard } from "./KeyPointCard";
@@ -258,6 +259,8 @@ export const MotionStage = React.memo(function MotionStage({
 
   const renderSubtitle = () => {
     if (!activeSub || !subtitleTokens) return null;
+    const translation = timeline.showBilingualCaptions !== false
+      ? captionTranslation(activeSub, timeline.captionDisplayLanguage)?.text : undefined;
     const style = timeline.captionStyle;
     const x = captionDrag?.x ?? style?.x ?? 50;
     const y = captionDrag?.y ?? style?.y ?? 92;
@@ -363,7 +366,7 @@ export const MotionStage = React.memo(function MotionStage({
               <span key={idx}>{token.text}</span>
             ),
           )}
-          {timeline.showBilingualCaptions !== false && activeSub.translation && (
+          {translation && (
             <div
               style={{
                 marginTop: 4 * scaleFactor,
@@ -372,7 +375,7 @@ export const MotionStage = React.memo(function MotionStage({
                 opacity: 0.84,
               }}
             >
-              {activeSub.translation}
+              {translation}
             </div>
           )}
         </div>

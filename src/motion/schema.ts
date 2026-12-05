@@ -248,12 +248,21 @@ export const WordTimingSchema = z.object({
   end: z.number().finite().positive(),
 });
 
+export const CaptionLanguageSchema = z.enum(["zh-CN", "en-US", "ja-JP", "ko-KR", "es-ES", "ru-RU"]);
+export type CaptionLanguage = z.infer<typeof CaptionLanguageSchema>;
+export const CaptionDisplayLanguageSchema = CaptionLanguageSchema.or(z.literal("legacy"));
+export type CaptionDisplayLanguage = z.infer<typeof CaptionDisplayLanguageSchema>;
+
 export const SubtitleCueSchema = z.object({
   id: z.string().min(1),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
   text: z.string().min(1),
   translation: z.string().max(300).optional(),
+  translations: z.partialRecord(CaptionLanguageSchema, z.object({
+    text: z.string().min(1).max(300),
+    stale: z.boolean().optional(),
+  })).optional(),
   translationStale: z.boolean().optional(),
   highlightWords: z.array(z.string()).optional(),
   words: z.array(WordTimingSchema).optional(),
@@ -334,6 +343,7 @@ export const TimelineSchema = z.object({
   }).optional(),
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
+  captionDisplayLanguage: CaptionDisplayLanguageSchema.optional(),
   captionStyle: CaptionStyleSchema.optional(),
   followCaptionWords: z.boolean().optional(),
   burnInSubtitles: z.boolean().default(true).optional(),

@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { originalAudioMediaId } from "./linkedAudio.js";
-import type { MotionTimeline } from "./schema.js";
+import { CaptionLanguageSchema, type CaptionLanguage, type MotionTimeline } from "./schema.js";
 import { RestoredVersionTimelineSchema } from "./versions.js";
 
-export const CaptionLanguageSchema = z.enum(["zh-CN", "en-US", "ja-JP", "ko-KR", "es-ES", "ru-RU"]);
+export { CaptionLanguageSchema } from "./schema.js";
 export const CAPTION_LANGUAGES = {
   "zh-CN": "中文",
   "en-US": "English",
@@ -11,7 +11,7 @@ export const CAPTION_LANGUAGES = {
   "ko-KR": "한국어",
   "es-ES": "Español",
   "ru-RU": "Русский",
-} satisfies Record<z.infer<typeof CaptionLanguageSchema>, string>;
+} satisfies Record<CaptionLanguage, string>;
 
 export const CaptionGenerationInputSchema = z.discriminatedUnion("mode", [
   z.object({
@@ -19,9 +19,14 @@ export const CaptionGenerationInputSchema = z.discriminatedUnion("mode", [
     sourceId: z.string().min(1).max(512).optional(),
     language: CaptionLanguageSchema.or(z.literal("auto")),
     translation: CaptionLanguageSchema.optional(),
+    translations: z.array(CaptionLanguageSchema).max(CaptionLanguageSchema.options.length).optional(),
     polish: z.boolean().default(false),
   }).strict(),
-  z.object({ mode: z.literal("translate"), translation: CaptionLanguageSchema }).strict(),
+  z.object({
+    mode: z.literal("translate"),
+    translation: CaptionLanguageSchema.optional(),
+    translations: z.array(CaptionLanguageSchema).max(CaptionLanguageSchema.options.length).optional(),
+  }).strict(),
 ]);
 export type CaptionGenerationInput = z.infer<typeof CaptionGenerationInputSchema>;
 
@@ -30,6 +35,14 @@ export const CaptionGenerationResultSchema = RestoredVersionTimelineSchema.exten
   sources: z.number().int().nonnegative(), cached: z.number().int().nonnegative(),
 });
 export type CaptionGenerationResult = z.infer<typeof CaptionGenerationResultSchema>;
+
+export function captionTranslationLanguages(options: CaptionGenerationInput) {
+  const values = [
+    ...(options.translations ?? []),
+    ...(options.translation ? [options.translation] : []),
+  ];
+  return [...new Set(values)];
+}
 
 export function captionSources(timeline: MotionTimeline) {
   const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));

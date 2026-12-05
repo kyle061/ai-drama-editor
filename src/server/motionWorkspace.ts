@@ -11,10 +11,11 @@ import { AppError } from "../core/errors.js";
 import { parseAssistantEdit } from "./motionAssistant.js";
 import type { MotionAssistantAction, MotionAssistantConfig } from "../shared/motionAssistant.js";
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
-import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
+import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type CaptionDisplayLanguage, type CaptionLanguage, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
 import { AudioBalanceInputSchema, AudioBalanceRowsSchema } from "../motion/audioBalance.js";
-import { CaptionGenerationInputSchema, captionSources, type CaptionGenerationInput } from "../motion/captionGeneration.js";
+import { CaptionGenerationInputSchema, captionSources, captionTranslationLanguages, type CaptionGenerationInput } from "../motion/captionGeneration.js";
+import { captionTranslation, setCaptionTranslation } from "../motion/captionDisplay.js";
 import { captionLanguageKey, prepareCaptionLanguage } from "./captionLanguage.js";
 import { CheckpointInputSchema, RestoreVersionSchema, SnapshotMetaSchema, TalkingHeadInputSchema, VersionIdSchema, VersionTargetSchema, type RestoreVersion, type SnapshotEntry, type VersionComparison, type VersionTarget } from "../motion/versions.js";
 import {
@@ -3482,13 +3483,19 @@ export class MotionWorkspaceService {
       if (base.lockedTracks?.subtitle) throw new Error("请先解锁字幕轨。");
       const language = options.mode === "transcribe" ? options.language : "auto";
       const polish = options.mode === "transcribe" && options.polish;
-      if (options.translation === language) throw new Error("请选择与原文不同的译文语言。");
+      const translationLanguages = captionTranslationLanguages(options);
+      if (translationLanguages.some((targetLanguage) => targetLanguage === language)) {
+        throw new Error("请选择与原文不同的译文语言。");
+      }
+      if (options.mode === "translate" && !translationLanguages.length) {
+        throw new Error("请选择至少一种译文语言。");
+      }
       const terms = z.array(z.string().min(1).max(120)).max(100).safeParse(
         [...new Set((base.terminology ?? []).map((value) => value.trim()).filter(Boolean))],
       );
       if (!terms.success) throw new Error("最多填写 100 个术语，每个术语最多 120 字。");
       const gateway = this.aiGateway;
-      if (polish || options.translation) {
+      if (polish || translationLanguages.length) {
         const status = gateway?.textTaskStatus("translate");
         if (!status?.ready) throw new Error(status?.message || "请先配置具备文字授权的字幕翻译服务。");
       }
@@ -3526,37 +3533,43 @@ export class MotionWorkspaceService {
       const merged = mergeCaptionTranscription(base.subtitleTrack, recognized);
       const previousIds = new Set(base.subtitleTrack.map((cue) => cue.id));
       const targetByRange = new Set(recognized.map((cue) => JSON.stringify([cue.start, cue.end, cue.text])));
-      const languageItems = new Map(merged.cues.flatMap((cue) => {
-        const item = {
-          text: cue.text,
-          polish: polish && !previousIds.has(cue.id),
-          translate: Boolean(options.translation && !cue.translation?.trim() &&
-            (options.mode === "translate" || targetByRange.has(JSON.stringify([cue.start, cue.end, cue.text])))),
-        };
-        return item.polish || item.translate ? [[cue.id, item] as const] : [];
-      }));
-      const translated = languageItems.size && gateway ? await prepareCaptionLanguage(
-        [...languageItems.values()], language, options.translation, terms.data,
-        async (system, input) => {
-          await requireCurrent();
-          return gateway.chat("translate", system, input, true);
-        },
-      ) : null;
+      const useLegacySlot = options.translation !== undefined && options.translations === undefined;
+      let subtitleTrack = merged.cues;
       let translations = 0;
-      const subtitleTrack = merged.cues.map((cue) => {
-        const item = languageItems.get(cue.id);
-        const row = item && translated?.get(captionLanguageKey(item));
-        if (!row) return cue;
-        const text = row.corrected ?? cue.text;
-        const next = { ...cue, text };
-        if (text !== cue.text && !captionWordSpans(next).length) next.words = undefined;
-        if (row.translation) {
-          next.translation = row.translation;
-          next.translationStale = false;
+      let firstGeneratedLanguage: CaptionDisplayLanguage | undefined;
+      const jobs: Array<CaptionLanguage | undefined> = translationLanguages.length ? translationLanguages : [undefined];
+      for (const [jobIndex, translationLanguage] of jobs.entries()) {
+        const slot = useLegacySlot ? "legacy" : translationLanguage;
+        const languageItems = new Map(subtitleTrack.flatMap((cue, index) => {
+          const original = merged.cues[index];
+          const item = {
+            text: cue.text,
+            polish: polish && jobIndex === 0 && !previousIds.has(cue.id),
+            translate: Boolean(slot && !captionTranslation(cue, slot)?.text.trim() &&
+              (options.mode === "translate" || targetByRange.has(JSON.stringify([original.start, original.end, original.text])))),
+          };
+          return item.polish || item.translate ? [[cue.id, item] as const] : [];
+        }));
+        if (!languageItems.size || !gateway) continue;
+        const result = await prepareCaptionLanguage(
+          [...languageItems.values()], language, translationLanguage, terms.data,
+          async (system, input) => {
+            await requireCurrent();
+            return gateway.chat("translate", system, input, true);
+          },
+        );
+        subtitleTrack = subtitleTrack.map((cue) => {
+          const item = languageItems.get(cue.id);
+          const row = item && result.get(captionLanguageKey(item));
+          if (!row) return cue;
+          const next = { ...cue, text: row.corrected ?? cue.text };
+          if (next.text !== cue.text && !captionWordSpans(next).length) next.words = undefined;
+          if (!slot || !row.translation) return next;
           translations++;
-        }
-        return next;
-      });
+          firstGeneratedLanguage ??= slot;
+          return setCaptionTranslation(next, slot, row.translation);
+        });
+      }
       const receipt = { sources, cached, captions: merged.applied, translations };
       return await this.enqueueWrite(async () => {
         await requireCurrent();
@@ -3572,13 +3585,17 @@ export class MotionWorkspaceService {
           }
         }
         const next = TimelineSchema.parse({
-          ...base, subtitleTrack, ...(translations ? { showBilingualCaptions: true } : {}),
+          ...base, subtitleTrack,
+          ...(translations ? {
+            showBilingualCaptions: true,
+            captionDisplayLanguage: base.captionDisplayLanguage ?? firstGeneratedLanguage,
+          } : {}),
         });
         const resolved = await this.resolveTimelineAnchors(next);
         const issue = validateTimeline(resolved).issues.find((item) => item.severity === "error");
         if (issue) throw new Error(issue.message);
         await requireCurrent();
-        const written = await this.writeResolvedTimeline(resolved, translations ? "生成双语字幕" : "生成语音字幕");
+        const written = await this.writeResolvedTimeline(resolved, translations ? "生成多语字幕" : "生成语音字幕");
         return { ...written, ...receipt, changed: true };
       });
     } finally {

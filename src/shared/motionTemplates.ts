@@ -1401,6 +1401,7 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
     captions: {
       burnIn: timeline.burnInSubtitles !== false,
       bilingual: timeline.showBilingualCaptions !== false,
+      language: timeline.captionDisplayLanguage,
       followWords: timeline.followCaptionWords === true,
     },
     tracks: {
@@ -1441,6 +1442,7 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
         endTicks: toTicks(s.end),
         text: s.text,
         translation: s.translation,
+        translations: s.translations,
         words: s.words?.map((word) => ({
           text: word.text, startTicks: toTicks(word.start), endTicks: toTicks(word.end),
         })),

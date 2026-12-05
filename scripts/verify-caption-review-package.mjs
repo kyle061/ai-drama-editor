@@ -4,7 +4,8 @@ import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyCaptionReviewPackage({ base, log, ffmpeg }) {
   const entry = await evaluateInstalledWorkbench({ base, log }, verifyCaptionTools);
-  assert.deepEqual(entry, { original: "zh-CN", translation: "English", polish: false, reusedDialog: true, styleShortcut: true, unchanged: true });
+  assert.deepEqual(entry, { original: "zh-CN", translation: "English", multiple: ["English", "Español"], polish: false,
+    reusedDialog: true, styleShortcut: true, unchanged: true });
   const result = await evaluateInstalledWorkbench({ base, log }, reviewCaptionFixture);
   assert.equal(result?.ok, true, "Packaged inspection did not complete");
   assert.deepEqual(result.quality.captionReview, { requested: 2, captured: 2, scanned: 2 });
@@ -63,8 +64,11 @@ async function verifyCaptionTools() {
   openFromMenu("AI 字幕生成");
   const dialog = await until(openDialog, "更多菜单没有打开字幕生成窗口");
   const original = dialog.querySelector('[aria-label="转写语言"]').value;
-  const translation = dialog.querySelector('input[type="radio"]:checked').closest("label").textContent.trim();
-  const polish = dialog.querySelector('input[type="checkbox"]').checked;
+  const translation = dialog.querySelector('input[name="caption-translation-language"]:checked').closest("label").textContent.trim();
+  const polish = dialog.querySelector('input[name="caption-polish"]').checked;
+  byName(dialog, ".caption-language-options label", "Español").querySelector("input").click();
+  const multiple = Array.from(dialog.querySelectorAll('input[name="caption-translation-language"]:checked'),
+    (input) => input.closest("label").textContent.trim());
   closeDialog();
   const panel = await until(() => document.querySelector(".captions-panel"), "字幕栏没有打开");
   byName(panel, "button", "AI 字幕生成").click();
@@ -73,7 +77,7 @@ async function verifyCaptionTools() {
   openFromMenu("字幕样式");
   const styleShortcut = Boolean(await until(() => panel.querySelector('details[open] [aria-label="字幕预设"]'), "字幕样式没有展开"));
   byName(document, '.motion-left-tabs [role="tab"]', "素材").click();
-  return { original, translation, polish, reusedDialog, styleShortcut, unchanged: (await timelineTag()) === before };
+  return { original, translation, multiple, polish, reusedDialog, styleShortcut, unchanged: (await timelineTag()) === before };
 }
 
 async function reviewCaptionFixture() {

@@ -2,6 +2,7 @@ import { canvasOverlayClock } from "../shared/canvasOverlayClock.js";
 import { evaluateCustomMotionLayer } from "../shared/customMotionLayer.js";
 import type { MediaClip, MotionTimeline } from "./schema.js";
 import { activeCaptionWord, captionWordSpans } from "./captionWords.js";
+import { captionTranslation } from "./captionDisplay.js";
 
 export function getMotionFrame(timeline: MotionTimeline, time: number, showSubtitles = true) {
   const visible = (item: { start: number; end: number }) =>
@@ -135,7 +136,7 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
     overlayKeys,
     subtitle && [
       subtitle.text, spans.length ? undefined : subtitle.highlightWords,
-      timeline.showBilingualCaptions !== false && subtitle.translation,
+      timeline.showBilingualCaptions !== false && captionTranslation(subtitle, timeline.captionDisplayLanguage)?.text,
       word && [word.from, word.to],
       timeline.captionStyle,
     ],

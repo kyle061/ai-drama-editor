@@ -8,9 +8,10 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { CaptionStyleSchema, type CaptionStyle, type MotionTimeline, type SubtitleCue } from "../schema";
+import { CaptionDisplayLanguageSchema, CaptionStyleSchema, type CaptionDisplayLanguage, type CaptionLanguage, type CaptionStyle, type MotionTimeline, type SubtitleCue } from "../schema";
 import { CAPTION_LANGUAGES, CaptionLanguageSchema, captionSources, type CaptionGenerationInput, type CaptionGenerationResult } from "../captionGeneration";
 import { captionWordSpans } from "../captionWords";
+import { availableCaptionLanguages, captionTranslation, markCaptionTranslationsStale, setCaptionTranslation } from "../captionDisplay";
 import { CaptionWordEditor } from "./CaptionWordEditor";
 import { Modal } from "../../ui/Modal";
 import { MOTION_FONT_LABELS } from "../stylePreferences";
@@ -58,6 +59,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onStyleOpenChange: (open: boolean) => void;
   onUpdateCaptionOptions: (patch: {
     showBilingualCaptions?: boolean;
+    captionDisplayLanguage?: CaptionDisplayLanguage;
     burnInSubtitles?: boolean;
     followCaptionWords?: boolean;
     terminology?: string[];
@@ -72,7 +74,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     (timeline.terminology || []).join(", "),
   );
   const [asrLang, setAsrLang] = useState<Extract<CaptionGenerationInput, { mode: "transcribe" }>["language"]>("zh-CN");
-  const [targetLanguage, setTargetLanguage] = useState<Extract<CaptionGenerationInput, { mode: "translate" }>["translation"] | "">("en-US");
+  const [targetLanguages, setTargetLanguages] = useState<CaptionLanguage[]>(["en-US"]);
   const [polish, setPolish] = useState(false);
   const [asrMediaSrc, setAsrMediaSrc] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
@@ -81,6 +83,21 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [captionDraft, setCaptionDraft] = useState("");
   const [reviewError, setReviewError] = useState("");
   const locked = timeline.lockedTracks?.subtitle === true;
+  const displayLanguage = timeline.captionDisplayLanguage ?? "legacy";
+  const availableLanguages = useMemo(() => availableCaptionLanguages(timeline), [timeline]);
+  const displayLanguages = [...new Set([displayLanguage, ...availableLanguages])];
+  const languageSelector = () => (
+    <label className="motion-field">
+      <span>显示与校对译文</span>
+      <select aria-label="显示与校对译文" value={displayLanguage} onChange={(event) => onUpdateCaptionOptions({
+        captionDisplayLanguage: CaptionDisplayLanguageSchema.parse(event.target.value),
+      })}>
+        {displayLanguages.map((language) => (
+          <option key={language} value={language}>{language === "legacy" ? "已有译文（未标语种）" : CAPTION_LANGUAGES[language]}</option>
+        ))}
+      </select>
+    </label>
+  );
   const appearance = timeline.captionStyle;
   const updateStyle = (patch: unknown) => {
     const parsed = CaptionStyleSchema.safeParse(patch);
@@ -94,10 +111,10 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     setAsrBusy(true);
     setAsrStatus("");
     try {
-      const result = await onGenerateCaptions(translateOnly && targetLanguage
-        ? { mode: "translate", translation: targetLanguage }
+      const result = await onGenerateCaptions(translateOnly
+        ? { mode: "translate", translations: targetLanguages }
         : { mode: "transcribe", sourceId: generationSource || undefined, language: asrLang,
-            translation: targetLanguage || undefined, polish });
+            translations: targetLanguages, polish });
       if (!result.changed) {
         setAsrStatus(translateOnly ? "已有译文已保留，当前没有需补译的字幕。" : "该范围没有新增字幕。已校对的内容已保留。");
         return;
@@ -125,12 +142,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     setReviewError("");
     const next = timeline.subtitleTrack.map((c) =>
       c.id === id
-        ? {
+        ? markCaptionTranslationsStale({
             ...c,
             text,
             words: captionWordSpans({ ...c, text }).length ? c.words : undefined,
-            ...(c.translation ? { translationStale: true } : {}),
-          }
+          })
         : c,
     );
     onUpdateSubtitles(next, `编辑字幕 ${id}`);
@@ -139,7 +155,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const handleEditTranslation = (id: string, translation: string) => {
     const next = timeline.subtitleTrack.map((c) =>
       c.id === id
-        ? { ...c, translation, translationStale: false }
+        ? setCaptionTranslation(c, displayLanguage, translation)
         : c,
     );
     onUpdateSubtitles(next, `更新双语翻译 ${id}`);
@@ -183,13 +199,12 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     const midTime = split?.start ?? Number(middle.toFixed(3));
     if (midTime <= cue.start + 0.1 || midTime >= cue.end - 0.1) return;
     const midChar = split?.from ?? Math.max(1, Math.floor(cue.text.length / 2));
-    const left: SubtitleCue = {
+    const left = markCaptionTranslationsStale({
       ...cue,
       end: midTime,
       text: cue.text.slice(0, midChar).trim() || cue.text,
       words: split ? cue.words?.slice(0, split.wordIndex) : undefined,
-      translationStale: Boolean(cue.translation),
-    };
+    });
     const right: SubtitleCue = {
       ...cue,
       id: `${cue.id}_s${Date.now().toString(36).slice(-3)}`,
@@ -197,6 +212,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       text: cue.text.slice(midChar).trim() || cue.text,
       words: split ? cue.words?.slice(split.wordIndex) : undefined,
       translation: undefined,
+      translations: undefined,
       translationStale: false,
     };
     const next = timeline.subtitleTrack.flatMap((c) =>
@@ -221,7 +237,17 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           : undefined,
       translationStale: Boolean(curr.translationStale || nextCue.translationStale || Boolean(curr.translation) !== Boolean(nextCue.translation)),
     };
-    if ((merged.translation?.length ?? 0) > 300) {
+    const translations: NonNullable<SubtitleCue["translations"]> = {};
+    for (const language of CaptionLanguageSchema.options) {
+      const first = curr.translations?.[language];
+      const second = nextCue.translations?.[language];
+      if (first || second) translations[language] = {
+        text: [first?.text, second?.text].filter(Boolean).join(" "),
+        stale: first?.stale || second?.stale || !first || !second,
+      };
+    }
+    if (curr.translations || nextCue.translations) merged.translations = translations;
+    if ((merged.translation?.length ?? 0) > 300 || Object.values(translations).some(({ text }) => text.length > 300)) {
       setReviewError("合并后的译文超过 300 字，请先缩短译文。");
       return;
     }
@@ -298,9 +324,9 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
               </label>
               <label>
                 <span>译文</span>
-                <textarea rows={2} value={cue.translation || ""} disabled={locked} maxLength={300}
+                <textarea rows={2} value={captionTranslation(cue, displayLanguage)?.text ?? ""} disabled={locked} maxLength={300}
                   onChange={(event) => handleEditTranslation(cue.id, event.target.value)} aria-label="译文字幕" />
-                {cue.translationStale && <span className="caption-stale-badge"><AlertTriangle size={12} /> 译文待更新</span>}
+                {captionTranslation(cue, displayLanguage)?.stale && <span className="caption-stale-badge"><AlertTriangle size={12} /> 译文待更新</span>}
               </label>
             </div>
             {reviewOpen && (
@@ -357,6 +383,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       {!generationOpen && asrStatus && <p className="motion-empty-tip" role="status">{asrStatus}</p>}
 
       <div className="captions-options-box">
+        {displayLanguages.length > 1 && languageSelector()}
         <div className="row wrap" style={{ gap: 8 }}>
           <label className="template-bgm-toggle">
             <input
@@ -413,23 +440,20 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
               <select aria-label="转写语言" value={asrLang} onChange={(event) => {
                 const language = event.target.value === "auto" ? "auto" : CaptionLanguageSchema.parse(event.target.value);
                 setAsrLang(language);
-                if (language === targetLanguage) setTargetLanguage(language === "en-US" ? "zh-CN" : "en-US");
+                setTargetLanguages((current) => current.filter((target) => target !== language));
               }}>
                 {Object.entries(CAPTION_LANGUAGES).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
                 <option value="auto">自动检测</option>
               </select>
             </label>
             <fieldset className="caption-language-field">
-              <legend>译文语言</legend>
+              <legend>译文语言（可多选）</legend>
               <div className="caption-language-options">
-                <label className="button small">
-                  <input type="radio" name="caption-translation-language" checked={targetLanguage === ""}
-                    onChange={() => setTargetLanguage("")} /> 仅原文
-                </label>
                 {CaptionLanguageSchema.options.filter((language) => language !== asrLang).map((language) => (
                   <label key={language} className="button small">
-                    <input type="radio" name="caption-translation-language" checked={targetLanguage === language}
-                      onChange={() => setTargetLanguage(language)} /> {CAPTION_LANGUAGES[language]}
+                    <input type="checkbox" name="caption-translation-language" checked={targetLanguages.includes(language)}
+                      onChange={(event) => setTargetLanguages(event.currentTarget.checked
+                        ? [...targetLanguages, language] : targetLanguages.filter((target) => target !== language))} /> {CAPTION_LANGUAGES[language]}
                   </label>
                 ))}
               </div>
@@ -445,16 +469,16 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
                 }} />
             </label>
             <label className="template-bgm-toggle">
-              <input type="checkbox" checked={polish} onChange={(event) => setPolish(event.target.checked)} />
+              <input type="checkbox" name="caption-polish" checked={polish} onChange={(event) => setPolish(event.target.checked)} />
               <span>润色原文措辞</span>
             </label>
             {!transcribableSources.length && <p className="motion-empty-tip">添加带人声的素材后即可转写。</p>}
             <div className="row wrap gap-2">
               <button type="button" className="button primary small"
                 disabled={asrBusy || locked || !transcribableSources.length} onClick={() => void handleGenerate()}>
-                <Mic size={13} /> {asrBusy ? "正在处理字幕…" : targetLanguage ? "生成双语字幕" : "生成原文字幕"}
+                <Mic size={13} /> {asrBusy ? "正在处理字幕…" : ["生成原文字幕", "生成双语字幕"][targetLanguages.length] ?? "生成多语字幕"}
               </button>
-              {targetLanguage && timeline.subtitleTrack.some((cue) => !cue.translation?.trim()) && (
+              {timeline.subtitleTrack.some((cue) => targetLanguages.some((language) => !captionTranslation(cue, language)?.text.trim())) && (
                 <button type="button" className="button subtle small" disabled={asrBusy || locked} onClick={() => void handleGenerate(true)}>
                   补译已有字幕
                 </button>
@@ -521,6 +545,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           </button>
           {reviewOpen ? (
             <Modal title="字幕校对" className="caption-review-dialog" onClose={() => setReviewOpen(false)}>
+              {displayLanguages.length > 1 && languageSelector()}
               <form className="caption-add-row" onSubmit={(event) => { event.preventDefault(); addCaptionAtPlayhead(); }}>
                 <input className="captions-term-input" value={captionDraft} disabled={locked}
                   aria-label="要新增的字幕" placeholder="在播放头添加原文" onChange={(event) => setCaptionDraft(event.target.value)} />
