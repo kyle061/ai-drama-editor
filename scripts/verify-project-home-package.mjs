@@ -91,12 +91,64 @@ export async function verifyProjectHomePackage(context, { sourceProjectId, sourc
         !preset.timeline.motionTrack.length || preset.timeline.mediaTrack.length) throw new Error("模板未创建独立工程");
     await sourceUnchanged();
 
+    await click(() => button(document.querySelector(".motion-library"), "模板"), "无法打开剪辑台模板页");
+    await click(() => button(document, "存为可复用模板"), "找不到存为模板入口");
+    const templateName = await until(() => [...document.querySelectorAll(".template-gallery-panel label")]
+      .find((label) => label.textContent.trim() === "模板名称")?.querySelector("input"), "无法设置模板文件名称");
+    setInput(templateName, "本地科技模板");
+    await click(() => button(document, "查看模板清单"), "无法预览可复用模板");
+    const download = await until(() => button(document, "下载空白模板文件"), "无法下载可复用模板");
+    const createUrl = URL.createObjectURL;
+    const anchorClick = HTMLAnchorElement.prototype.click;
+    let exportBlob;
+    let fileName;
+    try {
+      URL.createObjectURL = (blob) => {
+        exportBlob = blob;
+        return createUrl.call(URL, blob);
+      };
+      HTMLAnchorElement.prototype.click = function () {
+        fileName = this.download;
+      };
+      download.click();
+    } finally {
+      URL.createObjectURL = createUrl;
+      HTMLAnchorElement.prototype.click = anchorClick;
+    }
+    if (!exportBlob || !fileName?.endsWith(".template.motion.json")) throw new Error("没有生成 ClipForge 样式文件");
+    const localTemplate = new File([exportBlob], fileName, { type: "application/json" });
+    await back();
+    await drop([localTemplate, localTemplate]);
+    await until(() => home()?.querySelector('[role="alert"]')?.textContent.includes("请单独放入一份模板"),
+      "批量拖入模板没有提示");
+    if ((await current()).tag !== preset.tag) throw new Error("批量拖入模板时改变了原工程");
+    await drop([localTemplate]);
+    const localDialog = await until(() => document.querySelector('dialog[open][aria-label="从模板新建"]'),
+      "首页拖入模板没有打开预览");
+    if (!localDialog.textContent.includes(fileName) || !localDialog.textContent.includes("样式模板") ||
+        !localDialog.textContent.includes(`${preset.timeline.width} × ${preset.timeline.height} · ${preset.timeline.fps} fps`)) {
+      throw new Error("模板卡没有显示来源、类型和画幅");
+    }
+    await click(() => button(localDialog, "取消"), "无法取消导入本地模板");
+    if ((await current()).tag !== preset.tag) throw new Error("取消模板时改变了原工程");
+    await drop([localTemplate]);
+    const localName = await until(() => document.querySelector('dialog[open][aria-label="从模板新建"] input[required]'),
+      "无法重开本地模板");
+    setInput(localName, "首页测试 · 本地模板");
+    await click(() => button(localName.closest("dialog"), "创建工程"), "不能用本地模板创建工程");
+    await editor("首页测试 · 本地模板");
+    const local = await current();
+    const localId = (await projectIndex()).activeProjectId;
+    if (local.timeline.motionTrack.length !== preset.timeline.motionTrack.length || local.timeline.mediaTrack.length ||
+        local.timeline.motionTrack[0].props.title !== "首页测试 · 本地模板" ||
+        new Set([sourceProjectId, blankId, templateId, localId]).size !== 4) throw new Error("本地模板没有创建独立可编辑工程");
+
     await back();
     const broken = new File(["bad"], "invalid-fixture.xyz");
     await drop([broken]);
     await until(() => home()?.querySelector('[role="alert"]')?.textContent.includes(broken.name),
       "无法导入的文件没有提示");
-    if ((await current()).tag !== preset.tag) throw new Error("导入失败改变了当前工程");
+    if ((await current()).tag !== local.tag) throw new Error("导入失败改变了当前工程");
 
     const source = await (await fetch(sourceUrl)).blob();
     const canvas = document.createElement("canvas");
@@ -112,7 +164,7 @@ export async function verifyProjectHomePackage(context, { sourceProjectId, sourc
     const imported = await current();
     const importedId = (await projectIndex()).activeProjectId;
     const { mediaTrack, audioTracks } = imported.timeline;
-    if (new Set([sourceProjectId, blankId, templateId, importedId]).size !== 4 ||
+    if (new Set([sourceProjectId, blankId, templateId, localId, importedId]).size !== 5 ||
         mediaTrack.length !== 2 || mediaTrack[0].type !== "video" || mediaTrack[1].type !== "image" ||
         mediaTrack[0].start !== 0 || mediaTrack[0].end !== mediaTrack[1].start ||
         audioTracks.length !== 1 || audioTracks[0].linkedMediaId !== mediaTrack[0].id) throw new Error("导入工程的素材顺序或原声关联错误");
@@ -125,10 +177,10 @@ export async function verifyProjectHomePackage(context, { sourceProjectId, sourc
       "最近项目没有列出原工程");
     await editor(sourceTitle);
     if ((await current()).tag !== sourceTag) throw new Error("最近项目没有恢复原工程");
-    return { blank: true, templatePlayed: true, imported: mediaTrack.length, linkedAudio: true,
+    return { blank: true, templatePlayed: true, localTemplate: true, imported: mediaTrack.length, linkedAudio: true,
       importFailuresShown: true, directorEdits: 1, undo: true, recent: true, sourcePreserved: true };
   }, { sourceProjectId, sourceTag, sourceUrl, sourceTitle });
-  assert.deepEqual(result, { blank: true, templatePlayed: true, imported: 2, linkedAudio: true,
+  assert.deepEqual(result, { blank: true, templatePlayed: true, localTemplate: true, imported: 2, linkedAudio: true,
     importFailuresShown: true, directorEdits: 1, undo: true, recent: true, sourcePreserved: true });
   return result;
 }

@@ -13,6 +13,7 @@ import {
 import { validateTimeline, type MotionTimeline } from "../schema";
 import { TemplatePreviewPlayer } from "./TemplatePreviewPlayer";
 import { TemplateProjectDialog, type TemplateProjectSource } from "./TemplateProjectDialog";
+import { readMotionBundleFile } from "../templateFiles";
 import { Modal } from "../../ui/Modal";
 import { PHOTO_STORY_TEMPLATE, type PhotoStoryInput } from "../../shared/photoStory";
 import { PhotoStoryComposer } from "./PhotoStoryComposer";
@@ -22,7 +23,6 @@ import {
   inspectTemplateEmptySlots,
   instantiateStyleTemplate,
   instantiateTemplate,
-  parseMotionBundle,
   saveTimelineAsTemplate,
   serializeMotionBundle,
   type SavedStyleTemplateSummary,
@@ -134,18 +134,9 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
     if (!file) return;
     const generation = ++importGeneration.current;
     setImportError("");
-    if (file.size > 2 * 1024 * 1024) {
-      setImportError("模板或工程文件须小于 2 MB。");
-      return;
-    }
     try {
-      const parsed = parseMotionBundle(await file.text());
+      const parsed = await readMotionBundleFile(file);
       if (generation !== importGeneration.current) return;
-      if (!parsed.ok || !parsed.timeline) {
-        throw new Error(
-          parsed.error || "请选择本软件导出的模板或工程 JSON 文件。",
-        );
-      }
       if (parsed.kind === "style") {
         const source = { style: parsed.timeline, fileName: file.name };
         if (timeline.lockedTracks?.motion) {

@@ -3,8 +3,9 @@ import { ArrowRight, Clapperboard, FolderOpen, Plus, Settings2, Sparkles, Upload
 import { MOTION_TEMPLATES, previewTemplate, type MotionTemplatePreset } from "../../shared/motionTemplates";
 import { MotionStage } from "../components/MotionStage";
 import type { MotionTimeline } from "../schema";
+import { readMotionBundleFile } from "../templateFiles";
 import type { BatchImportError } from "./MediaLibraryPanel";
-import { TemplateProjectDialog } from "./TemplateProjectDialog";
+import { TemplateProjectDialog, type TemplateProjectSource } from "./TemplateProjectDialog";
 
 export interface DiskProjectEntry {
   id: string;
@@ -43,7 +44,7 @@ export function ProjectHome({
   onCommand: (text: string) => void;
   onSettings: () => void;
 }) {
-  const [selectedTemplate, setSelectedTemplate] = useState<MotionTemplatePreset>();
+  const [selectedTemplate, setSelectedTemplate] = useState<TemplateProjectSource>();
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -71,7 +72,18 @@ export function ProjectHome({
     }
   };
   const importFiles = (files: File[]) => {
-    if (files.length && !selectedTemplate) void run("正在导入素材…", async () => {
+    if (!files.length || selectedTemplate) return;
+    const template = files.find((file) => /\.json$/i.test(file.name) || file.type === "application/json");
+    if (template) {
+      void run("正在读取模板…", async () => {
+        if (files.length !== 1) throw new Error("请单独放入一份模板。创建工程后，再到素材库导入视频、图片或音频。");
+        const parsed = await readMotionBundleFile(template);
+        if (parsed.kind !== "style") throw new Error("请选择 ClipForge 导出的样式模板（.template.motion.json）。工程 JSON 可在剪辑台的「模板」页导入。");
+        setSelectedTemplate({ style: parsed.timeline, fileName: template.name });
+      });
+      return;
+    }
+    void run("正在导入素材…", async () => {
       setImportErrors(await onImport(files));
     });
   };
@@ -143,11 +155,11 @@ export function ProjectHome({
                     <Plus size={17} /> 新建空白工程
                   </button>
                   <button type="button" className="button subtle" disabled={disabled} onClick={() => fileInput.current?.click()}>
-                    <Upload size={16} /> 导入素材
+                    <Upload size={16} /> 导入文件
                   </button>
                 </div>
               </div>
-              <input ref={fileInput} type="file" multiple accept="video/*,image/*,audio/*" aria-label="选择创作素材"
+              <input ref={fileInput} type="file" multiple accept="video/*,image/*,audio/*,.json" aria-label="选择素材或模板"
                 className="hidden" onChange={(event) => {
                   const files = Array.from(event.currentTarget.files ?? []);
                   event.currentTarget.value = "";
@@ -155,7 +167,7 @@ export function ProjectHome({
                 }} />
               <p className={`relative m-0 rounded-lg border border-dashed px-3 py-2 text-sm ${dragging ? "border-[var(--accent)] text-[var(--text)]" : "border-[var(--line-strong)] text-[var(--muted)]"}`}
                 data-project-drop-target>
-                {dragging ? "松开即可导入并新建工程" : "拖入视频、图片或音频，直接开始剪辑"}
+                {dragging ? "松开即可打开文件" : "拖入媒体开始剪辑，或拖入一份样式模板"}
               </p>
               {busy && <p role="status" className="relative m-0 text-sm">{busy}</p>}
               {error && <p role="alert" className="relative m-0 text-sm text-red-300">{error}</p>}
@@ -169,7 +181,7 @@ export function ProjectHome({
               <h2 id="project-home-templates" className="mb-3 text-lg font-semibold">从模板开始</h2>
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,205px),1fr))] gap-3">
                 {MOTION_TEMPLATES.map((preset) => (
-                  <button type="button" key={preset.id} disabled={disabled} onClick={() => setSelectedTemplate(preset)}
+                  <button type="button" key={preset.id} disabled={disabled} onClick={() => setSelectedTemplate({ preset })}
                     aria-label={`预览模板 ${preset.name}`}
                     className="motion-home-template grid min-w-0 gap-2 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2.5 text-start"
                     style={{ "--template-accent": preset.accentColor } as CSSProperties}>
@@ -202,7 +214,7 @@ export function ProjectHome({
         </main>
       </div>
       {selectedTemplate && (
-        <TemplateProjectDialog key={selectedTemplate.id} source={{ preset: selectedTemplate }} initialTitle=""
+        <TemplateProjectDialog source={selectedTemplate} initialTitle=""
           onClose={() => setSelectedTemplate(undefined)} onCreate={onCreate} />
       )}
     </div>
