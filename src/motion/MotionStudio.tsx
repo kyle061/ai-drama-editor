@@ -160,7 +160,7 @@ import {
 } from "./panels/MediaLibraryPanel";
 import { TemplateGalleryPanel } from "./panels/TemplateGalleryPanel";
 import type { PhotoStoryInput } from "../shared/photoStory";
-import type { BatchQueueJob } from "./panels/BatchWorkflowPanel";
+import type { BatchQueueJob } from "./exportQueue";
 import {
   applyMepBatch,
   type MepAuditReceipt,
@@ -2437,9 +2437,8 @@ export function MotionStudio() {
         const result = await desktop.renderProjectMp4(job.target, {
           resolution: job.resolution, fps: job.fps, lufsTarget: job.lufsTarget, queueId: job.id,
         });
-        if (result.canceled) return { canceled: true };
-        if (!result.ok) throw new Error("MP4 导出失败。");
-        return { outputPath: result.outputPath };
+        if (!result.ok && !result.canceled) throw new Error("MP4 导出失败。");
+        return;
       } catch (cause) {
         const message = cause instanceof Error
           ? cause.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")
@@ -2458,7 +2457,6 @@ export function MotionStudio() {
     } else {
       downloadTextArtifact(exportEdlFromTimeline(current), `${name}.edl.json`, "application/json;charset=utf-8");
     }
-    return {};
   };
 
   const handleCreatePhotoStory = useCallback(async (input: PhotoStoryInput) => {

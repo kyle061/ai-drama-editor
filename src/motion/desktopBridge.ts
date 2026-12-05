@@ -3,6 +3,7 @@ import type { OpeningMusicPlanSchema } from "../shared/mepProtocol.js";
 import type { MotionTimeline } from "./schema.js";
 import type { VersionTarget } from "./versions.js";
 import type { MotionAssetRecord } from "../server/motionWorkspace.js";
+import type { BatchQueueAction, BatchQueueJob } from "./exportQueue.js";
 import type { MotionExportOptions } from "./exportSettings.js";
 
 export type { ExportAspect, ExportFit, ExportResolution } from "./exportSettings.js";
@@ -112,6 +113,7 @@ export interface DesktopBridge {
     target?: VersionTarget;
     inspect?: boolean;
   }) => Promise<RenderResult>;
+  changeBatchExportQueue: (input: BatchQueueAction) => Promise<BatchQueueJob[]>;
   renderProjectMp4: (target: VersionTarget, options: Omit<MotionExportOptions, "format"> & {
     queueId?: string;
   }) => Promise<RenderResult>;

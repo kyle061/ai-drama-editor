@@ -979,6 +979,7 @@ export async function startServer(
     operations,
     motionWorkspace,
     prepareMotionExport,
+    changeMotionExportQueue: backend.motion.changeExportQueue,
     masterMotionExport: backend.motion.masterExport,
     inspectMotionExport: backend.motion.inspectExport,
     prepareMotionMixFilter: backend.motion.prepareMixFilter,

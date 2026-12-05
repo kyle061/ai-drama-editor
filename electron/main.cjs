@@ -161,9 +161,10 @@ function resolveNonOverwritingPath(targetPath) {
   return path.join(dir, `${base}_${Date.now()}${ext}`);
 }
 
-async function publishRenderedFile(stagedPath, requestedPath) {
+async function publishRenderedFile(stagedPath, requestedPath, beforePublish) {
   for (let attempt = 0; attempt < 16; attempt++) {
     const outputPath = resolveNonOverwritingPath(requestedPath);
+    if (beforePublish) await beforePublish(path.basename(outputPath));
     try {
       try {
         await fsp.link(stagedPath, outputPath);
@@ -336,7 +337,7 @@ async function recognizeCaptionFrames(offscreen, captured) {
   return samples;
 }
 
-async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false) {
+async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false, beforePublish) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
   }
@@ -701,7 +702,8 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
     if (!inspectOnly) {
       activeRender = null;
       notify(totalFrames, "正在保存成片…", true);
-      outputPath = await publishRenderedFile(stagedPath, requestedPath);
+      outputPath = await publishRenderedFile(stagedPath, requestedPath, beforePublish &&
+        ((file) => beforePublish(file, quality.sha256)));
     }
   } catch (error) {
     if (ffmpeg && !ffClosed) {
@@ -762,18 +764,18 @@ function registerDesktopIpc() {
   if (ipcRegistered) return;
   ipcRegistered = true;
 
-  const recordingAction = (channel, action) => {
-    ipcMain.handle("desktop:recording-" + channel, (event, ...args) => {
+  const workbenchAction = (channel, action) => {
+    ipcMain.handle("desktop:" + channel, (event, ...args) => {
       if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
           new URL(event.senderFrame.url).origin !== service.url) throw new Error("请选择 ClipForge 工作台");
       return action(...args);
     });
   };
-  recordingAction("status", () => recording.status());
-  recordingAction("start", (idleOnly) => recording.start(window, idleOnly === true));
-  recordingAction("pause", (paused) => recording.pause(paused === true));
-  recordingAction("stop", () => recording.stop());
-  recordingAction("discard", () => recording.discard());
+  workbenchAction("recording-status", () => recording.status());
+  workbenchAction("recording-start", (idleOnly) => recording.start(window, idleOnly === true));
+  workbenchAction("recording-pause", (paused) => recording.pause(paused === true));
+  workbenchAction("recording-stop", () => recording.stop());
+  workbenchAction("recording-discard", () => recording.discard());
 
   ipcMain.handle("desktop:open-media", async () => {
     const res = await dialog.showOpenDialog(window, {
@@ -853,9 +855,30 @@ function registerDesktopIpc() {
     return renderOffscreenMp4(outputPath, options, pinned?.timeline);
   });
 
-  ipcMain.handle("desktop:render-project-mp4", async (_event, target, options) => {
+  workbenchAction("export-queue", async (input) => {
+    if (!["list", "add", "retry", "cancel"].includes(input?.action)) throw new Error("无效的导出队列操作。");
+    const { jobs } = await service.changeMotionExportQueue(input);
+    return jobs.map(job => ({
+      ...job,
+      format: "mp4",
+      outputPath: job.status === "done" && job.file
+        ? path.join(service.motionWorkspace.projectsDir, job.target.projectId, "exports", job.file)
+        : undefined,
+    }));
+  });
+
+  workbenchAction("render-project-mp4", async (target, options) => {
     const started = Date.now();
-    const queueId = typeof options?.queueId === "string" && /^job_[a-f0-9-]{36}$/.test(options.queueId) ? options.queueId : undefined;
+    const queueId = options?.queueId;
+    if (queueId !== undefined) {
+      if (typeof queueId !== "string" || activeRender) throw new Error("请等待当前渲染结束。");
+      const { job } = await service.changeMotionExportQueue({ action: "start", id: queueId });
+      target = job.target;
+      options = { resolution: job.resolution, fps: job.fps, lufsTarget: job.lufsTarget };
+    }
+    const finish = (status, error) => queueId && service.changeMotionExportQueue({
+      action: "finish", id: queueId, status, error,
+    });
     const record = (state, detail) => {
       if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId)) return;
       const summary = state === "done" ? (queueId ? "批量导出 MP4" : "自动导出口播 MP4")
@@ -864,6 +887,7 @@ function registerDesktopIpc() {
         timelineTag: target.timelineTag, queueId, state, ...detail,
       }, target.projectId);
     };
+    let result;
     try {
       const { workspace, timeline } = await readPinnedRenderTarget(target, "visual", queueId !== undefined);
       const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: queueId !== undefined });
@@ -871,9 +895,11 @@ function registerDesktopIpc() {
       if (blocker) throw new Error(blocker.detail);
       const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
       const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
-      const result = await renderOffscreenMp4(requestedPath, {
+      result = await renderOffscreenMp4(requestedPath, {
         ...options, format: "mp4",
-      }, timeline);
+      }, timeline, false, queueId && ((file, sha256) => service.changeMotionExportQueue({
+        action: "publish", id: queueId, file, sha256,
+      })));
       if (result.ok) {
         await record("done", {
           file: path.basename(result.outputPath), sha256: result.quality?.sha256,
@@ -886,11 +912,14 @@ function registerDesktopIpc() {
       } else if (result.canceled) {
         await record("canceled");
       }
-      return result;
     } catch (error) {
-      await record("failed", { error: error instanceof Error ? error.message.slice(0, 200) : "导出异常" });
+      const message = error instanceof Error ? error.message.slice(0, 200) : "导出异常";
+      await record("failed", { error: message });
+      await finish("failed", message);
       throw error;
     }
+    await finish(result.ok ? "done" : "canceled");
+    return result;
   });
 
   ipcMain.handle("desktop:inspect-project-mp4", async (_event, target, options) => {

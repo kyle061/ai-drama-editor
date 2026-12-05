@@ -512,6 +512,20 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, report)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/export-queue", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.ExportQueueRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"error": "导出队列请求无效"})
+			return
+		}
+		result, err := store.ChangeExportQueue(input)
+		if err != nil {
+			write(w, 422, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("GET /api/v1/motion/provenance", protect(func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, map[string]any{"logs": store.ListProvenance()})
 	}))

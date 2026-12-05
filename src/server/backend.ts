@@ -18,6 +18,7 @@ import type {
   CueStyle,
   TrendLibrary,
 } from "../core/types.js";
+import type { ExportQueueRequest, ExportQueueResult } from "../motion/exportQueue.js";
 import type { Edl } from "@auto-studio/edl";
 import type { AssemblyInput } from "../core/workflow.js";
 import type { AssistantExecutor } from "../core/assistant.js";
@@ -479,6 +480,7 @@ export async function startBackend(directory: string) {
           "/motion/mep/validate",
           payload,
         ),
+      changeExportQueue: (input: ExportQueueRequest) => request<ExportQueueResult>("/motion/export-queue", input, 60000),
       recordProvenance: (entry: Omit<import("./motionWorkspace.js").ProvenanceLogEntry, "id" | "timestamp">) =>
         request<{ ok: boolean; entry: import("./motionWorkspace.js").ProvenanceLogEntry }>("/motion/provenance", entry),
     },

@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld("autoStudioDesktop", {
   chooseExportDestination: (defaultName) =>
     ipcRenderer.invoke("desktop:choose-export-destination", defaultName),
   renderMp4: (options) => ipcRenderer.invoke("desktop:render-mp4", options),
+  changeBatchExportQueue: (input) => ipcRenderer.invoke("desktop:export-queue", input),
   renderProjectMp4: (target, options) => ipcRenderer.invoke("desktop:render-project-mp4", target, options),
   inspectProjectMp4: (target, options) => ipcRenderer.invoke("desktop:inspect-project-mp4", target, options),
   cancelRender: () => ipcRenderer.invoke("desktop:cancel-render"),

@@ -8,6 +8,7 @@ import {
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
+import { once } from "node:events";
 import path from "node:path";
 import os from "node:os";
 import assert from "node:assert/strict";
@@ -31,7 +32,7 @@ import { verifyMediaFitPackage } from "./verify-media-fit-package.mjs";
 import { verifyPhotoStoryPackage } from "./verify-photo-story-package.mjs";
 import { verifyBeatCutsPackage } from "./verify-beat-cuts-package.mjs";
 import { verifyStyleReferencePackage } from "./verify-style-reference-package.mjs";
-import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
+import { verifyCrossProjectExportPackage, resumeCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
 import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
@@ -62,27 +63,53 @@ assert.match(coverLicense, /MIT License[\s\S]*Endre Simo/);
 const directory = await fs.mkdtemp(
   path.join(os.tmpdir(), "auto-studio-package-"),
 );
-const log = path.join(directory, "application.log");
-const fd = openSync(log, "w");
-const child = spawn(executable, ["--disable-gpu", "--remote-debugging-port=0"], {
-  env: {
-    ...process.env,
-    AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
-    // Compatibility release keeps creation off by default; acceptance enables
-    // it only in this isolated workspace before the subsequent activation.
-    AUTO_STUDIO_EDITOR_TASKS: "1",
-    AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
-    AUTO_STUDIO_VIDEO_LAYERS: "1",
-  },
-  stdio: ["ignore", fd, fd],
-});
-child.on("error", (error) => {
-  launchError = error;
-});
+let log;
+let child;
 let launchError;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const delay = () => new Promise((resolve) => setTimeout(resolve, 200));
-try {
+
+function launch(logName) {
+  log = path.join(directory, logName);
+  launchError = undefined;
+  const fd = openSync(log, "w");
+  try {
+    child = spawn(executable, ["--disable-gpu", "--remote-debugging-port=0"], {
+      env: {
+        ...process.env,
+        AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
+        // Compatibility release keeps creation off by default; acceptance enables
+        // it only in this isolated workspace before the subsequent activation.
+        AUTO_STUDIO_EDITOR_TASKS: "1",
+        AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
+        AUTO_STUDIO_VIDEO_LAYERS: "1",
+      },
+      stdio: ["ignore", fd, fd],
+    });
+    child.on("error", (error) => {
+      launchError = error;
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+async function stopApplication() {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) throw error;
+    }
+  } else {
+    child.kill();
+  }
+  await exited;
+}
+
+async function discoverApplication() {
   let base;
   let token;
   const deadline = Date.now() + 120000;
@@ -147,6 +174,12 @@ try {
     await delay();
   }
   assert(base && token, "Installed application did not start its local service");
+  return { base, token };
+}
+
+try {
+  launch("application.log");
+  let { base, token } = await discoverApplication();
   async function call(route, body) {
     const response = await fetch(base + "/api" + route, {
       method: body === undefined ? "GET" : "POST",
@@ -469,7 +502,7 @@ try {
     motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
     projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg }),
     workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
-    crossProjectExportFixture: await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path }),
+
     motionMonitorFixture,
     projectHomeFixture,
     libraryTabsFixture,
@@ -494,6 +527,13 @@ try {
     scope:
       "Installed process/API and macOS resource seal; not native window interaction, Developer ID or Apple notarization",
   };
+  const exportsBeforeRestart = await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path });
+  await stopApplication();
+  launch("application-restart.log");
+  ({ base, token } = await discoverApplication());
+  result.crossProjectExportFixture = await resumeCrossProjectExportPackage({
+    base, log, ffprobe: ffprobe.path, previous: exportsBeforeRestart,
+  });
   await fs.mkdir(".tools", { recursive: true });
   await fs.writeFile(
     ".tools/desktop-verification.json",
@@ -504,16 +544,5 @@ try {
   console.error(await fs.readFile(log, "utf8"));
   throw error;
 } finally {
-  if (child.pid) {
-    if (process.platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-          stdio: "ignore",
-        });
-      } catch {
-        /* Already exited. */
-      }
-    } else child.kill();
-  }
-  closeSync(fd);
+  await stopApplication();
 }

@@ -76,14 +76,16 @@ type ProvenanceEntry struct {
 // Store owns authoritative atomic persistence, asset metadata, MEP lock/version validation,
 // and provenance logs for the Motion Studio workspace per PRD Section 4.
 type Store struct {
-	mu           sync.RWMutex
-	baseDir      string
-	projectsDir  string
-	indexPath    string
-	timelinePath string
-	assetsPath   string
-	provPath     string
-	voiceScans   map[voiceScanKey]voiceScan
+	mu            sync.RWMutex
+	baseDir       string
+	projectsDir   string
+	indexPath     string
+	timelinePath  string
+	assetsPath    string
+	provPath      string
+	voiceScans    map[voiceScanKey]voiceScan
+	exportQueueMu sync.Mutex
+	runningExport string
 }
 
 func Open(dataDir string) (*Store, error) {

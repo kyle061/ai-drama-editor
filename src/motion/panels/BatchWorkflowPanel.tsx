@@ -1,20 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getDesktopBridge, type RenderProgressPayload } from "../desktopBridge";
+import type { BatchQueueAction, BatchQueueJob } from "../exportQueue";
 import type { VersionTarget } from "../versions";
 import { Modal } from "../../ui/Modal";
-
-export interface BatchQueueJob {
-  id: string;
-  title: string;
-  target: VersionTarget;
-  format: "mp4" | "srt" | "edl";
-  resolution: "720p" | "1080p" | "4k";
-  fps: 24 | 30 | 60;
-  lufsTarget: number;
-  status: "queued" | "running" | "done" | "failed" | "canceled";
-  error?: string;
-  outputPath?: string;
-}
 
 interface ProvenanceRecord {
   id: string;
@@ -39,11 +27,15 @@ export function BatchWorkflowPanel({
   projectId: string;
   lufsTarget: number;
   getSavedTarget: (id: string) => Promise<{ target: VersionTarget; title: string }>;
-  onRunSingleExportJob: (job: BatchQueueJob) => Promise<{ canceled?: boolean; outputPath?: string }>;
+  onRunSingleExportJob: (job: BatchQueueJob) => Promise<void>;
   renderProgress: RenderProgressPayload | null;
 }) {
   const desktop = getDesktopBridge();
-  const [jobs, setJobs] = useState<BatchQueueJob[]>([]);
+  const [downloadJobs, setDownloadJobs] = useState<BatchQueueJob[]>([]);
+  const [mp4Jobs, setMp4Jobs] = useState<BatchQueueJob[]>([]);
+  const jobs = [...mp4Jobs, ...downloadJobs].sort((a, b) => a.queuedAt - b.queuedAt);
+  const queuedJob = jobs.find((job) => job.status === "queued");
+  const running = jobs.some((job) => job.status === "running");
   const [logs, setLogs] = useState<ProvenanceRecord[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -58,6 +50,33 @@ export function BatchWorkflowPanel({
   const [resolution, setResolution] = useState<BatchQueueJob["resolution"]>("1080p");
   const [fps, setFps] = useState<BatchQueueJob["fps"]>(30);
   const active = useRef<string | null>(null);
+  const queueRequest = useRef(0);
+  const queueResponse = useRef(0);
+  const changeQueue = useCallback(async (input: BatchQueueAction) => {
+    if (!desktop) return [];
+    const request = ++queueRequest.current;
+    const saved = await desktop.changeBatchExportQueue(input);
+    if (request > queueResponse.current) {
+      queueResponse.current = request;
+      setMp4Jobs(saved);
+    }
+    return saved;
+  }, [desktop]);
+
+  useEffect(() => {
+    if (!open || !desktop) return;
+    void changeQueue({ action: "list" }).catch(() => setError("无法读取已保存的导出队列。"));
+  }, [open, desktop, changeQueue]);
+
+  useEffect(() => {
+    if (!running || active.current || !desktop) return;
+    const timer = window.setInterval(() => {
+      void changeQueue({ action: "list" }).then((saved) => {
+        if (!saved.some((job) => job.status === "running")) setLogRefresh((value) => value + 1);
+      }).catch(() => setError("无法刷新导出队列。"));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [running, desktop, changeQueue]);
 
   useEffect(() => {
     if (!open) return;
@@ -75,27 +94,45 @@ export function BatchWorkflowPanel({
   }, [open, logRefresh]);
 
   useEffect(() => {
-    if (!enabled || active.current) return;
-    const job = jobs.find((item) => item.status === "queued");
-    if (!job) {
+    if (!enabled || active.current || running) return;
+    if (!queuedJob) {
       setEnabled(false);
       return;
     }
-    active.current = job.id;
-    const update = (patch: Partial<BatchQueueJob>) => setJobs((previous) =>
-      previous.map((item) => item.id === job.id ? { ...item, ...patch } : item));
-    update({ status: "running", error: undefined });
-    const finish = (patch: Partial<BatchQueueJob>) => {
-      active.current = null;
-      update(patch);
-      setLogRefresh((previous) => previous + 1);
+    active.current = queuedJob.id;
+    const updateDownload = (patch: Partial<BatchQueueJob>) => setDownloadJobs((previous) =>
+      previous.map((item) => item.id === queuedJob.id ? { ...item, ...patch } : item));
+    const run = async () => {
+      try {
+        if (queuedJob.format === "mp4") {
+          try {
+            await onRunSingleExportJob(queuedJob);
+          } catch (cause) {
+            const saved = await changeQueue({ action: "list" });
+            const status = saved.find(({ id }) => id === queuedJob.id)?.status;
+            if (status !== "failed" && status !== "done" && status !== "canceled") throw cause;
+            return;
+          }
+          await changeQueue({ action: "list" });
+        } else {
+          updateDownload({ status: "running", error: undefined });
+          try {
+            await onRunSingleExportJob(queuedJob);
+            updateDownload({ status: "done" });
+          } catch (cause) {
+            updateDownload({ status: "failed", error: cause instanceof Error ? cause.message : "导出失败。" });
+          }
+        }
+      } catch (cause) {
+        setEnabled(false);
+        setError(cause instanceof Error ? cause.message : "无法更新导出队列。");
+      } finally {
+        active.current = null;
+        setLogRefresh((previous) => previous + 1);
+      }
     };
-    void onRunSingleExportJob(job).then((result) => {
-      finish({ status: result.canceled ? "canceled" : "done", outputPath: result.outputPath });
-    }).catch((cause: unknown) => {
-      finish({ status: "failed", error: cause instanceof Error ? cause.message : "导出失败。" });
-    });
-  }, [enabled, jobs, onRunSingleExportJob]);
+    void run();
+  }, [enabled, queuedJob, running, onRunSingleExportJob, changeQueue]);
 
   const addJob = async () => {
     if (adding) return;
@@ -104,13 +141,33 @@ export function BatchWorkflowPanel({
     try {
       const { target, title: projectTitle } = await getSavedTarget(selectedProjectId);
       const title = format === "mp4" ? `${projectTitle} · ${resolution} · ${fps} fps` : projectTitle;
-      setJobs((previous) => [...previous, {
-        id: `job_${crypto.randomUUID()}`, title, target, format, resolution, fps, lufsTarget, status: "queued",
-      }]);
+      const settings = { title, target, resolution, fps, lufsTarget };
+      if (format === "mp4") {
+        await changeQueue({ action: "add", ...settings });
+      } else {
+        setDownloadJobs((previous) => [...previous, {
+          id: `job_${crypto.randomUUID()}`, ...settings, format, queuedAt: Date.now(), status: "queued",
+        }]);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法锁定要导出的工程版本。");
     } finally {
       setAdding(false);
+    }
+  };
+
+  const changeJob = async (job: BatchQueueJob, action: "cancel" | "retry") => {
+    setError("");
+    try {
+      if (job.format === "mp4") {
+        await changeQueue({ action, id: job.id });
+      } else {
+        setDownloadJobs((previous) => previous.map((item) => item.id === job.id
+          ? { ...item, status: action === "cancel" ? "canceled" : "queued", error: undefined } : item));
+      }
+      if (action === "retry") setEnabled(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法更新导出任务。");
     }
   };
 
@@ -150,40 +207,39 @@ export function BatchWorkflowPanel({
               </>
             )}
             <button type="button" className="button small" disabled={adding || !selectedProjectId} onClick={() => void addJob()}>加入队列</button>
-            <button type="button" className="button primary small" disabled={enabled || !jobs.some((job) => job.status === "queued")}
-              onClick={() => setEnabled(true)}>启动队列</button>
+            <button type="button" className="button primary small" disabled={enabled || running || !queuedJob}
+              onClick={() => { setError(""); setEnabled(true); }}>启动队列</button>
           </div>
           <ul className="qc-finding-list">
-            {jobs.map((job) => (
-              <li key={job.id} className={`qc-finding ${job.status === "failed" ? "blocker" : job.status === "done" ? "pass" : "warning"}`}>
-                <div className="row between wrap">
-                  <strong>{job.title} · {job.format.toUpperCase()}</strong>
-                  <span>{{
-                    queued: "排队中", running: job.format === "mp4" ? renderProgress?.stage ?? "正在准备导出…" : "正在导出…",
-                    done: "已完成", failed: "失败", canceled: "已取消",
-                  }[job.status]}</span>
-                  {job.status === "queued" && (
-                    <button type="button" className="button subtle small" onClick={() =>
-                      setJobs((previous) => previous.map((item) => item.id === job.id && item.status === "queued"
-                        ? { ...item, status: "canceled" } : item))
-                    }>取消</button>
-                  )}
-                  {job.status === "running" && job.format === "mp4" && renderProgress && desktop?.cancelRender && (
-                    <button type="button" className="button subtle small" onClick={() => void desktop.cancelRender?.()}>取消</button>
-                  )}
-                  {(job.status === "failed" || job.status === "canceled") && (
-                    <button type="button" className="button subtle small" onClick={() => {
-                      setJobs((previous) => previous.map((item) => item.id === job.id ? { ...item, status: "queued", error: undefined } : item));
-                      setEnabled(true);
-                    }}>重试此版本</button>
-                  )}
-                  {job.outputPath && <button type="button" className="button subtle small" onClick={() =>
-                    void desktop?.revealInFolder(job.outputPath!)
-                  }>打开所在位置</button>}
-                </div>
-                {job.error && <p role="alert">{job.error}</p>}
-              </li>
-            ))}
+            {jobs.map((job) => {
+              const status = job.status === "queued" && active.current === job.id ? "running" : job.status;
+              return (
+                <li key={job.id} className={`qc-finding ${status === "failed" ? "blocker" : status === "done" ? "pass" : "warning"}`}>
+                  <div className="row between wrap">
+                    <strong>{job.title} · {job.format.toUpperCase()}</strong>
+                    <span>{{
+                      queued: "排队中", running: job.format === "mp4" ? renderProgress?.stage ?? "正在准备导出…" : "正在导出…",
+                      done: "已完成", failed: "失败", canceled: "已取消",
+                    }[status]}</span>
+                    {status === "queued" && (
+                      <button type="button" className="button subtle small"
+                        onClick={() => void changeJob(job, "cancel")}>取消</button>
+                    )}
+                    {status === "running" && job.format === "mp4" && renderProgress && desktop?.cancelRender && (
+                      <button type="button" className="button subtle small" onClick={() => void desktop.cancelRender?.()}>取消</button>
+                    )}
+                    {(status === "failed" || status === "canceled") && (
+                      <button type="button" className="button subtle small"
+                        onClick={() => void changeJob(job, "retry")}>重试此版本</button>
+                    )}
+                    {job.outputPath && <button type="button" className="button subtle small" onClick={() =>
+                      void desktop?.revealInFolder(job.outputPath!)
+                    }>打开所在位置</button>}
+                  </div>
+                  {job.error && <p role="alert">{job.error}</p>}
+                </li>
+              );
+            })}
           </ul>
         </section>
         <section className="captions-options-box" aria-label={logTitle}>

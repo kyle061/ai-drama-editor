@@ -122,10 +122,11 @@ export async function verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe }, mo
   const savedParent = await motion("exports/timeline?projectId=" + encodeURIComponent(project.id));
   assert.equal(savedParent.tag, parent.tag);
 
+  await motion("projects/switch", { id: fixture.projectId });
   const outputs = [];
   for (const [aspect, width, height] of [["16:9", 1280, 720], ["9:16", 720, 1280]]) {
     const result = await evaluateInstalledWorkbench({ base, log }, ({ target, aspect }) =>
-      window.autoStudioDesktop.renderProjectMp4(target, { aspect, resolution: "720p", queueId: "job_" + crypto.randomUUID() }),
+      window.autoStudioDesktop.renderProjectMp4(target, { aspect, resolution: "720p" }),
     { target: { projectId: fixture.projectId, timelineTag: fixture.tag }, aspect });
     assert(result?.ok && result.quality?.decodable, JSON.stringify(result));
     const probe = JSON.parse(execFileSync(ffprobe, [
@@ -166,6 +167,7 @@ export async function verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe }, mo
     assert(whiteText > 60, `${aspect} ending text was not visible on the last frame (${whiteText} pixels)`);
     outputs.push({ width, height, frames: 240, endingTextOnLastFrame: true });
   }
+  await motion("projects/switch", { id: sourceId });
   assert.equal((await motion("projects")).activeProjectId, sourceId);
   assert.equal((await motion("timeline")).tag, source.tag);
   return { cutFrames, finalText: "穿过山谷", outputs };
