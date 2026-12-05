@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
+
+export async function verifyLibraryTabsPackage(context, source) {
+  const result = await evaluateInstalledWorkbench(context, async (source) => {
+    const until = async (check, description) => {
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const value = await check();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error(description + " · " + [...document.querySelectorAll('[role="alert"]')].map((item) => item.textContent).join(" · "));
+    };
+    const current = async () => (await fetch("/__motion/timeline", { cache: "no-store" })).json();
+    const click = async (find, description) => (await until(find, description)).click();
+    const home = () => document.querySelector(".motion-project-home");
+    const button = (root, name) => [...(root?.querySelectorAll("button") ?? [])]
+      .find((item) => item.textContent.trim() === name && !item.disabled);
+    const pane = () => document.querySelector(".motion-library");
+    const tabs = () => pane()?.querySelector('[role="tablist"][aria-label="素材分类"]');
+    const tab = (name) => click(() => button(tabs(), name), `找不到${name}入口`);
+    const back = () => click(() => document.querySelector('[aria-label="返回项目列表"]'), "找不到项目列表");
+    const input = (element, text) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(element, text);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const drop = async (draggable, lane, at) => {
+      const ruler = await until(() => [...document.querySelectorAll(".pro-ruler > span")].find((item) =>
+        /^00:0[125]$/.test(item.textContent.trim()) && parseFloat(item.style.left) > 0), "没有找到时间刻度");
+      const perSec = parseFloat(ruler.style.left) / Number(ruler.textContent.trim().split(":")[1]);
+      const x = (await until(lane, "找不到拖放轨道")).getBoundingClientRect().left + perSec * at;
+      const dataTransfer = new DataTransfer();
+      draggable.dispatchEvent(new DragEvent("dragstart", { dataTransfer, bubbles: true, cancelable: true }));
+      if (!dataTransfer.types.length) throw new Error("素材未提供拖放数据");
+      await until(lane, "找不到拖放轨道").then((target) => {
+        target.dispatchEvent(new DragEvent("dragover", { clientX: x, dataTransfer, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new DragEvent("drop", { clientX: x, dataTransfer, bubbles: true, cancelable: true }));
+      });
+      draggable.dispatchEvent(new DragEvent("dragend", { dataTransfer, bubbles: true }));
+    };
+    await back();
+    await click(() => button(home(), "新建空白工程"), "无法创建素材验收工程");
+    await until(tabs, "找不到素材分类");
+    const names = [...tabs().querySelectorAll('[role="tab"]')].map((item) => item.textContent.trim());
+    const tools = [...pane().querySelectorAll('[role="tablist"][aria-label="剪辑工具"] [role="tab"]')]
+      .map((item) => item.textContent.trim());
+    const newProject = (await (await fetch("/__motion/projects", { cache: "no-store" })).json()).activeProjectId;
+    if (newProject === source.id) throw new Error("素材操作没有使用独立工程");
+    await click(() => pane()?.querySelector('[aria-label="列表"]'), "缺少素材列表");
+    const search = await until(() => pane()?.querySelector('[aria-label="搜索素材库"]'), "找不到素材搜索");
+    input(search, "首页视频");
+    const media = await until(() => {
+      const cards = [...pane().querySelectorAll(".media-asset-card")];
+      return cards.length === 1 && cards[0].textContent.includes("首页视频.mp4") && cards[0];
+    }, "列表没有按素材名筛选");
+    if (!media.textContent.includes("未使用") || !/\b\d+(?:\.\d+)?s\b/.test(media.textContent)) {
+      throw new Error("列表没有显示素材状态或时长");
+    }
+    await drop(media, () => document.querySelector('[data-ai-target="timeline-media-lane"]'), 0.5);
+    const first = await until(async () => {
+      const saved = await current();
+      return saved.timeline.mediaTrack.length === 1 && saved;
+    }, "筛选后的素材没有拖入时间线");
+    const [video] = first.timeline.mediaTrack;
+    const [voice] = first.timeline.audioTracks;
+    if (Math.abs(video.start - 0.5) > 0.04 || voice?.linkedMediaId !== video.id) throw new Error("视频入轨时间或关联原声错误");
+    await until(() => media.textContent.includes("已使用"), "入轨后素材状态没有更新");
+    await tab("音频");
+    await until(() => pane().textContent.includes("推荐配乐"), "音频缺少配乐入口");
+
+    const overlayLane = () => document.querySelector('.pro-lane[aria-label="画布图层时间线"]');
+    await tab("文本");
+    const text = await until(() => pane().querySelector('[aria-label="添加自由文字图层"]'), "找不到可拖动的文本");
+    await drop(text, overlayLane, 1);
+    await until(async () => (await current()).timeline.canvasOverlays?.length === 1, "没有添加文本图层");
+    await tab("贴纸");
+    const sticker = await until(() => pane().querySelector('[aria-label="添加勾选贴纸"]'), "找不到可拖动的贴纸");
+    await drop(sticker, overlayLane, 2);
+    const overlays = await until(async () => {
+      const saved = await current();
+      return saved.timeline.canvasOverlays?.length === 2 && saved;
+    }, "没有添加贴纸");
+    if (overlays.timeline.canvasOverlays.some((item, index) =>
+      item.type !== ["text", "sticker"][index] || Math.abs(item.start - (index + 1)) > 0.04)) {
+      throw new Error("文本和贴纸没有按拖放位置入轨");
+    }
+    await until(() => document.querySelector(".motion-stage-frame")?.textContent.includes("✓"), "贴纸未在监看画面显示");
+    await tab("音效");
+    const effect = await until(() => [...pane().querySelectorAll(".sound-effect-card")]
+      .find((item) => item.textContent.includes("清脆提示")), "找不到独立音效卡片");
+    await drop(effect, () => document.querySelector('[data-ai-target="timeline-audio-lane"]'), 4);
+    const withSound = await until(async () => {
+      const saved = await current();
+      return saved.timeline.audioTracks.some(({ role }) => role === "sfx") && saved;
+    }, "没有把音效拖入音频轨");
+    const sfx = withSound.timeline.audioTracks.find(({ role }) => role === "sfx");
+    if (Math.abs(sfx.start - 4) > 0.04) throw new Error("音效位置不对");
+    const audio = new Uint8Array(await (await fetch(sfx.src)).arrayBuffer());
+    if (String.fromCharCode(...audio.slice(0, 4)) !== "RIFF") throw new Error("音效素材无法读取");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
+    await until(async () => (await current()).tag === overlays.tag, "撤回音效时没有保留文本和贴纸");
+
+    await tab("贴纸");
+    await click(() => document.querySelector('[aria-label="锁定画布图层轨"]'), "找不到画布锁定");
+    await until(() => pane().querySelector('[aria-label="添加勾选贴纸"]')?.disabled, "锁轨后仍可添加贴纸");
+    await until(async () => (await current()).timeline.lockedTracks?.overlay === true, "锁定没有保存");
+    await back();
+    await click(() => home()?.querySelector(`button.motion-home-recent[title="${CSS.escape(source.title)}"]:not(:disabled)`),
+      "找不到原工程");
+    await until(async () => (await current()).tag === source.tag && !home(), "原工程没有保留");
+    return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, undo: true, lock: true };
+  }, source);
+  assert.deepEqual(result, { names: ["素材", "音频", "音效", "贴纸", "文本"], tools: ["模板", "动效", "字幕"],
+    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, undo: true, lock: true });
+  return result;
+}

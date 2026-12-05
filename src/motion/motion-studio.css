@@ -2508,6 +2508,19 @@
 .motion-studio-app .motion-left-tabs {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+.motion-studio-app .motion-left-tabs.motion-tools-tabs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.motion-library-navigation {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  flex: none;
+  gap: 4px;
+  background: var(--panel);
 }
 .motion-studio-app .motion-left-tabs button { min-width: 0; padding-inline: 2px; }
 .motion-export-preview {

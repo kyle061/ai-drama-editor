@@ -24,6 +24,7 @@ import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant
 import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
 import { verifyMotionMonitorPackage } from "./verify-motion-monitor-package.mjs";
 import { verifyProjectHomePackage } from "./verify-project-home-package.mjs";
+import { verifyLibraryTabsPackage } from "./verify-library-tabs-package.mjs";
 import { verifyDirectorReceiptPackage } from "./verify-director-receipt-package.mjs";
 import { verifyExportDeliveryPackage } from "./verify-export-delivery-package.mjs";
 import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
@@ -239,6 +240,9 @@ try {
     sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
   });
   const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
+  const libraryTabsFixture = await verifyLibraryTabsPackage({ base, log }, {
+    id: activeProjectId, title: coverTimeline.timeline.title, tag: coverTimeline.tag,
+  });
   const directorReceiptFixture = await verifyDirectorReceiptPackage({ base, log, call, source: {
     id: activeProjectId, tag: coverTimeline.tag, url: restored.linked[0].url, title: coverTimeline.timeline.title,
   } });
@@ -460,6 +464,7 @@ try {
     crossProjectExportFixture: await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path }),
     motionMonitorFixture,
     projectHomeFixture,
+    libraryTabsFixture,
     directorReceiptFixture,
     exportDeliveryFixture,
     clips: project.clips.length,

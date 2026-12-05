@@ -76,6 +76,7 @@ const LIBRARY_FILTERS = [
 export const MEDIA_LIBRARY_DRAG = {
   media: "application/x-clipforge-visual-asset",
   audio: "application/x-clipforge-audio-asset",
+  overlay: "application/x-clipforge-overlay-preset",
 };
 
 function formatBytes(n: number): string {

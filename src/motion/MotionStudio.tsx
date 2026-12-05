@@ -56,6 +56,7 @@ import {
 import { containedAreaFraction, prepareMotionExport, type ExportFormat } from "./exportSettings";
 import type { CoverStyle } from "./coverDesign";
 import { CoverDesigner } from "./panels/CoverDesigner";
+import { CANVAS_LIBRARY, CanvasLibraryPanel, type CanvasLibraryItem } from "./panels/CanvasLibraryPanel";
 import {
   MIN_CLIP_DURATION_SEC,
   autoAlignTimeline,
@@ -195,6 +196,12 @@ const BatchWorkflowPanel = lazy(() => import("./panels/BatchWorkflowPanel").then
 
 const PROJECTS_STORAGE_KEY = "ai-motion-studio:projects-v1";
 const PREFS_STORAGE_KEY = "ai-motion-studio:prefs-v1";
+const LIBRARY_TABS = [
+  { name: "素材分类", entries: [["media", "素材"], ["music", "音频"], ["sfx", "音效"], ["stickers", "贴纸"], ["text", "文本"]] },
+  { name: "剪辑工具", entries: [["templates", "模板"], ["components", "动效"], ["transcript", "字幕"]] },
+] as const;
+
+type LibraryTab = typeof LIBRARY_TABS[number]["entries"][number][0];
 
 const COMPONENT_CATALOG: Array<{
   type: MotionComponentType;
@@ -280,9 +287,7 @@ export function MotionStudio() {
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
   const [muted, setMuted] = useState(false);
-  const [leftTab, setLeftTab] = useState<
-    "media" | "templates" | "components" | "transcript" | "music"
-  >("media");
+  const [leftTab, setLeftTab] = useState<LibraryTab>("media");
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
   const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
@@ -322,7 +327,6 @@ export function MotionStudio() {
   const [revision, setRevision] = useState(1);
   const [mepReceipts, setMepReceipts] = useState<MepAuditReceipt[]>([]);
   const [previewAudioId, setPreviewAudioId] = useState("");
-  const [audioLibraryTab, setAudioLibraryTab] = useState<"music" | "sfx">("music");
   const [musicMood, setMusicMood] = useState<BgmPreset["category"] | "">("");
   const [onlineMusicQuery, setOnlineMusicQuery] = useState("electronic tech");
   const [onlineMusicLoading, setOnlineMusicLoading] = useState(false);
@@ -401,11 +405,18 @@ export function MotionStudio() {
   );
 
   useEffect(() => {
-    if (leftTab !== "music" || playing) {
+    if ((leftTab !== "music" && leftTab !== "sfx") || playing) {
       stopAudioPreview();
       setPreviewAudioId("");
     }
   }, [leftTab, playing, stopAudioPreview]);
+  const selectLibraryTab = (tab: LibraryTab) => {
+    if (tab !== leftTab) {
+      stopAudioPreview();
+      setPreviewAudioId("");
+      setLeftTab(tab);
+    }
+  };
 
   const handleApplyBgmPreset = (preset: BgmPreset) => {
     stopAudioPreview();
@@ -2069,7 +2080,7 @@ export function MotionStudio() {
   );
 
   const handleAddCanvasOverlay = useCallback(
-    (type: CanvasOverlay["type"]) => {
+    (type: CanvasOverlay["type"], preset?: CanvasLibraryItem, dropTime?: number) => {
       const current = timelineRef.current;
       if (!current || current.lockedTracks?.overlay) return;
       const image = type === "image" ? mediaAssets.find((asset) => asset.kind === "image" && !asset.missing) : undefined;
@@ -2078,40 +2089,40 @@ export function MotionStudio() {
         setLeftTab("media");
         return;
       }
-      const start = Math.round(Math.max(0, currentTimeRef.current) * current.fps) / current.fps;
+      const start = Math.round(Math.max(0, dropTime ?? currentTimeRef.current) * current.fps) / current.fps;
       const end = Math.max(start + 0.5, Math.min(current.durationSec, start + 3.5));
       const ov: CanvasOverlay = {
         id: "ov_" + crypto.randomUUID(),
         type,
-        label:
+        label: preset?.label ?? (
           type === "customCode"
             ? "自定义函数动效层"
             : type === "image"
               ? "自由图片图层"
               : type === "sticker"
                 ? "贴纸角标"
-                : "自由文字图层",
+                : "自由文字图层"),
         start,
         end,
         x: 50,
-        y: type === "sticker" ? 16 : 24,
+        y: preset?.y ?? (type === "sticker" ? 16 : 24),
         scale: 1,
         animation: type === "sticker" ? "loop" : "entrance",
-        text:
+        text: preset?.text ?? (
           type === "customCode"
             ? "frame(t) 代码动效"
             : type === "image"
               ? "图片叠加"
               : type === "sticker"
                 ? "✨ 重点标注"
-                : "双击文字修改 · 拖动定位",
+                : "双击文字修改 · 拖动定位"),
         color: "#ffffff",
-        bgColor:
+        bgColor: preset?.bgColor ?? (
           type === "image"
             ? "rgba(0, 0, 0, 0.16)"
             : type === "sticker"
               ? "rgba(255, 159, 10, 0.34)"
-              : "rgba(10, 132, 255, 0.28)",
+              : "rgba(10, 132, 255, 0.28)"),
         ...(image ? { imageSrc: image.src, widthPx: 260 } : {}),
         ...(type === "customCode" ? { code: DEFAULT_CUSTOM_MOTION_CODE } : {}),
       };
@@ -2123,7 +2134,13 @@ export function MotionStudio() {
         },
         `新增${ov.label}`, true,
       );
-      if (added) setSelectedId(ov.id);
+      if (added) {
+        setSelectedId(ov.id);
+        if (preset) {
+          setPlaying(false);
+          setCurrentTime(start);
+        }
+      }
     },
     [commitTimelineUpdater, mediaAssets],
   );
@@ -3443,52 +3460,16 @@ export function MotionStudio() {
           <div className="editor-grid">
             {/* Left Sidebar: 6 Motion Components + Transcript Rough Cut + Global Config */}
             <aside className="library motion-library" aria-label="素材与工具">
-              <div className="segments motion-left-tabs apple-segmented" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "media"}
-                  className={leftTab === "media" ? "active" : ""}
-                  onClick={() => setLeftTab("media")}
-                >
-                  素材
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "templates"}
-                  className={leftTab === "templates" ? "active" : ""}
-                  onClick={() => setLeftTab("templates")}
-                >
-                  模板
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "components"}
-                  className={leftTab === "components" ? "active" : ""}
-                  onClick={() => setLeftTab("components")}
-                >
-                  动效
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "transcript"}
-                  className={leftTab === "transcript" ? "active" : ""}
-                  onClick={() => setLeftTab("transcript")}
-                >
-                  字幕
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={leftTab === "music"}
-                  className={leftTab === "music" ? "active" : ""}
-                  onClick={() => setLeftTab("music")}
-                >
-                  音频
-                </button>
+              <div className="motion-library-navigation">
+                {LIBRARY_TABS.map(({ name, entries }, index) => (
+                  <div key={name} className={`segments motion-left-tabs apple-segmented ${index ? "motion-tools-tabs" : ""}`}
+                    role="tablist" aria-label={name}>
+                    {entries.map(([tab, label]) => (
+                      <button type="button" key={tab} role="tab" aria-selected={leftTab === tab}
+                        className={leftTab === tab ? "active" : ""} onClick={() => selectLibraryTab(tab)}>{label}</button>
+                    ))}
+                  </div>
+                ))}
               </div>
               {leftTab === "media" ? (
                 <MediaLibraryPanel
@@ -3624,6 +3605,10 @@ export function MotionStudio() {
                     )}
                   </div>
                 </>
+              ) : leftTab === "stickers" || leftTab === "text" ? (
+                <CanvasLibraryPanel type={leftTab === "stickers" ? "sticker" : "text"}
+                  locked={timeline.lockedTracks?.overlay === true}
+                  onAdd={(preset) => handleAddCanvasOverlay(preset.type, preset)} />
               ) : leftTab === "transcript" ? (
                 <CaptionsPanel
                   key={activeDiskProjectId}
@@ -3660,11 +3645,7 @@ export function MotionStudio() {
                 />
               ) : (
                 <div className="motion-bgm-panel">
-                  <div className="asset-filter-group" role="group" aria-label="声音素材">
-                    <button type="button" aria-pressed={audioLibraryTab === "music"} onClick={() => { stopAudioPreview(); setPreviewAudioId(""); setAudioLibraryTab("music"); }}>配乐</button>
-                    <button type="button" aria-pressed={audioLibraryTab === "sfx"} onClick={() => { stopAudioPreview(); setPreviewAudioId(""); setAudioLibraryTab("sfx"); }}>音效</button>
-                  </div>
-                  {audioLibraryTab === "sfx" ? (
+                  {leftTab === "sfx" ? (
                     <div className="motion-bgm-list">
                       {SfxNameSchema.options.map((name) => {
                         const preset = SFX_LIBRARY[name];
@@ -3987,7 +3968,7 @@ export function MotionStudio() {
                     </div>
                   )}
 
-                  {audioLibraryTab === "music" && <>
+                  {leftTab === "music" && <>
                   <div className="motion-bgm-online">
                     <div className="row between">
                       <strong>🌐 在线免版权搜歌 (CC0 / 无版权)</strong>
@@ -4532,6 +4513,11 @@ export function MotionStudio() {
             onSplitMediaAt={handleSplitMediaAt}
             onDeleteMedia={handleDeleteMedia}
             onDropLibraryAsset={(id, start, track) => {
+              if (track === "overlay") {
+                const preset = CANVAS_LIBRARY.find((item) => item.id === id);
+                if (preset) handleAddCanvasOverlay(preset.type, preset, start);
+                return;
+              }
               const effect = SfxNameSchema.safeParse(id.startsWith("sfx:") ? id.slice(4) : null);
               if (track === "audio" && effect.success) {
                 handleAddSoundEffect(effect.data, start);
@@ -4542,6 +4528,7 @@ export function MotionStudio() {
                 handleAddMediaAssetToTimeline(asset, start);
               }
             }}
+            showOverlayLane={leftTab === "stickers" || leftTab === "text"}
             onEditOverlay={handleEditCanvasOverlay}
             onEditClipGain={handleEditClipGain}
             onPackClips={handlePackClips}

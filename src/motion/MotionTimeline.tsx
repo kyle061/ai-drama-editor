@@ -56,7 +56,7 @@ const formatSec = (s: number) => {
 };
 
 type EditableTrack = "motion" | "media" | "overlay";
-type LibraryTrack = "media" | "audio";
+type LibraryTrack = keyof typeof MEDIA_LIBRARY_DRAG;
 type OverlayRange = Pick<CanvasOverlay, "id" | "start" | "end">;
 
 function canSplitAt(clip: { start: number; end: number }, atSec: number) {
@@ -87,6 +87,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onSplitMediaAt,
   onDeleteMedia,
   onDropLibraryAsset,
+  showOverlayLane = false,
   onEditOverlay,
   onEditClipGain,
   onPackClips,
@@ -148,6 +149,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
+  showOverlayLane?: boolean;
   onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
   onEditClipGain: EditClipGain;
   onPackClips?: () => void;
@@ -181,7 +183,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     laneIndex?: number;
   } | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
-  const [libraryDrop, setLibraryDrop] = useState<{ track: LibraryTrack; sec: number } | null>(null);
+  const [libraryDrop, setLibraryDrop] = useState<{ track: LibraryTrack; sec: number; laneIndex?: number } | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
     track: EditableTrack;
@@ -233,21 +235,23 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const libraryDropTime = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const raw = Math.max(0, (event.clientX - rect.left) / pps);
-    const clips = track === "media" ? timeline.mediaTrack : [...timeline.mediaTrack, ...timeline.audioTracks];
+    const linked = track === "audio" ? timeline.audioTracks : track === "overlay" ? timeline.canvasOverlays ?? [] : [];
+    const clips = [...timeline.mediaTrack, ...linked];
     const anchors = [0, currentTimeSec, ...clips.flatMap(({ start, end }) => [start, end])];
     const nearest = anchors.reduce((best, sec) => Math.abs(sec - raw) < Math.abs(best - raw) ? sec : best);
     const aligned = snap && Math.abs(nearest - raw) * pps <= 12 ? nearest : Math.round(raw * timeline.fps) / timeline.fps;
     return Number(aligned.toFixed(3));
   };
 
-  const acceptLibraryDrag = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+  const acceptLibraryDrag = (event: DragEvent<HTMLDivElement>, track: LibraryTrack, laneIndex?: number) => {
     if (!event.dataTransfer.types.includes(MEDIA_LIBRARY_DRAG[track])) return false;
     event.preventDefault();
     const canDrop = !timeline.lockedTracks?.[track] && tool === "select";
     event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
     if (canDrop) {
       const sec = libraryDropTime(event, track);
-      setLibraryDrop((prev) => prev?.track === track && prev.sec === sec ? prev : { track, sec });
+      setLibraryDrop((prev) => prev?.track === track && prev.sec === sec && prev.laneIndex === laneIndex
+        ? prev : { track, sec, laneIndex });
     } else {
       setLibraryDrop(null);
     }
@@ -271,7 +275,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     }
   };
 
-  const libraryDropMarker = (track: LibraryTrack) => libraryDrop?.track === track ? (
+  const libraryDropMarker = (track: LibraryTrack, laneIndex?: number) =>
+    libraryDrop?.track === track && libraryDrop.laneIndex === laneIndex ? (
     <div className="drop-line" style={{ left: libraryDrop.sec * pps }} aria-hidden="true" />
   ) : null;
 
@@ -311,7 +316,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const packedOverlays = useMemo(() => packTimelineLanes(overlays ?? []), [overlays]);
   const audioLanes = useMemo(() => packTimelineLanes(timeline.audioTracks), [timeline.audioTracks]);
   const audioHeight = `calc(${Math.max(1, audioLanes.length)} * var(--audio-lane))`;
-  const overlayLanes = packedOverlays.length ? packedOverlays : overlayLocked ? [[]] : [];
+  const overlayLanes = packedOverlays.length ? packedOverlays : overlayLocked || showOverlayLane ? [[]] : [];
   const canSplit =
     Boolean(editableClip && canSplitAt(editableClip, currentTimeSec)) ||
     Boolean(
@@ -996,6 +1001,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   onSeek(Math.max(0, (event.clientX - rect.left) / pps));
                 }}
                 onDragOver={(event) => {
+                  if (acceptLibraryDrag(event, "overlay", index)) return;
                   if (!draggedOverlay.current || overlayLocked || tool !== "select") return;
                   event.preventDefault();
                   const sec = overlayDropStart(event);
@@ -1004,9 +1010,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 }}
                 onDragLeave={(event) => {
                   if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  leaveLibraryTrack(event);
                   setDropState((previous) => previous?.track === "overlay" ? null : previous);
                 }}
                 onDrop={(event) => {
+                  if (dropLibraryAsset(event, "overlay")) return;
                   if (!draggedOverlay.current) return;
                   event.preventDefault();
                   if (!overlayLocked) onEditOverlay(draggedOverlay.current, { type: "move", start: overlayDropStart(event) });
@@ -1086,6 +1094,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                     </div>
                   );
                 })}
+                {libraryDropMarker("overlay", index)}
                 {dropState?.track === "overlay" && dropState.laneIndex === index && draggedOverlay.current && (
                   <div
                     className="motion-drop-ghost"
