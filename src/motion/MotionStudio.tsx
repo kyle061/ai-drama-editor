@@ -2304,7 +2304,19 @@ export function MotionStudio() {
 
   const handleSwitchDiskProject = useCallback((id: string) => openDiskProject({ id }), [openDiskProject]);
 
+  const readBatchExportTimeline = async (projectId: string, timelineTag?: string) =>
+    readVersionResponse(await fetch("/__motion/exports/timeline?projectId=" + encodeURIComponent(projectId), {
+      cache: "no-store", headers: timelineTag ? { "If-Match": timelineTag } : {},
+    }), SavedVersionTimelineSchema, "无法读取已保存的工程。");
+
+  const getBatchExportTarget = async (projectId: string) => {
+    const active = projectId === activeDiskProjectId ? await getSavedTimelineTarget() : undefined;
+    const saved = await readBatchExportTimeline(projectId, active?.timelineTag);
+    return { target: { projectId, timelineTag: saved.tag }, title: saved.timeline.title };
+  };
+
   const handleRunBatchExportJob = async (job: BatchQueueJob) => {
+    if (job.target.projectId === activeDiskProjectId) await getSavedTimelineTarget();
     if (job.format === "mp4") {
       if (!desktop?.renderProjectMp4) throw new Error("请在 ClipForge 桌面版导出 MP4。");
       if (rendering || autoExportPending.current) throw new Error("请等待当前渲染结束。");
@@ -2313,7 +2325,7 @@ export function MotionStudio() {
       setRenderProgress(null);
       try {
         const result = await desktop.renderProjectMp4(job.target, {
-          resolution: job.resolution, fps: job.fps, lufsTarget: exportLufsTarget, queueId: job.id,
+          resolution: job.resolution, fps: job.fps, lufsTarget: job.lufsTarget, queueId: job.id,
         });
         if (result.canceled) return { canceled: true };
         if (!result.ok) throw new Error("MP4 导出失败。");
@@ -2329,12 +2341,7 @@ export function MotionStudio() {
         setRenderProgress(null);
       }
     }
-    const target = await getSavedTimelineTarget();
-    if (target.projectId !== job.target.projectId || target.timelineTag !== job.target.timelineTag) {
-      throw new Error("工程已更新，请把当前版本加入队列。");
-    }
-    const current = timelineRef.current;
-    if (!current) throw new Error("当前没有已保存的工程。");
+    const { timeline: current } = await readBatchExportTimeline(job.target.projectId, job.target.timelineTag);
     const name = current.title.replace(/[^\p{L}\p{N}_-]+/gu, "_") || "ClipForge";
     if (job.format === "srt") {
       downloadTextArtifact(exportSrtFromTimeline(current), `${name}.srt`);
@@ -5163,9 +5170,10 @@ export function MotionStudio() {
           <BatchWorkflowPanel
             open={showBatchModal}
             onClose={() => setShowBatchModal(false)}
-            projectTitle={timeline.title}
+            projects={diskProjects}
             projectId={activeDiskProjectId}
-            getSavedTarget={getSavedTimelineTarget}
+            lufsTarget={exportLufsTarget}
+            getSavedTarget={getBatchExportTarget}
             onRunSingleExportJob={handleRunBatchExportJob}
             renderProgress={renderProgress}
           />

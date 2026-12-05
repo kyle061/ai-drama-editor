@@ -10,6 +10,7 @@ export interface BatchQueueJob {
   format: "mp4" | "srt" | "edl";
   resolution: "720p" | "1080p" | "4k";
   fps: 24 | 30 | 60;
+  lufsTarget: number;
   status: "queued" | "running" | "done" | "failed" | "canceled";
   error?: string;
   outputPath?: string;
@@ -30,13 +31,14 @@ interface ProvenanceRecord {
 }
 
 export function BatchWorkflowPanel({
-  open, onClose, projectTitle, projectId, getSavedTarget, onRunSingleExportJob, renderProgress,
+  open, onClose, projects, projectId, lufsTarget, getSavedTarget, onRunSingleExportJob, renderProgress,
 }: {
   open: boolean;
   onClose: () => void;
-  projectTitle: string;
+  projects: ReadonlyArray<{ id: string; title: string }>;
   projectId: string;
-  getSavedTarget: () => Promise<VersionTarget>;
+  lufsTarget: number;
+  getSavedTarget: (id: string) => Promise<{ target: VersionTarget; title: string }>;
   onRunSingleExportJob: (job: BatchQueueJob) => Promise<{ canceled?: boolean; outputPath?: string }>;
   renderProgress: RenderProgressPayload | null;
 }) {
@@ -45,6 +47,11 @@ export function BatchWorkflowPanel({
   const [logs, setLogs] = useState<ProvenanceRecord[]>([]);
   const [enabled, setEnabled] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [projectSelection, setProjectSelection] = useState("");
+  const selectedProject = projects.find((project) => project.id === projectSelection);
+  const selectedProjectId = selectedProject?.id ?? projectId;
+  const logTitle = selectedProject && selectedProject.id !== projectId
+    ? `${selectedProject.title} · 制作记录` : "当前工程制作记录";
   const [error, setError] = useState("");
   const [logRefresh, setLogRefresh] = useState(0);
   const [format, setFormat] = useState<BatchQueueJob["format"]>(desktop ? "mp4" : "srt");
@@ -95,10 +102,10 @@ export function BatchWorkflowPanel({
     setAdding(true);
     setError("");
     try {
-      const target = await getSavedTarget();
+      const { target, title: projectTitle } = await getSavedTarget(selectedProjectId);
       const title = format === "mp4" ? `${projectTitle} · ${resolution} · ${fps} fps` : projectTitle;
       setJobs((previous) => [...previous, {
-        id: `job_${crypto.randomUUID()}`, title, target, format, resolution, fps, status: "queued",
+        id: `job_${crypto.randomUUID()}`, title, target, format, resolution, fps, lufsTarget, status: "queued",
       }]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法锁定要导出的工程版本。");
@@ -114,6 +121,12 @@ export function BatchWorkflowPanel({
         {error && <p role="alert" className="warning">{error}</p>}
         <section className="captions-options-box" aria-label="导出队列">
           <div className="row wrap" style={{ gap: 8 }}>
+            <select className="apple-select small" aria-label="要导出的工程" value={selectedProjectId}
+              onChange={(event) => setProjectSelection(event.target.value)}>
+              {projects.map((project) => (
+                <option key={project.id} value={project.id}>{project.title}{project.id === projectId ? "（当前）" : ""}</option>
+              ))}
+            </select>
             <select className="apple-select small" aria-label="批量导出格式" value={format}
               onChange={(event) => setFormat(event.target.value as BatchQueueJob["format"])}>
               {desktop && <option value="mp4">MP4 成片</option>}
@@ -136,7 +149,7 @@ export function BatchWorkflowPanel({
                 </select>
               </>
             )}
-            <button type="button" className="button small" disabled={adding} onClick={() => void addJob()}>加入队列</button>
+            <button type="button" className="button small" disabled={adding || !selectedProjectId} onClick={() => void addJob()}>加入队列</button>
             <button type="button" className="button primary small" disabled={enabled || !jobs.some((job) => job.status === "queued")}
               onClick={() => setEnabled(true)}>启动队列</button>
           </div>
@@ -173,13 +186,13 @@ export function BatchWorkflowPanel({
             ))}
           </ul>
         </section>
-        <section className="captions-options-box" aria-label="当前工程制作记录">
+        <section className="captions-options-box" aria-label={logTitle}>
           <div className="row between">
-            <strong>当前工程制作记录</strong>
+            <strong>{logTitle}</strong>
             <button type="button" className="button subtle small" onClick={() => setLogRefresh((value) => value + 1)}>刷新</button>
           </div>
           <ul className="qc-finding-list" style={{ maxHeight: 260, overflowY: "auto" }}>
-            {logs.filter((log) => log.projectId === projectId).map((log) => (
+            {logs.filter((log) => log.projectId === selectedProjectId).map((log) => (
               <li key={log.id} className={`qc-finding ${log.meta?.state === "failed" ? "blocker" : "pass"}`}>
                 <div className="row between wrap">
                   <span>{log.summary}</span>

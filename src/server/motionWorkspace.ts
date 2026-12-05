@@ -3203,10 +3203,29 @@ export class MotionWorkspaceService {
     return { timeline: JSON.parse(raw), mtimeMs: stat.mtimeMs, tag: motionTimelineTag(raw) };
   }
 
-  async readVisualRenderTimeline(target?: VersionTarget, mode: "visual" | "audio" = "visual"): Promise<MotionTimeline> {
+  private async readSavedExportProject(projectId: string, expectedTag?: string) {
+    const index = await this.readProjectsIndex();
+    if (!index.projects.some((project) => project.id === projectId)) {
+      throw new AppError("not_found", "无法找到要导出的工程。");
+    }
+    const file = projectId === index.activeProjectId ? this.timelinePath
+      : path.join(this.projectsDir, projectId, "timeline.json");
+    const raw = await fsp.readFile(file, "utf8");
+    const tag = motionTimelineTag(raw);
+    if (expectedTag && expectedTag !== tag) {
+      throw new AppError("preview_conflict", "工程已更新，请把当前版本加入队列。");
+    }
+    return { projectId, tag, timeline: TimelineSchema.parse(JSON.parse(raw)) };
+  }
+
+  async readVisualRenderTimeline(
+    target?: VersionTarget, mode: "visual" | "audio" = "visual", queued = false,
+  ): Promise<MotionTimeline> {
     const read = async () => {
-      const saved = await this.readTimeline();
-      if (target && (target.timelineTag !== saved.tag || target.projectId !== (await this.readProjectsIndex()).activeProjectId)) {
+      const saved = target && queued ? await this.readSavedExportProject(target.projectId, target.timelineTag)
+        : await this.readTimeline();
+      if (target && !queued && (target.timelineTag !== saved.tag ||
+          target.projectId !== (await this.readProjectsIndex()).activeProjectId)) {
         throw new Error("工程已更新，请对当前版本重新下达指令。");
       }
       const parsed = TimelineSchema.parse(saved.timeline);
@@ -4194,6 +4213,15 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/projects" && req.method === "GET") {
       json(await this.listProjects());
+      return true;
+    }
+
+    if (url.pathname === "/__motion/exports/timeline" && req.method === "GET") {
+      const projectId = VersionIdSchema.parse(url.searchParams.get("projectId"));
+      const expected = req.headers["if-match"];
+      const target = expected === undefined ? undefined : VersionTargetSchema.parse({ projectId, timelineTag: expected });
+      res.setHeader("Cache-Control", "no-store");
+      json(await this.enqueueWrite(() => this.readSavedExportProject(projectId, target?.timelineTag)));
       return true;
     }
 

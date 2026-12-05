@@ -749,14 +749,14 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
   return result;
 }
 
-async function readPinnedRenderTarget(target, mode = "visual") {
+async function readPinnedRenderTarget(target, mode = "visual", queued = false) {
   const workspace = service?.motionWorkspace;
   if (!workspace) throw new Error("桌面引擎尚未就绪");
   if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
       typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
     throw new Error("工程版本无效。");
   }
-  const timeline = await workspace.readVisualRenderTimeline(target, mode);
+  const timeline = await workspace.readVisualRenderTimeline(target, mode, queued);
   if (mode === "visual" && !timeline.mediaTrack.length &&
       (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
     throw new Error("工程没有可渲染的画面。");
@@ -876,8 +876,8 @@ function registerDesktopIpc() {
       }, target.projectId);
     };
     try {
-      const { workspace, timeline } = await readPinnedRenderTarget(target);
-      const report = await workspace.runQc(timeline, { deepMediaScan: false });
+      const { workspace, timeline } = await readPinnedRenderTarget(target, "visual", queueId !== undefined);
+      const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: queueId !== undefined });
       const blocker = report.findings.find(({ severity }) => severity === "blocker");
       if (blocker) throw new Error(blocker.detail);
       const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
