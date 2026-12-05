@@ -101,6 +101,7 @@ import {
   type VersionTarget,
 } from "./versions";
 import { MotionTimelineBar } from "./MotionTimeline";
+import type { EditClipGain } from "./TimelineAudioClip";
 import { assertAudioEditAllowed, AudioTrackLockedError, createVideoOriginalAudio } from "./linkedAudio";
 import { Modal } from "../ui/Modal";
 import { copyText } from "./clipboard";
@@ -1235,6 +1236,21 @@ export function MotionStudio() {
     },
     [commitTimelineUpdater],
   );
+
+  const handleEditClipGain = useCallback<EditClipGain>((original, points) => {
+    commitTimelineUpdater((latest) => {
+      if (latest.lockedTracks?.audio) return null;
+      const clip = latest.audioTracks.find(({ id }) => id === original.id);
+      if (!clip || clip.src !== original.src || clip.start !== original.start || clip.end !== original.end ||
+          clip.sourceStart !== original.sourceStart || clip.gainPoints !== original.gainPoints ||
+          JSON.stringify(points) === JSON.stringify(clip.gainPoints ?? [])) return null;
+      return {
+        ...latest,
+        audioTracks: latest.audioTracks.map((item) =>
+          item === clip ? { ...clip, gainPoints: points.length ? points : undefined } : item),
+      };
+    }, "调整音量点", true);
+  }, [commitTimelineUpdater]);
 
   const handleUndo = useCallback(() => {
     const current = timelineRef.current;
@@ -4328,6 +4344,7 @@ export function MotionStudio() {
               }
             }}
             onEditOverlay={handleEditCanvasOverlay}
+            onEditClipGain={handleEditClipGain}
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}
             onSnapToBeats={() => void handleSnapToBeats()}

@@ -942,6 +942,7 @@ export async function startServer(
     masterMotionExport: backend.motion.masterExport,
     inspectMotionExport: backend.motion.inspectExport,
     prepareMotionMixFilter: backend.motion.prepareMixFilter,
+    prepareMotionClipGainFilters: backend.motion.prepareClipGainFilters,
   };
 }
 

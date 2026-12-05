@@ -92,6 +92,25 @@ func (s *Store) ChangeClipSpeed(ctx context.Context, input ClipSpeedRequest) (Cl
 			if track.field == "audioTracks" && a < end && b > start {
 				if textField(row, "linkedMediaId") == input.ClipID ||
 					(isLegacyOriginalAudio(row, input.ClipID) && textField(row, "src") == url && a == start && b == end) {
+					if row["gainPoints"] != nil {
+						var points []editor.ClipGainPoint
+						gainIn := sourceIn
+						if row["sourceStart"] != nil {
+							var err error
+							gainIn, err = introNumber(row, "sourceStart")
+							if err != nil || gainIn != sourceIn {
+								return ClipEditResult{}, errors.New("原声音量点与视频源入点不一致")
+							}
+						}
+						if json.Unmarshal(row["gainPoints"], &points) != nil {
+							return ClipEditResult{}, errors.New("原声音量点无法读取")
+						}
+						remapped, err := editor.RetimeClipGain(editor.ClipGainInput{SourceStart: gainIn, GainPoints: points}, end-start, factor)
+						if err != nil {
+							return ClipEditResult{}, err
+						}
+						row["gainPoints"], _ = json.Marshal(remapped)
+					}
 					linked = append(linked, row)
 					for _, field := range []string{"fadeInSec", "fadeOutSec"} {
 						if fade, err := introNumber(row, field); err == nil {

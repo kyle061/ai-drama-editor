@@ -91,7 +91,7 @@ func (s *Store) measureAudioBalanceTrack(ctx context.Context, track AudioBalance
 			return empty, errors.New("音轨素材已变化")
 		}
 	}
-	levels, err := editor.MeasureMotionTrackLevels(ctx, file, track.SourceStart, track.Duration, track.Volume)
+	levels, err := editor.MeasureMotionTrackLevels(ctx, file, track.ClipGainInput, track.Duration, track.Volume)
 	if err != nil {
 		return empty, err
 	}

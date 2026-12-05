@@ -1,3 +1,4 @@
+import { clipGainAt } from "./clipGain";
 import { duckingGain, type DuckingPlan } from "./audioDucking";
 import type { AudioClip, SfxName } from "./schema";
 
@@ -173,7 +174,8 @@ export class MotionAudioEngine {
       const fadeOutSec = track.fadeOutSec || defaultFadeOut;
       const fadeOut = fadeOutSec > 0 && length > fadeOutSec ? Math.min(1, localRemain / fadeOutSec) : 1;
       el.muted = muted || Boolean(track.muted);
-      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut * mixGain));
+      const gain = clipGainAt(track.gainPoints, (track.sourceStart ?? 0) + localElapsed);
+      el.volume = Math.min(1, Math.max(0, baseVol * gain * duckFactor * fadeIn * fadeOut * mixGain));
       el.playbackRate = rate;
 
       const inRange =

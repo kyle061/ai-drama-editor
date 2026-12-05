@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { applyCanvasOverlayEdit, canvasOverlayLanes } from "../src/motion/canvasOverlayActions";
+import { applyCanvasOverlayEdit } from "../src/motion/canvasOverlayActions";
+import { packTimelineLanes } from "../src/motion/timelineLanes";
 import { TimelineSchema, validateTimeline } from "../src/motion/schema";
 import { closeGapInTimeline, computeTimelineDurationSec } from "../src/motion/timelineActions";
 import { canvasOverlayClock } from "../src/shared/canvasOverlayClock";
@@ -42,7 +43,7 @@ test("crop and split expose the original animation clock at the corresponding fr
 test("moves layered clips independently and guards stale ranges and track locks", () => {
   const timeline = fixture();
   const [clip, image] = timeline.canvasOverlays!;
-  const lanes = canvasOverlayLanes([clip, image]);
+  const lanes = packTimelineLanes([clip, image]);
   expect(lanes.map((lane) => lane.map(({ id }) => id))).toEqual([["code"], ["image"]]);
   const move = applyCanvasOverlayEdit(timeline, clip, { type: "move", start: 1.23 })!;
   const moved = move.timeline.canvasOverlays![0];

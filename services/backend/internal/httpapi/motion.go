@@ -375,6 +375,26 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, rows)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/audio/clip-gain-filters", protect(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Clips []editor.ClipGainInput `json:"clips"`
+		}
+		if err := decode(w, r, &body); err != nil {
+			write(w, 422, map[string]string{"error": "音量曲线请求无效"})
+			return
+		}
+		filters := make([]string, len(body.Clips))
+		for i, clip := range body.Clips {
+			filter, err := editor.ClipGainFilter(clip)
+			if err != nil {
+				write(w, 422, map[string]string{"error": err.Error()})
+				return
+			}
+			filters[i] = filter
+		}
+		write(w, 200, map[string][]string{"filters": filters})
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/audio/mix-filter", protect(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Ranges []editor.MixGainRange `json:"ranges"`

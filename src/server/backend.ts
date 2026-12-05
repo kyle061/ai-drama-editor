@@ -439,6 +439,8 @@ export async function startBackend(directory: string) {
         request<{ ok: true }>("/motion/highlights/verify", { sourceHashes }, 105000),
       prepareDucking: (voices: import("../motion/audioDucking.js").DuckingVoice[], signal?: AbortSignal) =>
         request<import("../motion/audioDucking.js").DuckingPlan>("/motion/audio/ducking", { voices }, 105000, signal),
+      prepareClipGainFilters: (clips: Array<{ sourceStart: number; gainPoints: import("../motion/clipGain.js").ClipGainPoints }>, signal?: AbortSignal) =>
+        request<{ filters: string[] }>("/motion/audio/clip-gain-filters", { clips }, 5000, signal),
       prepareMixFilter: (ranges: import("../motion/mixGain.js").MixGainRange[], signal?: AbortSignal) =>
         request<{ filter: string }>("/motion/audio/mix-filter", { ranges }, 5000, signal),
       measureTrackPeaks: (tracks: import("./motionWorkspace.js").MotionTrackPeakInput[]) =>

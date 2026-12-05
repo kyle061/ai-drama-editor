@@ -653,6 +653,7 @@ export interface MotionTrackPeakInput {
   sourceStart: number;
   durationSec: number;
   volume: number;
+  gainPoints?: import("../motion/clipGain.js").ClipGainPoints;
 }
 export type MotionAudioBalanceInput = MotionTrackPeakInput & { role: MotionTimeline["audioTracks"][number]["role"] };
 
@@ -1276,7 +1277,7 @@ export class MotionWorkspaceService {
         const start = Math.max(audio.start, scope?.start ?? 0);
         const end = Math.min(audio.end, scope?.end ?? audio.end);
         return {
-          id: audio.id, src: audio.src, volume: audio.volume,
+          id: audio.id, src: audio.src, volume: audio.volume, gainPoints: audio.gainPoints,
           sourceStart: (audio.sourceStart ?? 0) + start - audio.start,
           durationSec: end - start,
         };
@@ -3537,8 +3538,8 @@ export class MotionWorkspaceService {
       const file = await this.resolveLocalAssetFile(src);
       if (file) builtins[src] = path.basename(file);
     }
-    const input = tracks.map(({ id, src, start, end, sourceStart, volume, role }) => ({
-      id, src, sourceStart: sourceStart ?? 0, durationSec: end - start, volume, role,
+    const input = tracks.map(({ id, src, start, end, sourceStart, volume, role, gainPoints }) => ({
+      id, src, sourceStart: sourceStart ?? 0, durationSec: end - start, volume, role, gainPoints,
     }));
     const rows = AudioBalanceRowsSchema.parse(await measure(input, builtins));
     await requireCurrent();

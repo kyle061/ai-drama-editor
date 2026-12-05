@@ -11,11 +11,11 @@ import (
 )
 
 type TrackPeakInput struct {
-	ID          string  `json:"id"`
-	Src         string  `json:"src"`
-	SourceStart float64 `json:"sourceStart"`
-	Duration    float64 `json:"durationSec"`
-	Volume      float64 `json:"volume"`
+	editor.ClipGainInput
+	ID       string  `json:"id"`
+	Src      string  `json:"src"`
+	Duration float64 `json:"durationSec"`
+	Volume   float64 `json:"volume"`
 }
 
 type TrackPeak struct {
@@ -55,7 +55,8 @@ func (s *Store) MeasureTrackPeaks(ctx context.Context, tracks []TrackPeakInput) 
 		if err != nil {
 			continue
 		}
-		peak, err := editor.MeasureMotionTrackPeak(ctx, file, track.SourceStart, track.Duration, track.Volume)
+		levels, err := editor.MeasureMotionTrackLevels(ctx, file, track.ClipGainInput, track.Duration, track.Volume)
+		peak := levels.TruePeakDBTP
 		if err != nil {
 			continue
 		}

@@ -15,11 +15,11 @@ import (
 
 type DuckingTrack struct {
 	PauseRange
-	Src         string  `json:"src"`
-	SourceStart float64 `json:"sourceStart"`
-	Volume      float64 `json:"volume"`
-	FadeIn      float64 `json:"fadeInSec"`
-	FadeOut     float64 `json:"fadeOutSec"`
+	Src string `json:"src"`
+	editor.ClipGainInput
+	Volume  float64 `json:"volume"`
+	FadeIn  float64 `json:"fadeInSec"`
+	FadeOut float64 `json:"fadeOutSec"`
 }
 
 type DuckingPlan struct {
@@ -33,7 +33,7 @@ type DuckingPlan struct {
 
 type voiceScanKey struct {
 	file, sha string
-	track     DuckingTrack
+	settings  string
 }
 
 type voiceScan struct {
@@ -117,7 +117,11 @@ func (s *Store) voiceActivity(ctx context.Context, asset AssetRecord, track Duck
 	duration := math.Min(track.End-track.Start, probe.Duration-track.SourceStart)
 	input := track
 	input.Start, input.End = 0, duration
-	key := voiceScanKey{file: file, sha: asset.SHA256, track: input}
+	settings, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	key := voiceScanKey{file: file, sha: asset.SHA256, settings: string(settings)}
 	s.mu.RLock()
 	cached, ok := s.voiceScans[key]
 	s.mu.RUnlock()
@@ -135,7 +139,7 @@ func (s *Store) voiceActivity(ctx context.Context, asset AssetRecord, track Duck
 		return nil, err
 	}
 	// Decode only as long as the trimmed track can exist; time after EOF is quiet.
-	spans, err := editor.MeasureVoiceActivity(ctx, file, track.SourceStart, duration, track.Volume, track.FadeIn, track.FadeOut)
+	spans, err := editor.MeasureVoiceActivity(ctx, file, track.ClipGainInput, duration, track.Volume, track.FadeIn, track.FadeOut)
 	if err != nil {
 		return nil, err
 	}

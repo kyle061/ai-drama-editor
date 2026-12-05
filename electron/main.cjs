@@ -194,6 +194,7 @@ function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, mas
     if (input.role === "voiceover" || input.role === "voice") {
       chain.push("highpass=f=80", "afftdn=nf=-25");
     }
+    if (input.gainFilter) chain.push(input.gainFilter);
     chain.push(`volume=${input.volume}`, `adelay=delays=${input.delayMs}:all=1`);
     if (input.role === "bgm" && duckingFilter) chain.push(duckingFilter);
     return `[${index + (videoInput ? 1 : 0)}:a]${chain.join(",")}[a${index}]`;
@@ -382,6 +383,7 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
       sourceStart: Math.max(0, Number(track.sourceStart || 0)),
       durationSec: Math.max(0, track.end - track.start),
       volume: track.volume ?? 1,
+      gainPoints: track.gainPoints,
       fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
       fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
     });
@@ -476,6 +478,13 @@ async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, i
       const mixFilter = timeline.mixGainRanges?.length
         ? (await service.prepareMotionMixFilter(timeline.mixGainRanges, renderToken.master.signal)).filter
         : undefined;
+      const shapedInputs = audioInputs.filter(({ gainPoints }) => gainPoints?.length);
+      if (shapedInputs.length) {
+        const { filters } = await service.prepareMotionClipGainFilters(
+          shapedInputs.map(({ sourceStart, gainPoints }) => ({ sourceStart, gainPoints })), renderToken.master.signal,
+        );
+        shapedInputs.forEach((input, index) => { input.gainFilter = filters[index]; });
+      }
       if (renderToken.canceled) throw new Error("RENDER_CANCELED");
       unresolvedDucking = plan?.unresolved ?? 0;
       const filters = buildDesktopAudioFilter(audioInputs, {

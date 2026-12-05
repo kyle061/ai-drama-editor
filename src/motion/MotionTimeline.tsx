@@ -38,7 +38,9 @@ import {
   type MotionClip,
   type MotionTimeline,
 } from "./schema";
-import { canvasOverlayLanes, type CanvasOverlayEdit } from "./canvasOverlayActions";
+import { TimelineAudioClip, type EditClipGain } from "./TimelineAudioClip";
+import { packTimelineLanes } from "./timelineLanes";
+import type { CanvasOverlayEdit } from "./canvasOverlayActions";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
 import type { FollowTrack, MepFollowStep } from "./mepFollow";
 import { MEDIA_LIBRARY_DRAG } from "./panels/MediaLibraryPanel";
@@ -86,6 +88,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDeleteMedia,
   onDropLibraryAsset,
   onEditOverlay,
+  onEditClipGain,
   onPackClips,
   onCloseGap,
   onSnapToBeats,
@@ -145,6 +148,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
   onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
   onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
+  onEditClipGain: EditClipGain;
   onPackClips?: () => void;
   onCloseGap?: (gapStart: number, gapEnd: number, track: TimelineGapTrack) => void;
   onSnapToBeats?: () => void;
@@ -303,7 +307,9 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const overlays = timeline.canvasOverlays;
   const overlayLocked = timeline.lockedTracks?.overlay === true;
   const editableOverlay = overlayLocked ? undefined : overlays?.find((overlay) => overlay.id === selectedId);
-  const packedOverlays = useMemo(() => canvasOverlayLanes(overlays ?? []), [overlays]);
+  const packedOverlays = useMemo(() => packTimelineLanes(overlays ?? []), [overlays]);
+  const audioLanes = useMemo(() => packTimelineLanes(timeline.audioTracks), [timeline.audioTracks]);
+  const audioHeight = `calc(${Math.max(1, audioLanes.length)} * var(--audio-lane))`;
   const overlayLanes = packedOverlays.length ? packedOverlays : overlayLocked ? [[]] : [];
   const canSplit =
     Boolean(editableClip && canSplitAt(editableClip, currentTimeSec)) ||
@@ -912,7 +918,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               )}
             </div>
           </div>
-          <div className={`pro-track-label audio ${timeline.lockedTracks?.audio ? "locked" : ""}`}>
+          <div className={`pro-track-label audio ${timeline.lockedTracks?.audio ? "locked" : ""}`} style={{ height: audioHeight }}>
             <div className="row between" style={{ width: "100%" }}>
               <div className="row">
                 <Volume2 />
@@ -1732,7 +1738,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             <div
               className="pro-lane audio"
               data-ai-target="timeline-audio-lane"
-              style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+              style={{ height: audioHeight, backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={(event) => acceptLibraryDrag(event, "audio")}
               onDragLeave={leaveLibraryTrack}
               onDrop={(event) => dropLibraryAsset(event, "audio")}
@@ -1748,23 +1754,10 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             >
               {followMarker("audio")}
               {libraryDropMarker("audio")}
-              {timeline.audioTracks.map((audio) => (
-                <div
-                  key={audio.id}
-                  data-ai-target={`clip-${audio.id}`}
-                  title={audio.linkedMediaId ? "视频原声 · 与素材联动" : undefined}
-                  className="timeline-clip"
-                  style={{
-                    left: audio.start * pps,
-                    width: Math.max(20, (audio.end - audio.start) * pps),
-                  }}
-                >
-                  <div className="clip-label">
-                    <Volume2 />
-                    <span>{audio.label || audio.src}</span>
-                  </div>
-                </div>
-              ))}
+              {audioLanes.flatMap((lane, row) => lane.map((clip) => (
+                <TimelineAudioClip key={clip.id} clip={clip} row={row} pps={pps} playhead={currentTimeSec}
+                  locked={timeline.lockedTracks?.audio === true} onEdit={onEditClipGain} />
+              )))}
               {timeline.motionTrack
                 .filter((c) => !!c.sfx)
                 .map((c) => {

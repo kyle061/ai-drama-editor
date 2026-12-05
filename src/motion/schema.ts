@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { customMotionCodeError, MAX_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer.js";
 import { retimeUnlockedLinkedAudio } from "./linkedAudio.js";
+import { ClipGainPointsSchema } from "./clipGain.js";
 import { MixGainRangesSchema } from "./mixGain.js";
 
 export const MIN_CLIP_DURATION_SEC = 0.25;
@@ -235,6 +236,7 @@ export const AudioClipSchema = z.object({
   muted: z.boolean().default(false).optional(),
   fadeInSec: z.number().finite().min(0).max(10).default(0).optional(),
   fadeOutSec: z.number().finite().min(0).max(10).default(0).optional(),
+  gainPoints: ClipGainPointsSchema.optional(),
   lufsTarget: z.number().finite().min(-30).max(-6).default(-16),
 });
 export type AudioClip = z.infer<typeof AudioClipSchema>;

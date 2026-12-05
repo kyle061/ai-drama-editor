@@ -1145,6 +1145,7 @@ function reusableBgm(clip: AudioClip, index: number): AudioClip[] {
       muted: clip.muted,
       fadeInSec: clip.fadeInSec,
       fadeOutSec: clip.fadeOutSec,
+      gainPoints: clip.gainPoints,
       lufsTarget: clip.lufsTarget,
     },
   ];
@@ -1299,6 +1300,7 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
         endTicks: toTicks(a.end),
         sourceStartTicks: toTicks(a.sourceStart ?? 0),
         volume: a.volume,
+        gainPoints: a.gainPoints?.map(({ sourceTime, gain }) => ({ sourceTicks: toTicks(sourceTime), gain })),
         lufsTarget: a.lufsTarget,
       })),
       subtitles: timeline.subtitleTrack.map((s) => ({

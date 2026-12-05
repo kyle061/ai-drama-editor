@@ -74,13 +74,3 @@ export function applyCanvasOverlayEdit(timeline: MotionTimeline, picked: PickedO
     selectedId,
   };
 }
-
-export function canvasOverlayLanes(overlays: readonly CanvasOverlay[]) {
-  const lanes: CanvasOverlay[][] = [];
-  for (const overlay of [...overlays].sort((a, b) => a.start - b.start)) {
-    const lane = lanes.find((items) => (items.at(-1)?.end ?? 0) <= overlay.start + 0.000001);
-    if (lane) lane.push(overlay);
-    else lanes.push([overlay]);
-  }
-  return lanes;
-}

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ClipGainPointsSchema } from "./clipGain.js";
 import type { MotionTimeline } from "./schema.js";
 
 const span = z.object({
@@ -10,6 +11,7 @@ export const DuckingVoiceSchema = span.extend({
   src: z.string().min(1).max(4096),
   sourceStart: z.number().finite().nonnegative(),
   volume: z.number().finite().positive().max(2),
+  gainPoints: ClipGainPointsSchema.optional(),
   fadeInSec: z.number().finite().min(0).max(10),
   fadeOutSec: z.number().finite().min(0).max(10),
 });
@@ -31,8 +33,8 @@ export function duckingVoices(timeline: MotionTimeline): DuckingVoice[] {
   }
   return timeline.audioTracks
     .filter((track) => track.role === "voice" && !track.muted && track.volume > 0 && track.end > track.start)
-    .map(({ src, start, end, sourceStart, volume, fadeInSec, fadeOutSec }) => ({
-      src, start, end, volume, sourceStart: sourceStart ?? 0, fadeInSec: fadeInSec ?? 0, fadeOutSec: fadeOutSec ?? 0,
+    .map(({ src, start, end, sourceStart, volume, fadeInSec, fadeOutSec, gainPoints }) => ({
+      src, start, end, volume, gainPoints, sourceStart: sourceStart ?? 0, fadeInSec: fadeInSec ?? 0, fadeOutSec: fadeOutSec ?? 0,
     }));
 }
 
