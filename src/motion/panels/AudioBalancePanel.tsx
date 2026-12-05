@@ -4,11 +4,12 @@ import type { MotionTimeline } from "../schema";
 
 const measuredValue = (value: number | null, unit: string) => value === null ? "—" : `${value.toFixed(1)} ${unit}`;
 
-export function AudioBalancePanel({ timeline, onBalance, onSeek, measureOnOpen = false }: {
+export function AudioBalancePanel({ timeline, onBalance, onSeek, measureOnOpen = false, pending = false }: {
   timeline: MotionTimeline;
   onBalance: (apply: boolean) => Promise<AudioBalanceResult>;
   onSeek: (time: number) => void;
   measureOnOpen?: boolean;
+  pending?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -19,7 +20,7 @@ export function AudioBalancePanel({ timeline, onBalance, onSeek, measureOnOpen =
     ? report : undefined, [report, timeline.audioTracks]);
 
   const measure = useCallback(async (apply: boolean) => {
-    if (busy || !active) return;
+    if (busy || pending || !active) return;
     setBusy(true);
     setError("");
     try {
@@ -30,23 +31,24 @@ export function AudioBalancePanel({ timeline, onBalance, onSeek, measureOnOpen =
     } finally {
       setBusy(false);
     }
-  }, [active, busy, onBalance]);
+  }, [active, busy, onBalance, pending]);
 
   useEffect(() => {
-    if (measureOnOpen && !opened.current) {
+    if (measureOnOpen && !pending && !opened.current) {
       opened.current = true;
       void measure(false);
     }
-  }, [measureOnOpen, measure]);
+  }, [measureOnOpen, measure, pending]);
 
   return (
     <section className="audio-mixer-box" aria-label="音轨响度">
       {!measureOnOpen && <strong className="audio-mixer-title">逐轨响度</strong>}
       <div className="row wrap" style={{ gap: 6 }}>
-        <button type="button" className="button subtle small" disabled={!active || busy} onClick={() => void measure(false)}>测量音轨</button>
-        <button type="button" className="button small" disabled={!active || busy || timeline.lockedTracks?.audio}
+        <button type="button" className="button subtle small" disabled={!active || busy || pending} onClick={() => void measure(false)}>测量音轨</button>
+        <button type="button" className="button small" disabled={!active || busy || pending || timeline.lockedTracks?.audio}
           onClick={() => void measure(true)}>统一响度</button>
       </div>
+      {pending && <p className="motion-empty-tip" role="status">等待导演改动保存…</p>}
       {busy && <p className="motion-empty-tip" role="status">正在测量所用音频区间…</p>}
       {error && <p className="motion-empty-tip" role="alert">{error}</p>}
       {current && (

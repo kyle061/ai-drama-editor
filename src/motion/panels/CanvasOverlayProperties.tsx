@@ -114,6 +114,10 @@ export function CanvasOverlayProperties({
   const imageSrc = availableImages.some((asset) => asset.src === overlay.imageSrc) ? overlay.imageSrc : "";
   const phases = canvasAnimationPhases(overlay);
   const textRef = useRef<HTMLInputElement>(null);
+  const committedOnEnter = useRef(false);
+  const commitText = (text: string) => {
+    if (text !== overlay.text) onUpdate(overlay.id, { text });
+  };
   useEffect(() => {
     if (!focusText || locked) return;
     textRef.current?.focus();
@@ -169,17 +173,18 @@ export function CanvasOverlayProperties({
         <label className="motion-field">
           <span>{overlay.type === "image" ? "图片说明" : "图层文字"}</span>
           <input ref={textRef} key={overlay.text} defaultValue={overlay.text} maxLength={160}
-            onBlur={(event) => {
-              if (event.currentTarget.value !== overlay.text) onUpdate(overlay.id, { text: event.currentTarget.value });
-            }}
+            onBlur={(event) => { if (!committedOnEnter.current) commitText(event.currentTarget.value); }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              if (event.key === "Escape") event.currentTarget.value = overlay.text;
-              if (event.key === "Enter" || event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                event.currentTarget.blur();
-              }
+              if (event.key !== "Enter" && event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              const field = event.currentTarget;
+              if (event.key === "Escape") field.value = overlay.text;
+              else commitText(field.value);
+              committedOnEnter.current = true;
+              field.blur();
+              committedOnEnter.current = false;
             }} />
         </label>
         {(overlay.type !== "customCode" || !overlay.code?.trim()) && (

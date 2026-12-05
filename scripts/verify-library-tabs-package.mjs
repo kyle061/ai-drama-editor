@@ -127,12 +127,17 @@ export async function verifyLibraryTabsPackage(context, source) {
     const realFetch = window.fetch;
     let releaseSave;
     const saveAcknowledged = new Promise((resolve) => { releaseSave = resolve; });
+    let releaseDirector;
+    const directorAcknowledged = new Promise((resolve) => { releaseDirector = resolve; });
+    let ducked;
+    let balance;
     window.fetch = async (url, options) => {
       const response = await realFetch(url, options);
       if (url === "/__motion/timeline" && options?.method === "POST" && JSON.parse(options.body).timeline.audioDucking === false) {
         await saveAcknowledged;
       }
       if (url === "/__motion/director-chat") setTimeout(releaseSave, 250);
+      if (url === "/__motion/mep/apply") await directorAcknowledged;
       return response;
     };
     try {
@@ -143,19 +148,20 @@ export async function verifyLibraryTabsPackage(context, source) {
       await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "降低对白期间的配乐",
         "配乐属性没有填写导演指令");
       await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "配乐避让指令不可发送");
-      await until(async () => (await current()).timeline.audioDucking === true, "发送后人声避让没有直接保存");
+      ducked = await until(async () => {
+        const saved = await current();
+        return saved.timeline.audioDucking === true && saved;
+      }, "发送后人声避让没有直接保存");
+      const menu = document.querySelector(".motion-project-menu");
+      menu.querySelector("summary").click();
+      await click(() => button(menu, "统一响度"), "更多菜单缺少统一响度");
+      balance = await until(() => document.querySelector('dialog[open][aria-label="统一响度"]'), "统一响度窗口未打开");
+      await until(() => balance.querySelector('[role="status"]')?.textContent.includes("等待导演改动保存"), "统一响度没有等待导演保存");
     } finally {
       releaseSave();
+      releaseDirector();
       window.fetch = realFetch;
     }
-    const ducked = await until(async () => {
-      const saved = await current();
-      return saved.timeline.audioDucking === true && saved;
-    }, "发送后人声避让没有直接保存");
-    const menu = document.querySelector(".motion-project-menu");
-    menu.querySelector("summary").click();
-    await click(() => button(menu, "统一响度"), "更多菜单缺少统一响度");
-    const balance = await until(() => document.querySelector('dialog[open][aria-label="统一响度"]'), "统一响度窗口未打开");
     await until(() => balance.querySelector('[role="status"]')?.textContent.includes("已测量当前音轨"), "窗口没有自动测量音轨");
     if ((await current()).tag !== ducked.tag) throw new Error("测量响度改写了工程");
     balance.querySelector('[aria-label="关闭弹窗"]').click();

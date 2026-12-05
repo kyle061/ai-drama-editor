@@ -291,6 +291,7 @@ export function MotionStudio() {
   const [captionGenerationOpen, setCaptionGenerationOpen] = useState(false);
   const [captionStyleOpen, setCaptionStyleOpen] = useState(false);
   const [audioBalanceOpen, setAudioBalanceOpen] = useState(false);
+  const [directorSaving, setDirectorSaving] = useState(false);
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
   const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
@@ -1913,6 +1914,7 @@ export function MotionStudio() {
         throw new Error("正在保存剪辑方案。");
       }
       applyingProposalRef.current = true;
+      setDirectorSaving(true);
       try {
         const queued = pendingSaveRef.current;
         if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
@@ -1956,6 +1958,7 @@ export function MotionStudio() {
         return { timeline: next, receipt };
       } finally {
         applyingProposalRef.current = false;
+        setDirectorSaving(false);
       }
     },
     [activeDiskProjectId, flushPersistTimeline, revision, startEditFollow],
@@ -3789,7 +3792,7 @@ export function MotionStudio() {
 
                   {timeline.audioTracks.length > 0 && (
                     <>
-                    <AudioBalancePanel key={activeDiskProjectId} timeline={timeline} onBalance={handleBalanceAudio} onSeek={(time) => {
+                    <AudioBalancePanel key={activeDiskProjectId} timeline={timeline} pending={directorSaving} onBalance={handleBalanceAudio} onSeek={(time) => {
                       setPlaying(false);
                       setCurrentTime(time);
                     }} />
@@ -4590,7 +4593,7 @@ export function MotionStudio() {
 
       {audioBalanceOpen && (
         <Modal title="统一响度" onClose={() => setAudioBalanceOpen(false)}>
-          <AudioBalancePanel timeline={timeline} onBalance={handleBalanceAudio} measureOnOpen onSeek={(time) => {
+          <AudioBalancePanel timeline={timeline} pending={directorSaving} onBalance={handleBalanceAudio} measureOnOpen onSeek={(time) => {
             setPlaying(false);
             setCurrentTime(time);
             setAudioBalanceOpen(false);
