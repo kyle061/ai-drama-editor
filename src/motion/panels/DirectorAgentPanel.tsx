@@ -14,7 +14,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { MotionTimeline } from "../schema";
+import { MIN_CLIP_DURATION_SEC, type MotionTimeline } from "../schema";
 import { api } from "../../ui/api";
 import type { MotionAssistantAction, MotionAssistantConfig } from "../../shared/motionAssistant";
 import { VersionTargetSchema, type TalkingHeadSummary, type VersionTarget } from "../versions";
@@ -322,6 +322,41 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setStage("planning");
     setSendError("");
     try {
+      const clipTitle = /^(?:请\s*)?给选中片段(?:加|添加)标题动画(?:[，,\s]*[「“"]([^」”"]{1,60})[」”"])?[。！!]?$/u.exec(text);
+      if (clipTitle) {
+        if (scope !== "clip" || selectedTarget?.track !== "media" || selectedTarget.clip.type !== "video") {
+          throw new Error("请先在时间线上选中要加标题的视频片段。");
+        }
+        const clip = selectedTarget.clip;
+        const start = Math.ceil(clip.start * 1000) / 1000;
+        const nextMotionStart = timeline.motionTrack.reduce((first, motion) =>
+          motion.end > start ? Math.min(first, motion.start) : first, clip.end);
+        const end = Math.floor(Math.min(nextMotionStart, start + 2) * 1000) / 1000;
+        if (end - start < MIN_CLIP_DURATION_SEC - 0.000001) {
+          throw new Error("片段开头需要至少 0.25 秒的空闲动效轨。");
+        }
+        const title = clipTitle[1]?.trim() || timeline.title.slice(0, 60);
+        const batch: MepBatchRequest = {
+          protocolVersion: "mep/1.0", baseRevision: revision, reason: "为选中片段添加标题动画", agentRole: activeAgent,
+          ops: [{ op: "addClip", clip: {
+            id: `title_${crypto.randomUUID()}`, label: title, component: "TitleHook", start, end,
+            props: { title, subtitle: "", highlight: "", badge: "", shake: false, techLines: true },
+          } }],
+        };
+        const scopeError = directorBatchScopeError(timeline, selection, batch);
+        if (scopeError) throw new Error(scopeError);
+        const preview = previewMepBatch(timeline, revision, batch);
+        if (!preview.ok) throw new Error(preview.error || "标题动画校验失败。");
+        setStage("saving");
+        const { receipt } = await onApplyMepBatch(batch, preview, timeline);
+        setPromptInput("");
+        setMessages((history) => [...history.slice(-14), userMsg, {
+          id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
+          text: `已添加标题「${title}」，可在时间线上定位和撤销。`,
+          source: "本地规则", batch, preview, receiptId: receipt?.id,
+        }]);
+        return;
+      }
       const chosenPauses = pauseSelection(text);
       if (chosenPauses) {
         const report = latestPauseReview;

@@ -403,10 +403,16 @@ export const MotionInspector = React.memo(function MotionInspector({
                   </>
                 )}
                 {selectedVideo && onApplyMepBatch && (
-                  <button type="button" className="button subtle small"
-                    onClick={() => prefillDirector("clip", "查找选中片段内的停顿")}>
-                    <Sparkles size={13} /> 查找这个片段的停顿
-                  </button>
+                  <>
+                    <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.motion}
+                      onClick={() => prefillDirector("clip", "给选中片段加标题动画")}>
+                      <Sparkles size={13} /> 加标题动画
+                    </button>
+                    <button type="button" className="button subtle small"
+                      onClick={() => prefillDirector("clip", "查找选中片段内的停顿")}>
+                      <Sparkles size={13} /> 查找这个片段的停顿
+                    </button>
+                  </>
                 )}
                 {selectedCaptionSource && (
                   <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.subtitle}

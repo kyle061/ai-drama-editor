@@ -78,6 +78,30 @@ export async function verifyLibraryTabsPackage(context, source) {
     }
     captionDialog.querySelector('[aria-label="关闭弹窗"]').click();
     if ((await current()).tag !== first.tag) throw new Error("打开字幕生成改写了工程");
+
+    await click(() => button(inspector(), "加标题动画"), "视频属性缺少标题动画入口");
+    const titlePrompt = await until(() => {
+      const field = document.querySelector('[aria-label="导演指令"]');
+      return field?.value === "给选中片段加标题动画" && field;
+    }, "标题动画没有填入导演指令");
+    input(titlePrompt, '给选中片段加标题动画「水面采样」');
+    await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "标题指令不可发送");
+    const titleSaved = await until(async () => {
+      const saved = await current();
+      return saved.timeline.motionTrack.some(({ props }) => props.title === "水面采样") && saved;
+    }, "标题动画未保存");
+    const title = titleSaved.timeline.motionTrack.find(({ props }) => props.title === "水面采样");
+    if (title.start !== video.start || title.end > video.end || !title.props.techLines) {
+      throw new Error("标题动画没有按所选视频的边界保存");
+    }
+    await until(() => document.querySelector(".motion-stage-frame h1")?.textContent === "水面采样" &&
+      document.querySelector(".motion-stage-frame .motion-intro-lines"), "监看未显示科技线条标题");
+    await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "", "工作台没有接收标题保存回执");
+    const renderedTitle = await window.autoStudioDesktop.renderProjectMp4({ projectId: newProject, timelineTag: titleSaved.tag },
+      { resolution: "720p", includeAudio: false });
+    if (!renderedTitle.ok || !renderedTitle.quality?.decodable) throw new Error("标题工程的 MP4 无法完整解码");
+    await click(() => document.querySelector('[aria-label="撤销"]:not(:disabled)'), "标题动画不能撤销");
+    await until(async () => (await current()).tag === first.tag, "撤销标题时没有恢复工程");
     await tab("音频");
     await until(() => pane().textContent.includes("推荐配乐"), "音频缺少配乐入口");
 
@@ -205,11 +229,12 @@ export async function verifyLibraryTabsPackage(context, source) {
       "找不到原工程");
     await until(async () => (await current()).tag === source.tag && !home(), "原工程没有保留");
     return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true,
-      captionsFromClip: true, beatPrefill: true, duckingFromClip: true, loudnessFromMenu: true,
+      captionsFromClip: true, titleFromClip: true, beatPrefill: true, duckingFromClip: true, loudnessFromMenu: true,
       stickerSearch: true, overlayPhases: true, undo: true, lock: true };
   }, source);
   assert.deepEqual(result, { names: ["素材", "音频", "音效", "贴纸", "文本"], tools: ["模板", "动效", "字幕"],
-    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, captionsFromClip: true, beatPrefill: true, duckingFromClip: true,
+    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true,
+    captionsFromClip: true, titleFromClip: true, beatPrefill: true, duckingFromClip: true,
     loudnessFromMenu: true, stickerSearch: true, overlayPhases: true, undo: true, lock: true });
   return result;
 }

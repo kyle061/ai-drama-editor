@@ -317,6 +317,10 @@ export function directorBatchScopeError(
   };
   const editStaysInside = (op: MepOperation): boolean => {
     switch (op.op) {
+      case "addClip":
+        return op.clip.component === "TitleHook" && op.clip.start !== undefined && op.clip.end !== undefined &&
+          containsSpan(bounds, { start: op.clip.start, end: op.clip.end }) &&
+          (selection.scope === "range" || Boolean(validTarget("media", selection.selectedClipId ?? "")));
       case "patchOverlay": {
         const overlay = timeline.canvasOverlays?.find(({ id }) => id === op.id);
         return Boolean(overlay && containsSpan(bounds, overlay) &&
