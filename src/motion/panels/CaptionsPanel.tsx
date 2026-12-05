@@ -12,6 +12,7 @@ import {
 import { SubtitleCueSchema, type MotionTimeline, type SubtitleCue } from "../schema";
 import { captionWordSpans } from "../captionWords";
 import { CaptionWordEditor } from "./CaptionWordEditor";
+import { Modal } from "../../ui/Modal";
 import type {
   AnnotatedTranscriptSegment,
   RoughCutResult,
@@ -31,6 +32,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   onApplyTranscription,
   onUpdateCaptionOptions,
   onRemapWordAnchors,
+  getPlayheadTime,
   onSeek,
 }: {
   timeline: MotionTimeline;
@@ -51,6 +53,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     terminology?: string[];
   }) => void;
   onRemapWordAnchors: () => void;
+  getPlayheadTime: () => number;
   onSeek: (sec: number) => void;
 }) {
   const [subMode, setSubMode] = useState<"edit" | "roughcut">("edit");
@@ -61,6 +64,10 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   const [asrMediaSrc, setAsrMediaSrc] = useState("");
   const [asrBusy, setAsrBusy] = useState(false);
   const [asrStatus, setAsrStatus] = useState<string>("");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [captionDraft, setCaptionDraft] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const locked = timeline.lockedTracks?.subtitle === true;
 
   const transcribableSources = useMemo(() => {
     const out: Array<{ id: string; label: string; src: string; start: number; end: number; sourceStart: number }> = [];
@@ -141,6 +148,11 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
   };
 
   const handleEditSource = (id: string, text: string) => {
+    if (!text.trim()) {
+      setReviewError("请输入字幕原文，或删除该条字幕。");
+      return;
+    }
+    setReviewError("");
     const next = timeline.subtitleTrack.map((c) =>
       c.id === id
         ? {
@@ -163,6 +175,37 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
     onUpdateSubtitles(next, `更新双语翻译 ${id}`);
   };
 
+  const handleEditTime = (cue: SubtitleCue, field: "start" | "end", value: number) => {
+    if (locked || value === cue[field]) return;
+    const updated = { ...cue, [field]: value };
+    if (!Number.isFinite(value) || updated.start < 0 || updated.end <= updated.start || updated.end > timeline.durationSec) {
+      setReviewError("字幕起止时间须在工程范围内，结束时间须晚于开始时间。");
+      return;
+    }
+    if (captionWordSpans(cue).length && cue.words) {
+      const mapTime = (time: number) => updated.start + (time - cue.start) / (cue.end - cue.start) * (updated.end - updated.start);
+      updated.words = cue.words.map((word) => ({ ...word, start: mapTime(word.start), end: mapTime(word.end) }));
+    }
+    setReviewError("");
+    onUpdateSubtitles(timeline.subtitleTrack.map((item) => item.id === cue.id ? updated : item), "调整字幕起止时间", true);
+    onSeek(updated.start);
+  };
+
+  const addCaptionAtPlayhead = () => {
+    const text = captionDraft.trim();
+    if (!text || locked) return;
+    const start = Number(getPlayheadTime().toFixed(3));
+    const next = sortedSubs.find((cue) => cue.start > start);
+    const end = Math.min(timeline.durationSec, next?.start ?? Infinity, start + 2);
+    if (end - start < 0.05 || sortedSubs.some((cue) => cue.start <= start && cue.end > start)) {
+      setReviewError("请把播放头移到字幕轨的空白位置后添加。");
+      return;
+    }
+    onUpdateSubtitles([...timeline.subtitleTrack, { id: `cue_${crypto.randomUUID()}`, text, start, end }], "在播放头添加字幕", true);
+    setCaptionDraft("");
+    setReviewError("");
+  };
+
   const handleSplitCue = (cue: SubtitleCue) => {
     const middle = (cue.start + cue.end) / 2;
     const spans = captionWordSpans(cue);
@@ -175,6 +218,7 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       end: midTime,
       text: cue.text.slice(0, midChar).trim() || cue.text,
       words: split ? cue.words?.slice(0, split.wordIndex) : undefined,
+      translationStale: Boolean(cue.translation),
     };
     const right: SubtitleCue = {
       ...cue,
@@ -205,18 +249,118 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
         curr.translation || nextCue.translation
           ? `${curr.translation || ""} ${nextCue.translation || ""}`.trim()
           : undefined,
-      translationStale: Boolean(curr.translationStale || nextCue.translationStale),
+      translationStale: Boolean(curr.translationStale || nextCue.translationStale || Boolean(curr.translation) !== Boolean(nextCue.translation)),
     };
+    if ((merged.translation?.length ?? 0) > 300) {
+      setReviewError("合并后的译文超过 300 字，请先缩短译文。");
+      return;
+    }
     if (!captionWordSpans(merged).length) merged.words = undefined;
     const next = [
       ...sorted.slice(0, idx),
       merged,
       ...sorted.slice(idx + 2),
     ];
+    setReviewError("");
     onUpdateSubtitles(next, `合并字幕 ${curr.id} + ${nextCue.id}`);
   };
 
   const sortedSubs = [...timeline.subtitleTrack].sort((a, b) => a.start - b.start);
+  const reviewRows = (
+    <div className="captions-list">
+      {sortedSubs.length === 0 ? (
+        <p className="motion-empty-tip">
+          暂无字幕。
+        </p>
+      ) : (
+        sortedSubs.map((cue, idx) => (
+          <div key={cue.id} className="caption-edit-card">
+            <div className="caption-edit-head">
+              <button
+                type="button"
+                className="qc-jump-btn mono"
+                onClick={() => onSeek(cue.start)}
+              >
+                {cue.start.toFixed(2)}s–{cue.end.toFixed(2)}s
+              </button>
+              <div className="caption-edit-actions">
+                <button
+                  type="button"
+                  className="icon-tiny"
+                  title="在中间拆分此字幕"
+                  disabled={locked}
+                  onClick={() => handleSplitCue(cue)}
+                >
+                  <Scissors size={11} />
+                </button>
+                {idx < sortedSubs.length - 1 && (
+                  <button
+                    type="button"
+                    className="icon-tiny"
+                    title="与下一条字幕合并"
+                  disabled={locked}
+                    onClick={() => handleMergeWithNext(idx)}
+                  >
+                    <Merge size={11} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="icon-tiny"
+                  title="删除此条字幕"
+                  disabled={locked}
+                  onClick={() =>
+                    onUpdateSubtitles(
+                      timeline.subtitleTrack.filter((c) => c.id !== cue.id),
+                      `删除字幕 ${cue.id}`,
+                    )
+                  }
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            </div>
+            <div className="caption-parallel">
+              <label>
+                <span>原文</span>
+                <textarea rows={2} value={cue.text} disabled={locked}
+                  onChange={(event) => handleEditSource(cue.id, event.target.value)} aria-label="原文字幕" />
+              </label>
+              <label>
+                <span>译文</span>
+                <textarea rows={2} value={cue.translation || ""} disabled={locked} maxLength={300}
+                  onChange={(event) => handleEditTranslation(cue.id, event.target.value)} aria-label="译文字幕" />
+                {cue.translationStale && <span className="caption-stale-badge"><AlertTriangle size={12} /> 译文待更新</span>}
+              </label>
+            </div>
+            {reviewOpen && (
+              <div className="caption-time-fields">
+                {(["start", "end"] as const).map((field) => (
+                  <label key={field}>
+                    <span>{field === "start" ? "开始秒数" : "结束秒数"}</span>
+                    <input key={cue[field]} type="number" min={0} max={timeline.durationSec} step="any"
+                      defaultValue={cue[field]} disabled={locked}
+                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                      onBlur={(event) => {
+                        const value = event.currentTarget.valueAsNumber;
+                        event.currentTarget.value = String(cue[field]);
+                        handleEditTime(cue, field, value);
+                      }} />
+                  </label>
+                ))}
+              </div>
+            )}
+            <CaptionWordEditor cue={cue} locked={timeline.lockedTracks?.subtitle === true} onSeek={onSeek}
+              onSave={(words) => onUpdateSubtitles(
+                timeline.subtitleTrack.map((item) => item.id === cue.id ? { ...item, words } : item),
+                "更新字幕词时间",
+                true,
+              )} />
+          </div>
+        ))
+      )}
+    </div>
+  );
 
   return (
     <div className="captions-panel">
@@ -280,12 +424,13 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
           type="text"
           className="captions-term-input"
           value={termDraft}
-          placeholder="专业术语/专有名词表（逗号分隔，如：破万, MEP, FFmpeg）"
+          aria-label="转写术语"
+          placeholder="人名、产品名与术语"
           onChange={(e) => {
             setTermDraft(e.target.value);
             onUpdateCaptionOptions({
               terminology: e.target.value
-                .split(/[,，]/)
+                .split(/[,，、\n]/)
                 .map((s) => s.trim())
                 .filter(Boolean),
             });
@@ -337,90 +482,28 @@ export const CaptionsPanel = React.memo(function CaptionsPanel({
       </div>
 
       {subMode === "edit" ? (
-        <div className="captions-list">
-          {sortedSubs.length === 0 ? (
-            <p className="motion-empty-tip">
-              暂无字幕。可在「素材」页拖入 SRT/VTT 文件，或通过右侧 AI 助手生成。
-            </p>
+        <>
+          <button type="button" className="button subtle small" onClick={() => { setReviewError(""); setReviewOpen(true); }}>
+            查看所有字幕
+          </button>
+          {reviewOpen ? (
+            <Modal title="字幕校对" className="caption-review-dialog" onClose={() => setReviewOpen(false)}>
+              <form className="caption-add-row" onSubmit={(event) => { event.preventDefault(); addCaptionAtPlayhead(); }}>
+                <input className="captions-term-input" value={captionDraft} disabled={locked}
+                  aria-label="要新增的字幕" placeholder="在播放头添加原文" onChange={(event) => setCaptionDraft(event.target.value)} />
+                <button className="button small" type="submit" disabled={locked || !captionDraft.trim()}>添加字幕</button>
+              </form>
+              {reviewError && <p role="alert" className="caption-stale-badge">{reviewError}</p>}
+              {reviewRows}
+              <button type="button" className="button primary small" onClick={() => setReviewOpen(false)}>完成</button>
+            </Modal>
           ) : (
-            sortedSubs.map((cue, idx) => (
-              <div key={cue.id} className="caption-edit-card">
-                <div className="caption-edit-head">
-                  <button
-                    type="button"
-                    className="qc-jump-btn mono"
-                    onClick={() => onSeek(cue.start)}
-                  >
-                    {cue.start.toFixed(2)}s–{cue.end.toFixed(2)}s
-                  </button>
-                  <div className="caption-edit-actions">
-                    <button
-                      type="button"
-                      className="icon-tiny"
-                      title="在中间拆分此字幕"
-                      onClick={() => handleSplitCue(cue)}
-                    >
-                      <Scissors size={11} />
-                    </button>
-                    {idx < sortedSubs.length - 1 && (
-                      <button
-                        type="button"
-                        className="icon-tiny"
-                        title="与下一条字幕合并"
-                        onClick={() => handleMergeWithNext(idx)}
-                      >
-                        <Merge size={11} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-tiny"
-                      title="删除此条字幕"
-                      onClick={() =>
-                        onUpdateSubtitles(
-                          timeline.subtitleTrack.filter((c) => c.id !== cue.id),
-                          `删除字幕 ${cue.id}`,
-                        )
-                      }
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  rows={2}
-                  value={cue.text}
-                  onChange={(e) => handleEditSource(cue.id, e.target.value)}
-                  aria-label="原文字幕"
-                />
-                <div className="caption-translation-row">
-                  <input
-                    type="text"
-                    value={cue.translation || ""}
-                    placeholder="英文 / 双语翻译（可选）…"
-                    onChange={(e) =>
-                      handleEditTranslation(cue.id, e.target.value)
-                    }
-                  />
-                  {cue.translationStale && (
-                    <span
-                      className="caption-stale-badge"
-                      title="原文已修改，请复核并更新译文"
-                    >
-                      <AlertTriangle size={10} /> 译文待更新
-                    </span>
-                  )}
-                </div>
-                <CaptionWordEditor cue={cue} locked={timeline.lockedTracks?.subtitle === true} onSeek={onSeek}
-                  onSave={(words) => onUpdateSubtitles(
-                    timeline.subtitleTrack.map((item) => item.id === cue.id ? { ...item, words } : item),
-                    "更新字幕词时间",
-                    true,
-                  )} />
-              </div>
-            ))
+            <>
+              {reviewError && <p role="alert" className="caption-stale-badge">{reviewError}</p>}
+              {reviewRows}
+            </>
           )}
-        </div>
+        </>
       ) : (
         <div className="motion-transcript-panel">
           <div className="motion-transcript-toolbar">

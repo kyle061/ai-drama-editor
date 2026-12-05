@@ -3496,6 +3496,7 @@ export function MotionStudio() {
                     )
                   }
                   onRemapWordAnchors={handleRemapWordAnchors}
+                  getPlayheadTime={() => currentTimeRef.current}
                   onSeek={(sec) => {
                     setPlaying(false);
                     setCurrentTime(sec);

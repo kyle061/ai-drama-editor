@@ -2199,7 +2199,7 @@
 }
 
 .caption-edit-card textarea,
-.caption-translation-row input {
+.caption-time-fields input {
   width: 100%;
   padding: 5px 7px;
   border-radius: 7px;
@@ -2209,10 +2209,44 @@
   font-size: 12px;
 }
 
-.caption-translation-row {
-  display: flex;
-  flex-direction: column;
+.caption-parallel,
+.caption-time-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.caption-parallel label,
+.caption-time-fields label {
+  display: grid;
+  align-content: start;
   gap: 4px;
+  font-size: 12px;
+  min-width: 0;
+}
+
+.caption-review-dialog.modal {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.caption-review-dialog .modal-body {
+  display: grid;
+  gap: 12px;
+}
+
+.caption-review-dialog .caption-parallel,
+.caption-time-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.caption-review-dialog .captions-list {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.caption-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
 }
 
 .caption-stale-badge {
