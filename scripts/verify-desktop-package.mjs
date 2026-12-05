@@ -188,6 +188,7 @@ try {
       method: body === undefined ? "GET" : "POST",
       headers: {
         Authorization: "Bearer " + token,
+        Connection: "close",
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),

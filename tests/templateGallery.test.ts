@@ -260,7 +260,7 @@ describe("template gallery", () => {
     }
   });
 
-  it("replaces stock talking-head slots with data keyed to the spoken metric", () => {
+  it.each(["万", "萬"])("replaces stock talking-head slots with data keyed to 破%s", (digit) => {
     const preset = MOTION_TEMPLATES.find(({ id }) => id === "viral-talking-head")!;
     const draft = createTemplateProject(preset, "工程标题");
     const styled = {
@@ -275,18 +275,18 @@ describe("template gallery", () => {
     const readied = TimelineSchema.parse({
       ...prepared.timeline, durationSec: 6,
       subtitleTrack: [{
-        id: "cue-data", start: 1, end: 3, text: "模板下载量破万。",
+        id: "cue-data", start: 1, end: 3, text: `模板下载量破${digit}。`,
         words: [
           { text: "模板下载量", start: 1.2, end: 1.6 },
           { text: "破", start: 1.8, end: 2.1 },
-          { text: "万", start: 2.1, end: 2.4 },
+          { text: digit, start: 2.1, end: 2.4 },
         ],
       }],
     });
     const result = instantiateTemplate(readied, preset.id, undefined, false, prepared.slots);
     expect(result.motionTrack).toHaveLength(2);
     expect(result.motionTrack[1]).toMatchObject({
-      component: "DataCounter", start: 1.8, wordAnchor: { phrase: "破万", status: "word" },
+      component: "DataCounter", start: 1.8, wordAnchor: { phrase: `破${digit}`, status: "word" },
       props: { headline: "模板下载量", accentColor: "#30d158", metrics: [{ to: 10000, unit: "+", groupDigits: true }] },
     });
     const untimed = { ...readied, subtitleTrack: readied.subtitleTrack.map((cue) => ({ ...cue, words: undefined })) };

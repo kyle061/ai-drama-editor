@@ -850,11 +850,11 @@ function bindCatalogStyle(
 }
 
 function spokenMetric(text: string) {
-  const match = /(?:突破|超过|破)(\d+(?:\.\d{1,3})?)?(十万|百万|千万|万|亿)|(?<![\d.+−-])(\d+(?:\.\d{1,3})?)\s*(%|％|毫秒|秒|分钟|倍|条|个|元|GB|MB)(?![A-Za-z])/i.exec(text);
+  const match = /(?:突破|超[过過]|破)(\d+(?:\.\d{1,3})?)?([十百千]?[万萬]|[亿億])|(?<![\d.+−-])(\d+(?:\.\d{1,3})?)\s*(%|％|毫秒|秒|分[钟鐘]|倍|[条條个個]|元|GB|MB)(?![A-Za-z])/i.exec(text);
   if (!match) return;
   const [phrase, count, scale, amount, unit] = match;
   const multipliers: Record<string, number> = { 万: 1e4, 十万: 1e5, 百万: 1e6, 千万: 1e7, 亿: 1e8 };
-  const multiplier = multipliers[scale];
+  const multiplier = scale && multipliers[scale.replace("萬", "万").replace("億", "亿")];
   const value = multiplier ? Number(count ?? 1) * multiplier : Number(amount);
   if (!(value > 0 && value <= Number.MAX_SAFE_INTEGER)) return;
   const context = text.slice(0, match.index).split(/[。！？，、；：,.!?;:]/).at(-1)?.trim();
