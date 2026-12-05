@@ -3,13 +3,16 @@ import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyLibraryTabsPackage(context, source) {
   const result = await evaluateInstalledWorkbench(context, async (source) => {
+    const audioRequests = [];
     const until = async (check, description) => {
       for (let attempt = 0; attempt < 100; attempt++) {
         const value = await check();
         if (value) return value;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      throw new Error(description + " · " + [...document.querySelectorAll('[role="alert"]')].map((item) => item.textContent).join(" · "));
+      const feedback = [...document.querySelectorAll('[role="alert"], .director-panel [role="status"]')]
+        .map((item) => item.textContent);
+      throw new Error([description, ...feedback, ...audioRequests].join(" · "));
     };
     const current = async () => (await fetch("/__motion/timeline", { cache: "no-store" })).json();
     const click = async (find, description) => (await until(find, description)).click();
@@ -134,10 +137,19 @@ export async function verifyLibraryTabsPackage(context, source) {
     window.fetch = async (url, options) => {
       const response = await realFetch(url, options);
       if (url === "/__motion/timeline" && options?.method === "POST" && JSON.parse(options.body).timeline.audioDucking === false) {
+        audioRequests.push(`timeline POST ${response.status}`);
         await saveAcknowledged;
       }
-      if (url === "/__motion/director-chat") setTimeout(releaseSave, 250);
-      if (url === "/__motion/mep/apply") await directorAcknowledged;
+      if (url === "/__motion/director-chat") {
+        const input = JSON.parse(options.body);
+        const result = await response.clone().json();
+        audioRequests.push(`director-chat ${response.status} (${input.scope}, audioDucking=${input.timeline.audioDucking}): ${result.summary ?? result.error ?? ""}`);
+      }
+      if (url === "/__motion/mep/apply") {
+        const result = await response.clone().json();
+        audioRequests.push(`mep/apply ${response.status}: ${result.preview?.error ?? result.error ?? ""}`);
+        await directorAcknowledged;
+      }
       return response;
     };
     try {
@@ -148,6 +160,9 @@ export async function verifyLibraryTabsPackage(context, source) {
       await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "降低对白期间的配乐",
         "配乐属性没有填写导演指令");
       await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "配乐避让指令不可发送");
+      await until(() => document.querySelector('.director-panel [role="status"]')?.textContent.includes("正在校验并保存改动"),
+        "导演没有开始保存避让改动");
+      releaseSave();
       ducked = await until(async () => {
         const saved = await current();
         return saved.timeline.audioDucking === true && saved;

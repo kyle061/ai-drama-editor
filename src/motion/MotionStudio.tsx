@@ -1906,8 +1906,7 @@ export function MotionStudio() {
 
   const handleApplyMepBatch = useCallback(
     async (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => {
-      const current = timelineRef.current;
-      if (current !== sourceTimeline || batch.baseRevision !== revision || !preview.ok) {
+      if (!preview.ok) {
         throw new Error("工程已更新，请重新生成并检查方案。");
       }
       if (applyingProposalRef.current) {
@@ -1919,12 +1918,16 @@ export function MotionStudio() {
         const queued = pendingSaveRef.current;
         if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
         else await saveDrainRef.current;
+        const current = timelineRef.current;
+        const source = JSON.stringify(TimelineSchema.parse(sourceTimeline));
+        if (!current || JSON.stringify(TimelineSchema.parse(current)) !== source) {
+          throw new Error("工程已更新，请重新生成并检查方案。");
+        }
         const saved = await fetch("/__motion/timeline", { cache: "no-store" });
         const payload = saved.ok ? await saved.json() : null;
         const base = TimelineSchema.safeParse(payload?.timeline);
         if (!base.success || typeof payload?.tag !== "string" ||
-            timelineRef.current !== savedTimelineRef.current ||
-            JSON.stringify(base.data) !== JSON.stringify(TimelineSchema.parse(current))) {
+            timelineRef.current !== current || JSON.stringify(base.data) !== source) {
           throw new Error("工程已变化或尚未保存，请重新下达指令。");
         }
         if (expected && (expected.projectId !== activeDiskProjectId || expected.timelineTag !== payload.tag)) {
@@ -1946,6 +1949,7 @@ export function MotionStudio() {
         setHistory((values) => [...values.slice(-29), current]);
         setFuture([]);
         setTimeline(next);
+        auditReadRef.current++;
         setRevision(data.revision);
         const receipt: MepAuditReceipt | undefined = data.receipt;
         if (receipt) {
@@ -1961,7 +1965,7 @@ export function MotionStudio() {
         setDirectorSaving(false);
       }
     },
-    [activeDiskProjectId, flushPersistTimeline, revision, startEditFollow],
+    [activeDiskProjectId, flushPersistTimeline, refreshSnapshots, startEditFollow],
   );
 
   const handleRollbackReceipt = async (id: string) => {
