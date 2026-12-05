@@ -37,6 +37,7 @@ import { verifyCrossProjectExportPackage, resumeCrossProjectExportPackage } from
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
 import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
+import { verifyRetakeReviewPackage } from "./verify-retake-review-package.mjs";
 import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
@@ -449,6 +450,7 @@ try {
   const result = {
     captionReviewFixture: await verifyCaptionReviewPackage({ base, log, ffmpeg }),
     pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg }),
+    retakeReviewFixture: await verifyRetakeReviewPackage({ base, log, directory, ffmpeg, call }, motion),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,
       context: () => ({ base, token }),

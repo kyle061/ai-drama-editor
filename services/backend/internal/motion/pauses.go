@@ -27,20 +27,23 @@ type PauseClip struct {
 }
 
 type PauseRequest struct {
-	Scope     PauseRange        `json:"scope"`
-	Clips     []PauseClip       `json:"clips"`
-	Protected []PauseProtection `json:"protected"`
-	Review    bool              `json:"review,omitempty"`
+	Scope          PauseRange        `json:"scope"`
+	Clips          []PauseClip       `json:"clips"`
+	Protected      []PauseProtection `json:"protected"`
+	Review         bool              `json:"review,omitempty"`
+	RetakeCaptions []RetakeCaption   `json:"retakeCaptions,omitempty"`
 }
 
 type PauseProtection struct {
 	PauseRange
 	Kind string `json:"kind"`
+	ID   string `json:"id,omitempty"`
 }
 
 type PauseCut struct {
 	PauseRange
-	ClipID string `json:"clipId"`
+	ClipID string          `json:"clipId"`
+	Retake *RetakeEvidence `json:"retake,omitempty"`
 }
 
 type PauseResult struct {
@@ -76,7 +79,7 @@ func (span PauseRange) overlaps(other PauseRange) bool {
 }
 
 func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, error) {
-	if !req.Scope.valid() || len(req.Clips) > 200 || len(req.Protected) > 10000 {
+	if !req.Scope.valid() || len(req.Clips) > 200 || len(req.Protected) > 10000 || len(req.RetakeCaptions) > 5000 {
 		return PauseResult{}, errors.New("去停顿范围无效或片段过多，请缩小范围")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
@@ -155,8 +158,33 @@ func (s *Store) PauseCuts(ctx context.Context, req PauseRequest) (PauseResult, e
 			result.Cuts = append(result.Cuts, cut)
 			cursor = cut.End
 		}
+		if req.Review && len(req.RetakeCaptions) > 0 && result.SourceHashes[clip.AssetID] != "" {
+			cuts, kept := retakeCuts(clip, req)
+			result.Cuts = append(result.Cuts, cuts...)
+			result.Kept = append(result.Kept, kept...)
+			if len(result.Cuts)+len(result.Kept) > motionPauseCutLimit {
+				return PauseResult{}, errors.New("口播候选超过 100 处，请缩小编辑范围")
+			}
+		}
 	}
+	sort.SliceStable(result.Cuts, func(i, j int) bool { return result.Cuts[i].Start < result.Cuts[j].Start })
+	sort.SliceStable(result.Kept, func(i, j int) bool { return result.Kept[i].Start < result.Kept[j].Start })
 	return result, ctx.Err()
+}
+
+func pauseProtectionReason(kind string) string {
+	switch kind {
+	case "caption":
+		return "与字幕重叠"
+	case "voice":
+		return "与独立人声重叠"
+	case "sfx":
+		return "与音效重叠"
+	case "anchor":
+		return "该句绑定了动效"
+	default:
+		return "与音轨重叠"
+	}
 }
 
 func measuredPauseCut(clip PauseClip, req PauseRequest, span editor.PauseSpan, cursor float64, options editor.RoughCutOptions) (PauseCut, string, bool) {
@@ -184,16 +212,7 @@ func measuredPauseCut(clip PauseClip, req PauseRequest, span editor.PauseSpan, c
 	}
 	for _, protected := range req.Protected {
 		if protection.overlaps(protected.PauseRange) {
-			reason := "与音轨重叠"
-			switch protected.Kind {
-			case "caption":
-				reason = "与字幕重叠"
-			case "voice":
-				reason = "与独立人声重叠"
-			case "sfx":
-				reason = "与音效重叠"
-			}
-			return measured, reason, true
+			return measured, pauseProtectionReason(protected.Kind), true
 		}
 	}
 	if trailing {

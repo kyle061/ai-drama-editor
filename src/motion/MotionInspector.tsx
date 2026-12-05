@@ -460,8 +460,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <Sparkles size={13} /> 加标题动画
                     </button>
                     <button type="button" className="button subtle small"
-                      onClick={() => prefillDirector("clip", "查找选中片段内的停顿")}>
-                      <Sparkles size={13} /> 查找这个片段的停顿
+                      onClick={() => prefillDirector("clip", "查找选中片段内的停顿和口误")}>
+                      <Sparkles size={13} /> 找停顿和口误
                     </button>
                   </>
                 )}

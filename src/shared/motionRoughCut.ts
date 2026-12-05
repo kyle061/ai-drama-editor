@@ -171,22 +171,47 @@ export interface MeasuredPauseCut {
   clipId: string;
   start: number;
   end: number;
+  retake?: {
+    cueId?: string;
+    text: string;
+    keepCueId?: string;
+    keepText: string;
+    keepStart: number;
+    keepEnd: number;
+  };
 }
 
 export function computeMeasuredPauseCut(timeline: MotionTimeline, cuts: MeasuredPauseCut[]): RoughCutResult {
   const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  const subtitles = new Map(timeline.subtitleTrack.map((cue) => [cue.id, cue]));
+  const anchoredCues = new Set(timeline.motionTrack.flatMap((clip) => clip.wordAnchor?.cueId ? [clip.wordAnchor.cueId] : []));
+  const excluded = new Set<string>();
   let previousEnd = -1;
-  const ranges = cuts.map(({ clipId, start, end }) => {
+  const matchesCue = (id: string, text: string, start: number, end: number) => {
+    const cue = subtitles.get(id);
+    return cue?.start === start && cue.end === end && cue.text === text;
+  };
+  const ranges = cuts.map(({ clipId, start, end, retake }) => {
     const clip = media.get(clipId);
     if (clip?.type !== "video" || start < clip.start || end >= clip.end ||
         start < previousEnd || end <= start ||
-        timeline.subtitleTrack.some((cue) => cue.start < end && cue.end > start)) {
-      throw new Error("检测到的停顿与当前素材或字幕不匹配，请重新检测。");
+        timeline.subtitleTrack.some((cue) => cue.start < end && cue.end > start && cue.id !== retake?.cueId)) {
+      throw new Error("剪辑候选与当前素材或字幕不匹配，请重新查找。");
+    }
+    if (retake) {
+      const { cueId, keepCueId, keepStart, keepEnd, text, keepText } = retake;
+      if (keepStart < end || keepEnd <= keepStart || keepEnd > clip.end ||
+          (cueId && (!matchesCue(cueId, text, start, end) || anchoredCues.has(cueId))) ||
+          (keepCueId && !matchesCue(keepCueId, keepText, keepStart, keepEnd)) ||
+          cuts.some((cut) => cut.start < keepEnd && cut.end > keepStart)) {
+        throw new Error("重说候选会影响应保留的对白或动效，请重新查找。");
+      }
+      if (cueId) excluded.add(cueId);
     }
     previousEnd = end;
-    return { start, end, reason: "pause" as const };
+    return { start, end, reason: retake ? "excluded" as const : "pause" as const };
   });
-  return rippleCutTimeline(timeline, ranges, new Set(), 0, true);
+  return rippleCutTimeline(timeline, ranges, excluded, excluded.size, true);
 }
 
 export function computeHighlightCut(

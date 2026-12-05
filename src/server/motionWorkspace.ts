@@ -576,7 +576,8 @@ interface PauseSpan {
 export interface MotionPauseRequest {
   scope: PauseSpan;
   clips: Array<PauseSpan & { id: string; assetId: string; sourceStart: number }>;
-  protected: Array<PauseSpan & { kind: "caption" | "voice" | "sfx" }>;
+  protected: Array<PauseSpan & { id?: string; kind: "caption" | "voice" | "sfx" | "anchor" }>;
+  retakeCaptions?: Array<PauseSpan & { id: string; text: string; temporary?: boolean }>;
   review: boolean;
 }
 
@@ -2463,7 +2464,7 @@ export class MotionWorkspaceService {
       if (!this.goBackend?.measurePauses || !this.goBackend.verifyPauseSources) {
         return fail("本机原声检测服务未就绪。");
       }
-      const { bounds: scope, review } = pauseRequest;
+      const { bounds: scope, review, retakes } = pauseRequest;
       const videos = timeline.mediaTrack.filter((clip) =>
         clip.type === "video" && clip.start < scope.end && clip.end > scope.start &&
         (selection.scope !== "clip" || clip.id === selection.selectedClipId));
@@ -2477,8 +2478,39 @@ export class MotionWorkspaceService {
       try {
         const assets = new Map((await this.readAssetsIndex()).map((record) => [record.url, record]));
         const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+        const anchoredIds = new Set(timeline.motionTrack.flatMap((clip) => clip.wordAnchor?.cueId ? [clip.wordAnchor.cueId] : []));
+        const retakeCaptions: NonNullable<MotionPauseRequest["retakeCaptions"]> = [];
+        let retakeNote = "";
+        if (retakes) {
+          const scopedCaptions = timeline.subtitleTrack.filter((cue) =>
+            cue.start >= scope.start && cue.end <= scope.end &&
+            videos.some((clip) => cue.start >= clip.start && cue.end <= clip.end));
+          retakeCaptions.push(...scopedCaptions.map(({ id, start, end, text }) => ({ id, start, end, text })));
+          const selected = selection.scope === "clip" && videos[0];
+          if (retakeCaptions.length === 0 && selected && captionSources(timeline).some(({ id }) => id === `media:${selected.id}`) &&
+              assets.get(selected.src)?.probe.hasAudio && this.aiGateway?.transcribeMotion) {
+            const status = this.aiGateway.speechTaskStatus();
+            if (status.ready) {
+              try {
+                const sourceStart = (selected.sourceStart ?? 0) + scope.start - selected.start;
+                const transcript = await this.transcribeMedia({
+                  mediaSrc: selected.src, language: "auto", terminology: timeline.terminology,
+                  startSec: sourceStart, endSec: sourceStart + scope.end - scope.start,
+                  clipStartOnTimeline: scope.start, wordTimings: true,
+                }, projectId);
+                retakeCaptions.push(...transcript.segments.map(({ id, start, end, text }) =>
+                  ({ id, start, end, text, temporary: true })));
+              } catch (error) {
+                retakeNote = this.aiGateway.safeError?.(error) || (error instanceof Error ? error.message : "口播转写失败。");
+              }
+            } else {
+              retakeNote = status.message ?? "语音识别未配置。";
+            }
+          }
+          if (!retakeCaptions.length && !retakeNote) retakeNote = "当前范围缺少可比较的口播字幕。";
+        }
         const { cuts, sourceHashes, kept = [] } = await this.goBackend.measurePauses({
-          scope, review,
+          scope, review, ...(retakes ? { retakeCaptions } : {}),
           clips: videos.map((clip) => ({
             id: clip.id,
             assetId: assets.get(clip.src)?.id ?? "",
@@ -2487,7 +2519,10 @@ export class MotionWorkspaceService {
             sourceStart: clip.sourceStart ?? 0,
           })),
           protected: [
-            ...timeline.subtitleTrack.map(({ start, end }) => ({ start, end, kind: "caption" as const })),
+            ...timeline.subtitleTrack.map(({ id, start, end }) => ({ id, start, end, kind: "caption" as const })),
+            ...retakeCaptions.filter((cue) => cue.temporary).map(({ id, start, end }) => ({ id, start, end, kind: "caption" as const })),
+            ...(retakes ? timeline.subtitleTrack.filter(({ id }) => anchoredIds.has(id))
+              .map(({ start, end }) => ({ start, end, kind: "anchor" as const })) : []),
             ...timeline.audioTracks.filter((audio) => audio.role !== "bgm" && !originalAudioMediaId(audio, media))
               .map(({ start, end, role }) => ({ start, end, kind: role === "sfx" ? "sfx" as const : "voice" as const })),
             ...timeline.motionTrack.flatMap((clip) => {
@@ -2500,11 +2535,19 @@ export class MotionWorkspaceService {
             }),
           ],
         });
+        if (retakes && ((await this.readTimeline()).tag !== baseline.tag || (await this.readProjectsIndex()).activeProjectId !== projectId)) {
+          return fail("工程在检测期间已更新，请重新查找。");
+        }
+        const reviewTarget = { target: { projectId, timelineTag: baseline.tag }, kept, ...(retakes ? { retakes } : {}) };
+        const retakeCount = cuts.filter((cut) => cut.retake).length;
+        const reportSummary = retakes
+          ? `找到 ${cuts.length - retakeCount} 处可剪停顿、${retakeCount} 处疑似重说。${retakeNote}`
+          : `测得 ${cuts.length} 处可剪停顿。`;
         if (cuts.length === 0) {
           return {
             ok: true, noOp: true, source, agentRole, batch: null, preview: null,
-            ...(review ? { pauseReview: { target: { projectId, timelineTag: baseline.tag }, batch: null, kept } } : {}),
-            summary: "当前范围没有可移除的停顿。",
+            ...(review ? { pauseReview: { ...reviewTarget, batch: null } } : {}),
+            summary: retakes ? reportSummary : "当前范围没有可移除的停顿。",
           };
         }
         const measured = { op: "cutMeasuredPauses" as const, cuts, sourceHashes,
@@ -2513,7 +2556,7 @@ export class MotionWorkspaceService {
           protocolVersion: "mep/1.0",
           baseRevision: audit.revision,
           agentRole,
-          reason: "移除指定范围内的实测停顿",
+          reason: retakes ? "剪除选中的口播候选" : "移除指定范围内的实测停顿",
           ops: [],
         };
         batch.ops.push({
@@ -2525,8 +2568,8 @@ export class MotionWorkspaceService {
         if (review) {
           return {
             ok: true, noOp: true, source, agentRole, batch: null, preview: null,
-            pauseReview: { target: { projectId, timelineTag: baseline.tag }, batch, kept },
-            summary: `测得 ${cuts.length} 处可剪停顿。选中并发送后，后续内容会同步前移。`,
+            pauseReview: { ...reviewTarget, batch },
+            summary: `${reportSummary}选中并发送后，后续内容会同步前移。`,
           };
         }
         const preview = previewMepBatch(timeline, audit.revision, batch);

@@ -59,6 +59,14 @@ const PauseCutSchema = z.object({
   clipId: z.string().min(1),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
+  retake: z.object({
+    cueId: z.string().min(1).optional(),
+    text: z.string().min(1).max(200),
+    keepCueId: z.string().min(1).optional(),
+    keepText: z.string().min(1).max(200),
+    keepStart: z.number().finite().nonnegative(),
+    keepEnd: z.number().finite().positive(),
+  }).optional(),
 });
 
 export const OpeningMusicPlanSchema = z.object({
@@ -244,6 +252,7 @@ export const MeasuredPauseReviewSchema = z.object({
   target: VersionTargetSchema,
   batch: MepBatchRequestSchema.nullable(),
   kept: z.array(PauseCutSchema.extend({ reason: z.string().min(1) })).max(100),
+  retakes: z.boolean().optional(),
 });
 export type MeasuredPauseReview = z.infer<typeof MeasuredPauseReviewSchema>;
 
@@ -251,7 +260,7 @@ export function selectedPauseCuts(op: Extract<MepOperation, { op: "cutMeasuredPa
   if (!op.selected) return op.cuts;
   const selected = new Set(op.selected);
   if (selected.size !== op.selected.length || op.selected.some((entry) => entry > op.cuts.length)) {
-    throw new Error("停顿编号无效，请使用当前报告列出的候选。");
+    throw new Error("候选编号无效，请使用当前报告列出的编号。");
   }
   return op.cuts.filter((_, index) => selected.has(index + 1));
 }
@@ -263,6 +272,7 @@ export interface MepChangeEntry {
   atSec?: number;
   highlights?: HighlightReport & { sourceHashes: Record<string, string> };
   beatCuts?: Extract<MepOperation, { op: "snapBeatCuts" }>["cuts"];
+  retakes?: Extract<MepOperation, { op: "cutMeasuredPauses" }>["cuts"];
   createdClipId?: string;
   description: string;
 }
@@ -733,12 +743,13 @@ export function previewMepBatch(
           }
           assertAudioEditAllowed(draft, next.audioTracks);
           draft = next;
-          const first = cuts[0].start;
+          const retakes = cuts.filter((cut) => cut.retake);
           changes.push({
             opIndex,
             op: op.op,
-            atSec: first,
-            description: `移除 ${cuts.length} 处实测停顿，缩短 ${result.savedSec.toFixed(2)} 秒`,
+            atSec: cuts[0].start,
+            ...(retakes.length ? { retakes } : {}),
+            description: `移除 ${cuts.length} 处${retakes.length ? "口播候选" : "实测停顿"}，缩短 ${result.savedSec.toFixed(2)} 秒`,
           });
           break;
         }

@@ -66,7 +66,7 @@ interface ChatMessage {
 }
 
 function pauseSelection(command: string): number[] | undefined {
-  const match = /^(?:请\s*)?(?:只)?(?:剪掉|剪除|去除)\s*第\s*(\d+(?:\s*[、,，]\s*\d+)*)\s*处停顿[。！!]?$/.exec(command.trim());
+  const match = /^(?:请\s*)?(?:只)?(?:剪掉|剪除|去除)\s*第\s*(\d+(?:\s*[、,，]\s*\d+)*)\s*处(?:停顿|口播候选)[。！!]?$/.exec(command.trim());
   return match?.[1].split(/[、,，]/).map(Number);
 }
 
@@ -233,8 +233,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           label: "科技线条",
           prompt: "把选中的动效换成科技线条流程图",
         }] : selectedTarget.clip.type === "video" ? [{
-          label: "查找停顿",
-          prompt: "查找选中片段内的停顿",
+          label: "找停顿和口误",
+          prompt: "查找选中片段内的停顿和口误",
         }, { label: "字幕高光", prompt: "按字幕提取 30 秒内的高光" },
         { label: "画面高光", prompt: "按画面提取 30 秒内的高光" }] : []),
       ];
@@ -411,7 +411,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       if (chosenPauses) {
         const report = latestPauseReview;
         const candidate = report?.batch?.ops[0];
-        if (!report?.batch || candidate?.op !== "cutMeasuredPauses") throw new Error("请先查找停顿。");
+        if (!report?.batch || candidate?.op !== "cutMeasuredPauses") throw new Error("请先查找停顿或疑似重说。");
         const batch: MepBatchRequest = {
           ...report.batch, ops: [{ ...candidate, selected: chosenPauses }],
         };
@@ -424,7 +424,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         setPromptInput("");
         setMessages((prev) => [...prev.slice(-14), userMsg, {
           id: crypto.randomUUID(), sender: "agent", agentRole: batch.agentRole,
-          text: "选中的停顿已剪去，后续内容同步前移，可一次撤销。",
+          text: report.retakes ? "选中的口播候选已剪去，后续内容同步前移，可一次撤销。"
+            : "选中的停顿已剪去，后续内容同步前移，可一次撤销。",
           source: "原声检测", batch, preview, receiptId: receipt?.id,
         }]);
         return;
@@ -940,7 +941,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             )}
             {msg.pauseReview && (
               <details className="director-mep-card" open>
-                <summary>停顿检测</summary>
+                <summary>{msg.pauseReview.retakes ? "停顿和口误" : "停顿检测"}</summary>
                 <ul className="director-mep-changes">
                   {msg.pauseReview.batch?.ops.flatMap((op) => op.op === "cutMeasuredPauses" ? op.cuts.map((cut, index) => {
                     const number = index + 1;
@@ -948,24 +949,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                     return (
                       <li key={`cut-${number}`}>
                         <label className="director-pause-choice">
-                          <input type="checkbox" aria-label={`选择停顿 ${number}`}
+                          <input type="checkbox" aria-label={`选择${cut.retake ? "重说" : "停顿"} ${number}`}
                             checked={canSelect && selectedPauses.includes(number)} disabled={Boolean(stage || !canSelect)}
                             onChange={(event) => {
                               const next = event.target.checked ? [...selectedPauses, number].sort((a, b) => a - b)
                                 : selectedPauses.filter((item) => item !== number);
-                              setPromptInput(next.length ? `剪掉第 ${next.join("、")} 处停顿` : "");
+                              setPromptInput(next.length ? `剪掉第 ${next.join("、")} 处${msg.pauseReview?.retakes ? "口播候选" : "停顿"}` : "");
                             }} />
-                          {number}. 剪去 {(cut.end - cut.start).toFixed(2)} 秒
+                          {number}. {cut.retake ? `疑似重说「${cut.retake.text}」` : `剪去 ${(cut.end - cut.start).toFixed(2)} 秒`}
                         </label>
                         <button type="button" className="button subtle small mono" onClick={() => onSeek(cut.start)}>
                           {cut.start.toFixed(2)}–{cut.end.toFixed(2)} 秒
                         </button>
+                        {cut.retake && <button type="button" className="button subtle small" onClick={() => onSeek(cut.retake!.keepStart)}>
+                          保留最后一遍「{cut.retake.keepText}」
+                        </button>}
                       </li>
                     );
                   }) : [])}
                   {msg.pauseReview.kept.map((cut) => (
                     <li key={`keep-${cut.clipId}-${cut.start}`}>
-                      <span>保留 · {cut.reason}</span>
+                      <span>{cut.retake ? `保留「${cut.retake.text}」` : "保留"} · {cut.reason}</span>
                       <button type="button" className="button subtle small mono" onClick={() => onSeek(cut.start)}>
                         {cut.start.toFixed(2)}–{cut.end.toFixed(2)} 秒
                       </button>
