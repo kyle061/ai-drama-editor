@@ -754,7 +754,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               <button
                 type="button"
                 className="timeline-tool"
-                title="自动分析背景音乐节拍，将片段切点吸附对齐到鼓点"
+                title="按选中配乐的节拍对齐切点，未选时使用第一条可听配乐"
                 onClick={onSnapToBeats}
                 disabled={scanningBeats}
                 aria-busy={scanningBeats}

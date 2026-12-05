@@ -1520,6 +1520,7 @@ export class MotionWorkspaceService {
     const selectedMusic = timeline.audioTracks.find(({ id, role }) => id === selectedAudioId && role === "bgm");
     const music = selectedMusic ?? timeline.audioTracks.find((clip) => clip.role === "bgm" && !clip.muted && clip.volume > 0);
     if (!music || music.muted || music.volume <= 0) return fail("请选择可用的背景音乐。");
+    const musicName = music.label ? `配乐「${music.label}」` : "当前配乐";
     if (!this.goBackend?.prepareBeatCuts || !this.goBackend.verifyBeatSources) return fail("本机节拍检测服务未就绪。");
     try {
       const projectId = (await this.readProjectsIndex()).activeProjectId;
@@ -1559,7 +1560,7 @@ export class MotionWorkspaceService {
       if (!plan.cuts.length) {
         return {
           ...base, ok: true, noOp: true, beatGrid: grid,
-          summary: plan.beats.length ? "已检测节拍，附近没有可调整的切点。" : "此配乐未检测到可用的节拍。",
+          summary: plan.beats.length ? `已检测${musicName}的节拍，附近没有可调整的切点。` : `${musicName}未检测到可用的节拍。`,
         };
       }
       const op: BeatPlanOp = {
@@ -1575,7 +1576,7 @@ export class MotionWorkspaceService {
       if (!preview.ok) return fail(preview.error || "卡点方案校验失败。");
       return {
         ...base, ok: true, batch, preview, beatGrid: grid,
-        summary: `按实测节拍对齐 ${plan.cuts.length} 处切点${plan.bpm ? ` · 约 ${plan.bpm} BPM` : ""}`,
+        summary: `按${musicName}的实测节拍对齐 ${plan.cuts.length} 处切点${plan.bpm ? ` · 约 ${plan.bpm} BPM` : ""}`,
       };
     } catch (error) {
       return fail(error instanceof Error ? error.message : "音乐节拍检测失败。");

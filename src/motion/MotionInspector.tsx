@@ -16,6 +16,7 @@ import {
   MotionClipSchema,
   SfxNameSchema,
   type AspectFitMode,
+  type BeatGrid,
   type MotionClip,
   type MotionTimeline,
   type SfxName,
@@ -97,6 +98,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onMeasuredBeatGrid,
   onInsertIntro,
   onCreateTalkingHead,
   onEditVideoClip,
@@ -142,6 +144,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  onMeasuredBeatGrid: (grid: BeatGrid, sourceTimeline: MotionTimeline) => void;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
@@ -352,6 +355,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
+            onMeasuredBeatGrid={onMeasuredBeatGrid}
             receipts={mepReceipts}
             onCompareSnapshot={onCompareSnapshot}
             onUndoSingleOp={onUndoSingleOp}

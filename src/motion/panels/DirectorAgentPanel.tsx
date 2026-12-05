@@ -14,7 +14,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { MIN_CLIP_DURATION_SEC, type MotionTimeline } from "../schema";
+import { BeatGridSchema, MIN_CLIP_DURATION_SEC, type BeatGrid, type MotionTimeline } from "../schema";
 import { api } from "../../ui/api";
 import type { MotionAssistantAction, MotionAssistantConfig } from "../../shared/motionAssistant";
 import { VersionTargetSchema, type TalkingHeadSummary, type VersionTarget } from "../versions";
@@ -104,6 +104,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onMeasuredBeatGrid,
   receipts,
   onCompareSnapshot,
   onUndoSingleOp,
@@ -125,6 +126,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  onMeasuredBeatGrid: (grid: BeatGrid, sourceTimeline: MotionTimeline) => void;
   receipts: readonly MepAuditReceipt[];
   onCompareSnapshot: (id: string, at?: number) => void;
   onUndoSingleOp?: (receiptId: string, opIndex: number, reportError?: (message: string) => void) => Promise<void>;
@@ -448,7 +450,10 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       let qcFindings = data.qcFindings;
       let qcRecheck: string | undefined;
       let receiptId: string | undefined;
-      if (!data.noOp) {
+      if (data.noOp) {
+        const grid = BeatGridSchema.safeParse(data.beatGrid);
+        if (grid.success) onMeasuredBeatGrid(grid.data, timeline);
+      } else {
         if (!data.batch || !data.preview?.ok || !data.preview.changes.length) {
           throw new Error(data?.summary || "剪辑服务没有返回可执行的改动。");
         }

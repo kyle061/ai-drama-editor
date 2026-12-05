@@ -2078,7 +2078,11 @@ export function MotionStudio() {
       .filter((at) => at >= music.start && at < music.end);
   }, [measuredGrid, timeline]);
 
-  const handleSnapToBeats = useCallback(async () => {
+  const showMeasuredBeatGrid = useCallback((grid: BeatGrid, sourceTimeline: MotionTimeline) => {
+    if (timelineRef.current === sourceTimeline) setMeasuredGrid({ forTimeline: sourceTimeline, grid });
+  }, []);
+
+  const handleSnapToBeats = useCallback(async (targetClipId: string) => {
     const current = timelineRef.current;
     if (!current || beatScanRef.current) return;
     beatScanRef.current = true;
@@ -2088,13 +2092,13 @@ export function MotionStudio() {
       const response = await fetch("/__motion/director-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "按音乐节拍切画面", scope: "whole", timeline: current }),
+        body: JSON.stringify({ prompt: "按音乐节拍切画面", scope: "whole", targetClipId, timeline: current }),
       });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.summary || result.error || "音乐节拍检测失败。");
       if (timelineRef.current !== current) throw new Error("检测期间工程已更新，请重新检测节拍。");
       if (result.noOp) {
-        setMeasuredGrid({ forTimeline: current, grid: BeatGridSchema.parse(result.beatGrid) });
+        showMeasuredBeatGrid(BeatGridSchema.parse(result.beatGrid), current);
         setAiFeedback(result.summary);
       } else {
         await handleApplyMepBatch(result.batch, result.preview, current);
@@ -2106,7 +2110,7 @@ export function MotionStudio() {
       beatScanRef.current = false;
       setScanningBeats(false);
     }
-  }, [handleApplyMepBatch]);
+  }, [handleApplyMepBatch, showMeasuredBeatGrid]);
 
   const handleMeasureAudio = useCallback(
     async (src: string) => {
@@ -4542,6 +4546,7 @@ export function MotionStudio() {
                 setCurrentTime(sec);
               }}
               onApplyMepBatch={handleApplyMepBatch}
+              onMeasuredBeatGrid={showMeasuredBeatGrid}
               onAutoFixQc={handleAutoFixQc}
               onRunDeepMediaQc={() => void handleRunDeepMediaQc()}
               deepQcBusy={deepQcBusy}
@@ -4634,7 +4639,7 @@ export function MotionStudio() {
             onEditClipGain={handleEditClipGain}
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}
-            onSnapToBeats={() => void handleSnapToBeats()}
+            onSnapToBeats={() => void handleSnapToBeats(selectedId)}
             scanningBeats={scanningBeats}
             beatsSec={beatsSec}
             onToggleTrackLock={handleToggleTrackLock}
