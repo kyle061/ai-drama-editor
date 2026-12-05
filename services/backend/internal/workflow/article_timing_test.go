@@ -108,3 +108,34 @@ func TestArticleTimingSeparatesUnverifiedFromObservedCuts(t *testing.T) {
 		})
 	}
 }
+
+func TestArticleTimingUsesVerifiedInteriorWordStarts(t *testing.T) {
+	shots := []AssemblyShot{
+		{SegmentID: "first", Narration: "第一点。", DurationMS: 2000},
+		{SegmentID: "second", Narration: "第二点。", DurationMS: 2000},
+		{SegmentID: "third", Narration: "第三点。", DurationMS: 2000},
+	}
+	segments := []editor.TranscriptSegment{{
+		StartMS: 180, EndMS: 5800, Text: "第一点 第二点 第三点",
+		Words: []editor.TranscriptWord{
+			{StartMS: 220, EndMS: 1500, Text: "第一点"},
+			{StartMS: 1820, EndMS: 3740, Text: "第二点"},
+			{StartMS: 4200, EndMS: 5760, Text: "第三点"},
+		},
+	}}
+	aligned, timing := alignArticleShots(shots, segments, 6000, "original-receipt")
+	want := []editor.ArticleVoiceAnchor{
+		{SegmentID: "second", ShotNumber: 2, AtMS: 1820, TranscriptSegment: 1, TranscriptWord: 2},
+		{SegmentID: "third", ShotNumber: 3, AtMS: 4200, TranscriptSegment: 1, TranscriptWord: 3},
+	}
+	if !reflect.DeepEqual(timing.Anchors, want) || aligned[0].DurationMS != 1820 ||
+		aligned[1].DurationMS != 2380 || aligned[2].DurationMS != 1800 {
+		t.Fatal("recorded word starts were not used", timing, aligned)
+	}
+
+	segments[0].Words[1].Text = "不匹配"
+	unaligned, fallback := alignArticleShots(shots, segments, 6000, "other-receipt")
+	if len(fallback.Anchors) != 0 || !reflect.DeepEqual(unaligned, shots) {
+		t.Fatal("mismatched words supplied timing evidence", fallback)
+	}
+}

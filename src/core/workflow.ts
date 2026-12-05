@@ -198,6 +198,7 @@ export interface ProductionTask {
         matchImages?: boolean;
         techTitle?: boolean;
         techFlow?: boolean;
+        sourceNarration?: boolean;
         overrides?: Record<string, string>;
       };
       scriptSource?: {

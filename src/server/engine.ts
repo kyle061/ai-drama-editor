@@ -522,14 +522,17 @@ export class Engine {
     const prepare = this.productionAssembler;
     const request = { ...input, voiceCopyId, automatic };
     const mapped = await prepare(p, request);
-    const source =
-      voiceCopyId && path.join(p.directory, "imports", voiceCopyId + ".wav");
-    const narration = source
-      ? mapped.project.assets.find((asset) => asset.path === source)
-      : undefined;
-    if (narration)
-      this.verifyArticleAssembly = () =>
-        prepare(p, { ...request, verifyOnly: true });
+    const registration = mapped.operations.find(({ operationType }) => operationType === "registerAsset");
+    let narration: MediaAsset | undefined;
+    if (registration) {
+      const source = voiceCopyId && path.join(p.directory, "imports", voiceCopyId + ".wav");
+      const canonical = source && await fs.realpath(source);
+      narration = mapped.project.assets.find((asset) =>
+        asset.id === registration.targetId && asset.path === canonical && asset.kind === "audio",
+      );
+      if (!narration) throw new AppError("backend", "配音素材登记与已验证的工程副本不一致");
+      this.verifyArticleAssembly = () => prepare(p, { ...request, verifyOnly: true });
+    }
     this.snapshot(p);
     if (narration) p.assets.push(narration);
     p.clips = mapped.project.clips;

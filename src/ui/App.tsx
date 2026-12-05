@@ -215,7 +215,8 @@ export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<Project | null>(null);
-  const [page, setPage] = useState<Page>("projects");
+  const [knowledgeMode] = useState(() => new URLSearchParams(window.location.search).get("knowledge") === "1");
+  const [page, setPage] = useState<Page>(knowledgeMode ? "production" : "projects");
   const [settingsProvider, setSettingsProvider] = useState<
     string | undefined
   >();
@@ -1829,6 +1830,7 @@ export default function App() {
         <Suspense fallback={<p role="status">正在打开生产中心…</p>}>
           <ProductionPage
             project={project}
+            knowledgeMode={knowledgeMode}
             onSeek={page === "editor" ? seek : undefined}
             onConfigureAI={(providerId) => {
               setSettingsProvider(providerId);

@@ -29,11 +29,13 @@ type ArticleProduction struct {
 	MatchImages     bool              `json:"matchImages,omitempty"`
 	TechTitle       bool              `json:"techTitle,omitempty"`
 	TechFlow        bool              `json:"techFlow,omitempty"`
+	SourceNarration bool              `json:"sourceNarration,omitempty"`
 	Overrides       map[string]string `json:"overrides,omitempty"`
 }
 
 func articleProductionEnabled() bool {
-	return os.Getenv("AUTO_STUDIO_ARTICLE_PRODUCTION") == "1"
+	enabled := os.Getenv("AUTO_STUDIO_ARTICLE_PRODUCTION")
+	return enabled == "" || enabled == "1"
 }
 
 func articleProductionDefinition() Definition {
@@ -89,6 +91,11 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 	p := s.Production
 	if ((p.TechTitle || p.TechFlow) && !p.AutoDeliver) || (p.TechTitle && p.TechFlow) {
 		return false
+	}
+	if p.SourceNarration {
+		if _, err := articleSourceParagraphs(s.Article); err != nil {
+			return false
+		}
 	}
 	if !identifier.MatchString(p.VoiceProviderID) || !identifier.MatchString(p.ASRProviderID) ||
 		len(p.Language) > 12 || !transcriptLanguage.MatchString(p.Language) {
@@ -350,6 +357,13 @@ func (e *Engine) articleAssemblyContext(ctx context.Context, task Task, nodeID s
 	}
 	if voiceTiming == nil || len(voiceTiming.Anchors) == 0 {
 		scaleAssemblyShots(shots, duration, planned)
+	}
+	if task.Input.Agent.Production.SourceNarration {
+		captions, err := articleSourceCaptions(task.Input.Agent.Article, transcript.Result.Segments)
+		if err != nil {
+			return p, options, transcript, err
+		}
+		transcript.Result.Segments = captions
 	}
 	var techTitle *string
 	var techFlow *string

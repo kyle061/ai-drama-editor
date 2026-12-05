@@ -368,6 +368,7 @@ const articleTimingResult = z.object({
         z.object({
           shotNumber: z.number().int().min(2).max(20),
           atMs: z.number().int().nonnegative(),
+          transcriptWord: z.number().int().positive().optional(),
         }),
       )
       .max(19),
@@ -408,7 +409,7 @@ function ArticleTimingResult({
       )}
       <ul className="my-2 grid gap-2 text-xs">
         {result.anchors.map((anchor) => {
-          const text = `分镜 ${anchor.shotNumber} · ${formatTimecode(anchor.atMs)}`;
+          const text = `分镜 ${anchor.shotNumber} · ${formatTimecode(anchor.atMs)}${anchor.transcriptWord ? " · 逐词" : ""}`;
           return (
             <li key={anchor.shotNumber}>
               {onSeek ? (

@@ -20,6 +20,7 @@ type ArticleVoiceAnchor struct {
 	ShotNumber        int    `json:"shotNumber"`
 	AtMS              int64  `json:"atMs"`
 	TranscriptSegment int    `json:"transcriptSegment"`
+	TranscriptWord    int    `json:"transcriptWord,omitempty"`
 }
 
 type ArticleVoiceTiming struct {

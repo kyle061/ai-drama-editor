@@ -55,6 +55,7 @@ type AgentRequest struct {
 	Language        string  `json:"language,omitempty"`
 	TechTitle       bool    `json:"techTitle,omitempty"`
 	TechFlow        bool    `json:"techFlow,omitempty"`
+	SourceNarration bool    `json:"sourceNarration,omitempty"`
 }
 type ToolInvocation struct {
 	ID         string `json:"id"`
@@ -166,6 +167,11 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 	}
 	create := CreateRequest{req.ProjectID, req.WorkflowID, req.Version, req.RequestID}
 	if req.WorkflowID == articleProductionID {
+		if req.SourceNarration {
+			if _, err := articleSourceParagraphs(req.Article); err != nil {
+				return Task{}, problem("workflow_input", err.Error())
+			}
+		}
 		d := articleProductionDefinition()
 		switch req.Version {
 		case 2:
@@ -173,13 +179,13 @@ func (e *Engine) CreateAgent(req AgentRequest) (Task, error) {
 		case 3:
 			d = articleMatchingDefinition()
 		}
-		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version >= 2, MatchImages: req.Version == 3, TechTitle: req.TechTitle, TechFlow: req.TechFlow}
+		session.Production = &ArticleProduction{VoiceProviderID: req.VoiceProviderID, ASRProviderID: req.ASRProviderID, Language: req.Language, AutoDeliver: req.Version >= 2, MatchImages: req.Version == 3, TechTitle: req.TechTitle, TechFlow: req.TechFlow, SourceNarration: req.SourceNarration}
 		if req.Version != d.Version || !validArticleProduction(d, session) || !articleProductionEnabled() {
 			return Task{}, problem("workflow_input", "文章生产未启用，或自动模式、动效、配音、转写服务与语言配置无效")
 		}
 		return e.createConfigured(create, session, "", nil, &d)
 	}
-	if req.VoiceProviderID != "" || req.ASRProviderID != "" || req.Language != "" || req.TechTitle || req.TechFlow {
+	if req.VoiceProviderID != "" || req.ASRProviderID != "" || req.Language != "" || req.TechTitle || req.TechFlow || req.SourceNarration {
 		return Task{}, problem("workflow_input", "请选择文章生产流程以指定配音和转写服务")
 	}
 	return e.create(create, session)
@@ -211,6 +217,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	session := input.Agent
 	if session.Mode != "assistant" && session.Mode != "copilot" && session.Mode != "auto" {
 		return nil, errors.New("Agent 会话模式无效")
+	}
+	if session.Production != nil && session.Production.SourceNarration && tool.ID == "generate_script" {
+		return e.articleSourceScript(p.Name, session)
 	}
 	params := map[string]any{"article": session.Article, "goal": session.Goal, "targetSeconds": session.TargetSeconds, "dependencies": deps}
 	provider := session.ProviderID
@@ -252,7 +261,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 			if err != nil {
 				return nil, err
 			}
-			text = script.Result.Narration
+			if !session.Production.SourceNarration {
+				text = script.Result.Narration
+			}
 		}
 		params = map[string]any{"text": text, "voice": session.Voice, "speed": session.Speed}
 	}
@@ -277,6 +288,9 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 			language = session.VoiceSource.Language
 		}
 		params = map[string]any{"projectId": p.ID, "assetId": asset.ID, "mediaPath": asset.Path, "sourceHash": asset.ContentSHA256, "language": language}
+		if session.Production != nil && session.Production.SourceNarration {
+			params["wordTimings"] = true
+		}
 	}
 	if tool.ID == "generate_image" {
 		if !validImageSession(session) {
@@ -350,6 +364,11 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		for _, segment := range receipt.Result.Segments {
 			if segment.EndMS <= segment.StartMS || segment.EndMS > asset.DurationMS+1 || !transcriptLanguage.MatchString(segment.Language) || strings.TrimSpace(segment.Text) == "" {
 				return data, errors.New("转写字幕时间戳、语言或正文无效")
+			}
+		}
+		if session.Production != nil && session.Production.SourceNarration {
+			if _, err := articleSourceCaptions(session.Article, receipt.Result.Segments); err != nil {
+				return data, err
 			}
 		}
 	}

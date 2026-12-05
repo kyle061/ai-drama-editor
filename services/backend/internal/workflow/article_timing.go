@@ -23,6 +23,38 @@ func spokenText(text string) string {
 	return normalized.String()
 }
 
+type articleWordBoundary struct {
+	offset      int
+	start       float64
+	previousEnd float64
+	index       int
+}
+
+func verifiedArticleWords(segment editor.TranscriptSegment, expected string) []articleWordBoundary {
+	if len(segment.Words) == 0 {
+		return nil
+	}
+	var joined strings.Builder
+	var result []articleWordBoundary
+	last := segment.StartMS
+	for i, word := range segment.Words {
+		if !(word.StartMS >= last && word.EndMS > word.StartMS && word.EndMS <= segment.EndMS) {
+			return nil
+		}
+		if text := spokenText(word.Text); text != "" {
+			result = append(result, articleWordBoundary{
+				offset: joined.Len(), start: word.StartMS, previousEnd: last, index: i + 1,
+			})
+			joined.WriteString(text)
+		}
+		last = word.EndMS
+	}
+	if joined.String() != expected {
+		return nil
+	}
+	return result
+}
+
 func alignArticleShots(shots []AssemblyShot, segments []editor.TranscriptSegment, duration int64, receiptSHA string) ([]AssemblyShot, editor.ArticleVoiceTiming) {
 	timing := editor.ArticleVoiceTiming{
 		CutCount: max(0, len(shots)-1), TranscriptSHA256: receiptSHA, Anchors: []editor.ArticleVoiceAnchor{},
@@ -31,8 +63,8 @@ func alignArticleShots(shots []AssemblyShot, segments []editor.TranscriptSegment
 		return shots, timing
 	}
 
-	// An anchor needs a source timestamp at the exact passage boundary. A
-	// subtitle segment spanning two passages cannot anchor the interior cut.
+	// Anchor only exact matches at a subtitle boundary or inside a fully
+	// verified sequence of word timestamps.
 	var narration strings.Builder
 	boundaries := make(map[int]int, len(shots)-1)
 	for i, shot := range shots {
@@ -66,12 +98,22 @@ func alignArticleShots(shots []AssemblyShot, segments []editor.TranscriptSegment
 			timing.Fallback = "transcript-mismatch"
 			return shots, timing
 		}
-		if shot, found := boundaries[len(expected)-len(remaining)]; text != "" && found && segment.StartMS >= lastEnd {
-			at := int64(math.Round(segment.StartMS))
+		offset := len(expected) - len(remaining)
+		add := func(shot int, start float64, word int) {
+			at := int64(math.Round(start))
 			cuts = append(cuts, cut{shot: shot, at: at})
 			anchors = append(anchors, editor.ArticleVoiceAnchor{
-				SegmentID: shots[shot].SegmentID, ShotNumber: shot + 1, AtMS: at, TranscriptSegment: i + 1,
+				SegmentID: shots[shot].SegmentID, ShotNumber: shot + 1, AtMS: at,
+				TranscriptSegment: i + 1, TranscriptWord: word,
 			})
+		}
+		if shot, found := boundaries[offset]; text != "" && found && segment.StartMS >= lastEnd {
+			add(shot, segment.StartMS, 0)
+		}
+		for _, word := range verifiedArticleWords(segment, text) {
+			if shot, found := boundaries[offset+word.offset]; found && word.offset > 0 && word.start >= lastEnd {
+				add(shot, word.start, word.index)
+			}
 		}
 		remaining = remaining[len(text):]
 		lastStart, lastEnd = segment.StartMS, math.Max(lastEnd, segment.EndMS)

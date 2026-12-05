@@ -25,6 +25,7 @@ export interface ProductionDraft {
   asrProvider: string;
   productionLanguage: string;
   openingEffect: "none" | "tech-line" | "tech-flow";
+  sourceNarration?: boolean;
 }
 export const emptyProductionDraft: ProductionDraft = {
   article: "",

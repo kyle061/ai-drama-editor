@@ -63,6 +63,7 @@ function StateIcon({ state }: { state: WorkflowState }) {
 
 export function ProductionPage({
   project,
+  knowledgeMode = false,
   onImportVoice,
   onImportImage,
   onImportCaptions,
@@ -73,6 +74,7 @@ export function ProductionPage({
   onSeek,
 }: {
   project: Project | null;
+  knowledgeMode?: boolean;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
   onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
@@ -146,8 +148,9 @@ export function ProductionPage({
       d.id === "article-production" ||
       !d.nodes.some((n) => n.toolId === "transcribe_audio"),
   );
+  const preferredTemplate = templateKey || (knowledgeMode ? "article-production:2" : "");
   const template =
-    creatableTemplates?.find((d) => d.id + ":" + d.version === templateKey) ||
+    creatableTemplates?.find((d) => d.id + ":" + d.version === preferredTemplate) ||
     creatableTemplates?.find((d) => d.id === "project-readiness") ||
     creatableTemplates?.[0];
   const task =
@@ -164,6 +167,7 @@ export function ProductionPage({
   const articleFlow = template?.id === "article-production";
   const autoDeliver = articleFlow && template.version >= 2;
   const matchImages = articleFlow && template.version === 3;
+  const useSourceNarration = articleFlow && (draft.sourceNarration ?? knowledgeMode);
   const imagesReady = project?.assets.some(
     (asset) => asset.kind === "image" && asset.status === "ready",
   );
@@ -344,6 +348,7 @@ export function ProductionPage({
                       voiceProviderId: voiceProvider,
                       asrProviderId: selectedASR,
                       language: productionLanguage.trim().toLowerCase(),
+                      ...(useSourceNarration ? { sourceNarration: true } : {}),
                       ...(autoDeliver && openingEffect === "tech-line"
                         ? { techTitle: true }
                         : {}),
@@ -486,7 +491,9 @@ export function ProductionPage({
         <div className="production-setup-intro">
           <div>
             <h2 className="mb-1 text-base font-semibold">
-              {articleFlow
+              {useSourceNarration
+                ? "知识讲解 · 按原稿配音"
+                : articleFlow
                 ? template.name
                 : usesImage
                   ? "生成图像素材"
@@ -554,8 +561,15 @@ export function ProductionPage({
         </div>
         {usesModels && (
           <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
+            {articleFlow && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={useSourceNarration} disabled={busy}
+                  onChange={(e) => setDraft(draftKey, { sourceNarration: e.target.checked })} />
+                按原稿配音
+              </label>
+            )}
             <label className="grid gap-2 text-sm">
-              {usesImage
+              {useSourceNarration ? "讲解原稿" : usesImage
                 ? "图像描述"
                 : usesVoice
                   ? "配音正文"
@@ -564,10 +578,11 @@ export function ProductionPage({
                     : "文章内容"}
               <textarea
                 className="min-h-40 w-full"
-                maxLength={usesImage ? 5900 : usesVoice ? 3000 : 50000}
+                maxLength={usesImage ? 5900 : usesVoice || useSourceNarration ? 3000 : 50000}
                 value={article}
                 onChange={(e) => setArticle(e.target.value)}
                 placeholder={
+                  useSourceNarration ? "每行一段讲解，配音使用原文。" :
                   usesImage
                     ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
                     : usesVoice
@@ -1031,6 +1046,12 @@ export function ProductionPage({
                 </div>
               )}
               <div className="production-nodes p-5" aria-label="工作流节点">
+                {articleTask?.sourceNarration && task.input.agent && (
+                  <details className="tool-disclosure">
+                    <summary>已保存的讲解原稿</summary>
+                    <p className="whitespace-pre-wrap text-sm">{task.input.agent.article}</p>
+                  </details>
+                )}
                 {task.input.agent && (
                   <div className="text-xs text-[var(--muted)]">
                     <p>
@@ -1825,14 +1846,18 @@ function PlanningResult({ output }: { output: unknown }) {
           );
         })}
       </ol>
-      <p className="text-xs text-[var(--muted)]">
-        {typeof receipt.providerId === "string" ? receipt.providerId : ""} ·{" "}
-        {typeof receipt.model === "string" ? receipt.model : ""} · 输入{" "}
-        {typeof usage.inputTokens === "number" ? usage.inputTokens : "未知"} /
-        输出{" "}
-        {typeof usage.outputTokens === "number" ? usage.outputTokens : "未知"}{" "}
-        Token · 费用以服务商账单为准
-      </p>
+      {receipt.model === "本地原稿" && receipt.providerId === "" ? (
+        <p className="text-xs text-[var(--muted)]">按原稿分段 · 本机处理</p>
+      ) : (
+        <p className="text-xs text-[var(--muted)]">
+          {typeof receipt.providerId === "string" ? receipt.providerId : ""} ·{" "}
+          {typeof receipt.model === "string" ? receipt.model : ""} · 输入{" "}
+          {typeof usage.inputTokens === "number" ? usage.inputTokens : "未知"} /
+          输出{" "}
+          {typeof usage.outputTokens === "number" ? usage.outputTokens : "未知"}{" "}
+          Token · 费用以服务商账单为准
+        </p>
+      )}
     </div>
   );
 }

@@ -37,6 +37,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   revision,
   onApplyTemplate,
   onCreateTemplateProject,
+  onOpenKnowledge,
   onImportBundle,
   assets,
   onAssetsAdded,
@@ -46,6 +47,7 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
   revision: number;
   onApplyTemplate: (nextTimeline: MotionTimeline, templateName: string) => void;
   onCreateTemplateProject: (timeline: MotionTimeline) => Promise<void>;
+  onOpenKnowledge: () => void;
   onImportBundle: (nextTimeline: MotionTimeline) => void;
   assets: WorkspaceMediaAsset[];
   onAssetsAdded: (assets: WorkspaceMediaAsset[]) => void;
@@ -380,6 +382,13 @@ export const TemplateGalleryPanel = React.memo(function TemplateGalleryPanel({
       )}
 
       <div className="template-card-list">
+        <div className="template-card">
+          <strong>知识讲解</strong>
+          <p>按讲解原稿配音，用工程图片编排分镜和字幕。</p>
+          <button type="button" className="button small" onClick={onOpenKnowledge}>
+            <Sparkles size={12} /> 开始知识讲解
+          </button>
+        </div>
         {MOTION_TEMPLATES.map((tpl) => {
           const isPreviewing = previewTplId === tpl.id && previewTimeline;
           return (

@@ -3345,6 +3345,13 @@ export function MotionStudio() {
                   timeline={timeline}
                   revision={revision}
                   onApplyTemplate={handleApplyTemplatePreset}
+                  onOpenKnowledge={() => {
+                    void getSavedTimelineTarget().then(() => {
+                      window.location.assign("?legacy=1&knowledge=1");
+                    }).catch((error: unknown) => {
+                      setTimelineEditError(error instanceof Error ? error.message : "无法打开知识讲解。");
+                    });
+                  }}
                   onCreateTemplateProject={async (next) => {
                     await openDiskProject({ title: next.title, timeline: next }, true);
                     setLeftTab("media");
