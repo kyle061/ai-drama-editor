@@ -109,6 +109,7 @@ export const HighlightQuotePropsSchema = z.object({
   keywords: z.array(z.string().max(30)).default([]),
   accentColor: z.string().default("#ffd60a"),
   fontSize: z.number().finite().min(20).max(96).default(44),
+  holdUntilEnd: z.boolean().optional(),
 });
 
 export const PipOverlayPropsSchema = z.object({

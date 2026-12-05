@@ -28,6 +28,7 @@ import { verifyLibraryTabsPackage } from "./verify-library-tabs-package.mjs";
 import { verifyDirectorReceiptPackage } from "./verify-director-receipt-package.mjs";
 import { verifyExportDeliveryPackage } from "./verify-export-delivery-package.mjs";
 import { verifyMediaFitPackage } from "./verify-media-fit-package.mjs";
+import { verifyPhotoStoryPackage } from "./verify-photo-story-package.mjs";
 import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
@@ -251,6 +252,7 @@ try {
     { base, log, directory, ffmpeg, ffprobe: ffprobe.path }, { projectId: activeProjectId, timelineTag: coverTimeline.tag },
   );
   const mediaFitFixture = await verifyMediaFitPackage({ base, log, ffmpeg }, motion, coverTimeline.timeline.title);
+  const photoStoryFixture = await verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe: ffprobe.path }, motion);
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -470,6 +472,7 @@ try {
     directorReceiptFixture,
     exportDeliveryFixture,
     mediaFitFixture,
+    photoStoryFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

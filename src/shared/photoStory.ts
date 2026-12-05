@@ -69,6 +69,7 @@ export function composePhotoStory(
         quote: input.ending,
         speaker: "",
         keywords: [],
+        holdUntilEnd: true,
       },
     });
   }

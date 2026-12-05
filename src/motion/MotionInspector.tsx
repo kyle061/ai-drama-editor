@@ -872,6 +872,11 @@ export const MotionInspector = React.memo(function MotionInspector({
                         }
                       />
                     </label>
+                    <label className="template-bgm-toggle">
+                      <input type="checkbox" checked={selectedClip.props.holdUntilEnd ?? false} disabled={timeline.lockedTracks?.motion}
+                        onChange={(event) => updateProps({ holdUntilEnd: event.target.checked })} />
+                      <span>文字保留到镜头结束</span>
+                    </label>
                   </>
                 )}
 

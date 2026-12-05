@@ -25,7 +25,7 @@ export function HighlightQuote({
   const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
-  const { opacity } = enterExitEnvelope(localTime, duration, 0.35, 0.25);
+  const { opacity } = enterExitEnvelope(localTime, duration, 0.35, props.holdUntilEnd ? 0 : 0.25);
 
   const revealRatio = easeOutCubic(
     clamp01(localTime / Math.max(0.8, duration * 0.72 / (props.animationSpeed ?? 1))),
