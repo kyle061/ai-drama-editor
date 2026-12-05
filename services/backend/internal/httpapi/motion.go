@@ -331,6 +331,22 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 		write(w, 200, prepared)
 	}))
 
+	mux.HandleFunc("POST /api/v1/motion/cover-frames", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input motion.CoverFrameRequest
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_cover", "error": "封面选帧设置无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 65*time.Second)
+		defer cancel()
+		result, err := store.CoverFrames(ctx, input)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_cover", "error": err.Error()})
+			return
+		}
+		write(w, 200, result)
+	}))
+
 	mux.HandleFunc("POST /api/v1/motion/highlights/visual", protect(func(w http.ResponseWriter, r *http.Request) {
 		var req motion.HighlightInput
 		if err := decode(w, r, &req); err != nil {

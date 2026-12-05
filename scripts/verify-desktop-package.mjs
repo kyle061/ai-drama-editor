@@ -41,6 +41,11 @@ if (process.platform === "darwin") {
     { stdio: "pipe" },
   );
 }
+const resources = process.platform === "darwin"
+  ? path.join(path.dirname(executable), "..", "Resources")
+  : path.join(path.dirname(executable), "resources");
+const coverLicense = await fs.readFile(path.join(resources, "licenses", "pigo.txt"), "utf8");
+assert.match(coverLicense, /MIT License[\s\S]*Endre Simo/);
 const directory = await fs.mkdtemp(
   path.join(os.tmpdir(), "auto-studio-package-"),
 );
@@ -205,6 +210,22 @@ try {
     assert(media.ok);
     assert.equal(digest(Buffer.from(await media.arrayBuffer())), digest(original));
   }
+  await motion("timeline", { timeline: {
+    title: "Installed cover fixture", width: 1280, height: 720, fps: 30, durationSec: 2.5,
+    mediaTrack: [{
+      id: "covered", type: "video", src: restored.linked[0].url, start: 0, end: 2.5, sourceStart: .25,
+    }],
+  } });
+  const coverTimeline = await motion("timeline");
+  const { activeProjectId } = await motion("projects");
+  const coverFrames = await motion("cover-frames", {
+    projectId: activeProjectId, timelineTag: coverTimeline.tag,
+    width: 720, height: 1280, fps: 30, fit: "cover",
+  });
+  assert.equal(coverFrames.sampled, 3);
+  assert(coverFrames.frames.length > 0 && coverFrames.frames.every(({ atSec, jpeg }) =>
+    atSec > 0 && atSec < 2.5 && Buffer.from(jpeg, "base64").readUInt16BE(0) === 0xffd8));
+  assert.equal((await motion("timeline")).tag, coverTimeline.tag);
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -413,6 +434,7 @@ try {
     noKey: true,
     realMedia: true,
     readOnlyFolderRecovery: restored.linked.length,
+    localCoverFrameSamples: coverFrames.sampled,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

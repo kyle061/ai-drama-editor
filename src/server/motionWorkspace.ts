@@ -674,6 +674,7 @@ export interface ReferenceRelinkResult {
 }
 
 export interface MotionGoBackendAdapter {
+  coverFrames?(input: import("../motion/coverFrames.js").CoverFrameRequest, signal?: AbortSignal): Promise<import("../motion/coverFrames.js").CoverFrameResult>;
   prepareIntro?(timeline: MotionTimeline, durationSec: number): Promise<{ timeline: unknown; clipId: string; durationSec: number }>;
   freezeClip?(timeline: MotionTimeline, clipId: string, timeSec: number): Promise<{ timeline: unknown }>;
   changeClipSpeed?(timeline: MotionTimeline, clipId: string, rate: number): Promise<{ timeline: unknown }>;
@@ -4230,6 +4231,17 @@ export class MotionWorkspaceService {
 
     if (url.pathname === "/__motion/assets" && req.method === "GET") {
       json({ assets: await this.listAssets() });
+      return true;
+    }
+
+    if (url.pathname === "/__motion/cover-frames" && req.method === "POST") {
+      if (!this.goBackend?.coverFrames) throw new Error("本机封面选帧服务不可用");
+      const { CoverFrameRequestSchema } = await import("../motion/coverFrames.js");
+      const input = CoverFrameRequestSchema.parse(await readBody(req));
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      const result = await this.goBackend.coverFrames(input, controller.signal);
+      if (!controller.signal.aborted) json(result);
       return true;
     }
 

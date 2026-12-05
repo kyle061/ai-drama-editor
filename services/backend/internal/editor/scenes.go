@@ -147,10 +147,23 @@ func MeasureSceneTransitions(ctx context.Context, file string, sourceStart, dura
 }
 
 func SampleVisualFrame(ctx context.Context, file string, sourceSec, untilSec float64) ([]byte, error) {
-	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"}, sceneInputOptions()...)
-	data, err := run(ctx, "ffmpeg", append(args, "-ss", f(sourceSec), "-i", file,
-		"-t", f(untilSec-sourceSec), "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
-		"-vf", "scale=960:960:force_original_aspect_ratio=decrease", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")...)
+	return sampleVisualFrame(ctx, file, sourceSec, untilSec, "960", false)
+}
+
+func SampleCoverFrame(ctx context.Context, file string, sourceSec, untilSec float64, still bool) ([]byte, error) {
+	return sampleVisualFrame(ctx, file, sourceSec, untilSec, "640", still)
+}
+
+func sampleVisualFrame(ctx context.Context, file string, sourceSec, untilSec float64, size string, still bool) ([]byte, error) {
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"}
+	if still {
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "image2,png_pipe,jpeg_pipe,webp_pipe", "-i", file)
+	} else {
+		args = append(args, sceneInputOptions()...)
+		args = append(args, "-ss", f(sourceSec), "-i", file, "-t", f(untilSec-sourceSec))
+	}
+	data, err := run(ctx, "ffmpeg", append(args, "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+		"-vf", "scale="+size+":"+size+":force_original_aspect_ratio=decrease", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")...)
 	if err != nil || len(data) > 500000 || !bytes.HasPrefix(data, []byte{0xff, 0xd8}) || !bytes.HasSuffix(data, []byte{0xff, 0xd9}) {
 		return nil, errors.New("无法取得所选源范围内的关键帧")
 	}

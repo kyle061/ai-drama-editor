@@ -418,6 +418,8 @@ export async function startBackend(directory: string) {
         ),
       detectBeats: (sourceKey: string) =>
         request<import("./motionWorkspace.js").BeatAnalysisResult>("/motion/beats", { sourceKey }, 35000),
+      coverFrames: (input: import("../motion/coverFrames.js").CoverFrameRequest, signal?: AbortSignal) =>
+        request<import("../motion/coverFrames.js").CoverFrameResult>("/motion/cover-frames", input, 70000, signal),
       prepareTalkingHeadSource: (assetId: string, timeline: import("../motion/schema.js").MotionTimeline) =>
         request<{ timeline: unknown }>("/motion/talking-head/source", { assetId, timeline }),
       preparePhotoStory: (input: { photoIds: string[]; musicKey: string; fps: number }) =>
