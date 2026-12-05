@@ -731,6 +731,7 @@ export class MotionWorkspaceService {
   private readonly activeTalkingHeads = new Set<string>();
   private readonly activeCaptionGenerations = new Set<string>();
   private writeChain: Promise<unknown> = Promise.resolve();
+  private initializing?: Promise<void>;
   private legacyAuditOwners?: Promise<Map<string, string>>;
 
   constructor(
@@ -1568,7 +1569,14 @@ export class MotionWorkspaceService {
     }
   }
 
-  async ensureInitialized() {
+  ensureInitialized(): Promise<void> {
+    this.initializing ??= this.initializeWorkspace().finally(() => {
+      this.initializing = undefined;
+    });
+    return this.initializing;
+  }
+
+  private async initializeWorkspace() {
     await fsp.mkdir(this.historyDir, { recursive: true });
     await fsp.mkdir(this.sfxDir, { recursive: true });
     await fsp.mkdir(this.mediaDir, { recursive: true });

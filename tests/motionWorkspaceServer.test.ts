@@ -1,10 +1,41 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 
 describe("desktop MotionWorkspaceService", () => {
+  test("concurrent first reads share the workspace initialization writes", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-startup-"));
+    const service = new MotionWorkspaceService(tmp, undefined);
+    const rename = fsp.rename;
+    const destinations = new Map<string, number>();
+    const writes = vi.spyOn(fsp, "rename").mockImplementation(async (source, dest) => {
+      const file = String(dest);
+      if (file.startsWith(service.baseDir + path.sep)) {
+        destinations.set(file, (destinations.get(file) ?? 0) + 1);
+        // Keep initialization in flight while the other requests check the empty workspace.
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return rename(source, dest);
+    });
+    try {
+      const [projects, timeline, snapshots] = await Promise.all([
+        service.listProjects(),
+        service.readTimeline(),
+        service.listSnapshots(),
+      ]);
+      expect(projects.projects).toHaveLength(1);
+      expect(projects.projects[0]).toMatchObject({ id: projects.activeProjectId, title: timeline.timeline.title });
+      expect(snapshots).toEqual([]);
+      expect(destinations.size).toBe(3);
+      expect([...destinations.values()]).toEqual([1, 1, 1]);
+    } finally {
+      writes.mockRestore();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("saves a talking-head edit once and keeps authored captions, motion, and aspect", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-talking-head-"));
     try {
