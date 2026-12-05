@@ -40,6 +40,14 @@ export const SavedVersionTimelineSchema = z.object({
   timeline: TimelineSchema,
   tag: TimelineTagSchema,
 });
+
+export async function readSavedProjectTimeline(projectId: string, timelineTag?: string) {
+  const response = await fetch("/__motion/exports/timeline?projectId=" + encodeURIComponent(projectId), {
+    cache: "no-store",
+    headers: timelineTag ? { "If-Match": timelineTag } : {},
+  });
+  return readVersionResponse(response, SavedVersionTimelineSchema, "无法读取已保存的工程。");
+}
 export const RestoredVersionTimelineSchema = z.object({
   timeline: TimelineSchema,
   mtimeMs: z.number().positive(),

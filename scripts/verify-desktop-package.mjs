@@ -30,6 +30,7 @@ import { verifyExportDeliveryPackage } from "./verify-export-delivery-package.mj
 import { verifyMediaFitPackage } from "./verify-media-fit-package.mjs";
 import { verifyPhotoStoryPackage } from "./verify-photo-story-package.mjs";
 import { verifyBeatCutsPackage } from "./verify-beat-cuts-package.mjs";
+import { verifyStyleReferencePackage } from "./verify-style-reference-package.mjs";
 import { verifyCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
 import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
 import { verifyProjectPackage } from "./verify-project-package.mjs";
@@ -255,6 +256,7 @@ try {
   const mediaFitFixture = await verifyMediaFitPackage({ base, log, ffmpeg }, motion, coverTimeline.timeline.title);
   const photoStoryFixture = await verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe: ffprobe.path }, motion);
   const beatCutsFixture = await verifyBeatCutsPackage({ base, log, ffmpeg }, motion);
+  const styleReferenceFixture = await verifyStyleReferencePackage({ base, log }, motion);
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -476,6 +478,7 @@ try {
     mediaFitFixture,
     photoStoryFixture,
     beatCutsFixture,
+    styleReferenceFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,

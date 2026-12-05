@@ -17,16 +17,19 @@ import {
 import { BeatGridSchema, MIN_CLIP_DURATION_SEC, type BeatGrid, type MotionTimeline } from "../schema";
 import { api } from "../../ui/api";
 import type { MotionAssistantAction, MotionAssistantConfig } from "../../shared/motionAssistant";
-import { VersionTargetSchema, type TalkingHeadSummary, type VersionTarget } from "../versions";
+import { VersionTargetSchema, readSavedProjectTimeline, type TalkingHeadSummary, type VersionTarget } from "../versions";
+import { motionAppearanceOf, preferredMotionProps } from "../stylePreferences";
 import { getDesktopBridge, type ProjectExportResult, type ProjectInspection, type RenderProgressPayload } from "../desktopBridge";
 import { copyText } from "../clipboard";
 import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
+import type { DiskProjectEntry } from "./ProjectHome";
 import {
   DIRECTOR_AGENTS,
   directorBatchScopeError,
   directorSelectionError,
   locateTimelineTargets,
   resolveDirectorClipTarget,
+  resolveDirectorEditBounds,
   type AgentPersona,
   type ChatEditScope,
 } from "../../shared/directorAgents";
@@ -95,6 +98,7 @@ export interface DirectorEditResult {
 export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   timeline,
   projectId,
+  referenceProjects,
   startupCommand,
   onTakeStartupCommand,
   revision,
@@ -117,6 +121,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }: {
   timeline: MotionTimeline;
   projectId: string;
+  referenceProjects: readonly DiskProjectEntry[];
   startupCommand?: DirectorStartCommand;
   onTakeStartupCommand?: (request: DirectorStartCommand) => boolean;
   mediaAssets?: readonly WorkspaceMediaAsset[];
@@ -324,6 +329,49 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     setStage("planning");
     setSendError("");
     try {
+      const styleReference = /^(?:请\s*)?(?:参考|参照)(?:(?:工程)?[「“"]([^」”"]{1,120})[」”"]|(上一期|上一集|上一个工程))的(配色|风格)[。！!]?$/u.exec(text);
+      if (styleReference) {
+        const [, title, , mode] = styleReference;
+        const other = referenceProjects.filter((project) => project.id !== projectId);
+        const matches = title
+          ? other.filter((project) => project.title.trim() === title.trim())
+          : [...other].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 1);
+        if (matches.length > 1) throw new Error("找到了多个同名工程，请在「项目」中选择要复制的来源。");
+        if (!matches.length) throw new Error("找不到可参考的已保存工程。");
+        const { timeline: reference } = await readSavedProjectTimeline(matches[0].id);
+        const style = reference.stylePreferences;
+        const bounds = resolveDirectorEditBounds(timeline, selection);
+        const ops: MepOperation[] = timeline.motionTrack.flatMap((clip) => {
+          const included = scope === "whole" || (scope === "clip" ? clip.id === selectedClipId
+            : bounds && clip.start >= bounds.start && clip.end <= bounds.end);
+          if (!included) return [];
+          const sample = reference.motionTrack.find((item) => item.component === clip.component) ?? reference.motionTrack[0];
+          const appearance = { ...(sample ? motionAppearanceOf(sample.props) : {}), ...style };
+          const props = preferredMotionProps(clip.props, mode === "配色" ? { accentColor: appearance.accentColor } : appearance);
+          return Object.keys(props).length ? [{ op: "patchClip", id: clip.id, props }] : [];
+        });
+        const reason = `参考「${reference.title}」的${mode}`;
+        let receiptId: string | undefined;
+        let batch: MepBatchRequest | undefined;
+        let preview: MepPreviewResult | undefined;
+        if (ops.length) {
+          batch = { protocolVersion: "mep/1.0", baseRevision: revision, reason, agentRole: activeAgent, ops };
+          const scopeError = directorBatchScopeError(timeline, selection, batch);
+          if (scopeError) throw new Error(scopeError);
+          preview = previewMepBatch(timeline, revision, batch);
+          if (!preview.ok) throw new Error(preview.error || "工程风格校验失败。");
+          setStage("saving");
+          const saved = await onApplyMepBatch(batch, preview, timeline);
+          receiptId = saved.receipt?.id;
+        }
+        setPromptInput("");
+        setMessages((history) => [...history.slice(-14), userMsg, {
+          id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
+          text: ops.length ? `已${reason}，更新 ${ops.length} 个动效，可一次撤销。` : `已读取「${reference.title}」，当前范围没有需要更新的动效。`,
+          source: "本地规则", batch, preview, receiptId,
+        }]);
+        return;
+      }
       const clipTitle = /^(?:请\s*)?给选中片段(?:加|添加)标题动画(?:[，,\s]*[「“"]([^」”"]{1,60})[」”"])?[。！!]?$/u.exec(text);
       if (clipTitle) {
         if (scope !== "clip" || selectedTarget?.track !== "media" || selectedTarget.clip.type !== "video") {

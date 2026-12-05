@@ -100,6 +100,7 @@ import { CanvasOverlayProperties } from "./panels/CanvasOverlayProperties";
 import { applyCanvasOverlayEdit, type CanvasOverlayEdit } from "./canvasOverlayActions";
 import { VersionComparisonDialog } from "./panels/VersionComparisonDialog";
 import {
+  readSavedProjectTimeline,
   readVersionResponse,
   InsertIntroResultSchema,
   RestoredVersionTimelineSchema,
@@ -2418,14 +2419,9 @@ export function MotionStudio() {
     }
   };
 
-  const readBatchExportTimeline = async (projectId: string, timelineTag?: string) =>
-    readVersionResponse(await fetch("/__motion/exports/timeline?projectId=" + encodeURIComponent(projectId), {
-      cache: "no-store", headers: timelineTag ? { "If-Match": timelineTag } : {},
-    }), SavedVersionTimelineSchema, "无法读取已保存的工程。");
-
   const getBatchExportTarget = async (projectId: string) => {
     const active = projectId === activeDiskProjectId ? await getSavedTimelineTarget() : undefined;
-    const saved = await readBatchExportTimeline(projectId, active?.timelineTag);
+    const saved = await readSavedProjectTimeline(projectId, active?.timelineTag);
     return { target: { projectId, timelineTag: saved.tag }, title: saved.timeline.title };
   };
 
@@ -2455,7 +2451,7 @@ export function MotionStudio() {
         setRenderProgress(null);
       }
     }
-    const { timeline: current } = await readBatchExportTimeline(job.target.projectId, job.target.timelineTag);
+    const { timeline: current } = await readSavedProjectTimeline(job.target.projectId, job.target.timelineTag);
     const name = current.title.replace(/[^\p{L}\p{N}_-]+/gu, "_") || "ClipForge";
     if (job.format === "srt") {
       downloadTextArtifact(exportSrtFromTimeline(current), `${name}.srt`);
@@ -2867,6 +2863,25 @@ export function MotionStudio() {
           <WorkspacePreferencesPanel
             key={activeDiskProjectId}
             project={timeline.stylePreferences}
+            referenceProjects={diskProjects.filter(({ id }) => id !== activeDiskProjectId)}
+            onCopyProjectPreferences={async (id) => {
+              const current = timelineRef.current;
+              const { timeline: reference } = await readSavedProjectTimeline(id);
+              if (!reference.stylePreferences || !Object.values(reference.stylePreferences).some((value) => value !== undefined && value !== "")) {
+                throw new Error("所选工程还没有保存风格偏好。");
+              }
+              if (current !== timelineRef.current) throw new Error("当前工程已更新，请重新选择来源。");
+              if (JSON.stringify(current?.stylePreferences) === JSON.stringify(reference.stylePreferences)) return;
+              const next = commitTimelineUpdater((latest) => ({
+                ...latest, stylePreferences: reference.stylePreferences,
+              }), `从「${reference.title}」复制工程偏好`, true);
+              if (!next) throw new Error("工程正在保存，请稍后重试。");
+              await saveDrainRef.current;
+              if (savedTimelineRef.current !== next &&
+                  JSON.stringify(savedTimelineRef.current?.stylePreferences) !== JSON.stringify(next.stylePreferences)) {
+                throw new Error("无法保存工程偏好。");
+              }
+            }}
             workspace={workspacePrefs}
             onUpdateWorkspace={handleUpdateWorkspacePrefs}
             onUpdateProject={(patch) => commitTimelineUpdater((current) => ({
@@ -4493,6 +4508,7 @@ export function MotionStudio() {
             {/* Right Inspector: Docked AI Chat + Properties + QC & Versions (F01) */}
             <MotionInspector
               projectId={activeDiskProjectId}
+              referenceProjects={diskProjects}
               startupCommand={homeCommand}
               onTakeStartupCommand={takeHomeCommand}
               timeline={timeline}

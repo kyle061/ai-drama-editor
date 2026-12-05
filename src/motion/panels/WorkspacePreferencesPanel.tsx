@@ -1,5 +1,7 @@
+import { useState } from "react";
 import type { MotionTheme } from "../schema";
 import { MOTION_FONT_LABELS, type ProjectStylePreferences, type WorkspacePreferences } from "../stylePreferences";
+import type { DiskProjectEntry } from "./ProjectHome";
 
 function AppearanceFields({ prefix, style, onUpdate }: {
   prefix: string;
@@ -51,15 +53,35 @@ function AppearanceFields({ prefix, style, onUpdate }: {
 }
 
 export default function WorkspacePreferencesPanel({
-  project, workspace, onUpdateWorkspace, onUpdateProject, onApplyWorkspace, onPromoteProject,
+  project, workspace, referenceProjects, onUpdateWorkspace, onUpdateProject, onApplyWorkspace, onPromoteProject, onCopyProjectPreferences,
 }: {
   project?: ProjectStylePreferences;
   workspace: WorkspacePreferences;
+  referenceProjects: readonly DiskProjectEntry[];
   onUpdateWorkspace: (patch: Partial<WorkspacePreferences>) => void;
   onUpdateProject: (patch: ProjectStylePreferences) => void;
   onApplyWorkspace: () => void;
   onPromoteProject: () => void;
+  onCopyProjectPreferences: (id: string) => Promise<void>;
 }) {
+  const [referenceId, setReferenceId] = useState("");
+  const [copying, setCopying] = useState(false);
+  const [copyResult, setCopyResult] = useState<{ error?: boolean; text: string }>();
+  const reference = referenceProjects.find(({ id }) => id === referenceId);
+  const copyPreferences = async () => {
+    if (!reference || copying) return;
+    setCopying(true);
+    setCopyResult(undefined);
+    try {
+      await onCopyProjectPreferences(reference.id);
+      setCopyResult({ text: `已保存「${reference.title}」的偏好。向导演说「照我的偏好来」即可使用。` });
+    } catch (error) {
+      setCopyResult({ error: true, text: error instanceof Error ? error.message : "无法复制工程偏好。" });
+    } finally {
+      setCopying(false);
+    }
+  };
+
   return (
     <>
       <section className="workspace-prefs-card" aria-label="工作区偏好">
@@ -124,6 +146,27 @@ export default function WorkspacePreferencesPanel({
         <button type="button" className="button subtle small" disabled={!project} onClick={onPromoteProject}>
           设为工作区偏好
         </button>
+        {referenceProjects.length > 0 && (
+          <>
+            <label>
+              来源工程
+              <select value={reference?.id ?? ""} disabled={copying} onChange={(event) => {
+                setReferenceId(event.target.value);
+                setCopyResult(undefined);
+              }}>
+                <option value="">选择已保存的工程</option>
+                {referenceProjects.map(({ id, title, updatedAt }) => (
+                  <option key={id} value={id}>{title} · {new Date(updatedAt).toLocaleDateString("zh-CN")}</option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="button subtle small" disabled={!reference || copying}
+              onClick={() => void copyPreferences()}>
+              {copying ? "正在复制…" : "复制工程偏好"}
+            </button>
+            {copyResult && <p role={copyResult.error ? "alert" : "status"}>{copyResult.text}</p>}
+          </>
+        )}
       </section>
     </>
   );

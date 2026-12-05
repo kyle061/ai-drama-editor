@@ -27,6 +27,7 @@ import { MOTION_FONT_LABELS } from "./stylePreferences";
 import { captionSources } from "./captionGeneration";
 import { WordAnchorEditor } from "./panels/WordAnchorEditor";
 import { DirectorAgentPanel, type DirectorEditResult, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
+import type { DiskProjectEntry } from "./panels/ProjectHome";
 import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
@@ -81,6 +82,7 @@ function VisualSourceField({ label, src, assets, locked, onChange }: {
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
   projectId,
+  referenceProjects,
   startupCommand,
   onTakeStartupCommand,
   revision = 1,
@@ -127,6 +129,7 @@ export const MotionInspector = React.memo(function MotionInspector({
 }: {
   timeline: MotionTimeline;
   projectId: string;
+  referenceProjects: readonly DiskProjectEntry[];
   startupCommand?: DirectorStartCommand;
   onTakeStartupCommand?: (request: DirectorStartCommand) => boolean;
   revision?: number;
@@ -345,6 +348,7 @@ export const MotionInspector = React.memo(function MotionInspector({
           <DirectorAgentPanel
             key={projectId}
             projectId={projectId}
+            referenceProjects={referenceProjects}
             startupCommand={startupCommand}
             onTakeStartupCommand={onTakeStartupCommand}
             timeline={timeline}
