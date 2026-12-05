@@ -38,6 +38,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { SFX_LIBRARY, sfxSource } from "../shared/sfxLibrary";
+import { WorkbenchRecording } from "./panels/WorkbenchRecording";
 import { useMotionDucking, useMotionPreviewAudio } from "./useMotionPreviewAudio";
 import {
   getDesktopBridge,
@@ -277,6 +278,7 @@ export function MotionStudio() {
   const [mediaImportErrors, setMediaImportErrors] = useState<BatchImportError[]>([]);
   const [showSafeArea, setShowSafeArea] = useState(false);
   const [showProjectsModal, setShowProjectsModal] = useState(false);
+  const [showWorkbenchRecording, setShowWorkbenchRecording] = useState(false);
   const [projectError, setProjectError] = useState("");
   const [savedProjects, setSavedProjects] = useState<SavedProjectEntry[]>(() => {
     try {
@@ -3306,6 +3308,15 @@ export function MotionStudio() {
             项目 ({Math.max(1, diskProjects.length || savedProjects.length)})
           </button>
 
+          {desktop && (
+            <WorkbenchRecording desktop={desktop} open={showWorkbenchRecording}
+              onOpenChange={setShowWorkbenchRecording}
+              onImported={(asset) => {
+                mergeMediaAssets([asset]);
+                setLeftTab("media");
+              }}
+              onInsert={handleAddMediaAssetToTimeline} />
+          )}
           <details className="motion-project-menu" onClick={(event) => {
             if ((event.target as HTMLElement).closest("button")) event.currentTarget.open = false;
           }}>
@@ -3320,6 +3331,9 @@ export function MotionStudio() {
               }}>
                 <Layers size={14} /> 批量与日志
               </button>
+              {desktop && <button type="button" className="button subtle" onClick={() => setShowWorkbenchRecording(true)}>
+                <Film size={14} /> 录制工作台
+              </button>}
               <a className="button subtle" href="?legacy=1"><Film size={14} /> 实拍剪辑工作台</a>
             </div>
           </details>

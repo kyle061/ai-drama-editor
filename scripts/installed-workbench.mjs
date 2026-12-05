@@ -9,7 +9,8 @@ export async function evaluateInstalledWorkbench({ base, log }, operation, input
     const output = await fs.readFile(log, "utf8");
     const port = output.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
     if (port) {
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json());
+      const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })
+        .then((response) => response.json()).catch(() => []);
       target = targets.find((entry) => entry.type === "page" && entry.url.startsWith(base + "/"));
     }
     if (!target) await delay(200);
@@ -26,7 +27,12 @@ export async function evaluateInstalledWorkbench({ base, log }, operation, input
       socket.addEventListener("error", () => finish(reject, new Error("Installed workbench debug socket failed")), { once: true });
       socket.addEventListener("open", () => socket.send(JSON.stringify({
         id: 1, method: "Runtime.evaluate", params: {
-          expression: `(${operation.toString()})(${JSON.stringify(input)})`,
+          expression: `(async () => {
+            if (document.readyState === "loading") {
+              await new Promise((resolve) => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+            }
+            return (${operation.toString()})(${JSON.stringify(input)});
+          })()`,
           awaitPromise: true, returnByValue: true,
         },
       })), { once: true });

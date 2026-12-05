@@ -2,6 +2,7 @@ import type { z } from "zod";
 import type { OpeningMusicPlanSchema } from "../shared/mepProtocol.js";
 import type { MotionTimeline } from "./schema.js";
 import type { VersionTarget } from "./versions.js";
+import type { MotionAssetRecord } from "../server/motionWorkspace.js";
 import type { MotionExportOptions } from "./exportSettings.js";
 
 export type { ExportAspect, ExportFit, ExportResolution } from "./exportSettings.js";
@@ -73,9 +74,22 @@ export interface ProjectInspection {
   unresolvedDucking: number;
 }
 
+export interface WorkbenchRecordingStatus {
+  state: "idle" | "recording" | "paused" | "waiting" | "saving" | "retry";
+  seconds: number;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: boolean;
   platform: string;
+  recordingStatus: () => Promise<WorkbenchRecordingStatus>;
+  startRecording: (idleOnly: boolean) => Promise<WorkbenchRecordingStatus>;
+  pauseRecording: (paused: boolean) => Promise<WorkbenchRecordingStatus>;
+  stopRecording: () => Promise<{ asset: MotionAssetRecord; seconds: number }>;
+  discardRecording: () => Promise<WorkbenchRecordingStatus>;
+  onRecordingStatus: (callback: (status: WorkbenchRecordingStatus) => void) => () => void;
+
   getMediaFilePath?: (file: File) => string;
   openMediaFolder?: () => Promise<string | null>;
   openMediaFile: () => Promise<{

@@ -15,6 +15,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
+const { workbenchRecorder } = require("./workbenchRecording.cjs");
 
 // Isolate package verification from an already running editor and its projects.
 // Normal launches preserve Electron's existing userData location.
@@ -49,6 +50,15 @@ function resolveFfmpegBin() {
   }
   return "ffmpeg";
 }
+
+const recording = workbenchRecorder({
+  executable: resolveFfmpegBin,
+  temporaryRoot: app.getPath("temp"),
+  notify: (status) => {
+    if (window && !window.isDestroyed()) window.webContents.send("desktop:recording-status", status);
+  },
+  importMedia: (file) => service.motionWorkspace.importLocalMedia(file),
+});
 
 function sendMenuAction(action) {
   if (window && !window.isDestroyed()) {
@@ -758,6 +768,19 @@ function registerDesktopIpc() {
   if (ipcRegistered) return;
   ipcRegistered = true;
 
+  const recordingAction = (channel, action) => {
+    ipcMain.handle("desktop:recording-" + channel, (event, ...args) => {
+      if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
+          new URL(event.senderFrame.url).origin !== service.url) throw new Error("请选择 ClipForge 工作台");
+      return action(...args);
+    });
+  };
+  recordingAction("status", () => recording.status());
+  recordingAction("start", (idleOnly) => recording.start(window, idleOnly === true));
+  recordingAction("pause", (paused) => recording.pause(paused === true));
+  recordingAction("stop", () => recording.stop());
+  recordingAction("discard", () => recording.discard());
+
   ipcMain.handle("desktop:open-media", async () => {
     const res = await dialog.showOpenDialog(window, {
       title: "选择本地音频或视频素材",
@@ -1026,6 +1049,7 @@ async function openWindow() {
   });
   window.on("closed", () => {
     window = undefined;
+    void recording.discard();
   });
   await window.loadURL(service.url);
 }

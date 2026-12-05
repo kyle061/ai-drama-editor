@@ -3,6 +3,16 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 contextBridge.exposeInMainWorld("autoStudioDesktop", {
   isDesktop: true,
   platform: process.platform,
+  recordingStatus: () => ipcRenderer.invoke("desktop:recording-status"),
+  startRecording: (idleOnly) => ipcRenderer.invoke("desktop:recording-start", idleOnly),
+  pauseRecording: (paused) => ipcRenderer.invoke("desktop:recording-pause", paused),
+  stopRecording: () => ipcRenderer.invoke("desktop:recording-stop"),
+  discardRecording: () => ipcRenderer.invoke("desktop:recording-discard"),
+  onRecordingStatus: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on("desktop:recording-status", handler);
+    return () => ipcRenderer.removeListener("desktop:recording-status", handler);
+  },
   openMediaFile: () => ipcRenderer.invoke("desktop:open-media"),
   getMediaFilePath: (file) => webUtils.getPathForFile(file),
   openMediaFolder: () => ipcRenderer.invoke("desktop:open-media-folder"),
