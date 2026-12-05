@@ -7,13 +7,30 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
   const newCaption = "模板下载量已经破万了";
   const manualCaption = "模板下载量已经超过一万";
   let requests = 0;
+  const overlayRequests = [];
   const supplier = http.createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions") return res.writeHead(404).end();
     try {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const { messages } = JSON.parse(Buffer.concat(chunks).toString());
-      const { instruction, context } = JSON.parse(messages[1].content);
+      const { instruction, context, overlay } = JSON.parse(messages[1].content);
+      if (overlay) {
+        assert.equal(overlay.type, "text");
+        assert(!context && !Object.hasOwn(overlay, "imageSrc"));
+        overlayRequests.push(instruction);
+        const patches = {
+          "改写画面文字": { text: "让重点一眼可见" },
+          "动画更利落": { animationSpeed: 2 },
+          "换一种风格": { color: "#f5f7fa", bgColor: "#2563ebb8" },
+        };
+        assert(Object.hasOwn(patches, instruction));
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ choices: [{ finish_reason: "stop", message: {
+          content: JSON.stringify({ patch: patches[instruction] }),
+        } }] }));
+        return;
+      }
       assert(instruction.includes("2–5 秒") && instruction.includes(oldCaption) && instruction.includes(newCaption));
       assert(context.motionTrack.some((clip) => clip.id === "title" && clip.props.fontSize === 64));
       assert(context.subtitleTrack.some((cue) => cue.id === "correction" && cue.text === oldCaption));
@@ -104,6 +121,10 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
           id: "correction", start: 2.2, end: 5, text: oldCaption, translation: "The link was changed.",
           words: [{ text: "链接", start: 2.8, end: 3.2 }],
         }],
+        canvasOverlays: [
+          { id: "overlay-title", type: "text", label: "测试图层", start: 0.4, end: 2.1, text: "原始图层", animation: "entrance" },
+          { id: "overlay-neighbor", type: "sticker", start: 3, end: 4, text: "邻接图层" },
+        ],
       } });
       const before = await read("timeline");
       await until(() => field()?.value === editable, "验收工程未加载到工作台");
@@ -168,19 +189,66 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
       await click(() => byText(document.querySelector("[data-director-receipt]"), "对比修改前"), "回执丢失修改前版本");
       await click(() => byText(compare(), "恢复此版本"), "无法恢复整版");
       await until(async () => !compare() && (await read("timeline")).tag === before.tag, "整版没有恢复到指令前状态");
+
+      await click(() => byText(document.querySelector('.motion-library'), "文本"), "找不到文本工具");
+      const layer = () => document.querySelector('[data-overlay-clip-id="overlay-title"]');
+      const editText = () => document.querySelector('[aria-label="画布图层属性"] input[maxlength="160"]');
+      const openText = async () => {
+        const clip = await until(layer, "画布图层没有出现在时间线");
+        clip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        return until(() => editText() && document.activeElement === editText() && editText(), "双击后没有聚焦图层文字");
+      };
+      const text = await openText();
+      text.value = "手动改写图层";
+      text.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const edited = await until(async () => {
+        const saved = await read("timeline");
+        return saved.timeline.canvasOverlays[0].text === "手动改写图层" && saved;
+      }, "Enter 没有保存图层文字");
+      const draft = await openText();
+      draft.value = "放弃草稿";
+      draft.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      if (editText().value !== "手动改写图层" || (await read("timeline")).tag !== edited.tag) throw new Error("Escape 改写了已保存图层");
+      await click(() => document.querySelector('[aria-label="撤销"]:not(:disabled)'), "无法撤销双击改字");
+      await until(async () => (await read("timeline")).tag === before.tag, "撤销后没有恢复图层原文");
+
+      const sendOverlay = async (instruction, matches) => {
+        await openText();
+        await click(() => byText(document.querySelector('[aria-label="画布图层属性"]'), instruction), "找不到图层 AI 快捷指令");
+        await until(() => document.querySelector('[aria-label="导演指令"]')?.value === instruction, "导演没有载入图层指令");
+        await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "无法发送图层指令");
+        return until(async () => {
+          const saved = await read("timeline");
+          return matches(saved.timeline.canvasOverlays[0]) && saved;
+        }, "发送后没有自动保存图层改动");
+      };
+      await sendOverlay("改写画面文字", (overlay) => overlay.text === "让重点一眼可见");
+      await sendOverlay("动画更利落", (overlay) => overlay.animationSpeed === 2);
+      const appearance = await sendOverlay("换一种风格", (overlay) => overlay.bgColor === "#2563ebb8");
+      const afterStyle = appearance.timeline.canvasOverlays[0];
+      if (afterStyle.start !== 0.4 || afterStyle.end !== 2.1 || afterStyle.text !== "让重点一眼可见" || afterStyle.animationSpeed !== 2 ||
+          JSON.stringify(appearance.timeline.canvasOverlays[1]) !== JSON.stringify(before.timeline.canvasOverlays[1])) {
+        throw new Error("图层快捷指令改动了其它内容或片段时间");
+      }
+      await click(() => document.querySelector('[data-director-receipt] [aria-label="撤回改动 1"]'), "图层改动不能单独撤回");
+      await until(async () => {
+        const overlay = (await read("timeline")).timeline.canvasOverlays[0];
+        return overlay.bgColor === before.timeline.canvasOverlays[0].bgColor && overlay.animationSpeed === 2;
+      }, "撤回配色时没有保留动画改动");
       await back();
       await click(() => home()?.querySelector(`button.motion-home-recent[title="${CSS.escape(source.title)}"]:not(:disabled)`),
         "找不到原工程");
       await until(async () => field()?.value === source.title && (await read("timeline")).tag === source.tag, "原工程没有保留");
       return { changes: 3, sameTimeComparison: true, counter: 10000, titleCompared: true, singleUndo: true,
-        manualEditPreserved: true, checkpointRestored: true, reopened: true };
+        manualEditPreserved: true, checkpointRestored: true, reopened: true, overlayDoubleClick: true, overlayDirector: true };
     }, { source, oldCaption, newCaption, manualCaption });
     assert.deepEqual(result, {
       changes: 3, sameTimeComparison: true, counter: 10000, titleCompared: true, singleUndo: true,
-      manualEditPreserved: true, checkpointRestored: true, reopened: true,
+      manualEditPreserved: true, checkpointRestored: true, reopened: true, overlayDoubleClick: true, overlayDirector: true,
     });
     assert.equal(requests, 1, "Comparing or undoing an edit contacted the model again");
-    return { ...result, modelFixture: true, requests };
+    assert.deepEqual(overlayRequests, ["改写画面文字", "动画更利落", "换一种风格"]);
+    return { ...result, modelFixture: true, requests, overlayRequests: overlayRequests.length };
   } finally {
     try {
       await call("/settings", settings);

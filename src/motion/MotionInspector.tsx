@@ -85,6 +85,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   mediaAssets,
   selectedClipId,
   selectedOverlayId,
+  overlayTextEditRequest,
   overlayProperties,
   issues,
   snapshots,
@@ -125,7 +126,8 @@ export const MotionInspector = React.memo(function MotionInspector({
   mediaAssets: readonly WorkspaceMediaAsset[];
   selectedClipId?: string;
   selectedOverlayId?: string;
-  overlayProperties?: React.ReactNode;
+  overlayTextEditRequest?: { id: string };
+  overlayProperties?: (onDirector: (text: string) => void) => React.ReactNode;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
   qcReport?: TimelineQcReport;
@@ -196,7 +198,7 @@ export const MotionInspector = React.memo(function MotionInspector({
 
   useEffect(() => {
     if (selectedOverlayId || selectedClip?.component === "PipOverlay") setTab("props");
-  }, [selectedOverlayId, selectedClip?.component, selectedClip?.id]);
+  }, [selectedOverlayId, selectedClip?.component, selectedClip?.id, overlayTextEditRequest]);
 
   useEffect(() => {
     if (startupCommand) setTab("chat");
@@ -326,7 +328,10 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (overlayProperties ?? (selectedAudio ? (
+          (overlayProperties?.((text) => {
+            setDirectorPrefill({ scope: "clip", text });
+            setTab("chat");
+          }) ?? (selectedAudio ? (
             <div className="motion-prop-groups">
               <div className="inspector-file">
                 <div>

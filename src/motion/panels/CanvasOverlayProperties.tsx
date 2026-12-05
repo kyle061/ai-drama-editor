@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Sparkles } from "lucide-react";
 import type { CanvasOverlayEdit } from "../canvasOverlayActions";
 import { MIN_CLIP_DURATION_SEC, type CanvasOverlay } from "../schema";
 import { canvasAnimationPhases } from "../../shared/canvasOverlayClock";
@@ -6,7 +7,7 @@ import type { WorkspaceMediaAsset } from "./MediaLibraryPanel";
 import { CustomMotionCodeEditor, type CustomMotionDraft } from "./CustomMotionCodeEditor";
 
 function layerColor(value: string, fallback: string) {
-  if (/^#[a-f\d]{6}$/i.test(value)) return value;
+  if (/^#[a-f\d]{6}(?:[a-f\d]{2})?$/i.test(value)) return value.slice(0, 7);
   const rgb = /^rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*[\d.]+)?\)$/i.exec(value);
   if (!rgb) return fallback;
   const hex = rgb.slice(1, 4).map((part) => Math.min(255, Number(part)).toString(16).padStart(2, "0"));
@@ -14,6 +15,8 @@ function layerColor(value: string, fallback: string) {
 }
 
 function recolorBackground(previous: string, color: string) {
+  const hexAlpha = /^#[a-f\d]{6}([a-f\d]{2})$/i.exec(previous)?.[1];
+  if (hexAlpha) return color + hexAlpha;
   const alpha = /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/i.exec(previous)?.[1];
   if (!alpha) return color;
   const channels = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));
@@ -93,7 +96,7 @@ function OverlayRangeFields({ overlay, onEdit }: {
 }
 
 export function CanvasOverlayProperties({
-  overlay, images, locked, onUpdate, onEdit, onCodePreview, onCodeApply,
+  overlay, images, locked, onUpdate, onEdit, onCodePreview, onCodeApply, onDirector, focusText, onFocusText,
 }: {
   overlay: CanvasOverlay;
   images: readonly WorkspaceMediaAsset[];
@@ -102,16 +105,35 @@ export function CanvasOverlayProperties({
   onEdit: (overlay: CanvasOverlay, edit: CanvasOverlayEdit) => boolean;
   onCodePreview: (id: string, draft?: CustomMotionDraft) => void;
   onCodeApply: (draft: CustomMotionDraft) => void;
+  onDirector: (text: string) => void;
+  focusText: boolean;
+  onFocusText: () => void;
 }) {
   const name = overlay.label || overlay.text || "画布图层";
   const availableImages = images.filter((asset) => asset.kind === "image" && !asset.missing);
   const imageSrc = availableImages.some((asset) => asset.src === overlay.imageSrc) ? overlay.imageSrc : "";
   const phases = canvasAnimationPhases(overlay);
+  const textRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusText || locked) return;
+    textRef.current?.focus();
+    textRef.current?.select();
+    onFocusText();
+  }, [focusText, locked, onFocusText]);
   return (
     <section className="property-group" aria-label="画布图层属性">
       <h3>{name}</h3>
       {locked && <p className="muted text-xs">画布图层轨已锁定</p>}
       <fieldset disabled={locked} className="grid gap-3 border-0 m-0 p-0 min-w-0 text-xs">
+        {overlay.type !== "customCode" && (
+          <div role="group" aria-label="图层 AI 快捷指令" className="flex flex-wrap gap-1.5">
+            {["动画更利落", "改写画面文字", "换一种风格"].map((text) => (
+              <button key={text} type="button" className="button subtle small" onClick={() => onDirector(text)}>
+                <Sparkles size={12} /> {text}
+              </button>
+            ))}
+          </div>
+        )}
         <OverlayRangeFields key={JSON.stringify([overlay.id, overlay.start, overlay.end])} overlay={overlay} onEdit={onEdit} />
         <div className="property-grid">
           <ClipNumberField label="水平位置（%）" value={overlay.x} min={0} max={100} step="any"
@@ -146,7 +168,19 @@ export function CanvasOverlayProperties({
         )}
         <label className="motion-field">
           <span>{overlay.type === "image" ? "图片说明" : "图层文字"}</span>
-          <input value={overlay.text} maxLength={160} onChange={(event) => onUpdate(overlay.id, { text: event.target.value })} />
+          <input ref={textRef} key={overlay.text} defaultValue={overlay.text} maxLength={160}
+            onBlur={(event) => {
+              if (event.currentTarget.value !== overlay.text) onUpdate(overlay.id, { text: event.currentTarget.value });
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") event.currentTarget.value = overlay.text;
+              if (event.key === "Enter" || event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+              }
+            }} />
         </label>
         {(overlay.type !== "customCode" || !overlay.code?.trim()) && (
           <div className="property-grid">

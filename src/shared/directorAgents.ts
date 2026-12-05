@@ -275,7 +275,8 @@ export function resolveDirectorEditBounds(
   selection: DirectorEditSelection,
 ): EditSpan | undefined {
   if (selection.scope === "clip") {
-    return resolveDirectorClipTarget(timeline, selection.selectedClipId)?.clip;
+    return resolveDirectorClipTarget(timeline, selection.selectedClipId)?.clip ??
+      timeline.canvasOverlays?.find(({ id }) => id === selection.selectedClipId);
   }
   const { rangeStartSec, rangeEndSec } = selection;
   if (rangeStartSec === undefined || rangeEndSec === undefined) return undefined;
@@ -303,6 +304,11 @@ export function directorBatchScopeError(
   if (!bounds) return directorSelectionError(timeline, selection);
   const parsed = MepBatchRequestSchema.safeParse(rawBatch);
   if (!parsed.success) return undefined; // The normal MEP preview reports invalid batches.
+  const selectedOverlay = selection.scope === "clip" &&
+    timeline.canvasOverlays?.find(({ id }) => id === selection.selectedClipId);
+  if (selectedOverlay && parsed.data.ops.some((op) => op.op !== "patchOverlay" || op.id !== selectedOverlay.id)) {
+    return "图层指令只能修改选中的画布图层。";
+  }
 
   const validTarget = (track: DirectorClipTarget["track"], id: string) => {
     if (selection.scope === "clip" && id !== selection.selectedClipId) return undefined;
@@ -311,6 +317,11 @@ export function directorBatchScopeError(
   };
   const editStaysInside = (op: MepOperation): boolean => {
     switch (op.op) {
+      case "patchOverlay": {
+        const overlay = timeline.canvasOverlays?.find(({ id }) => id === op.id);
+        return Boolean(overlay && containsSpan(bounds, overlay) &&
+          (selection.scope !== "clip" || overlay.id === selection.selectedClipId));
+      }
       case "patchClip": {
         const clip = validTarget("motion", op.id);
         return !!clip && containsSpan(clip, { start: op.start ?? clip.start, end: op.end ?? clip.end });

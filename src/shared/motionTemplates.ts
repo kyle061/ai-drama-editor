@@ -1180,6 +1180,7 @@ function blankOverlay(overlay: CanvasOverlay, index: number): CanvasOverlay {
     y: overlay.y,
     scale: overlay.scale,
     animation: overlay.animation,
+    animationSpeed: overlay.animationSpeed,
     animationPhases: overlay.animationPhases,
     animationInSec: overlay.animationInSec,
     animationDurationSec: overlay.animationDurationSec,

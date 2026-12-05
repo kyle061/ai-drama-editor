@@ -304,6 +304,7 @@ export const CanvasOverlaySchema = z.object({
   y: z.number().finite().min(0).max(100).default(22),
   scale: z.number().finite().min(0.3).max(3).default(1),
   animation: z.enum(["entrance", "hold", "exit", "loop"]).default("entrance"),
+  animationSpeed: MotionAnimationSpeedSchema.optional(),
   animationPhases: z.object({
     entrance: z.enum(["none", "pop", "slide-up"]),
     exit: z.enum(["none", "fade"]),

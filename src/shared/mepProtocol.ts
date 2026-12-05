@@ -6,6 +6,7 @@ import { markCaptionTranslationsStale } from "../motion/captionDisplay.js";
 import {
   MIN_CLIP_DURATION_SEC,
   BeatGridSchema,
+  CanvasOverlaySchema,
   MotionClipSchema,
   MotionComponentTypeSchema,
   MotionThemeSchema,
@@ -96,6 +97,17 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     props: z.record(z.string(), z.unknown()).optional(),
     sfx: SfxAttachmentSchema.nullable().optional(),
     wordAnchor: WordAnchorEditSchema.nullable().optional(),
+  }),
+  z.strictObject({
+    op: z.literal("patchOverlay"),
+    id: z.string().min(1),
+    patch: z.strictObject({
+      text: z.string().trim().min(1).max(160).optional(),
+      color: z.string().regex(/^#[a-f\d]{6}$/i).optional(),
+      bgColor: z.string().regex(/^#[a-f\d]{6}(?:[a-f\d]{2})?$/i).optional(),
+      animationSpeed: CanvasOverlaySchema.shape.animationSpeed,
+      animationPhases: CanvasOverlaySchema.shape.animationPhases,
+    }).refine((patch) => Object.keys(patch).length > 0, "图层改动不能为空"),
   }),
   z.object({
     op: z.literal("moveClip"),
@@ -292,6 +304,7 @@ export interface MepAuditReceipt {
 export function mepPatchTarget(timeline: MotionTimeline, change: MepChangeEntry) {
   if (change.op === "patchClip") return timeline.motionTrack.find((clip) => clip.id === change.targetId);
   if (change.op === "patchSubtitle") return timeline.subtitleTrack.find((cue) => cue.id === change.targetId);
+  if (change.op === "patchOverlay") return timeline.canvasOverlays?.find((overlay) => overlay.id === change.targetId);
 }
 
 function cloneTimeline(tl: MotionTimeline): MotionTimeline {
@@ -348,7 +361,7 @@ export function previewMepBatch(
   };
 
   const assertUnlocked = (
-    track: "motion" | "media" | "subtitle" | "audio",
+    track: "motion" | "media" | "subtitle" | "audio" | "overlay",
     actionLabel: string,
   ) => {
     if (locks[track]) {
@@ -357,6 +370,7 @@ export function previewMepBatch(
         media: "视频素材轨道",
         subtitle: "字幕轨道",
         audio: "音频轨道",
+        overlay: "画布图层轨道",
       };
       throw new Error(
         `轨道锁定冲突：${names[track]}已锁定，无法执行「${actionLabel}」。请先解锁后再应用。`,
@@ -459,6 +473,24 @@ export function previewMepBatch(
             atSec: checked.data.start,
             description: `更新镜头「${checked.data.label || op.id}」${styleChange ? ` · ${styleChange}` : `(${checked.data.component})`}`,
           });
+          break;
+        }
+        case "patchOverlay": {
+          assertUnlocked("overlay", "修改画布图层");
+          const overlays = draft.canvasOverlays ?? [];
+          const index = overlays.findIndex(({ id }) => id === op.id);
+          const previous = overlays[index];
+          if (!previous || previous.type === "customCode") throw new Error("请选择文字、贴纸或图片图层。");
+          const overlay = { ...previous, ...op.patch };
+          if (JSON.stringify(overlay) === JSON.stringify(previous)) throw new Error("画布图层没有变化。");
+          overlays[index] = overlay;
+          const fields = [
+            overlay.text !== previous.text && "文字",
+            (overlay.color !== previous.color || overlay.bgColor !== previous.bgColor) && "配色",
+            (overlay.animationSpeed !== previous.animationSpeed || overlay.animationPhases !== previous.animationPhases) && "动画",
+          ].filter(Boolean).join("、");
+          changes.push({ opIndex, op: op.op, targetId: op.id, atSec: overlay.start,
+            description: `更新「${overlay.label || previous.text || "画布图层"}」的${fields}` });
           break;
         }
         case "moveClip": {
@@ -1111,6 +1143,9 @@ export function undoSingleMepOp(
   if (["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) && locks?.subtitle) {
     return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
   }
+  if (change.op === "patchOverlay" && locks?.overlay) {
+    return { ok: false, error: "画布图层轨已锁定，请先解锁后再撤回。" };
+  }
   if (["setBgm", "addOpeningMusic", "setAudioVolume", "setAudioDucking", "setMixGain"].includes(change.op) && locks?.audio) {
     return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
   }
@@ -1184,6 +1219,14 @@ export function undoSingleMepOp(
       draft.subtitleTrack = draft.subtitleTrack.map((s) =>
         s.id === tid ? { ...origSub } : s,
       );
+      break;
+    }
+    case "patchOverlay": {
+      const original = before.canvasOverlays?.find(({ id }) => id === tid);
+      if (!original || !draft.canvasOverlays?.some(({ id }) => id === tid)) {
+        return { ok: false, error: "无法找到待恢复的画布图层。" };
+      }
+      draft.canvasOverlays = draft.canvasOverlays.map((item) => item.id === tid ? original : item);
       break;
     }
     case "removeSubtitle": {

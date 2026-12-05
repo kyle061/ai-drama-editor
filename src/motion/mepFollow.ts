@@ -28,8 +28,9 @@ function findTrack(timeline: MotionTimeline, id?: string) {
     media: timeline.mediaTrack,
     subtitle: timeline.subtitleTrack,
     audio: timeline.audioTracks,
+    canvas: timeline.canvasOverlays ?? [],
   };
-  for (const track of ["motion", "media", "subtitle", "audio"] as const) {
+  for (const track of ["motion", "media", "subtitle", "audio", "canvas"] as const) {
     const item = tracks[track].find((entry) => entry.id === id);
     if (item) return { track, item };
   }
@@ -84,11 +85,11 @@ export function mepFollowSteps(
       (trimEdge < after.item.start || trimEdge > after.item.end) ? undefined : after?.item.id;
     const position = trimEdge ?? after?.item.start ?? change.atSec ?? before?.item.start
       ?? (track === "audio" ? saved.audioTracks.find((audio) => audio.role === "bgm")?.start : undefined);
-    const atSec = track === "canvas" ? undefined : Math.min(saved.durationSec, Math.max(0, position ?? 0));
+    const atSec = track === "canvas" && !after ? undefined : Math.min(saved.durationSec, Math.max(0, position ?? 0));
     const trimmedTail = trimEdge !== undefined && op?.op === "trimClip" && before?.item.start === op.start &&
       op.end < before.item.end;
     const previewSec = trimmedTail && atSec !== undefined ? Math.max(0, atSec - 1 / saved.fps)
-      : after?.track === "motion" ? after.item.start + Math.min(0.45, (after.item.end - after.item.start) * 0.3)
+      : after?.track === "motion" || after?.track === "canvas" ? after.item.start + Math.min(0.45, (after.item.end - after.item.start) * 0.3)
         : atSec;
     return {
       ...FOLLOW_TRACKS[track], track, description: change.description,

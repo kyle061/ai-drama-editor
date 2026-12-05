@@ -210,7 +210,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
     () => resolveDirectorClipTarget(timeline, selectedClipId),
     [timeline, selectedClipId],
   );
-  const selectedClip = selectedTarget?.clip;
+  const selectedClip = selectedTarget?.clip ?? timeline.canvasOverlays?.find(({ id }) => id === selectedClipId);
   const selection = { scope, selectedClipId, rangeStartSec: rangeStart, rangeEndSec: rangeEnd };
   const selectionError = directorSelectionError(timeline, selection);
 
@@ -941,7 +941,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
                     {changes.map((ch) => {
                       const op = msg.batch?.ops[ch.opIndex];
                       const draft = msg.preview?.nextTimeline;
-                      const clip = resolveDirectorClipTarget(timeline, ch.targetId)?.clip;
+                      const clip = resolveDirectorClipTarget(timeline, ch.targetId)?.clip ??
+                        timeline.canvasOverlays?.find(({ id }) => id === ch.targetId);
                       const item = clip
                         ?? timeline.subtitleTrack.find((cue) => cue.id === ch.targetId)
                         ?? (draft && resolveDirectorClipTarget(draft, ch.targetId)?.clip)

@@ -89,6 +89,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDropLibraryAsset,
   showOverlayLane = false,
   onEditOverlay,
+  onEditOverlayText,
   onEditClipGain,
   onPackClips,
   onCloseGap,
@@ -151,6 +152,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
   showOverlayLane?: boolean;
   onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
+  onEditOverlayText: (id: string) => void;
   onEditClipGain: EditClipGain;
   onPackClips?: () => void;
   onCloseGap?: (gapStart: number, gapEnd: number, track: TimelineGapTrack) => void;
@@ -1035,6 +1037,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                     <div
                       key={overlay.id}
                       data-overlay-clip-id={overlay.id}
+                      data-ai-target={`clip-${overlay.id}`}
                       role="button"
                       tabIndex={0}
                       aria-label={`图层 ${name}`}
@@ -1057,6 +1060,12 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                         onSelect(overlay.id);
                       }}
                       onDragEnd={clearOverlayDrag}
+                      onDoubleClick={(event) => {
+                        if (tool !== "select" || overlayLocked || (event.target as HTMLElement).closest("[data-overlay-trim]")) return;
+                        event.stopPropagation();
+                        locate();
+                        onEditOverlayText(overlay.id);
+                      }}
                       onClick={(event) => {
                         event.stopPropagation();
                         if (tool === "blade" && !overlayLocked) {

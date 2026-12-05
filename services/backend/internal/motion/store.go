@@ -368,6 +368,10 @@ func ValidateMepBatch(req MepValidateRequest) MepValidateResult {
 			if r := checkLock("subtitle", op.Op); r != nil {
 				return *r
 			}
+		case "patchOverlay":
+			if r := checkLock("overlay", op.Op); r != nil {
+				return *r
+			}
 		case "cutMeasuredPauses":
 			if r := checkLock("media", op.Op); r != nil {
 				return *r

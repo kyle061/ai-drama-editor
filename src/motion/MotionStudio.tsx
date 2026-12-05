@@ -635,6 +635,7 @@ export function MotionStudio() {
     aiTimersRef.current.push(finishTimer);
   };
   const [selectedId, setSelectedId] = useState("");
+  const [overlayTextEditRequest, setOverlayTextEditRequest] = useState<{ id: string }>();
   const locateMepFollow = useCallback((step: MepFollowStep) => {
     setPlaying(false);
     if (step.previewSec !== undefined) setCurrentTime(step.previewSec);
@@ -4443,6 +4444,7 @@ export function MotionStudio() {
               mediaAssets={mediaAssets}
               selectedClipId={selectedId}
               selectedOverlayId={selectedOverlay?.id}
+              overlayTextEditRequest={overlayTextEditRequest}
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
               onEditVideoClip={handleEditVideoClip}
@@ -4454,7 +4456,7 @@ export function MotionStudio() {
               onExportTalkingHead={desktop ? handleExportTalkingHead : undefined}
               onInspectProject={desktop ? handleInspectProject : undefined}
               renderProgress={renderProgress}
-              overlayProperties={selectedOverlay && (
+              overlayProperties={selectedOverlay && ((onDirector) => (
                 <CanvasOverlayProperties
                   key={selectedOverlay.id}
                   overlay={selectedOverlay}
@@ -4464,8 +4466,11 @@ export function MotionStudio() {
                   onEdit={handleEditCanvasOverlay}
                   onCodePreview={previewCustomMotion}
                   onCodeApply={applyCustomMotion}
+                  onDirector={onDirector}
+                  focusText={overlayTextEditRequest?.id === selectedOverlay.id}
+                  onFocusText={() => setOverlayTextEditRequest(undefined)}
                 />
-              )}
+              ))}
               issues={validation.issues}
               snapshots={snapshots}
               qcReport={qcReport}
@@ -4565,6 +4570,7 @@ export function MotionStudio() {
             }}
             showOverlayLane={leftTab === "stickers" || leftTab === "text"}
             onEditOverlay={handleEditCanvasOverlay}
+            onEditOverlayText={(id) => setOverlayTextEditRequest({ id })}
             onEditClipGain={handleEditClipGain}
             onPackClips={handlePackClips}
             onCloseGap={handleCloseGap}

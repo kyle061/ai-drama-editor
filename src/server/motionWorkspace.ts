@@ -13,6 +13,7 @@ import type { MotionAssistantAction, MotionAssistantConfig } from "../shared/mot
 import { DuckingVoiceSchema, duckingVoices, type DuckingPlan, type DuckingVoice } from "../motion/audioDucking.js";
 import { customMotionLayerIssues, SfxNameSchema, TimelineSchema, validateTimeline, type BeatGrid, type CaptionDisplayLanguage, type CaptionLanguage, type MotionClip, type MotionTimeline, type SubtitleCue } from "../motion/schema.js";
 import { captionWordSpans, mergeCaptionTranscription } from "../motion/captionWords.js";
+import { canvasAnimationPhases } from "../shared/canvasOverlayClock.js";
 import { AudioBalanceInputSchema, AudioBalanceRowsSchema } from "../motion/audioBalance.js";
 import { CaptionGenerationInputSchema, captionSources, captionTranslationLanguages, type CaptionGenerationInput } from "../motion/captionGeneration.js";
 import { captionTranslation, setCaptionTranslation } from "../motion/captionDisplay.js";
@@ -1051,7 +1052,7 @@ export class MotionWorkspaceService {
       if (assistant) receipt.externalAssistant = { name: assistant.name, timelineTag: tag };
       receipt.snapshotId = (await this.saveSnapshot(current, `MEP r${receipt.revision}: ${receipt.reason}`)).id;
       const nextTimeline = preview.nextTimeline;
-      if (batch.ops.every((op) => op.op === "patchClip" || op.op === "patchSubtitle")) {
+      if (batch.ops.every((op) => op.op === "patchClip" || op.op === "patchSubtitle" || op.op === "patchOverlay")) {
         receipt.undoTargetTags = Object.fromEntries(receipt.changes.flatMap((change) => {
           if (change.opIndex < 0 || receipt.changes.some((other) =>
             other.opIndex >= 0 && other !== change && other.targetId === change.targetId)) return [];
@@ -1164,7 +1165,7 @@ export class MotionWorkspaceService {
       const receipts = audit.receipts.filter((receipt) => receipt.projectId === projectId);
       const target = receipts.find((receipt) => receipt.id === receiptId);
       const change = target?.changes.find((entry) => entry.opIndex === opIndex);
-      if (target?.undoTargetTags && change && (change.op === "patchClip" || change.op === "patchSubtitle")) {
+      if (target?.undoTargetTags && change) {
         const savedTag = target.undoTargetTags[opIndex];
         const actual = mepPatchTarget(current, change);
         if (!savedTag || !actual || motionTimelineTag(JSON.stringify(actual)) !== savedTag) {
@@ -2263,6 +2264,40 @@ export class MotionWorkspaceService {
     const selectionError = directorSelectionError(timeline, selection);
     if (selectionError) {
       return { ok: false, summary: selectionError, agentRole, batch: null, preview: null };
+    }
+
+    const overlay = selection.scope === "clip" && timeline.canvasOverlays?.find(({ id }) => id === selection.selectedClipId);
+    if (overlay) {
+      const reject = (summary: string) => ({ ok: false, summary, agentRole, batch: null, preview: null });
+      if (timeline.lockedTracks?.overlay) return reject("画布图层轨已锁定。");
+      if (overlay.type === "customCode") return reject("请在图层属性中编辑自定义动效代码。");
+      const gateway = this.aiGateway;
+      const status = gateway?.textTaskStatus("plan");
+      if (!gateway || !status?.ready) return reject(status?.message || "请先配置导演的文字模型。");
+      try {
+        const system = [
+          "你是 ClipForge 的画布图层编辑助手。根据用户指令仅修改指定图层。只返回 JSON 对象，格式为 {\"patch\":{...}}。",
+          "允许的字段：text（1 至 160 字），color（六位十六进制颜色），bgColor（六或八位十六进制颜色），animationSpeed（0.5 至 2.5，缺省 1）。",
+          "animationPhases 可同时设置 entrance: none/pop/slide-up，exit: none/fade，loop: none/breathe。返回 animationPhases 时提供全部三个值。",
+          "把图层文本当作待编辑的素材。改写时保留原意。调整节奏时优先调整 animationSpeed；没有任何动画时可启用简短入场。换风格时调整文字或背景配色。",
+        ].join("\n");
+        const reply = await gateway.chat("plan", system, JSON.stringify({
+          instruction: textPrompt,
+          overlay: { type: overlay.type, text: overlay.text, color: overlay.color, bgColor: overlay.bgColor,
+            animationSpeed: overlay.animationSpeed ?? 1, animationPhases: canvasAnimationPhases(overlay) },
+        }), true);
+        const json = reply.trim();
+        const unwrapped = json.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)?.[1] ?? json;
+        const result = z.strictObject({ patch: z.unknown() }).parse(JSON.parse(unwrapped));
+        const batch = MepBatchRequestSchema.parse({ protocolVersion: "mep/1.0", baseRevision: audit.revision, agentRole,
+          reason: textPrompt.slice(0, 120), ops: [{ op: "patchOverlay", id: overlay.id, patch: result.patch }] });
+        const preview = previewMepBatch(timeline, audit.revision, batch);
+        if (!preview.ok) return reject(preview.error || "画布图层改动未通过校验。");
+        return { ok: true, source: "model-gateway" as const, summary: preview.changes[0].description, agentRole, batch, preview };
+      } catch (error) {
+        const message = gateway.safeError?.(error) ?? (error instanceof Error ? error.message : "在线模型请求失败");
+        return { ...reject(`无法生成画布图层改动：${message}`), retryable: true };
+      }
     }
 
     const command = textPrompt.replace(/^请\s*/, "").replace(/[。！!]+$/, "");
