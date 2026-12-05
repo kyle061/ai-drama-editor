@@ -12,6 +12,7 @@ import type {
 } from "../core/workflow";
 import { appliedArticleSource } from "../core/workflow";
 import { api, thumbUrl } from "./api";
+import { ArticleParagraphs } from "./ArticleParagraphs";
 
 export function ProductionAssembly({
   task,
@@ -23,6 +24,7 @@ export function ProductionAssembly({
   onExport,
   onCancelExport,
   onSeek,
+  onParagraphCreated,
 }: {
   task: ProductionTask;
   nodeId: string;
@@ -33,8 +35,10 @@ export function ProductionAssembly({
   onExport: (source: ArticleExportSource) => Promise<void>;
   onCancelExport: () => void;
   onSeek?: (atMs: number) => void;
+  onParagraphCreated: (task: ProductionTask) => Promise<void>;
 }) {
-  const articleFlow = !!task.input.agent?.articleProduction;
+  const article = task.input.agent?.articleProduction;
+  const articleFlow = !!article;
   const source = articleFlow
     ? appliedArticleSource(project, task.id)
     : undefined;
@@ -136,7 +140,7 @@ export function ProductionAssembly({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {articleFlow && !source && (
+          {articleFlow && !article.paragraph && !source && !exportJob && (
             <button
               className="button primary"
               disabled={disabled || busy || exportRunning || !images.length}
@@ -158,7 +162,7 @@ export function ProductionAssembly({
                 : "导出已保存时间线"}
             </button>
           )}
-          {!source && (
+          {!source && !exportJob && !article?.paragraph && (
             <button
               className="button"
               disabled={disabled || busy}
@@ -182,6 +186,15 @@ export function ProductionAssembly({
           onSeek={
             source?.operationId === timing.data.operationId ? onSeek : undefined
           }
+        />
+      )}
+      {source && task.state === "succeeded" && article?.sourceNarration && (
+        <ArticleParagraphs
+          key={source.operationId}
+          taskId={task.id}
+          operationId={source.operationId}
+          disabled={disabled || exportRunning}
+          onCreated={onParagraphCreated}
         />
       )}
       {exportJob && (

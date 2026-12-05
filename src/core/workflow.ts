@@ -43,6 +43,17 @@ export interface AssemblyInput {
   shots?: AssemblySelection[];
   useImageOrder?: boolean;
 }
+export interface ArticleParagraphOptions {
+  projectSha256: string;
+  operationId: string;
+  paragraphs: {
+    segmentId: string;
+    text: string;
+    startMs: number;
+    endMs: number;
+  }[];
+}
+
 export interface ArticleExportSource {
   taskId: string;
   operationId: string;
@@ -200,6 +211,13 @@ export interface ProductionTask {
         techFlow?: boolean;
         sourceNarration?: boolean;
         backgroundMusic?: boolean;
+        paragraph?: {
+          parentTaskId: string;
+          operationId: string;
+          segmentId: string;
+          startMs: number;
+          endMs: number;
+        };
         overrides?: Record<string, string>;
       };
       scriptSource?: {

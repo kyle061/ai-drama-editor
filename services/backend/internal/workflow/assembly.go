@@ -241,6 +241,15 @@ func assemblyImage(ctx context.Context, p editor.Project, assetID string) error 
 // PrepareAssembly never writes Project. The original OperationService owns
 // staging/confirmation/history and retains all manual audio/caption edits.
 func (e *Engine) PrepareAssembly(ctx context.Context, taskID string, req AssemblyRequest) (editor.CommandResult, error) {
+	if req.Automatic {
+		task, err := e.Get(taskID)
+		if err != nil {
+			return editor.CommandResult{}, err
+		}
+		if task.Input.Agent != nil && task.Input.Agent.Production != nil && task.Input.Agent.Production.Paragraph != nil {
+			return e.prepareArticleParagraph(ctx, task, req)
+		}
+	}
 	p, options, transcript, err := e.assemblyContext(ctx, taskID, req.NodeID, req.ProjectID, req.Automatic)
 	if err != nil {
 		return editor.CommandResult{}, err

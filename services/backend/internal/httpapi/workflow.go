@@ -245,6 +245,19 @@ func registerWorkflows(mux *http.ServeMux, engine *workflow.Engine, protect func
 		value, err := engine.Assembly(r.Context(), r.PathValue("id"), r.URL.Query().Get("nodeId"), r.URL.Query().Get("projectId"))
 		respond(w, value, err)
 	}))
+	mux.HandleFunc("GET /api/v1/production/tasks/{id}/paragraphs", guard(func(w http.ResponseWriter, r *http.Request) {
+		value, err := engine.ArticleParagraphs(r.PathValue("id"))
+		respond(w, value, err)
+	}))
+	mux.HandleFunc("POST /api/v1/production/tasks/{id}/paragraphs", guard(func(w http.ResponseWriter, r *http.Request) {
+		var body workflow.ArticleParagraphRequest
+		if err := decode(w, r, &body); err != nil {
+			respond(w, nil, err)
+			return
+		}
+		value, err := engine.CreateArticleParagraph(r.PathValue("id"), body)
+		respond(w, value, err)
+	}))
 	// Private detached editor preparation: not in the App forwarding whitelist.
 	mux.HandleFunc("POST /api/v1/production/tasks/{id}/prepare-assembly", guard(func(w http.ResponseWriter, r *http.Request) {
 		var body workflow.AssemblyRequest

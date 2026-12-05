@@ -228,7 +228,7 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		provider = session.productionProvider(node)
 	}
 	var reviewedPlan map[string]json.RawMessage
-	if tool.ID == articleMatchTool || tool.ID == "generate_voice" && session.Production != nil {
+	if tool.ID == articleMatchTool || tool.ID == "generate_voice" && session.Production != nil && session.Production.Paragraph == nil {
 		var review struct {
 			Approved bool                       `json:"approved"`
 			Checks   map[string]json.RawMessage `json:"checks"`
@@ -257,7 +257,7 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 	var asset editor.Asset
 	if tool.ID == "generate_voice" {
 		text := session.Article
-		if session.Production != nil {
+		if session.Production != nil && session.Production.Paragraph == nil {
 			script, err := checkedArticleScript(reviewedPlan["script"])
 			if err != nil {
 				return nil, err
@@ -272,7 +272,11 @@ func (e *Engine) executeTool(ctx context.Context, node Node, input Input, deps m
 		var language string
 		if session.Production != nil {
 			var cleanup func()
-			asset, cleanup, err = e.prepareArticleTranscription(ctx, p, deps["voice"])
+			slotMS := int64(0)
+			if paragraph := session.Production.Paragraph; paragraph != nil {
+				slotMS = paragraph.EndMS - paragraph.StartMS
+			}
+			asset, cleanup, err = e.prepareArticleTranscription(ctx, p, deps["voice"], slotMS)
 			if err != nil {
 				return nil, err
 			}

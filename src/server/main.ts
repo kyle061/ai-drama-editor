@@ -380,7 +380,7 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|editor-conversation|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|editor-conversation|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|paragraphs|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";

@@ -1062,7 +1062,7 @@ export function ProductionPage({
                 )}
                 {articleTask?.sourceNarration && task.input.agent && (
                   <details className="tool-disclosure">
-                    <summary>已保存的讲解原稿</summary>
+                    <summary>{articleTask.paragraph ? "本次重配正文" : "已保存的讲解原稿"}</summary>
                     <p className="whitespace-pre-wrap text-sm">{task.input.agent.article}</p>
                   </details>
                 )}
@@ -1256,6 +1256,10 @@ export function ProductionPage({
                               onExport={onExportArticle}
                               onCancelExport={onCancelExport}
                               onSeek={onSeek}
+                              onParagraphCreated={async (next) => {
+                                await query.refetch();
+                                setSelected(next.id);
+                              }}
                             />
                             {articleExport?.quality && (
                               <QualityResult output={articleExport.quality} />

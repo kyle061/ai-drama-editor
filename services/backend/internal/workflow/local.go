@@ -75,12 +75,19 @@ func (e *Engine) local(ctx context.Context, node Node, input Input, deps map[str
 	switch node.Kind {
 	case "project_summary":
 		if input.Agent != nil && input.Agent.Production != nil && input.Agent.Production.AutoDeliver {
-			if err := checkArticlePictures(ctx, p); err != nil {
-				return nil, err
-			}
-			if input.Agent.Production.MatchImages {
-				if _, err := articleVisualPictures(p); err != nil {
+			settings := input.Agent.Production
+			if settings.Paragraph != nil {
+				if _, err := e.paragraphTarget(p, *settings.Paragraph); err != nil {
 					return nil, err
+				}
+			} else {
+				if err := checkArticlePictures(ctx, p); err != nil {
+					return nil, err
+				}
+				if settings.MatchImages {
+					if _, err := articleVisualPictures(p); err != nil {
+						return nil, err
+					}
 				}
 			}
 		}

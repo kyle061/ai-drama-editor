@@ -153,7 +153,7 @@ func validate(d Definition) error {
 	for _, n := range d.Nodes {
 		supported := kinds[n.Kind] || n.Kind == "tool"
 		timeoutLimit := 120000
-		if d.ID == articleProductionID && (d.Version == 2 || d.Version == 3) {
+		if d.ID == articleProductionID && (d.Version == 2 || d.Version == 3 || d.Version == articleParagraphVersion) {
 			supported = supported || n.Kind == articleAssemblyKind || n.Kind == articleExportKind
 			if n.Kind == articleExportKind {
 				timeoutLimit = articleExportTimeout

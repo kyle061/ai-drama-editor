@@ -22,16 +22,17 @@ const (
 )
 
 type ArticleProduction struct {
-	VoiceProviderID string            `json:"voiceProviderId"`
-	ASRProviderID   string            `json:"asrProviderId"`
-	Language        string            `json:"language"`
-	AutoDeliver     bool              `json:"autoDeliver,omitempty"`
-	MatchImages     bool              `json:"matchImages,omitempty"`
-	TechTitle       bool              `json:"techTitle,omitempty"`
-	TechFlow        bool              `json:"techFlow,omitempty"`
-	SourceNarration bool              `json:"sourceNarration,omitempty"`
-	BackgroundMusic bool              `json:"backgroundMusic,omitempty"`
-	Overrides       map[string]string `json:"overrides,omitempty"`
+	VoiceProviderID string                  `json:"voiceProviderId"`
+	ASRProviderID   string                  `json:"asrProviderId"`
+	Language        string                  `json:"language"`
+	AutoDeliver     bool                    `json:"autoDeliver,omitempty"`
+	MatchImages     bool                    `json:"matchImages,omitempty"`
+	TechTitle       bool                    `json:"techTitle,omitempty"`
+	TechFlow        bool                    `json:"techFlow,omitempty"`
+	SourceNarration bool                    `json:"sourceNarration,omitempty"`
+	BackgroundMusic bool                    `json:"backgroundMusic,omitempty"`
+	Paragraph       *ArticleParagraphSource `json:"paragraph,omitempty"`
+	Overrides       map[string]string       `json:"overrides,omitempty"`
 }
 
 func articleProductionEnabled() bool {
@@ -90,11 +91,16 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		return false
 	}
 	p := s.Production
+	if p.Paragraph != nil && (!p.AutoDeliver || !p.SourceNarration || p.MatchImages || p.TechTitle ||
+		p.TechFlow || p.BackgroundMusic || !validParagraphSource(*p.Paragraph)) {
+		return false
+	}
 	if ((p.TechTitle || p.TechFlow || p.BackgroundMusic) && !p.AutoDeliver) || (p.TechTitle && p.TechFlow) {
 		return false
 	}
 	if p.SourceNarration {
-		if _, err := articleSourceParagraphs(s.Article); err != nil {
+		paragraphs, err := articleSourceParagraphs(s.Article)
+		if err != nil || p.Paragraph != nil && len(paragraphs) != 1 {
 			return false
 		}
 	}
@@ -113,7 +119,9 @@ func validArticleProduction(d Definition, s *AgentSession) bool {
 		}
 	}
 	definition := articleProductionDefinition()
-	if p.MatchImages {
+	if p.Paragraph != nil {
+		definition = articleParagraphDefinition()
+	} else if p.MatchImages {
 		if !p.AutoDeliver {
 			return false
 		}
@@ -193,7 +201,7 @@ func checkedArticleBoard(raw json.RawMessage, script articleScript) ([]AssemblyS
 	return board.Result.Shots, nil
 }
 
-func (e *Engine) prepareArticleTranscription(ctx context.Context, p editor.Project, raw json.RawMessage) (editor.Asset, func(), error) {
+func (e *Engine) prepareArticleTranscription(ctx context.Context, p editor.Project, raw json.RawMessage, slotMS int64) (editor.Asset, func(), error) {
 	var receipt voiceReceipt
 	if json.Unmarshal(raw, &receipt) != nil {
 		return editor.Asset{}, nil, errors.New("文章任务缺少有效配音回执")
@@ -217,6 +225,27 @@ func (e *Engine) prepareArticleTranscription(ctx context.Context, p editor.Proje
 		return editor.Asset{}, nil, err
 	}
 	cleanup := func() { _ = os.Remove(file.Name()) }
+	if slotMS != 0 {
+		if err := file.Close(); err != nil {
+			cleanup()
+			return editor.Asset{}, nil, err
+		}
+		tempo, err := articleParagraphTempo(receipt.Result.DurationMS, slotMS)
+		if err == nil {
+			err = editor.FitArticleVoice(ctx, audio, file.Name(), slotMS, tempo)
+		}
+		if err != nil {
+			cleanup()
+			return editor.Asset{}, nil, err
+		}
+		duration, err := editor.InspectVoice(ctx, file.Name())
+		data, readErr := os.ReadFile(file.Name())
+		if err != nil || readErr != nil || len(data) > maxVoiceBytes || math.Abs(duration-float64(slotMS)) > .001 {
+			cleanup()
+			return editor.Asset{}, nil, errors.New("无法核对调整后段落配音的时长和内容")
+		}
+		return editor.Asset{ID: receipt.Result.ArtifactID, Path: file.Name(), ContentSHA256: digest(data), DurationMS: duration}, cleanup, nil
+	}
 	if err := copyArticleVoice(ctx, file, audio, receipt.Result); err != nil {
 		cleanup()
 		return editor.Asset{}, nil, err
