@@ -12,6 +12,7 @@ import { SplitCompare } from "./SplitCompare";
 import { HighlightQuote } from "./HighlightQuote";
 import { PipOverlay } from "./PipOverlay";
 import { TechFlowDiagram } from "./TechFlowDiagram";
+import { MotionTextSelection } from "./motionTextTargets";
 import { canvasOverlayFrame } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
@@ -42,6 +43,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSafeArea = false,
   showSubtitles = true,
   onSelectOverlay,
+  onSelectMotionText,
   selectedOverlayId,
   onUpdateOverlay,
   onMoveCaption,
@@ -55,6 +57,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSafeArea?: boolean;
   showSubtitles?: boolean;
   onSelectOverlay?: (overlayId: string) => void;
+  onSelectMotionText?: (clipId: string, field: string) => void;
   selectedOverlayId?: string;
   onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
   onMoveCaption?: (position: CaptionPosition) => void;
@@ -481,11 +484,14 @@ export const MotionStage = React.memo(function MotionStage({
         </div>
       )}
 
-      {activeMotion?.props.fontFamily && activeMotion.component !== "TechFlowDiagram" ? (
-        <div style={{ position: "absolute", inset: 0, fontFamily: MOTION_FONT_STACKS[activeMotion.props.fontFamily] }}>
-          {renderMotionComponent()}
-        </div>
-      ) : renderMotionComponent()}
+      <MotionTextSelection.Provider value={activeMotion && onSelectMotionText && !timeline.lockedTracks?.motion && !playing
+        ? (field) => onSelectMotionText(activeMotion.id, field) : undefined}>
+        {activeMotion?.props.fontFamily && activeMotion.component !== "TechFlowDiagram" ? (
+          <div style={{ position: "absolute", inset: 0, fontFamily: MOTION_FONT_STACKS[activeMotion.props.fontFamily] }}>
+            {renderMotionComponent()}
+          </div>
+        ) : renderMotionComponent()}
+      </MotionTextSelection.Provider>
       {activeOverlays.map((overlay) => {
           const ov = overlayDrag?.id === overlay.id
             ? { ...overlay, ...overlayDrag.patch } : overlay;

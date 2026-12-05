@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -88,6 +88,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   selectedClipId,
   selectedOverlayId,
   overlayTextEditRequest,
+  motionTextEditRequest,
   overlayProperties,
   issues,
   snapshots,
@@ -131,6 +132,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   selectedClipId?: string;
   selectedOverlayId?: string;
   overlayTextEditRequest?: { id: string };
+  motionTextEditRequest?: { id: string; field: string };
   overlayProperties?: (onDirector: (text: string) => void) => React.ReactNode;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
@@ -167,6 +169,25 @@ export const MotionInspector = React.memo(function MotionInspector({
   const [tab, setTab] = useState<InspectorTab>(
     onApplyMepBatch ? "chat" : "props",
   );
+  const inspectorRef = useRef<HTMLElement>(null);
+  const focusedTextRequest = useRef<typeof motionTextEditRequest>();
+  useLayoutEffect(() => {
+    if (!motionTextEditRequest || motionTextEditRequest === focusedTextRequest.current ||
+        motionTextEditRequest.id !== selectedClip?.id || timeline.lockedTracks?.motion) return;
+    if (tab !== "props") {
+      setTab("props");
+      return;
+    }
+    const field = CSS.escape(motionTextEditRequest.field);
+    const input = inspectorRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      `[data-motion-text-input="${field}"]`,
+    );
+    if (!input) return;
+    focusedTextRequest.current = motionTextEditRequest;
+    input.focus({ preventScroll: true });
+    input.select();
+    input.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [motionTextEditRequest, selectedClip?.id, tab, timeline.lockedTracks?.motion]);
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonError, setJsonError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string>("");
@@ -265,7 +286,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   };
 
   return (
-    <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
+    <aside ref={inspectorRef} className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
       <div className="panel-tabs apple-right-tabs" role="tablist">
         {onApplyMepBatch && (
           <button
@@ -544,6 +565,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>主标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "标题" })
@@ -562,6 +585,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>副标题</span>
                       <input
+                        data-motion-text-input="subtitle"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.subtitle}
                         onChange={(e) =>
                           updateProps({ subtitle: e.target.value })
@@ -603,6 +628,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <label>
                         序号
                         <input
+                          data-motion-text-input="index"
+                          disabled={timeline.lockedTracks?.motion}
                           value={selectedClip.props.index}
                           onChange={(e) =>
                             updateProps({ index: e.target.value })
@@ -623,6 +650,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>卡片主标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "要点" })
@@ -633,6 +662,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <span>说明文案</span>
                       <textarea
                         rows={3}
+                        data-motion-text-input="description"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.description}
                         onChange={(e) =>
                           updateProps({ description: e.target.value })
@@ -647,6 +678,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>数据标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({ headline: e.target.value || "数据" })
@@ -656,6 +689,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>副说明</span>
                       <input
+                        data-motion-text-input="caption"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.caption}
                         onChange={(e) =>
                           updateProps({ caption: e.target.value })
@@ -667,6 +702,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                         <label className="motion-field">
                           <span>指标 {idx + 1} 名称</span>
                           <input
+                            data-motion-text-input={`metric-label-${idx}`}
+                            disabled={timeline.lockedTracks?.motion}
                             value={m.label}
                             onChange={(e) => {
                               const metrics = selectedClip.props.metrics.map(
@@ -726,6 +763,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>对比标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({ headline: e.target.value })
@@ -747,6 +786,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>左侧 / 上方标题</span>
                       <input
+                        data-motion-text-input="before-title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.before.title}
                         onChange={(e) =>
                           updateProps({
@@ -761,6 +802,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>右侧 / 下方标题</span>
                       <input
+                        data-motion-text-input="after-title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.after.title}
                         onChange={(e) =>
                           updateProps({
@@ -781,6 +824,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <span>金句文本</span>
                       <textarea
                         rows={3}
+                        data-motion-text-input="quote"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.quote}
                         onChange={(e) =>
                           updateProps({ quote: e.target.value || "金句" })
@@ -806,6 +851,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>说话人 / 署名</span>
                       <input
+                        data-motion-text-input="speaker"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.speaker}
                         onChange={(e) =>
                           updateProps({ speaker: e.target.value })
@@ -824,6 +871,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>画中画标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "演示" })
@@ -833,6 +882,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>说明文案</span>
                       <input
+                        data-motion-text-input="caption"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.caption}
                         onChange={(e) =>
                           updateProps({ caption: e.target.value })
@@ -868,6 +919,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>流程标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({
@@ -891,6 +944,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>顶部角标</span>
                       <input
+                        data-motion-text-input="badge"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.badge}
                         onChange={(e) =>
                           updateProps({ badge: e.target.value.slice(0, 24) })
@@ -994,6 +1049,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <div key={node.id} className="motion-field">
                         <span>节点 {node.step} 标题与说明</span>
                         <input
+                          data-motion-text-input={`node-title-${node.id}`}
+                          disabled={timeline.lockedTracks?.motion}
                           value={node.title}
                           onChange={(e) => {
                             const nextNodes = selectedClip.props.nodes.map(
@@ -1009,6 +1066,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                           }}
                         />
                         <input
+                          data-motion-text-input={`node-subtitle-${node.id}`}
+                          disabled={timeline.lockedTracks?.motion}
                           value={node.subtitle}
                           placeholder="节点说明"
                           onChange={(e) => {

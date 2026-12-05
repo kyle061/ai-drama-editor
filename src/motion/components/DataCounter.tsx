@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -21,6 +22,7 @@ export function DataCounter({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.35, 0.25);
@@ -48,6 +50,7 @@ export function DataCounter({
         }}
       >
         <h2
+          {...textTarget("headline")}
           style={{
             margin: 0,
             color: palette.text,
@@ -60,6 +63,7 @@ export function DataCounter({
         </h2>
         {props.caption && (
           <p
+            {...textTarget("caption")}
             style={{
               margin: `${10 * scaleFactor}px 0 0`,
               color: palette.muted,
@@ -117,6 +121,7 @@ export function DataCounter({
                 }}
               >
                 <span
+                  {...textTarget(`metric-label-${idx}`)}
                   style={{
                     color: palette.muted,
                     fontSize: 25 * scaleFactor,

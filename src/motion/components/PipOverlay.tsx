@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import { useEffect, useRef } from "react";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
@@ -25,6 +26,7 @@ export function PipOverlay({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.36, 0.25);
@@ -78,6 +80,7 @@ export function PipOverlay({
           }}
         >
           <strong
+            {...textTarget("title")}
             style={{
               color: palette.text,
               fontSize: 34 * scaleFactor,
@@ -266,6 +269,7 @@ export function PipOverlay({
 
         {props.caption && (
           <p
+            {...textTarget("caption")}
             style={{
               margin: `${18 * scaleFactor}px 0 0`,
               color: palette.muted,

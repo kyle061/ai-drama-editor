@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import { MOTION_FONT_STACKS } from "../stylePreferences";
 import {
@@ -33,6 +34,7 @@ export function TechFlowDiagram({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const { props } = clip;
   const { nodes, glowColor, accentColor } = props;
   const palette = getThemePalette(theme);
@@ -162,6 +164,7 @@ export function TechFlowDiagram({
         >
           {props.badge && (
             <div
+              {...textTarget("badge")}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -186,6 +189,7 @@ export function TechFlowDiagram({
             </div>
           )}
           <div
+            {...textTarget("headline")}
             style={{
               maxWidth: "100%",
               fontSize: titleSize,
@@ -356,6 +360,7 @@ export function TechFlowDiagram({
                   </div>
                   <div style={{ minWidth: 0, overflow: "hidden" }}>
                     <div
+                      {...textTarget(`node-title-${node.id}`)}
                       style={{
                         fontSize: `min(3.85cqw, ${node.title.length > 26 ? "3.3cqh" : nodeTitleSize})`,
                         fontWeight: 720,
@@ -367,6 +372,7 @@ export function TechFlowDiagram({
                     </div>
                     {node.subtitle && (
                       <div
+                        {...textTarget(`node-subtitle-${node.id}`)}
                         style={{
                           marginTop: "0.4cqh",
                           color: palette.muted,

@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -22,6 +23,7 @@ export function SplitCompare({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.36, 0.25);
@@ -73,6 +75,7 @@ export function SplitCompare({
         </span>
 
         <h3
+          {...textTarget(slideSign < 0 ? "before-title" : "after-title")}
           style={{
             margin: 0,
             color: palette.text,
@@ -136,6 +139,7 @@ export function SplitCompare({
     >
       {props.headline && (
         <h2
+          {...textTarget("headline")}
           style={{
             margin: `0 0 ${28 * scaleFactor}px`,
             color: palette.text,

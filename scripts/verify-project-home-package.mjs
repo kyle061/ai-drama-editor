@@ -91,6 +91,44 @@ export async function verifyProjectHomePackage(context, { sourceProjectId, sourc
         !preset.timeline.motionTrack.length || preset.timeline.mediaTrack.length) throw new Error("模板未创建独立工程");
     await sourceUnchanged();
 
+    const canvasText = (field) => document.querySelector(`.motion-stage-frame [data-motion-text="${CSS.escape(field)}"]`);
+    const focusedField = (field) => {
+      const input = document.querySelector(`.motion-inspector [data-motion-text-input="${CSS.escape(field)}"]`);
+      return document.activeElement === input && input;
+    };
+    const seek = async (seconds) => {
+      const scrub = await until(() => document.querySelector('input[aria-label="播放进度"]'), "找不到监看进度");
+      setInput(scrub, seconds);
+    };
+    const undo = () => click(() => document.querySelector('[aria-label="撤销"]:not(:disabled)'), "找不到撤销入口");
+    await seek(0.8);
+    await click(() => canvasText("title"), "监看没有可选的模板标题");
+    const titleField = await until(() => focusedField("title"), "点击模板标题没有聚焦主标题属性");
+    setInput(titleField, "摄影棚的科学");
+    await until(() => canvasText("title")?.textContent === "摄影棚的科学", "模板标题没有同步到监看");
+    await until(async () => (await current()).timeline.motionTrack[0].props.title === "摄影棚的科学", "模板标题未保存");
+    await undo();
+    await until(async () => (await current()).tag === preset.tag, "一次撤销没有恢复原标题");
+
+    const flow = preset.timeline.motionTrack.find((clip) => clip.component === "TechFlowDiagram");
+    const step = flow.props.nodes[1];
+    const field = "node-title-" + step.id;
+    await seek(flow.start + 1.8);
+    const node = await until(() => canvasText(field), "监看没有可选的第二个流程节点");
+    node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const nodeField = await until(() => focusedField(field), "键盘选择没有聚焦对应流程节点");
+    setInput(nodeField, "校对镜头");
+    const changedFlow = await until(async () => {
+      const { timeline } = await current();
+      const changed = timeline.motionTrack.find(({ id }) => id === flow.id);
+      return changed.props.nodes[1].title === "校对镜头" && changed;
+    }, "流程节点文案未保存");
+    if (JSON.stringify(changedFlow.props.nodes[0]) !== JSON.stringify(flow.props.nodes[0])) {
+      throw new Error("调整第二个流程节点时修改了第一个");
+    }
+    await undo();
+    await until(async () => (await current()).tag === preset.tag, "一次撤销没有恢复流程图");
+
     await click(() => button(document.querySelector(".motion-library"), "模板"), "无法打开剪辑台模板页");
     await click(() => button(document, "存为可复用模板"), "找不到存为模板入口");
     const templateName = await until(() => [...document.querySelectorAll(".template-gallery-panel label")]
@@ -177,10 +215,10 @@ export async function verifyProjectHomePackage(context, { sourceProjectId, sourc
       "最近项目没有列出原工程");
     await editor(sourceTitle);
     if ((await current()).tag !== sourceTag) throw new Error("最近项目没有恢复原工程");
-    return { blank: true, templatePlayed: true, localTemplate: true, imported: mediaTrack.length, linkedAudio: true,
+    return { blank: true, templatePlayed: true, canvasTextEdited: true, localTemplate: true, imported: mediaTrack.length, linkedAudio: true,
       importFailuresShown: true, directorEdits: 1, undo: true, recent: true, sourcePreserved: true };
   }, { sourceProjectId, sourceTag, sourceUrl, sourceTitle });
-  assert.deepEqual(result, { blank: true, templatePlayed: true, localTemplate: true, imported: 2, linkedAudio: true,
+  assert.deepEqual(result, { blank: true, templatePlayed: true, canvasTextEdited: true, localTemplate: true, imported: 2, linkedAudio: true,
     importFailuresShown: true, directorEdits: 1, undo: true, recent: true, sourcePreserved: true });
   return result;
 }

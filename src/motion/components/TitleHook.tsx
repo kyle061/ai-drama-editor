@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -31,6 +32,7 @@ export function TitleHook({
   scaleFactor: number;
   shortSide: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.32, 0.25);
@@ -114,6 +116,7 @@ export function TitleHook({
       )}
 
       <h1
+        {...textTarget("title")}
         style={{
           margin: 0,
           color: palette.text,
@@ -167,6 +170,7 @@ export function TitleHook({
 
       {props.subtitle && (
         <p
+          {...textTarget("subtitle")}
           style={{
             margin: `${28 * scaleFactor}px 0 0`,
             color: palette.muted,

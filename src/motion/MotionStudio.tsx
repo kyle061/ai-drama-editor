@@ -637,6 +637,7 @@ export function MotionStudio() {
   };
   const [selectedId, setSelectedId] = useState("");
   const [overlayTextEditRequest, setOverlayTextEditRequest] = useState<{ id: string }>();
+  const [motionTextEditRequest, setMotionTextEditRequest] = useState<{ id: string; field: string }>();
   const locateMepFollow = useCallback((step: MepFollowStep) => {
     setPlaying(false);
     if (step.previewSec !== undefined) setCurrentTime(step.previewSec);
@@ -645,6 +646,12 @@ export function MotionStudio() {
   const { current: editFollow, start: startEditFollow, stop: stopEditFollow, replay: replayEditFollow } = useMepFollow(
     timeline, activeDiskProjectId, locateMepFollow,
   );
+  const selectMotionText = useCallback((id: string, field: string) => {
+    stopEditFollow();
+    setPlaying(false);
+    setSelectedId(id);
+    setMotionTextEditRequest({ id, field });
+  }, [stopEditFollow]);
   const followStep = editFollow?.active ? editFollow.steps[editFollow.index] : undefined;
   const followVisual = useMemo((): AiVisualStep | undefined => {
     if (!followStep) return undefined;
@@ -4290,6 +4297,7 @@ export function MotionStudio() {
                       showSafeArea={showSafeArea}
                       selectedOverlayId={selectedId}
                       onSelectOverlay={setSelectedId}
+                      onSelectMotionText={selectMotionText}
                       onUpdateOverlay={timeline.lockedTracks?.overlay ? undefined : handleUpdateOverlay}
                       onMoveCaption={timeline.lockedTracks?.subtitle ? undefined : handleUpdateCaptionStyle}
                     />
@@ -4472,6 +4480,7 @@ export function MotionStudio() {
               selectedClipId={selectedId}
               selectedOverlayId={selectedOverlay?.id}
               overlayTextEditRequest={overlayTextEditRequest}
+              motionTextEditRequest={motionTextEditRequest}
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
               onEditVideoClip={handleEditVideoClip}
@@ -4522,7 +4531,7 @@ export function MotionStudio() {
               onMarkIntentionalGap={handleMarkIntentionalGap}
               onUpdateClip={(updated, originalId) => {
                 commitTimelineUpdater(
-                  (latest) => updateMotionClipInTimeline(latest, updated, originalId),
+                  (latest) => latest.lockedTracks?.motion ? null : updateMotionClipInTimeline(latest, updated, originalId),
                   `更新 ${updated.id}`,
                 );
                 if (originalId && originalId !== updated.id) {
