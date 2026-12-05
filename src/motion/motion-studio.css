@@ -2667,3 +2667,36 @@
   background: linear-gradient(90deg, transparent, currentColor 20%, currentColor 80%, transparent);
   box-shadow: 0 0 12px currentColor;
 }
+
+.motion-canvas-layer-selected {
+  outline: 1px solid #64d2ff;
+  outline-offset: 2px;
+}
+
+.motion-canvas-scale-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  touch-action: none;
+  cursor: nwse-resize;
+}
+
+.motion-canvas-scale-handle::after {
+  position: absolute;
+  inset: 4px;
+  border: 1px solid #205574;
+  border-radius: 3px;
+  background: #a4e7ff;
+  content: "";
+}
+
+.motion-canvas-scale-handle:hover::after,
+.motion-canvas-scale-handle:focus-visible::after {
+  background: #fff;
+}

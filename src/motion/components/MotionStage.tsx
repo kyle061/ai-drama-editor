@@ -15,6 +15,21 @@ import { canvasOverlayClock } from "../../shared/canvasOverlayClock";
 import { evaluateCustomMotionLayer } from "../../shared/customMotionLayer";
 
 type CaptionPosition = { x: number; y: number };
+type OverlayTransform = Partial<Pick<CanvasOverlay, "x" | "y" | "scale">>;
+type OverlayGesture = {
+  id: string;
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+  draft?: OverlayTransform;
+} & (
+  | { mode: "move"; x: number; y: number }
+  | { mode: "scale"; scale: number; radiusX: number; radiusY: number }
+);
+
+function overlayScale(value: number) {
+  return Math.round(Math.min(3, Math.max(0.3, value)) * 100) / 100;
+}
 
 export const MotionStage = React.memo(function MotionStage({
   timeline,
@@ -26,6 +41,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSafeArea = false,
   showSubtitles = true,
   onSelectOverlay,
+  selectedOverlayId,
   onUpdateOverlay,
   onMoveCaption,
 }: {
@@ -38,6 +54,7 @@ export const MotionStage = React.memo(function MotionStage({
   showSafeArea?: boolean;
   showSubtitles?: boolean;
   onSelectOverlay?: (overlayId: string) => void;
+  selectedOverlayId?: string;
   onUpdateOverlay?: (overlayId: string, patch: Partial<CanvasOverlay>) => void;
   onMoveCaption?: (position: CaptionPosition) => void;
 }) {
@@ -56,11 +73,8 @@ export const MotionStage = React.memo(function MotionStage({
     setCaptionDrag(undefined);
   };
   const [editingOverlayId, setEditingOverlayId] = useState<string | null>(null);
-  const [overlayDrag, setOverlayDrag] = useState<{ id: string; x: number; y: number }>();
-  const dragOverlayRef = useRef<{
-    id: string; pointerId: number; clientX: number; clientY: number;
-    x: number; y: number; position?: { x: number; y: number };
-  }>();
+  const [overlayDrag, setOverlayDrag] = useState<{ id: string; patch: OverlayTransform }>();
+  const dragOverlayRef = useRef<OverlayGesture>();
   const clearOverlayDrag = () => {
     dragOverlayRef.current = undefined;
     setOverlayDrag(undefined);
@@ -374,19 +388,24 @@ export const MotionStage = React.memo(function MotionStage({
         if (!drag || drag.pointerId !== event.pointerId || !stageRef.current || !onUpdateOverlay) return;
         const dx = event.clientX - drag.clientX;
         const dy = event.clientY - drag.clientY;
-        if (!drag.position && Math.hypot(dx, dy) < 3) return;
-        const rect = stageRef.current.getBoundingClientRect();
-        const limit = (value: number) => Number(Math.max(0, Math.min(100, value)).toFixed(1));
-        const position = { x: limit(drag.x + dx / rect.width * 100),
-          y: limit(drag.y + dy / rect.height * 100) };
-        drag.position = position;
-        setOverlayDrag({ id: drag.id, ...position });
+        if (!drag.draft && Math.hypot(dx, dy) < 3) return;
+        if (drag.mode === "scale") {
+          const projection = (dx * drag.radiusX + dy * drag.radiusY) /
+            (drag.radiusX ** 2 + drag.radiusY ** 2);
+          drag.draft = { scale: overlayScale(drag.scale * (1 + projection)) };
+        } else {
+          const rect = stageRef.current.getBoundingClientRect();
+          const limit = (value: number) => Number(Math.max(0, Math.min(100, value)).toFixed(1));
+          drag.draft = { x: limit(drag.x + dx / rect.width * 100),
+            y: limit(drag.y + dy / rect.height * 100) };
+        }
+        setOverlayDrag({ id: drag.id, patch: drag.draft });
       }}
       onPointerUp={(event) => {
         const drag = dragOverlayRef.current;
         if (drag?.pointerId !== event.pointerId) return;
         clearOverlayDrag();
-        if (drag.position) onUpdateOverlay?.(drag.id, drag.position);
+        if (drag.draft) onUpdateOverlay?.(drag.id, drag.draft);
       }}
       onPointerCancel={clearOverlayDrag}
       onLostPointerCapture={clearOverlayDrag}
@@ -465,7 +484,7 @@ export const MotionStage = React.memo(function MotionStage({
       ) : renderMotionComponent()}
       {activeOverlays.map((overlay) => {
           const ov = overlayDrag?.id === overlay.id
-            ? { ...overlay, x: overlayDrag.x, y: overlayDrag.y } : overlay;
+            ? { ...overlay, ...overlayDrag.patch } : overlay;
           const { time: localT, duration: dur } = canvasOverlayClock(ov, currentTimeSec);
           const progress = localT / dur;
 
@@ -498,18 +517,21 @@ export const MotionStage = React.memo(function MotionStage({
             }
           }
 
+          const selected = selectedOverlayId === ov.id;
+          const editing = editingOverlayId === ov.id;
           return (
             <div
               key={ov.id}
+              className={selected ? "motion-canvas-layer-selected" : undefined}
               data-overlay-id={ov.id}
               onPointerDown={(event) => {
-                if (event.button !== 0 || editingOverlayId === ov.id) return;
+                if (event.button !== 0 || editing) return;
                 onSelectOverlay?.(ov.id);
-                if (!onUpdateOverlay) return;
+                if (!onUpdateOverlay || customFrame || dragOverlayRef.current) return;
                 event.stopPropagation();
                 event.currentTarget.setPointerCapture(event.pointerId);
                 dragOverlayRef.current = {
-                  id: ov.id, pointerId: event.pointerId,
+                  mode: "move", id: ov.id, pointerId: event.pointerId,
                   clientX: event.clientX, clientY: event.clientY,
                   x: ov.x, y: ov.y,
                 };
@@ -524,11 +546,17 @@ export const MotionStage = React.memo(function MotionStage({
                 left: `${x}%`,
                 top: `${y}%`,
                 transform: `translate(-50%, -50%) scale(${scale}) rotate(${rotateDeg}deg)`,
-                opacity,
                 zIndex: 6,
-                cursor: onUpdateOverlay ? "grab" : "default",
-                padding: `${10 * scaleFactor}px ${18 * scaleFactor}px`,
+                cursor: onUpdateOverlay && !customFrame ? "grab" : "default",
                 borderRadius: (ov.type === "sticker" ? 999 : 14) * scaleFactor,
+                pointerEvents: onSelectOverlay || onUpdateOverlay ? "auto" : "none",
+                touchAction: onUpdateOverlay ? "none" : undefined,
+              }}
+            >
+              <div style={{
+                opacity,
+                padding: `${10 * scaleFactor}px ${18 * scaleFactor}px`,
+                borderRadius: "inherit",
                 background: ov.bgColor || "rgba(10, 132, 255, 0.28)",
                 border: "1px solid rgba(255,255,255,0.22)",
                 backdropFilter: "blur(14px)",
@@ -538,50 +566,88 @@ export const MotionStage = React.memo(function MotionStage({
                 fontWeight: 680,
                 boxShadow: `0 ${8 * scaleFactor}px ${22 * scaleFactor}px rgba(0,0,0,0.36)`,
                 whiteSpace: "nowrap",
-                pointerEvents: onSelectOverlay || onUpdateOverlay ? "auto" : "none",
-                touchAction: onUpdateOverlay ? "none" : undefined,
-              }}
-            >
-              {ov.type === "image" && ov.imageSrc ? (
-                <img
-                  src={ov.imageSrc}
-                  alt={ov.label || ov.text || "Overlay"}
-                  draggable={false}
-                  style={{
-                    display: "block",
-                    width: (ov.widthPx ?? 240) * scaleFactor,
-                    maxWidth: displayWidth * 0.72,
-                    borderRadius: 12 * scaleFactor,
-                    objectFit: "contain",
-                  }}
-                />
-              ) : editingOverlayId === ov.id && onUpdateOverlay ? (
-                <input
-                  type="text"
-                  autoFocus
-                  value={ov.text}
-                  onChange={(e) =>
-                    onUpdateOverlay(ov.id, { text: e.target.value })
-                  }
-                  onBlur={() => setEditingOverlayId(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === "Escape") {
-                      setEditingOverlayId(null);
+              }}>
+                {ov.type === "image" && ov.imageSrc ? (
+                  <img
+                    src={ov.imageSrc}
+                    alt={ov.label || ov.text || "Overlay"}
+                    draggable={false}
+                    style={{
+                      display: "block",
+                      width: (ov.widthPx ?? 240) * scaleFactor,
+                      maxWidth: displayWidth * 0.72,
+                      borderRadius: 12 * scaleFactor,
+                      objectFit: "contain",
+                    }}
+                  />
+                ) : editingOverlayId === ov.id && onUpdateOverlay ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={ov.text}
+                    onChange={(e) =>
+                      onUpdateOverlay(ov.id, { text: e.target.value })
                     }
+                    onBlur={() => setEditingOverlayId(null)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") {
+                        setEditingOverlayId(null);
+                      }
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "none",
+                      outline: "none",
+                      color: "inherit",
+                      fontSize: "inherit",
+                      fontWeight: "inherit",
+                      textAlign: "center",
+                      width: `${Math.max(6, ov.text.length + 2)}ch`,
+                    }}
+                  />
+                ) : (
+                  text
+                )}
+              </div>
+              {selected && !editing && !customFrame && onUpdateOverlay && (
+                <button
+                  type="button"
+                  role="slider"
+                  className="motion-canvas-scale-handle"
+                  aria-label={`缩放${ov.label || ov.text || "画布图层"}`}
+                  aria-valuemin={30}
+                  aria-valuemax={300}
+                  aria-valuenow={Math.round(100 * ov.scale)}
+                  aria-valuetext={`${Math.round(100 * ov.scale)}%`}
+                  title="拖动缩放图层"
+                  style={{ transform: `translate(50%, 50%) scale(${1 / scale})` }}
+                  onPointerDown={(event) => {
+                    event.stopPropagation();
+                    if (event.button !== 0 || dragOverlayRef.current) return;
+                    const bounds = event.currentTarget.parentElement?.getBoundingClientRect();
+                    if (!bounds) return;
+                    const radiusX = event.clientX - (bounds.left + bounds.width / 2);
+                    const radiusY = event.clientY - (bounds.top + bounds.height / 2);
+                    if (Math.hypot(radiusX, radiusY) < 1) return;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    dragOverlayRef.current = {
+                      mode: "scale", id: ov.id, pointerId: event.pointerId,
+                      clientX: event.clientX, clientY: event.clientY, radiusX, radiusY, scale: ov.scale,
+                    };
                   }}
-                  style={{
-                    background: "transparent",
-                    border: "none",
-                    outline: "none",
-                    color: "inherit",
-                    fontSize: "inherit",
-                    fontWeight: "inherit",
-                    textAlign: "center",
-                    width: `${Math.max(6, ov.text.length + 2)}ch`,
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    const key = event.key;
+                    if (event.metaKey || event.ctrlKey || event.altKey ||
+                        !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "Delete", "Backspace"].includes(key)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (key === "Delete" || key === "Backspace") return;
+                    const step = key === "ArrowRight" || key === "ArrowUp" ? 0.05 : -0.05;
+                    const next = key === "Home" ? 0.3 : key === "End" ? 3 : overlayScale(ov.scale + step);
+                    onUpdateOverlay(ov.id, { scale: next });
                   }}
                 />
-              ) : (
-                text
               )}
             </div>
           );

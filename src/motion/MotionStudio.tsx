@@ -4063,6 +4063,7 @@ export function MotionStudio() {
                       playing={playing}
                       playbackRate={rate}
                       showSafeArea={showSafeArea}
+                      selectedOverlayId={selectedId}
                       onSelectOverlay={setSelectedId}
                       onUpdateOverlay={timeline.lockedTracks?.overlay ? undefined : handleUpdateOverlay}
                       onMoveCaption={timeline.lockedTracks?.subtitle ? undefined : handleUpdateCaptionStyle}
