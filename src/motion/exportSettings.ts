@@ -1,4 +1,4 @@
-import type { MotionTimeline } from "./schema.js";
+import { AspectFitModeSchema, type AspectFitMode, type MotionTimeline } from "./schema.js";
 
 const ASPECT_DIMENSIONS = {
   "9:16": [1080, 1920],
@@ -10,7 +10,7 @@ const RESOLUTION_SHORT_SIDE = { "720p": 720, "1080p": 1080, "4k": 2160 };
 
 export type ExportAspect = "original" | keyof typeof ASPECT_DIMENSIONS;
 export type ExportResolution = "original" | keyof typeof RESOLUTION_SHORT_SIDE;
-export type ExportFit = NonNullable<MotionTimeline["aspectFitMode"]>;
+export type ExportFit = AspectFitMode;
 export type ExportFormat = "mp4" | "wav" | "gif";
 
 export interface MotionExportOptions {
@@ -40,13 +40,14 @@ export function prepareMotionExport(saved: MotionTimeline, options: MotionExport
   const height = even(baseHeight * scale);
   const fps = typeof options.fps === "number" && Number.isInteger(options.fps) && options.fps >= 15 && options.fps <= 120
     ? options.fps : saved.fps;
-  const fit = options.fit === "blur" || options.fit === "contain" || options.fit === "cover"
-    ? options.fit : saved.aspectFitMode ?? "cover";
+  const fit = AspectFitModeSchema.safeParse(options.fit).data;
   const format = options.format === "wav" || options.format === "gif" ? options.format : "mp4";
   return {
     // Canvas coordinates remain in the chosen aspect's design units.
     timeline: {
-      ...saved, width: baseWidth, height: baseHeight, fps, aspectFitMode: fit,
+      ...saved, width: baseWidth, height: baseHeight, fps, aspectFitMode: fit ?? saved.aspectFitMode ?? "cover",
+      mediaTrack: fit ? saved.mediaTrack.map((clip) => clip.aspectFitMode
+        ? { ...clip, aspectFitMode: undefined } : clip) : saved.mediaTrack,
       burnInSubtitles: format !== "wav" && (options.burnInSubtitles ?? saved.burnInSubtitles ?? true),
     },
     width,

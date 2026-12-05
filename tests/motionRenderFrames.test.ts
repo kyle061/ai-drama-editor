@@ -101,6 +101,20 @@ test("only pinned still-image bytes can qualify a media frame for reuse", async 
   }
 });
 
+test("repeated use of the same still only shares frames with the same effective fit", () => {
+  const timeline = TimelineSchema.parse({
+    title: "Still fit fixture", durationSec: 4, aspectFitMode: "contain",
+    mediaTrack: ["cover", "blur", undefined, "contain"].map((aspectFitMode, index) => ({
+      id: String(index), type: "image", src: "blob:photo", start: index, end: index + 1, aspectFitMode,
+    })),
+  });
+  const digests = new Map([["blob:photo", "same-image"]]);
+  const keys = [0, 1, 2, 3].map((t) => motionFrameSignature(timeline, t, digests));
+  expect(keys[0]).not.toBeNull();
+  expect(new Set(keys).size).toBe(3);
+  expect(keys[3]).toBe(keys[2]);
+});
+
 test("frame reuse follows actual motion code output and switches at its frame boundary", () => {
   vi.stubGlobal("CSS", { supports: () => true });
   const timeline = TimelineSchema.parse({

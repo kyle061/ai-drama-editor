@@ -260,6 +260,9 @@ export const SubtitleCueSchema = z.object({
 });
 export type SubtitleCue = z.infer<typeof SubtitleCueSchema>;
 
+export const AspectFitModeSchema = z.enum(["cover", "contain", "blur"]);
+export type AspectFitMode = z.infer<typeof AspectFitModeSchema>;
+
 export const MediaClipSchema = z.object({
   id: z.string().min(1),
   type: z.enum(["video", "image"]),
@@ -269,6 +272,7 @@ export const MediaClipSchema = z.object({
   end: z.number().finite().positive(),
   sourceStart: z.number().finite().nonnegative().default(0).optional(),
   opacity: z.number().finite().min(0).max(1).default(1),
+  aspectFitMode: AspectFitModeSchema.optional(),
 });
 export type MediaClip = z.infer<typeof MediaClipSchema>;
 
@@ -336,7 +340,7 @@ export const TimelineSchema = z.object({
   audioDucking: z.boolean().optional(),
   mixGainRanges: MixGainRangesSchema.optional(),
   beatGrid: BeatGridSchema.optional(),
-  aspectFitMode: z.enum(["cover", "contain", "blur"]).default("cover").optional(),
+  aspectFitMode: AspectFitModeSchema.default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
   terminology: z.array(z.string()).optional(),

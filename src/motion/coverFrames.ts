@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AspectFitModeSchema } from "./schema.js";
 
 export const CoverFrameRequestSchema = z.object({
   projectId: z.string().min(1),
@@ -6,7 +7,7 @@ export const CoverFrameRequestSchema = z.object({
   width: z.number().int().positive().max(8192),
   height: z.number().int().positive().max(8192),
   fps: z.number().int().positive().max(120),
-  fit: z.enum(["cover", "contain", "blur"]),
+  fit: AspectFitModeSchema.or(z.literal("project")),
 }).strict();
 
 const CoverFrameSchema = z.object({

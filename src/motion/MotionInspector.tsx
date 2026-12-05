@@ -15,6 +15,7 @@ import {
   MIN_CLIP_DURATION_SEC,
   MotionClipSchema,
   SfxNameSchema,
+  type AspectFitMode,
   type MotionClip,
   type MotionTimeline,
   type SfxName,
@@ -95,6 +96,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onInsertIntro,
   onCreateTalkingHead,
   onEditVideoClip,
+  onChangeMediaFit,
   videoClipEdit,
   canFreezeFrame = false,
   onExportTalkingHead,
@@ -134,6 +136,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
   onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
+  onChangeMediaFit: (clipId: string, fit?: AspectFitMode) => void;
   videoClipEdit?: "freeze" | "speed" | null;
   canFreezeFrame?: boolean;
   onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
@@ -326,8 +329,19 @@ export const MotionInspector = React.memo(function MotionInspector({
                   <span>{selectedMedia.start.toFixed(2)}–{selectedMedia.end.toFixed(2)} 秒</span>
                 </div>
               </div>
-              {selectedVideo && <section className="property-group">
-                {onEditVideoClip && (
+              <section className="property-group">
+                <label className="motion-field">
+                  <span>画布填充</span>
+                  <select aria-label="画布填充" value={selectedMedia.aspectFitMode ?? ""}
+                    disabled={Boolean(videoClipEdit) || timeline.lockedTracks?.media}
+                    onChange={(event) => onChangeMediaFit(selectedMedia.id, (event.target.value || undefined) as AspectFitMode | undefined)}>
+                    <option value="">跟随工程</option>
+                    <option value="cover">铺满画布</option>
+                    <option value="contain">完整显示</option>
+                    <option value="blur">模糊背景</option>
+                  </select>
+                </label>
+                {selectedVideo && onEditVideoClip && (
                   <>
                     <label className="motion-field">
                       <span>片段变速</span>
@@ -347,7 +361,7 @@ export const MotionInspector = React.memo(function MotionInspector({
                     </button>
                   </>
                 )}
-                {onApplyMepBatch && (
+                {selectedVideo && onApplyMepBatch && (
                   <button type="button" className="button subtle small" onClick={() => {
                     setPausePrefillClipId(selectedVideo.id);
                     setTab("chat");
@@ -355,7 +369,7 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <Sparkles size={13} /> 查找这个片段的停顿
                   </button>
                 )}
-              </section>}
+              </section>
             </div>
           ) : !selectedClip ? (
             <div className="inspector-empty">

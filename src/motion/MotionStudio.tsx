@@ -88,7 +88,7 @@ import {
   type BgmPreset,
 } from "../shared/bgmLibrary";
 import { MotionStage } from "./components/MotionStage";
-import { motionFrameSignature, prepareRenderImages } from "./renderFrames";
+import { getMotionFrame, mediaAspectFit, motionFrameSignature, prepareRenderImages } from "./renderFrames";
 import { CaptionGenerationResultSchema, type CaptionGenerationInput } from "./captionGeneration";
 import { MotionInspector } from "./MotionInspector";
 import { placeMediaAsset } from "./mediaPlacement";
@@ -1309,6 +1309,17 @@ export function MotionStudio() {
     },
     [commitTimelineUpdater],
   );
+
+  const handleChangeMediaFit = useCallback((clipId: string, fit?: ExportFit) => {
+    commitTimelineUpdater((latest) => {
+      const clip = latest.mediaTrack.find(({ id }) => id === clipId);
+      if (latest.lockedTracks?.media || !clip || clip.aspectFitMode === fit) return null;
+      return {
+        ...latest,
+        mediaTrack: latest.mediaTrack.map((item) => item === clip ? { ...clip, aspectFitMode: fit } : item),
+      };
+    }, "调整片段画布填充", true);
+  }, [commitTimelineUpdater]);
 
   const handleEditClipGain = useCallback<EditClipGain>((original, points) => {
     commitTimelineUpdater((latest) => {
@@ -3281,7 +3292,7 @@ export function MotionStudio() {
   const exportPreviewScale = Math.min(320 / exportWidth, 188 / exportHeight);
   const exportPreviewLastFrame = (Math.ceil(timeline.durationSec * exportPreview.fps) - 1) / exportPreview.fps;
   const exportPreviewTime = Math.min(exportPreviewAt ?? currentTime, exportPreviewLastFrame);
-  const previewMedia = timeline.mediaTrack.find((clip) => exportPreviewTime >= clip.start && exportPreviewTime < clip.end);
+  const { media: previewMedia } = getMotionFrame(exportPreview, exportPreviewTime, false);
   const previewAsset = mediaAssets.find((asset) => asset.src === previewMedia?.src);
   const emptyArea = previewAsset?.width && previewAsset.height
     ? Math.max(0, 1 - containedAreaFraction(previewAsset.width, previewAsset.height, exportWidth, exportHeight))
@@ -4190,7 +4201,7 @@ export function MotionStudio() {
                     <button
                       type="button"
                       className="apple-pill-toggle"
-                      title="切换画幅裁切铺满或黑边留白预览"
+                      title="切换工程默认画布填充"
                       onClick={() =>
                         commitTimeline(
                           {
@@ -4204,7 +4215,7 @@ export function MotionStudio() {
                         )
                       }
                     >
-                      {timeline.aspectFitMode === "contain" ? "黑边留白" : "裁切铺满"}
+                      {`工程默认 · ${timeline.aspectFitMode === "contain" ? "完整显示" : timeline.aspectFitMode === "blur" ? "模糊背景" : "铺满画布"}`}
                     </button>
                     <div className="preview-format">
                       <span>
@@ -4412,6 +4423,7 @@ export function MotionStudio() {
               onInsertIntro={handleInsertIntro}
               onCreateTalkingHead={handleCreateTalkingHead}
               onEditVideoClip={handleEditVideoClip}
+              onChangeMediaFit={handleChangeMediaFit}
               videoClipEdit={videoClipEdit}
               canFreezeFrame={!timeline.lockedTracks?.media && timeline.mediaTrack.some(
                 (clip) => clip.id === selectedId && clip.type === "video" && currentTime >= clip.start && currentTime < clip.end,
@@ -4756,10 +4768,11 @@ export function MotionStudio() {
             </select>
             <select
               aria-label="导出画幅填充"
-              value={exportPreview.aspectFitMode}
+              value={exportFit ?? ""}
               disabled={rendering || exportingCover}
-              onChange={(e) => setExportFit(e.target.value as ExportFit)}
+              onChange={(e) => setExportFit(e.target.value ? e.target.value as ExportFit : undefined)}
             >
+              <option value="">使用工程和片段设置</option>
               <option value="cover">裁切铺满</option>
               <option value="contain">黑边留白</option>
               <option value="blur">模糊背景</option>
@@ -4854,7 +4867,7 @@ export function MotionStudio() {
               烧录字幕
             </label>
           </div>
-          {exportFormat !== "wav" && exportPreview.aspectFitMode === "contain" && emptyArea >= 0.25 && (
+          {exportFormat !== "wav" && mediaAspectFit(exportPreview, previewMedia) === "contain" && emptyArea >= 0.25 && (
             <p className="muted small">
               当前素材约有 {Math.round(emptyArea * 100)}% 的画幅留黑。可选择「模糊背景」保留完整画面。
             </p>
@@ -4863,7 +4876,7 @@ export function MotionStudio() {
             <p className="muted small">输出规格高于工程清晰度。放大画布会增加文件体积，素材细节保持原样。</p>
           )}
           <CoverDesigner timeline={timeline} at={exportPreviewTime} width={exportWidth} height={exportHeight}
-            previewFps={exportPreview.fps} fit={exportPreview.aspectFitMode ?? "cover"}
+            previewTimeline={exportPreview} exportFit={exportFit}
             projectId={activeDiskProjectId} mediaRevision={mediaRevision} rendering={rendering} sequence={exportCounter}
             style={coverStyle} onStyleChange={setCoverStyle} onSeek={setExportPreviewAt} onBusyChange={setExportingCover}
             onDownload={() => setExportCounter((n) => n + 1)} getSavedTarget={getSavedTimelineTarget} />

@@ -1,6 +1,6 @@
 import { canvasOverlayClock } from "../shared/canvasOverlayClock.js";
 import { evaluateCustomMotionLayer } from "../shared/customMotionLayer.js";
-import type { MotionTimeline } from "./schema.js";
+import type { MediaClip, MotionTimeline } from "./schema.js";
 import { activeCaptionWord, captionWordSpans } from "./captionWords.js";
 
 export function getMotionFrame(timeline: MotionTimeline, time: number, showSubtitles = true) {
@@ -12,6 +12,10 @@ export function getMotionFrame(timeline: MotionTimeline, time: number, showSubti
     subtitle: showSubtitles ? timeline.subtitleTrack.find(visible) : undefined,
     overlays: timeline.hideMotionLayer ? [] : (timeline.canvasOverlays ?? []).filter(visible),
   };
+}
+
+export function mediaAspectFit(timeline: MotionTimeline, clip?: MediaClip) {
+  return clip?.aspectFitMode ?? timeline.aspectFitMode ?? "cover";
 }
 
 const maxImageBytes = 12 * 1024 * 1024;
@@ -126,7 +130,7 @@ export function motionFrameSignature(timeline: MotionTimeline, time: number, dig
   const spans = timeline.followCaptionWords && subtitle ? captionWordSpans(subtitle) : [];
   const word = activeCaptionWord(spans, time);
   return JSON.stringify([
-    media && [digests.get(media.src), media.opacity],
+    media && [digests.get(media.src), media.opacity, mediaAspectFit(timeline, media)],
     motion && [motion.component, motionProps, time - motion.start, motion.end - motion.start],
     overlayKeys,
     subtitle && [

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasOverlay, MotionTimeline } from "../schema";
 import { MOTION_FONT_STACKS } from "../stylePreferences";
-import { getMotionFrame } from "../renderFrames";
+import { getMotionFrame, mediaAspectFit } from "../renderFrames";
 import { activeCaptionWord, captionWordSpans } from "../captionWords";
 import { getThemePalette } from "./easing";
 import { TitleHook } from "./TitleHook";
@@ -86,6 +86,7 @@ export const MotionStage = React.memo(function MotionStage({
     subtitle: activeSub,
     overlays: activeOverlays,
   } = getMotionFrame(timeline, currentTimeSec, showSubtitles);
+  const aspectFit = mediaAspectFit(timeline, activeMedia);
 
   const targetVideoTime =
     activeMedia && activeMedia.type === "video"
@@ -141,7 +142,7 @@ export const MotionStage = React.memo(function MotionStage({
     };
     const cleanups = [videoRef.current, backdropVideoRef.current].flatMap((el) => el ? [syncVideo(el)] : []);
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate, timeline.aspectFitMode]);
+  }, [activeMedia?.id, activeMedia?.src, activeMedia?.type, targetVideoTime, playing, playbackRate, aspectFit]);
 
   const subtitleTokens = useMemo(() => {
     if (!activeSub) return null;
@@ -164,7 +165,7 @@ export const MotionStage = React.memo(function MotionStage({
     [activeSub, timeline.followCaptionWords],
   );
   const activeWord = activeCaptionWord(wordSpans, currentTimeSec);
-  const foregroundFit = timeline.aspectFitMode === "contain" || timeline.aspectFitMode === "blur" ? "contain" : "cover";
+  const foregroundFit = aspectFit === "cover" ? "cover" : "contain";
   const backdropStyle: React.CSSProperties = {
     position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover",
     filter: `blur(${Math.min(displayWidth, displayHeight) * 0.045}px) brightness(0.72)`,
@@ -439,7 +440,7 @@ export const MotionStage = React.memo(function MotionStage({
             background: "#000000",
           }}
         >
-          {timeline.aspectFitMode === "blur" && (activeMedia.type === "image" ? (
+          {aspectFit === "blur" && (activeMedia.type === "image" ? (
             <img src={activeMedia.src} alt="" style={backdropStyle} aria-hidden="true" />
           ) : (
             <video ref={backdropVideoRef} key={`blur-${activeMedia.src}`} src={activeMedia.src}

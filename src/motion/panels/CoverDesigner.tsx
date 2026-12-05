@@ -1,8 +1,9 @@
 import { Download, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { renderCoverPng, type CoverStyle } from "../coverDesign";
-import { CoverFrameResultSchema, type CoverFrame, type CoverFrameResult } from "../coverFrames";
-import type { MotionTimeline } from "../schema";
+import { CoverFrameResultSchema, type CoverFrameRequest, type CoverFrameResult } from "../coverFrames";
+import { getMotionFrame, mediaAspectFit } from "../renderFrames";
+import type { AspectFitMode, MotionTimeline } from "../schema";
 import { readVersionResponse, type VersionTarget } from "../versions";
 
 const designs = {
@@ -52,15 +53,15 @@ function CoverPreview({ cover, label, sequence, onDownload }: {
 }
 
 export function CoverDesigner({
-  timeline, at, width, height, previewFps, fit, projectId, mediaRevision, rendering, sequence,
+  timeline, at, width, height, previewTimeline, exportFit, projectId, mediaRevision, rendering, sequence,
   style, onStyleChange, onSeek, onBusyChange, onDownload, getSavedTarget,
 }: {
   timeline: MotionTimeline;
   at: number;
   width: number;
   height: number;
-  previewFps: number;
-  fit: NonNullable<MotionTimeline["aspectFitMode"]>;
+  previewTimeline: MotionTimeline;
+  exportFit?: AspectFitMode;
   projectId: string;
   mediaRevision: number;
   rendering: boolean;
@@ -81,7 +82,7 @@ export function CoverDesigner({
   useEffect(() => () => request.current?.abort(), []);
 
   const sourceKey = JSON.stringify([projectId, timeline.durationSec, timeline.mediaTrack, mediaRevision]);
-  const previewKey = JSON.stringify([sourceKey, width, height, previewFps, fit]);
+  const previewKey = JSON.stringify([sourceKey, width, height, previewTimeline.fps, previewTimeline.aspectFitMode, exportFit]);
   const candidates = frames?.key === previewKey ? frames : undefined;
   const selected = candidates?.selected === at ? candidates.frames.find((frame) => frame.atSec === at) : undefined;
   const caption = title.trim() || timeline.title;
@@ -89,7 +90,7 @@ export function CoverDesigner({
   const scope = useRef({ sourceKey, previewKey, currentKey });
   scope.current = { sourceKey, previewKey, currentKey };
 
-  const recommend = async (width: number, height: number, fps: number, fit: NonNullable<MotionTimeline["aspectFitMode"]>, signal: AbortSignal) => {
+  const recommend = async (width: number, height: number, fps: number, fit: CoverFrameRequest["fit"], signal: AbortSignal) => {
     const target = await getSavedTarget();
     signal.throwIfAborted();
     const response = await fetch("/__motion/cover-frames", {
@@ -109,7 +110,7 @@ export function CoverDesigner({
     if (mode !== "recommend") onBusyChange(true);
     try {
       if (mode === "recommend") {
-        const result = await recommend(width, height, previewFps, fit, signal);
+        const result = await recommend(width, height, previewTimeline.fps, exportFit ?? "project", signal);
         if (signal.aborted || scope.current.previewKey !== previewKey) return;
         const first = result.frames[0];
         if (!first) throw new Error("没有找到清晰的候选画面，可以手动定位到封面帧。");
@@ -118,16 +119,16 @@ export function CoverDesigner({
         return;
       }
       const design = mode === "current" ? { width, height } : designs[mode];
-      const composition = mode === "current" ? fit : "cover";
       const key = mode === "current" ? currentKey : sourceKey;
       let frame = mode === "current" ? selected : undefined;
       if (mode !== "current" && projectId && timeline.mediaTrack.length) {
-        const result = await recommend(design.width, design.height, timeline.fps, composition, signal);
+        const result = await recommend(design.width, design.height, timeline.fps, "cover", signal);
         frame = result.frames[0];
       }
       const time = frame?.atSec ?? at;
       const png = await renderCoverPng({
-        ...design, timeline: { ...timeline, aspectFitMode: composition }, at: time, title: caption, style, frame, signal,
+        ...design, timeline: mode === "current" ? previewTimeline : timeline,
+        fit: mode === "current" ? undefined : "cover", at: time, title: caption, style, frame, signal,
         preview: document.querySelector<HTMLVideoElement>(".motion-export-preview video[data-clipforge-media]"),
       });
       if (controller.signal.aborted || key !== (mode === "current" ? scope.current.currentKey : scope.current.sourceKey)) return;
@@ -183,26 +184,29 @@ export function CoverDesigner({
       </div>
       {candidates && (
         <div className="my-2 grid grid-cols-3 gap-2" role="group" aria-label="推荐封面候选">
-          {candidates.frames.map((frame) => (
-            <button type="button" key={frame.atSec} disabled={disabled} aria-pressed={selected === frame}
-              className={`button min-w-0 flex-col p-1 text-xs ${selected === frame ? "primary" : ""}`}
-              onClick={() => {
-                setFrames({ ...candidates, selected: frame.atSec });
-                onSeek(frame.atSec);
-                setError("");
-              }}>
-              <span className="grid h-20 w-full place-items-center overflow-hidden rounded bg-black">
-                <img alt="" src={`data:image/jpeg;base64,${frame.jpeg}`}
-                  style={{
-                    width: `min(100%, ${80 * width / height}px)`,
-                    aspectRatio: width / height,
-                    objectFit: fit === "cover" ? "cover" : "contain",
-                    objectPosition: `${frame.x * 100}% ${frame.y * 100}%`,
-                  }} />
-              </span>
-              <span>{frame.person ? "人物" : "画面"} · {frame.atSec.toFixed(2)} 秒</span>
-            </button>
-          ))}
+          {candidates.frames.map((frame) => {
+            const { media } = getMotionFrame(previewTimeline, frame.atSec, false);
+            const fit = mediaAspectFit(previewTimeline, media);
+            const image = `data:image/jpeg;base64,${frame.jpeg}`;
+            return (
+              <button type="button" key={frame.atSec} disabled={disabled} aria-pressed={selected === frame}
+                className={`button min-w-0 flex-col p-1 text-xs ${selected === frame ? "primary" : ""}`}
+                onClick={() => {
+                  setFrames({ ...candidates, selected: frame.atSec });
+                  onSeek(frame.atSec);
+                  setError("");
+                }}>
+                <span className="grid h-20 w-full place-items-center overflow-hidden rounded bg-black">
+                  <span className="relative overflow-hidden" style={{ width: `min(100%, ${80 * width / height}px)`, aspectRatio: width / height }}>
+                    {fit === "blur" && <img alt="" src={image} className="absolute inset-0 h-full w-full scale-[1.16] object-cover blur-sm brightness-[0.72]" />}
+                    <img alt="" src={image} className="absolute inset-0 h-full w-full"
+                      style={{ objectFit: fit === "cover" ? "cover" : "contain", objectPosition: `${frame.x * 100}% ${frame.y * 100}%` }} />
+                  </span>
+                </span>
+                <span>{frame.person ? "人物" : "画面"} · {frame.atSec.toFixed(2)} 秒</span>
+              </button>
+            );
+          })}
         </div>
       )}
       {error && <p className="warning" role="alert">{error}</p>}

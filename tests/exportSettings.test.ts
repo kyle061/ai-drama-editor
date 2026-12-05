@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { containedAreaFraction, prepareMotionExport } from "../src/motion/exportSettings";
+import { mediaAspectFit } from "../src/motion/renderFrames";
 import { TimelineSchema } from "../src/motion/schema";
 
 it("applies delivery settings to an independent 4:5 snapshot while preserving source tracks", () => {
@@ -22,4 +23,18 @@ it("applies delivery settings to an independent 4:5 snapshot while preserving so
   expect(prepareMotionExport(project, { format: "gif", includeAudio: true }).includeAudio).toBe(false);
   expect(prepareMotionExport(project, { format: "wav", includeAudio: false, burnInSubtitles: true }))
     .toMatchObject({ includeAudio: true, timeline: { burnInSubtitles: false } });
+});
+
+it("preserves per-clip canvas fit unless export overrides it", () => {
+  const saved = TimelineSchema.parse({
+    title: "Clip fill fixture", durationSec: 2, aspectFitMode: "contain",
+    mediaTrack: [
+      { id: "cropped", type: "image", src: "photo.png", start: 0, end: 1, aspectFitMode: "cover" },
+      { id: "inherited", type: "image", src: "photo.png", start: 1, end: 2 },
+    ],
+  });
+  const effectiveFits = (timeline: typeof saved) => timeline.mediaTrack.map((clip) => mediaAspectFit(timeline, clip));
+  expect(effectiveFits(prepareMotionExport(saved, { aspect: "9:16" }).timeline)).toEqual(["cover", "contain"]);
+  expect(effectiveFits(prepareMotionExport(saved, { fit: "blur" }).timeline)).toEqual(["blur", "blur"]);
+  expect(effectiveFits(saved)).toEqual(["cover", "contain"]);
 });

@@ -55,6 +55,11 @@ type coverClip struct {
 	Start       float64 `json:"start"`
 	End         float64 `json:"end"`
 	SourceStart float64 `json:"sourceStart"`
+	AspectFit   string  `json:"aspectFitMode"`
+}
+
+func validCoverFit(fit string) bool {
+	return fit == "cover" || fit == "contain" || fit == "blur"
 }
 
 func (s *Store) coverTimeline(input CoverFrameRequest) ([]byte, error) {
@@ -72,7 +77,7 @@ func (s *Store) coverTimeline(input CoverFrameRequest) ([]byte, error) {
 func (s *Store) CoverFrames(ctx context.Context, input CoverFrameRequest) (CoverFrameResult, error) {
 	result := CoverFrameResult{Frames: []CoverFrame{}}
 	if input.ProjectID == "" || input.Width < 1 || input.Width > 8192 || input.Height < 1 || input.Height > 8192 ||
-		input.FPS < 1 || input.FPS > 120 || (input.Fit != "cover" && input.Fit != "contain" && input.Fit != "blur") {
+		input.FPS < 1 || input.FPS > 120 || (!validCoverFit(input.Fit) && input.Fit != "project") {
 		return result, errors.New("封面画幅或帧率无效")
 	}
 	raw, err := s.coverTimeline(input)
@@ -82,6 +87,7 @@ func (s *Store) CoverFrames(ctx context.Context, input CoverFrameRequest) (Cover
 	var timeline struct {
 		Duration float64     `json:"durationSec"`
 		Clips    []coverClip `json:"mediaTrack"`
+		Fit      string      `json:"aspectFitMode"`
 	}
 	if json.Unmarshal(raw, &timeline) != nil {
 		return result, errors.New("无法读取用于封面的时间线")
@@ -140,6 +146,16 @@ func (s *Store) CoverFrames(ctx context.Context, input CoverFrameRequest) (Cover
 		if still {
 			points = []float64{.5}
 		}
+		composition := input
+		if input.Fit == "project" {
+			composition.Fit = "cover"
+			if validCoverFit(timeline.Fit) {
+				composition.Fit = timeline.Fit
+			}
+			if validCoverFit(clip.AspectFit) {
+				composition.Fit = clip.AspectFit
+			}
+		}
 		previous := -1.0
 		for _, portion := range points {
 			at := (first + math.Round((last-first)*portion)) / fps
@@ -159,7 +175,7 @@ func (s *Store) CoverFrames(ctx context.Context, input CoverFrameRequest) (Cover
 				continue
 			}
 			result.Sampled++
-			if frame, ok := scoreCoverFrame(detector, input, at, jpeg); ok {
+			if frame, ok := scoreCoverFrame(detector, composition, at, jpeg); ok {
 				frames = append(frames, frame)
 			}
 		}

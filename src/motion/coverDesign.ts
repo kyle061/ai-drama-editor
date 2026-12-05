@@ -1,5 +1,6 @@
 import type { CoverFrame } from "./coverFrames";
-import type { MotionTimeline } from "./schema";
+import { getMotionFrame, mediaAspectFit } from "./renderFrames";
+import type { AspectFitMode, MotionTimeline } from "./schema";
 
 export type CoverStyle = "clean" | "tech";
 
@@ -29,7 +30,7 @@ function waitForVideo(video: HTMLVideoElement, ready: () => boolean, signal: Abo
 }
 
 export async function renderCoverPng({
-  timeline, at, width, height, title, style, frame, preview, signal,
+  timeline, at, width, height, title, style, frame, fit, preview, signal,
 }: {
   timeline: MotionTimeline;
   at: number;
@@ -38,6 +39,7 @@ export async function renderCoverPng({
   title: string;
   style: CoverStyle;
   frame?: CoverFrame;
+  fit?: AspectFitMode;
   preview?: HTMLVideoElement | null;
   signal: AbortSignal;
 }) {
@@ -47,7 +49,8 @@ export async function renderCoverPng({
   canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建封面画布。");
-  const active = timeline.mediaTrack.find((clip) => at >= clip.start && at < clip.end);
+  const { media: active } = getMotionFrame(timeline, at, false);
+  const aspectFit = fit ?? mediaAspectFit(timeline, active);
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, width, height);
 
@@ -96,13 +99,13 @@ export async function renderCoverPng({
         const h = sourceHeight * scale;
         ctx.drawImage(source, (width - w) * x, (height - h) * y, w, h);
       };
-      if (timeline.aspectFitMode === "blur") {
+      if (aspectFit === "blur") {
         ctx.save();
         ctx.filter = `blur(${Math.min(width, height) * 0.045}px) brightness(0.72)`;
         draw(fill * 1.16);
         ctx.restore();
       }
-      if (timeline.aspectFitMode === "cover") draw(fill, frame?.x, frame?.y);
+      if (aspectFit === "cover") draw(fill, frame?.x, frame?.y);
       else draw(contain);
     } finally {
       if (ownedVideo) {

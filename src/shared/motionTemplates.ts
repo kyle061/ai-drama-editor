@@ -1412,6 +1412,7 @@ export function exportEdlFromTimeline(timeline: MotionTimeline): string {
         endTicks: toTicks(m.end),
         sourceStartTicks: toTicks(m.sourceStart ?? 0),
         opacity: m.opacity,
+        aspectFitMode: m.aspectFitMode,
       })),
       motion: timeline.hideMotionLayer
         ? []
