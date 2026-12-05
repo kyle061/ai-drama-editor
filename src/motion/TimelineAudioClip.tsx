@@ -9,12 +9,14 @@ const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const roundGain = (value: number) => Math.round(clamp(value) * 100) / 100;
 const pointTop = (gain: number) => 100 * (1 - gain);
 
-export function TimelineAudioClip({ clip, pps, row, locked, playhead, onEdit }: {
+export function TimelineAudioClip({ clip, pps, row, locked, playhead, selected, onSelect, onEdit }: {
   clip: AudioClip;
   pps: number;
   row: number;
   locked: boolean;
   playhead: number;
+  selected: boolean;
+  onSelect: () => void;
   onEdit: EditClipGain;
 }) {
   const graph = useRef<HTMLDivElement>(null);
@@ -63,15 +65,22 @@ export function TimelineAudioClip({ clip, pps, row, locked, playhead, onEdit }: 
     <div
       data-ai-target={`clip-${clip.id}`}
       title={clip.linkedMediaId ? "视频原声 · 与素材联动" : undefined}
-      className="timeline-clip timeline-audio-clip"
+      className={`timeline-clip timeline-audio-clip${selected ? " selected" : ""}`}
       style={{
         left: clip.start * pps,
         width: Math.max(20, duration * pps),
         top: `calc(${row} * var(--audio-lane) + 5px)`,
       }}
       onDoubleClick={addAtPointer}
+      onClick={(event) => {
+        if (event.detail === 0) event.stopPropagation();
+        onSelect();
+      }}
     >
-      <div className="clip-label"><Volume2 /><span>{label}</span></div>
+      <button type="button" className="clip-label w-full text-left" aria-pressed={selected}
+        aria-label={`选中音频 ${label}`}>
+        <Volume2 /><span>{label}</span>
+      </button>
       <div className="timeline-gain-editor" data-volume-envelope={clip.id} aria-label={`${label}音量曲线`}>
         <button
           type="button"

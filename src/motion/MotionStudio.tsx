@@ -290,6 +290,7 @@ export function MotionStudio() {
   const [leftTab, setLeftTab] = useState<LibraryTab>("media");
   const [captionGenerationOpen, setCaptionGenerationOpen] = useState(false);
   const [captionStyleOpen, setCaptionStyleOpen] = useState(false);
+  const [audioBalanceOpen, setAudioBalanceOpen] = useState(false);
   const [mediaAssets, setMediaAssets] = useState<WorkspaceMediaAsset[]>([]);
   const [mediaRevision, setMediaRevision] = useState(0);
   const mergeMediaAssets = useCallback((assets: WorkspaceMediaAsset[]) => {
@@ -3431,6 +3432,10 @@ export function MotionStudio() {
               }}>
                 <Type size={14} /> 字幕样式
               </button>
+              <button type="button" className="button subtle" disabled={!timeline.audioTracks.some((track) => !track.muted && track.volume > 0)}
+                onClick={() => setAudioBalanceOpen(true)}>
+                <Volume2 size={14} /> 统一响度
+              </button>
               <button type="button" className="button subtle" onClick={() => {
                 setBatchModalOpened(true);
                 setShowBatchModal(true);
@@ -4576,6 +4581,16 @@ export function MotionStudio() {
           />
         </main>
       </div>
+
+      {audioBalanceOpen && (
+        <Modal title="统一响度" onClose={() => setAudioBalanceOpen(false)}>
+          <AudioBalancePanel timeline={timeline} onBalance={handleBalanceAudio} measureOnOpen onSeek={(time) => {
+            setPlaying(false);
+            setCurrentTime(time);
+            setAudioBalanceOpen(false);
+          }} />
+        </Modal>
+      )}
 
       {showAiEditModal && (
         <Modal

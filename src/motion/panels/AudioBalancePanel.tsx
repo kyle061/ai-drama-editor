@@ -1,22 +1,24 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AudioBalanceResult } from "../audioBalance";
 import type { MotionTimeline } from "../schema";
 
 const measuredValue = (value: number | null, unit: string) => value === null ? "—" : `${value.toFixed(1)} ${unit}`;
 
-export function AudioBalancePanel({ timeline, onBalance, onSeek }: {
+export function AudioBalancePanel({ timeline, onBalance, onSeek, measureOnOpen = false }: {
   timeline: MotionTimeline;
   onBalance: (apply: boolean) => Promise<AudioBalanceResult>;
   onSeek: (time: number) => void;
+  measureOnOpen?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [report, setReport] = useState<{ result: AudioBalanceResult; applied: boolean }>();
+  const opened = useRef(false);
   const active = timeline.audioTracks.some((track) => !track.muted && track.volume > 0);
   const current = useMemo(() => report && JSON.stringify(timeline.audioTracks) === JSON.stringify(report.result.timeline.audioTracks)
     ? report : undefined, [report, timeline.audioTracks]);
 
-  async function measure(apply: boolean) {
+  const measure = useCallback(async (apply: boolean) => {
     if (busy || !active) return;
     setBusy(true);
     setError("");
@@ -28,11 +30,18 @@ export function AudioBalancePanel({ timeline, onBalance, onSeek }: {
     } finally {
       setBusy(false);
     }
-  }
+  }, [active, busy, onBalance]);
+
+  useEffect(() => {
+    if (measureOnOpen && !opened.current) {
+      opened.current = true;
+      void measure(false);
+    }
+  }, [measureOnOpen, measure]);
 
   return (
     <section className="audio-mixer-box" aria-label="音轨响度">
-      <strong className="audio-mixer-title">逐轨响度</strong>
+      {!measureOnOpen && <strong className="audio-mixer-title">逐轨响度</strong>}
       <div className="row wrap" style={{ gap: 6 }}>
         <button type="button" className="button subtle small" disabled={!active || busy} onClick={() => void measure(false)}>测量音轨</button>
         <button type="button" className="button small" disabled={!active || busy || timeline.lockedTracks?.audio}

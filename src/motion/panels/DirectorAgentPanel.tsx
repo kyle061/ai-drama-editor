@@ -100,7 +100,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   revision,
   mediaAssets,
   selectedClipId,
-  prefillPause = false,
+  prefill,
   onSelectClip,
   onSeek,
   onApplyMepBatch,
@@ -121,7 +121,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   mediaAssets?: readonly WorkspaceMediaAsset[];
   revision: number;
   selectedClipId: string;
-  prefillPause?: boolean;
+  prefill?: { scope: ChatEditScope; text: string };
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
@@ -137,7 +137,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
-  const [scope, setScope] = useState<ChatEditScope>(prefillPause ? "clip" : "whole");
+  const [scope, setScope] = useState<ChatEditScope>(prefill?.scope ?? "whole");
   const [rangeStart, setRangeStart] = useState(2);
   const [rangeEnd, setRangeEnd] = useState(5);
   const [locatorQuery, setLocatorQuery] = useState("");
@@ -147,7 +147,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   [mediaAssets, timeline.mediaTrack.length]);
   const librarySource = librarySpeech.find(({ id }) => id === talkingHeadAssetId) ??
     (librarySpeech.length === 1 ? librarySpeech[0] : undefined);
-  const [promptInput, setPromptInput] = useState(prefillPause ? "查找选中片段内的停顿" : "");
+  const [promptInput, setPromptInput] = useState(prefill?.text ?? "");
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
@@ -1047,6 +1047,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       >
         <input
           type="text"
+          aria-label="导演指令"
           value={promptInput}
           disabled={Boolean(stage)}
           onChange={(e) => setPromptInput(e.target.value)}

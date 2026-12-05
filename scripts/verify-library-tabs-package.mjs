@@ -100,6 +100,29 @@ export async function verifyLibraryTabsPackage(context, source) {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", ctrlKey: true, bubbles: true }));
     await until(async () => (await current()).tag === overlays.tag, "撤回音效时没有保留文本和贴纸");
 
+    await tab("音频");
+    await click(() => button(pane(), "自动裁剪并应用"), "找不到配乐应用按钮");
+    const music = await until(async () => (await current()).timeline.audioTracks.find(({ role }) => role === "bgm"),
+      "配乐没有加入时间线");
+    await click(() => pane().querySelector('.motion-bgm-ducking input:checked'), "找不到自动避让开关");
+    await until(async () => (await current()).timeline.audioDucking === false, "关闭避让没有保存");
+    await click(() => document.querySelector(`[data-ai-target="clip-${CSS.escape(music.id)}"] button.clip-label`), "配乐片段不可选择");
+    await click(() => button(document.querySelector(".motion-inspector"), "避让人声"), "配乐属性缺少避让入口");
+    await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "降低对白期间的配乐",
+      "配乐属性没有填写导演指令");
+    await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "配乐避让指令不可发送");
+    const ducked = await until(async () => {
+      const saved = await current();
+      return saved.timeline.audioDucking === true && saved;
+    }, "发送后人声避让没有直接保存");
+    const menu = document.querySelector(".motion-project-menu");
+    menu.querySelector("summary").click();
+    await click(() => button(menu, "统一响度"), "更多菜单缺少统一响度");
+    const balance = await until(() => document.querySelector('dialog[open][aria-label="统一响度"]'), "统一响度窗口未打开");
+    await until(() => balance.querySelector('[role="status"]')?.textContent.includes("已测量当前音轨"), "窗口没有自动测量音轨");
+    if ((await current()).tag !== ducked.tag) throw new Error("测量响度改写了工程");
+    balance.querySelector('[aria-label="关闭弹窗"]').click();
+
     await tab("贴纸");
     await click(() => document.querySelector('[aria-label="锁定画布图层轨"]'), "找不到画布锁定");
     await until(() => pane().querySelector('[aria-label="添加勾选贴纸"]')?.disabled, "锁轨后仍可添加贴纸");
@@ -108,9 +131,11 @@ export async function verifyLibraryTabsPackage(context, source) {
     await click(() => home()?.querySelector(`button.motion-home-recent[title="${CSS.escape(source.title)}"]:not(:disabled)`),
       "找不到原工程");
     await until(async () => (await current()).tag === source.tag && !home(), "原工程没有保留");
-    return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, undo: true, lock: true };
+    return { names, tools, mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true,
+      duckingFromClip: true, loudnessFromMenu: true, undo: true, lock: true };
   }, source);
   assert.deepEqual(result, { names: ["素材", "音频", "音效", "贴纸", "文本"], tools: ["模板", "动效", "字幕"],
-    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, undo: true, lock: true });
+    mediaUsed: true, placedText: true, placedSticker: true, cueAudio: true, duckingFromClip: true,
+    loudnessFromMenu: true, undo: true, lock: true });
   return result;
 }

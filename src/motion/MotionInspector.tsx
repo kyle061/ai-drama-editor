@@ -164,7 +164,12 @@ export const MotionInspector = React.memo(function MotionInspector({
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [keywordsDraft, setKeywordsDraft] = useState("");
   const [versionName, setVersionName] = useState("");
-  const [pausePrefillClipId, setPausePrefillClipId] = useState<string>();
+  const [directorPrefill, setDirectorPrefill] = useState<{ scope: "clip" | "whole"; text: string }>();
+  const selectedAudio = timeline.audioTracks.find(({ id }) => id === selectedClipId);
+  const selectedAudioId = selectedAudio?.id;
+  useEffect(() => {
+    if (selectedAudioId) setTab("props");
+  }, [selectedAudioId]);
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -253,7 +258,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             role="tab"
             aria-selected={tab === "chat"}
             onClick={() => {
-              if (tab !== "chat") setPausePrefillClipId(undefined);
+              if (tab !== "chat") setDirectorPrefill(undefined);
               setTab("chat");
             }}
           >
@@ -305,7 +310,7 @@ export const MotionInspector = React.memo(function MotionInspector({
             mediaAssets={mediaAssets}
             revision={revision}
             selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
-            prefillPause={pausePrefillClipId !== undefined && pausePrefillClipId === selectedClipId}
+            prefill={directorPrefill}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
@@ -321,7 +326,28 @@ export const MotionInspector = React.memo(function MotionInspector({
           />
         )}
         {tab === "props" &&
-          (overlayProperties ?? (selectedMedia ? (
+          (overlayProperties ?? (selectedAudio ? (
+            <div className="motion-prop-groups">
+              <div className="inspector-file">
+                <div>
+                  <strong>{selectedAudio.label || "音频片段"}</strong>
+                  <span>{selectedAudio.start.toFixed(2)}–{selectedAudio.end.toFixed(2)} 秒</span>
+                </div>
+              </div>
+              <section className="property-group">
+                <span>音量 {Math.round(selectedAudio.volume * 100)}%</span>
+                {selectedAudio.role === "bgm" && onApplyMepBatch && (
+                  <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                    onClick={() => {
+                      setDirectorPrefill({ scope: "whole", text: "降低对白期间的配乐" });
+                      setTab("chat");
+                    }}>
+                    <Sparkles size={13} /> 避让人声
+                  </button>
+                )}
+              </section>
+            </div>
+          ) : selectedMedia ? (
             <div className="motion-prop-groups">
               <div className="inspector-file">
                 <div>
@@ -363,7 +389,7 @@ export const MotionInspector = React.memo(function MotionInspector({
                 )}
                 {selectedVideo && onApplyMepBatch && (
                   <button type="button" className="button subtle small" onClick={() => {
-                    setPausePrefillClipId(selectedVideo.id);
+                    setDirectorPrefill({ scope: "clip", text: "查找选中片段内的停顿" });
                     setTab("chat");
                   }}>
                     <Sparkles size={13} /> 查找这个片段的停顿

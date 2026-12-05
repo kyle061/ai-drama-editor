@@ -1767,7 +1767,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               {libraryDropMarker("audio")}
               {audioLanes.flatMap((lane, row) => lane.map((clip) => (
                 <TimelineAudioClip key={clip.id} clip={clip} row={row} pps={pps} playhead={currentTimeSec}
-                  locked={timeline.lockedTracks?.audio === true} onEdit={onEditClipGain} />
+                  locked={timeline.lockedTracks?.audio === true} selected={clip.id === selectedId}
+                  onSelect={() => onSelect(clip.id)} onEdit={onEditClipGain} />
               )))}
               {timeline.motionTrack
                 .filter((c) => !!c.sfx)
