@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import type { CanvasOverlayEdit } from "../canvasOverlayActions";
 import { MIN_CLIP_DURATION_SEC, type CanvasOverlay } from "../schema";
@@ -118,10 +118,15 @@ export function CanvasOverlayProperties({
   const commitText = (text: string) => {
     if (text !== overlay.text) onUpdate(overlay.id, { text });
   };
-  useEffect(() => {
-    if (!focusText || locked) return;
-    textRef.current?.focus();
-    textRef.current?.select();
+  useLayoutEffect(() => {
+    const field = textRef.current;
+    if (field) field.value = overlay.text;
+  }, [overlay.text]);
+  useLayoutEffect(() => {
+    const field = textRef.current;
+    if (!focusText || locked || !field) return;
+    field.focus();
+    field.select();
     onFocusText();
   }, [focusText, locked, onFocusText]);
   return (
@@ -172,7 +177,7 @@ export function CanvasOverlayProperties({
         )}
         <label className="motion-field">
           <span>{overlay.type === "image" ? "图片说明" : "图层文字"}</span>
-          <input ref={textRef} key={overlay.text} defaultValue={overlay.text} maxLength={160}
+          <input ref={textRef} defaultValue={overlay.text} maxLength={160}
             onBlur={(event) => { if (!committedOnEnter.current) commitText(event.currentTarget.value); }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;

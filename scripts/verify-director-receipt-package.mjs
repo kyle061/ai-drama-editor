@@ -193,19 +193,20 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
       await click(() => byText(document.querySelector('.motion-library'), "文本"), "找不到文本工具");
       const layer = () => document.querySelector('[data-overlay-clip-id="overlay-title"]');
       const editText = () => document.querySelector('[aria-label="画布图层属性"] input[maxlength="160"]');
-      const openText = async () => {
+      const openText = async (step) => {
         const clip = await until(layer, "画布图层没有出现在时间线");
         clip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
-        return until(() => editText() && document.activeElement === editText() && editText(), "双击后没有聚焦图层文字");
+        return until(() => editText() && document.activeElement === editText() && editText(),
+          `双击后没有聚焦图层文字（${step}）`);
       };
-      const text = await openText();
+      const text = await openText("恢复整版后");
       text.value = "手动改写图层";
       text.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       const edited = await until(async () => {
         const saved = await read("timeline");
         return saved.timeline.canvasOverlays[0].text === "手动改写图层" && saved;
       }, "Enter 没有保存图层文字");
-      const draft = await openText();
+      const draft = await openText("手动改字后");
       draft.value = "放弃草稿";
       draft.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       if (editText().value !== "手动改写图层" || (await read("timeline")).tag !== edited.tag) throw new Error("Escape 改写了已保存图层");
@@ -213,14 +214,17 @@ export async function verifyDirectorReceiptPackage({ base, log, call, source }) 
       await until(async () => (await read("timeline")).tag === before.tag, "撤销后没有恢复图层原文");
 
       const sendOverlay = async (instruction, matches) => {
-        await openText();
+        await openText(instruction);
         await click(() => byText(document.querySelector('[aria-label="画布图层属性"]'), instruction), "找不到图层 AI 快捷指令");
         await until(() => document.querySelector('[aria-label="导演指令"]')?.value === instruction, "导演没有载入图层指令");
         await click(() => document.querySelector('[aria-label="执行导演指令"]:not(:disabled)'), "无法发送图层指令");
-        return until(async () => {
+        const saved = await until(async () => {
           const saved = await read("timeline");
           return matches(saved.timeline.canvasOverlays[0]) && saved;
         }, "发送后没有自动保存图层改动");
+        await until(() => document.querySelector('[aria-label="导演指令"]')?.value === "",
+          `工作台没有接收「${instruction}」的保存回执`);
+        return saved;
       };
       await sendOverlay("改写画面文字", (overlay) => overlay.text === "让重点一眼可见");
       await sendOverlay("动画更利落", (overlay) => overlay.animationSpeed === 2);
