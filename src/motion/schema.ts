@@ -76,6 +76,7 @@ export const DataCounterMetricSchema = z.object({
   decimals: z.number().int().min(0).max(3).default(0),
   progress: z.number().finite().min(0).max(100).default(80),
   groupDigits: z.boolean().optional(),
+  milestoneStamp: z.boolean().optional(),
 });
 
 export const DataCounterPropsSchema = z.object({

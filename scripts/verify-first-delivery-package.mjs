@@ -94,6 +94,13 @@ export async function verifyFirstDeliveryPackage({ base, log, directory, ffmpeg,
       await click(() => player.closest("dialog")?.querySelector('button[aria-label="关闭弹窗"]'), "无法返回剪辑台");
       if (document.querySelector('dialog[aria-label="播放成片"] video')) throw new Error("成片仍在后台播放");
       const saved = await read("timeline");
+      const playhead = await until(() => document.querySelector('input[aria-label="播放进度"]'), "缺少监看进度");
+      const stamp = () => document.querySelector("[data-motion-milestone-stamp]");
+      setInput(playhead, "2.25");
+      await until(() => stamp() && getComputedStyle(stamp()).opacity === "0", "计数期间提前盖章");
+      setInput(playhead, "3.05");
+      await until(() => stamp()?.textContent === "破万" && getComputedStyle(stamp()).opacity === "1" &&
+        stamp().parentElement.textContent.includes("10,000+"), "计数完成后没有盖章");
       await click(() => document.querySelector('button[aria-label="撤销"]:not(:disabled)'), "成片编辑不能撤销");
       await until(async () => (await read("timeline")).tag === original.tag, "一次撤销未恢复空模板");
       await back();
@@ -124,9 +131,20 @@ export async function verifyFirstDeliveryPackage({ base, log, directory, ffmpeg,
     const streams = JSON.parse(execFileSync(ffprobe, ["-v", "error", "-show_streams", "-of", "json", localPath])).streams;
     assert.equal(streams.find((stream) => stream.codec_type === "video")?.codec_name, "h264");
     assert.equal(streams.find((stream) => stream.codec_type === "audio")?.codec_name, "aac");
+    const redPixels = (seconds) => {
+      const pixels = execFileSync(ffmpeg, ["-v", "error", "-ss", seconds, "-i", localPath, "-frames:v", "1",
+        "-vf", "scale=432:-1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
+      let red = 0;
+      for (let i = 0; i < pixels.length; i += 3) {
+        if (pixels[i] > 120 && pixels[i] > 1.45 * pixels[i + 1] && pixels[i] > 1.4 * pixels[i + 2]) red++;
+      }
+      return red;
+    };
+    assert(redPixels("2.25") < 5 && redPixels("3.05") > 20, "Milestone stamp did not land in the exported MP4");
     await call("/settings", settings);
     if ((await motion("projects")).activeProjectId !== initialId) await motion("projects/switch", { id: initialId });
-    return { speechRequests: calls, savedAndExported: true, renderedPlayback: true, seek: true, originalMp4Bytes: true, undo: true };
+    return { speechRequests: calls, savedAndExported: true, renderedPlayback: true, seek: true, originalMp4Bytes: true,
+      milestoneStamp: true, undo: true };
   } finally {
     await new Promise((resolve) => asr.close(resolve));
   }

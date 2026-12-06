@@ -287,7 +287,7 @@ describe("template gallery", () => {
     expect(result.motionTrack).toHaveLength(2);
     expect(result.motionTrack[1]).toMatchObject({
       component: "DataCounter", start: 1.8, wordAnchor: { phrase: `破${digit}`, status: "word" },
-      props: { headline: "模板下载量", accentColor: "#30d158", metrics: [{ to: 10000, unit: "+", groupDigits: true }] },
+      props: { headline: "模板下载量", accentColor: "#30d158", metrics: [{ to: 10000, unit: "+", groupDigits: true, milestoneStamp: true }] },
     });
     const untimed = { ...readied, subtitleTrack: readied.subtitleTrack.map((cue) => ({ ...cue, words: undefined })) };
     expect(instantiateTemplate(untimed, preset.id, undefined, false, prepared.slots).motionTrack).toHaveLength(1);

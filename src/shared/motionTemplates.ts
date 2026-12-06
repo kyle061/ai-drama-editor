@@ -865,6 +865,7 @@ function spokenMetric(text: string) {
       from: 0, to: value, unit: multiplier ? "+" : unit, prefix: "",
       decimals: multiplier ? 0 : amount.split(".")[1]?.length ?? 0,
       progress: 100, groupDigits: true,
+      ...(multiplier ? { milestoneStamp: true } : {}),
     },
   };
 }
@@ -1105,6 +1106,7 @@ function blankMotionClip(clip: MotionClip, index: number): MotionClip {
             unit: "",
             prefix: "",
             progress: (i + 1) * 20,
+            milestoneStamp: undefined,
           })),
         },
       };
