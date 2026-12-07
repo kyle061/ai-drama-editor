@@ -143,6 +143,23 @@ describe("desktop MotionWorkspaceService", () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         });
+      const roughCut = "去除全部语气词和长停顿，并磁力无缝衔接";
+      const emptySource = await post("director-chat", { prompt: roughCut });
+      expect(emptySource.status).toBe(422);
+      expect(await emptySource.json()).toEqual({
+        ok: false, inputRequired: true, error: "请先把有声口播视频或人声音频加入时间线。",
+      });
+      const clip = { id: "speaker", type: "video", src: "/__motion/media/speaker.mp4", start: 0, end: 5 };
+      const emptyCaptions = await post("director-chat", {
+        prompt: roughCut,
+        timeline: { ...(await svc.readTimeline()).timeline, mediaTrack: [clip], subtitleTrack: [] },
+      });
+      expect(emptyCaptions.status).toBe(422);
+      expect(await emptyCaptions.json()).toMatchObject({
+        inputRequired: true, error: "请先生成或导入口播字幕，再去除语气词和长停顿。",
+      });
+      expect(chat).not.toHaveBeenCalled();
+      expect(await fsp.readFile(svc.timelinePath)).toEqual(originalFile);
       const prompt = {
         prompt: summary,
         scope: "range",

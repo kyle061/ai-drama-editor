@@ -1495,6 +1495,16 @@ export class MotionWorkspaceService {
     const timeline = payload?.timeline
       ? TimelineSchema.parse(payload.timeline)
       : TimelineSchema.parse((await this.readTimeline()).timeline);
+    // The workbench's "去除停顿" shortcut uses the speech transcript.
+    const roughCutShortcut = /^(?:在 \d+(?:\.\d+)?–\d+(?:\.\d+)? 秒区间内，|针对「[^」]+」，)?去除全部语气词和长停顿[，,]并磁力无缝衔接[。！!]?$/u;
+    if (roughCutShortcut.test(textPrompt)) {
+      const hasSpeechSource = timeline.mediaTrack.some((clip) => clip.type === "video") ||
+        timeline.audioTracks.some((track) => track.role === "voice" && !track.muted && track.volume > 0);
+      const error = !hasSpeechSource ? "请先把有声口播视频或人声音频加入时间线。"
+        : !timeline.subtitleTrack.length ? "请先生成或导入口播字幕，再去除语气词和长停顿。"
+        : undefined;
+      if (error) return { ok: false, inputRequired: true, error };
+    }
     const audit = await this.readAuditState();
 
     // F04: Delegate to live Python/FastAPI ModelGateway when a configured text model is ready
@@ -2704,7 +2714,8 @@ export class MotionWorkspaceService {
       const body = await readBody(req);
       const result = await this.handleDirectorChat(body);
       const retryable = "retryable" in result && result.retryable;
-      json(result, result.ok ? 200 : retryable ? 502 : 400);
+      const status = result.ok ? 200 : "inputRequired" in result ? 422 : retryable ? 502 : 400;
+      json(result, status);
       return true;
     }
 

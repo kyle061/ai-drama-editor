@@ -89,7 +89,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   );
   const [copiedContext, setCopiedContext] = useState(false);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<{ prompt: string; message: string } | null>(null);
+  const [sendError, setSendError] = useState<{ prompt?: string; message: string } | null>(null);
   const [mcpConfigState, setMcpConfigState] = useState<{
     authorized: boolean;
     hasBackup: boolean;
@@ -274,6 +274,13 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
             timeline,
           }),
         });
+        const contentType = res.headers.get("content-type") ?? "";
+        if (res.ok && contentType.includes("text/html")) {
+          setSendError({ message: res.redirected
+            ? "网页登录已结束。请复制当前指令，刷新并登录后再发送。"
+            : "编辑服务返回了网页。请复制当前指令，刷新后再发送。" });
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
           plannedReply = String(data.summary || "");
@@ -281,13 +288,12 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           plannedBatch = data.batch || null;
           plannedPreview = data.preview || null;
           handledByServer = true;
-        } else if (res.status >= 500) {
+        } else if (res.status === 422 || res.status >= 500) {
           const failure: { error?: unknown } | null = await res.json().catch(() => null);
           const detail = typeof failure?.error === "string" && failure.error.trim()
             ? failure.error
-            : `服务返回 ${res.status}`;
-          setPromptInput(text);
-          setSendError({ prompt: text, message: `生成编辑方案失败（${detail}），已保留你的输入，请点击重试。` });
+            : res.status === 502 ? "网页暂时无法连接编辑服务（502）。" : `编辑请求失败（HTTP ${res.status}）。`;
+          setSendError({ prompt: res.status >= 500 ? text : undefined, message: detail });
           return;
         }
       } catch {
@@ -690,18 +696,17 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         ))}
       </div>
 
-      {/* Retryable Error Banner (preserves user input without auto-retrying) */}
       {sendError && (
         <div className="media-error-box" role="alert">
           <div className="row between" style={{ gap: 6 }}>
-            <span style={{ fontSize: 11 }}>{sendError.message}</span>
-            <button
+            <span style={{ fontSize: 12 }}>{sendError.message}</span>
+            {sendError.prompt && <button
               type="button"
               className="button small"
               onClick={() => void handleSend(sendError.prompt)}
             >
               <RotateCcw size={11} /> 重试
-            </button>
+            </button>}
           </div>
         </div>
       )}
