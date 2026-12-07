@@ -6,7 +6,8 @@ from fastapi.responses import JSONResponse
 from jsonschema import ValidationError
 from .protocol import deserialize_edl
 from .gateway import router as gateway_router
-app = FastAPI(title='AI Auto Studio AI Service', version='0.1.0')
+from .media_pipeline import align_subtitles_whisperx, plan_voiceover_sentences
+app = FastAPI(title='ClipForge AI Service', version='0.2.0')
 app.include_router(gateway_router)
 logger = logging.getLogger('auto_studio.ai')
 
@@ -22,7 +23,42 @@ async def internal_session(request: Request, call_next):
 
 @app.get('/api/v1/health')
 def health():
-    return {'service':'ai-service', 'status':'ok', 'edlVersion':'2.0.0', 'modelGateway':'ready', 'aiWorkflows':['timestamped-transcription'], 'videoAnalysis':'sampled-keyframes'}
+    return {
+        'service': 'ai-service',
+        'status': 'ok',
+        'edlVersion': '2.0.0',
+        'modelGateway': 'ready',
+        'aiWorkflows': ['timestamped-transcription', 'whisperx-word-alignment', 'sentence-synced-tts'],
+        'videoAnalysis': 'sampled-keyframes',
+    }
+
+@app.post('/api/v1/media/align-subtitles')
+async def align_subtitles_endpoint(request: Request):
+    body = await request.json()
+    segments = body.get('segments')
+    if not isinstance(segments, list):
+        return JSONResponse({'error': 'segments must be a list'}, status_code=422)
+    result = align_subtitles_whisperx(
+        segments,
+        glossary_terms=body.get('glossaryTerms'),
+        glossary_aliases=body.get('glossaryAliases'),
+        bilingual_lang=body.get('bilingualLang', 'en'),
+        ai_polish=bool(body.get('aiPolish', False)),
+    )
+    return result
+
+@app.post('/api/v1/media/plan-voiceover')
+async def plan_voiceover_endpoint(request: Request):
+    body = await request.json()
+    script = str(body.get('script', '')).strip()
+    if not script:
+        return JSONResponse({'error': 'script is required'}, status_code=422)
+    return plan_voiceover_sentences(
+        script,
+        voice=str(body.get('voice', 'steady-male')),
+        speech_rate=float(body.get('speechRate', 1.0)),
+        min_target_duration_sec=body.get('minTargetDurationSec'),
+    )
 @app.post('/api/v1/edl/validate')
 async def validate(request: Request):
     data = bytearray()
