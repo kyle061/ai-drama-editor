@@ -9,6 +9,13 @@ import {
   Square,
   XCircle,
 } from "lucide-react";
+import {
+  buildSealedProAssistantCommand,
+  createProducerBatchQueue,
+  extractTemplateFromReferenceVideo,
+  getMobileMonitorSnapshot,
+  type ProducerWorkbenchState,
+} from "../../shared/aduDirectorP3";
 
 export interface BatchQueueJob {
   id: string;
@@ -45,6 +52,11 @@ export const BatchWorkflowPanel = React.memo(function BatchWorkflowPanel({
   const [newFormat, setNewFormat] = useState<BatchQueueJob["format"]>("mp4");
   const [newRes, setNewRes] = useState<BatchQueueJob["resolution"]>("1080p");
   const [newFps, setNewFps] = useState<BatchQueueJob["fps"]>(30);
+  const [producerCsv, setProducerCsv] = useState(
+    "静安店,上海,开业8折\n徐汇店,上海,买一送一\n朝阳店,北京,新品上市",
+  );
+  const [producerState, setProducerState] = useState<ProducerWorkbenchState | null>(null);
+  const [sealedCmd, setSealedCmd] = useState<string | null>(null);
   const canceledRef = useRef<Set<string>>(new Set());
   const activeCountRef = useRef(0);
 
@@ -338,6 +350,72 @@ export const BatchWorkflowPanel = React.memo(function BatchWorkflowPanel({
               </li>
             ))}
           </ul>
+        )}
+      </div>
+      {/* FR-37 Producer Batch Workbench & Mobile Monitor */}
+      <div className="captions-options-box" data-testid="producer-workbench-box" style={{ marginTop: 10 }}>
+        <div className="row between wrap" style={{ gap: 6, marginBottom: 6 }}>
+          <strong style={{ fontSize: 13 }}>Producer 批量工作台 & 手机监工（FR-37）</strong>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => {
+              const pkg = extractTemplateFromReferenceVideo({
+                id: "pro_tpl_01",
+                title: projectTitle || "专业模板",
+                durationSec: 20,
+                aspect: "9:16",
+              });
+              setSealedCmd(buildSealedProAssistantCommand(pkg, "proj_current").command);
+            }}
+          >
+            生成专业模板封存交接命令
+          </button>
+        </div>
+        <textarea
+          rows={3}
+          style={{ width: "100%", fontSize: 12, marginBottom: 6 }}
+          placeholder="每行一条门店数据（店名,城市,活动），支持直接粘贴 12 行表格…"
+          value={producerCsv}
+          onChange={(e) => setProducerCsv(e.target.value)}
+        />
+        <div className="row between wrap" style={{ gap: 6 }}>
+          <button
+            type="button"
+            className="button primary small"
+            onClick={() => {
+              const rows = producerCsv
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter(Boolean)
+                .map((line, i) => {
+                  const [storeName, city, promo] = line.split(/[,，\t]+/);
+                  return {
+                    storeName: storeName || `门店 ${i + 1}`,
+                    city: city || "上海",
+                    promo: promo || "限时活动",
+                  };
+                });
+              if (rows.length > 0) {
+                setProducerState(createProducerBatchQueue("pro_store_tpl", rows));
+              }
+            }}
+          >
+            提交批量排队生成
+          </button>
+          {producerState && (() => {
+            const snap = getMobileMonitorSnapshot(producerState);
+            return (
+              <span className="mono small">
+                手机监工：共 {snap.total} 条 · 渲染中 {snap.rendering} · 排队 {snap.queued} · 总进度 {snap.overallPct}%
+              </span>
+            );
+          })()}
+        </div>
+        {sealedCmd && (
+          <div className="mono small" style={{ marginTop: 6, opacity: 0.85, wordBreak: "break-all" }}>
+            封存交接命令（源码不外漏）：<code>{sealedCmd}</code>
+          </div>
         )}
       </div>
     </div>

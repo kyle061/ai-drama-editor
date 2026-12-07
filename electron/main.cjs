@@ -24,6 +24,9 @@ let service;
 let window;
 let ipcRegistered = false;
 let activeRender = null;
+let musicAggregatorProc = null;
+let musicAggregatorUrl = process.env.CLIPFORGE_MUSIC_AGGREGATOR_URL || "http://127.0.0.1:3798";
+let musicAggregatorManaged = false;
 const primaryInstance = app.requestSingleInstanceLock();
 
 app.on("second-instance", () => {
@@ -589,6 +592,72 @@ function registerDesktopIpc() {
       shell.showItemInFolder(filePath);
     }
   });
+
+  ipcMain.handle("desktop:music-aggregator-url", async () => ({
+    url: musicAggregatorUrl,
+    managed: musicAggregatorManaged,
+  }));
+}
+
+function resolveMusicAggregatorBin() {
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const candidates = [
+    process.env.CLIPFORGE_MUSIC_AGGREGATOR_BINARY,
+    app.isPackaged
+      ? path.join(process.resourcesPath, "music-aggregator", `music-aggregator${ext}`)
+      : null,
+    path.join(
+      __dirname,
+      "../services/music-aggregator/dist",
+      `music-aggregator-${process.platform}-${process.arch}${ext}`,
+    ),
+    path.join(__dirname, "../services/music-aggregator/music-aggregator" + ext),
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+async function startMusicAggregatorSidecar() {
+  if (musicAggregatorProc) return musicAggregatorUrl;
+  const bin = resolveMusicAggregatorBin();
+  if (!bin) return musicAggregatorUrl;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (url) => {
+      if (settled) return;
+      settled = true;
+      resolve(url);
+    };
+    const timer = setTimeout(() => finish(musicAggregatorUrl), 2500);
+    try {
+      const child = spawn(bin, ["-addr", "127.0.0.1:0"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      musicAggregatorProc = child;
+      musicAggregatorManaged = true;
+      child.stdout?.on("data", (chunk) => {
+        const m = String(chunk).match(/http:\/\/127\.0\.0\.1:\d+/);
+        if (m) {
+          musicAggregatorUrl = m[0];
+          clearTimeout(timer);
+          finish(musicAggregatorUrl);
+        }
+      });
+      child.on("exit", () => {
+        musicAggregatorProc = null;
+        musicAggregatorManaged = false;
+      });
+      child.on("error", () => {
+        musicAggregatorProc = null;
+        musicAggregatorManaged = false;
+        clearTimeout(timer);
+        finish(musicAggregatorUrl);
+      });
+    } catch {
+      clearTimeout(timer);
+      finish(musicAggregatorUrl);
+    }
+  });
 }
 
 async function openWindow() {
@@ -631,6 +700,7 @@ async function openWindow() {
     });
   }
 
+  await startMusicAggregatorSidecar();
   registerDesktopIpc();
   setupDesktopMenu();
 
@@ -640,7 +710,7 @@ async function openWindow() {
     height: 960,
     minWidth: 960,
     minHeight: 680,
-    title: "AI Motion Studio · 视频剪辑工作台",
+    title: "ClipForge · AI 代码式视频剪辑工作台",
     backgroundColor: "#141416",
     autoHideMenuBar: !isMac,
     ...(isMac
@@ -736,6 +806,14 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 app.on("before-quit", () => {
+  if (musicAggregatorProc) {
+    try {
+      musicAggregatorProc.kill("SIGTERM");
+    } catch {
+      // ignore
+    }
+    musicAggregatorProc = null;
+  }
   if (service) {
     service.engine.shutdown();
     service.server.close();

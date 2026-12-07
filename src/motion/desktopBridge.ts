@@ -38,6 +38,7 @@ export interface DesktopBridge {
   }>;
   cancelRender?: () => Promise<{ canceled: boolean }>;
   revealInFolder: (filePath: string) => Promise<void>;
+  getMusicAggregatorUrl?: () => Promise<{ url: string; managed: boolean }>;
   onRenderProgress: (cb: (p: RenderProgressPayload) => void) => () => void;
   onMenuAction: (cb: (action: string) => void) => () => void;
 }

@@ -1,5 +1,5 @@
-appId: com.jingxu.editor
-productName: AI Auto Studio
+appId: com.clipforge.desktop
+productName: ClipForge
 directories:
   output: release
 files:
@@ -14,6 +14,8 @@ extraResources:
     to: backend
   - from: .tools/ai-service
     to: ai-service
+  - from: services/music-aggregator/dist
+    to: music-aggregator
 mac:
   category: public.app-category.video
   target: [dmg]

@@ -28,6 +28,16 @@ import {
   generateCompositionHtml,
 } from "../../shared/motionPrdCore";
 import {
+  DEFAULT_AI_SCOPE_TIER,
+  type AiScopeTier,
+} from "../../shared/aduDirectorP0";
+import {
+  createAiEditProposal,
+  parseTimedFeedback,
+  respondToAiProposal,
+  type AiEditProposal,
+} from "../../shared/aduDirectorP1";
+import {
   buildMepContextForExternalAi,
   previewMepBatch,
   type DirectorAgentRole,
@@ -72,6 +82,9 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   const [rangeEnd, setRangeEnd] = useState(5);
   const [locatorQuery, setLocatorQuery] = useState("");
   const [promptInput, setPromptInput] = useState("");
+  const [scopeTier, setScopeTier] = useState<AiScopeTier>(DEFAULT_AI_SCOPE_TIER);
+  const [activeProposal, setActiveProposal] = useState<AiEditProposal | null>(null);
+  const [clarificationHint, setClarificationHint] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: "welcome",
@@ -705,11 +718,93 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         </div>
       )}
 
+      {/* FR-11 Plan-First Confirmation Card & FR-13 Clarification Hint */}
+      {clarificationHint && (
+        <div
+          className="small"
+          style={{
+            padding: "6px 10px",
+            marginBottom: 6,
+            borderRadius: 8,
+            background: "rgba(245,158,11,0.14)",
+            color: "#fbbf24",
+          }}
+        >
+          {clarificationHint}
+        </div>
+      )}
+
+      {activeProposal && activeProposal.status === "awaiting_confirmation" && (
+        <div
+          data-testid="ai-plan-proposal-card"
+          style={{
+            padding: "10px 12px",
+            marginBottom: 8,
+            borderRadius: 10,
+            background: "rgba(59,130,246,0.12)",
+            border: "1px solid rgba(59,130,246,0.35)",
+            fontSize: 12,
+          }}
+        >
+          <div className="row between" style={{ marginBottom: 4 }}>
+            <strong>方案先行确认 · v{activeProposal.revision}</strong>
+            <span className="muted">档位：{scopeTier}</span>
+          </div>
+          <p style={{ margin: "0 0 6px" }}>{activeProposal.summary}</p>
+          <ul style={{ margin: "0 0 8px", paddingLeft: 16 }}>
+            {activeProposal.steps.map((st, idx) => (
+              <li key={idx}>
+                {st.atSec}s–{st.endSec}s：{st.visualPlan} / {st.musicPlan}
+              </li>
+            ))}
+          </ul>
+          <div className="row wrap" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="button primary small"
+              onClick={() => {
+                const approved = respondToAiProposal(activeProposal, "好");
+                setActiveProposal(approved);
+                void handleSend(activeProposal.idea);
+              }}
+            >
+              好，开始执行
+            </button>
+            <button
+              type="button"
+              className="button subtle small"
+              onClick={() => {
+                const note = promptInput.trim() || "节奏再紧凑一点";
+                setActiveProposal(respondToAiProposal(activeProposal, note));
+                setPromptInput("");
+              }}
+            >
+              按输入框意见改方案
+            </button>
+            <button
+              type="button"
+              className="button subtle small"
+              onClick={() => setActiveProposal(null)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Prompt Composer */}
       <form
         className="director-composer"
         onSubmit={(e) => {
           e.preventDefault();
+          const trimmed = promptInput.trim();
+          if (!trimmed) return;
+          const fb = parseTimedFeedback(trimmed);
+          if (trimmed.length <= 8 && fb.needsClarification && !/^(好|确认|开始)/.test(trimmed)) {
+            setClarificationHint(fb.clarificationPrompt);
+          } else {
+            setClarificationHint(null);
+          }
           void handleSend();
         }}
       >
@@ -717,8 +812,21 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           type="text"
           value={promptInput}
           onChange={(e) => setPromptInput(e.target.value)}
-          placeholder={`向${persona.name}下达剪辑指令…`}
+          placeholder={`向${persona.name}下达剪辑指令（当前档位：${scopeTier}）…`}
         />
+        <button
+          type="button"
+          className="button subtle small"
+          title="FR-11 方案先行：先出剪辑方案，确认后再动手"
+          disabled={!promptInput.trim()}
+          onClick={() => {
+            if (!promptInput.trim()) return;
+            setClarificationHint(null);
+            setActiveProposal(createAiEditProposal(promptInput.trim(), timeline));
+          }}
+        >
+          出方案
+        </button>
         <button
           type="submit"
           className="button primary small"
@@ -728,6 +836,27 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
           <Send size={13} />
         </button>
       </form>
+
+      {/* FR-05 & FR-34 AI Scope Tier Selector */}
+      <div
+        className="row between wrap"
+        data-testid="ai-scope-tier-bar"
+        style={{ gap: 6, marginTop: 6, marginBottom: 6, fontSize: 11 }}
+      >
+        <span className="muted">修改档位：</span>
+        <div className="row" style={{ gap: 4 }}>
+          {(["小改", "一段", "整级", "自动"] as AiScopeTier[]).map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              className={scopeTier === tier ? "button primary small" : "button subtle small"}
+              onClick={() => setScopeTier(tier)}
+            >
+              {tier}
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* External AI MEP Bridge & MCP Authorization (F11) */}
       <div className="director-mep-bridge">

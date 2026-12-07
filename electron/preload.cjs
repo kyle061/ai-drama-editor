@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("autoStudioDesktop", {
   cancelRender: () => ipcRenderer.invoke("desktop:cancel-render"),
   revealInFolder: (filePath) =>
     ipcRenderer.invoke("desktop:reveal-in-folder", filePath),
+  getMusicAggregatorUrl: () =>
+    ipcRenderer.invoke("desktop:music-aggregator-url"),
   onRenderProgress: (callback) => {
     const handler = (_event, payload) => callback(payload);
     ipcRenderer.on("desktop:render-progress", handler);

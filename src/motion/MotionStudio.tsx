@@ -64,6 +64,16 @@ import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { HomeHub } from "./panels/HomeHub";
+import { MusicAggregatorPanel } from "./panels/MusicAggregatorPanel";
+import {
+  PLATFORM_EXPORT_PRESETS,
+  type PlatformPresetId,
+} from "../shared/aduDirectorP0";
+import {
+  generateLandscapeCover,
+  generateMatchingPortraitCover,
+  type CoverDesignSpec,
+} from "../shared/aduDirectorP2";
 import {
   evaluateExportWarnings,
   generateCompositionHtml,
@@ -634,6 +644,9 @@ export function MotionStudio() {
     "synced" | "saving" | "local-only"
   >("synced");
   const [showRenderModal, setShowRenderModal] = useState(false);
+  const [exportPlatform, setExportPlatform] = useState<PlatformPresetId>("douyin");
+  const [coverHorizontal, setCoverHorizontal] = useState<CoverDesignSpec | null>(null);
+  const [coverVertical, setCoverVertical] = useState<CoverDesignSpec | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
@@ -3464,6 +3477,33 @@ export function MotionStudio() {
                     </div>
                   </div>
 
+                  <div style={{ marginBottom: 12 }}>
+                    <MusicAggregatorPanel
+                      videoDurationSec={timeline.durationSec}
+                      onAddMusicTrack={(track) => {
+                        const nextAudio = [
+                          ...timeline.audioTracks.filter((a) => a.role !== "bgm"),
+                          {
+                            id: `bgm_${track.source}_${track.source_id}`,
+                            role: "bgm" as const,
+                            label: `${track.title} · ${track.artist} [${track.license_level}]`,
+                            src: track.stream_url || track.preview_url || "",
+                            start: 0,
+                            end: Math.max(5, timeline.durationSec),
+                            volume: 0.35,
+                            lufsTarget: -16,
+                            fadeOutSec: 2,
+                          },
+                        ];
+                        commitTimeline(
+                          { ...timeline, audioTracks: nextAudio },
+                          `从 Go 音乐聚合层入轨配乐：${track.title}（${track.license_level} 级）`,
+                          true,
+                        );
+                      }}
+                    />
+                  </div>
+
                   <div className="motion-bgm-list">
                     {BGM_LIBRARY.map((preset) => {
                       const isCurrent = activeBgm?.id === `bgm_${preset.id}`;
@@ -4273,6 +4313,36 @@ export function MotionStudio() {
           </div>
 
           {/* Export Format Options: Aspect Ratio, Crop/Padding Preview, SRT & EDL (F10) */}
+          {coverHorizontal && (
+            <div
+              data-testid="cover-designer-preview"
+              style={{
+                padding: "8px 12px",
+                marginBottom: 10,
+                borderRadius: 8,
+                background: "rgba(99,102,241,0.12)",
+                fontSize: 12,
+              }}
+            >
+              <div className="row between wrap" style={{ gap: 8 }}>
+                <span>
+                  横版封面 ({coverHorizontal.width}×{coverHorizontal.height})：标题「{coverHorizontal.titleText}」· 取帧 {coverHorizontal.sourceFrameSec}s
+                </span>
+                <button
+                  type="button"
+                  className="button primary small"
+                  onClick={() => setCoverVertical(generateMatchingPortraitCover(coverHorizontal))}
+                >
+                  满意，同风格生成竖版 (9:16)
+                </button>
+              </div>
+              {coverVertical && (
+                <div style={{ marginTop: 4, color: "#34d399" }}>
+                  已生成同风格竖版封面 ({coverVertical.width}×{coverVertical.height})：风格 {coverVertical.styleId} · 标题「{coverVertical.titleText}」
+                </div>
+              )}
+            </div>
+          )}
           <div className="export-format-bar">
             <div className="apple-segmented small">
               <button
@@ -4350,6 +4420,32 @@ export function MotionStudio() {
             >
               <Download size={12} /> 导出封面 PNG
             </button>
+            <button
+              type="button"
+              className="button small"
+              onClick={() => {
+                const h = generateLandscapeCover(timeline, "editorial-gold");
+                setCoverHorizontal(h);
+                setCoverVertical(null);
+              }}
+            >
+              设计封面（横→竖）
+            </button>
+            <select
+              aria-label="平台音量标准"
+              value={exportPlatform}
+              onChange={(e) => setExportPlatform(e.target.value as PlatformPresetId)}
+              style={{ padding: "4px 8px", fontSize: 12 }}
+            >
+              {(Object.keys(PLATFORM_EXPORT_PRESETS) as PlatformPresetId[]).map((pid) => {
+                const p = PLATFORM_EXPORT_PRESETS[pid];
+                return (
+                  <option key={pid} value={pid}>
+                    {p.name} ({p.targetLufs} LUFS / 不破音)
+                  </option>
+                );
+              })}
+            </select>
             <select
               aria-label="导出帧率"
               value={timeline.fps}
