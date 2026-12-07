@@ -2,12 +2,14 @@
 
 ## 下载安装
 
+ClipForge 通过 GitHub Releases 分发桌面安装包。剪辑、工程保存和导出在本机运行。
+
 | 系统 | 安装包 |
 | --- | --- |
 | macOS · Apple Silicon（M 系列芯片） | [下载 DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) |
 | Windows · x64 | [下载安装程序 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe) |
 
-[全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DESKTOP_DISTRIBUTION.md)
+[全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](https://github.com/kyle061/ai-drama-editor/blob/main/docs/DESKTOP_DISTRIBUTION.md)
 
 当前为开发预览版：macOS已校验完整ad-hoc资源签名，但尚无Apple Developer ID和公证，Gatekeeper仍可能阻止启动；Windows尚未签名。旧macOS包的无效资源签名已修复，正式免拦截安装仍待完成，处理方式见安装说明。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
 
@@ -43,13 +45,9 @@ MEP桥接已支持set.box/null以及add/move的当前画面轨编号（0最上�
 
 ![原编辑器中的实际画中画与分层时间线，公开CC0样片](docs/screenshots/layers-workbench.jpg)
 
-## 剪辑前与后台管理
+## 剪辑前准备
 
 未导入视频也可以先做策划、配音或整理参考资料。App 会提供选择/新建工程入口，之后在原工作台继续；缺少素材或模型配置会说明原因并提供对应入口。文章等生产输入在当前会话按工程保留，返回 AI 设置不会丢失；刷新或重启尚不保证保留。
-
-[打开管理后台](https://177.0.143.62/admin)：配置公开 RSS/Atom 来源，显式采集，人工校对、收藏、归档/恢复及查看资料操作记录。App 负责浏览与引用，**API Key、模型与发送授权仍在 App 配置**。后台沿用原单操作者登录，桌面与服务器资料不自动同步；订阅资料不冒充平台实时热榜。详见[管理说明](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/ADMINISTRATION.md)。
-
-![实际后台来源配置与真实订阅采集](docs/screenshots/admin-sources.jpg)
 
 ## 项目与开发文档
 
@@ -63,7 +61,7 @@ MEP桥接已支持set.box/null以及add/move的当前画面轨编号（0最上�
 
 这是软件下载入口。最新安装包从同一源码版本原生构建，分别完成 Windows 安装后和 macOS DMG 挂载后进程/API、无 Key 编辑及真实 MP4 导出验证，通过全量测试后一起发布。每个 Release 提供完整源码 SHA、两个验收报告、文件大小和 SHA-256 校验清单。
 
-最新开发代码和详细说明请查看 [codex/protocol-foundation 分支](https://github.com/kyle061/ai-drama-editor/tree/codex/protocol-foundation)。默认分支仍保留早期代码；安装包对应的准确源码以 Release 的 SHA 和标签为准。
+开发代码位于 main 分支。安装包对应的源码见各 Release 的 SHA 和标签。
 
 - [唯一执行清单 M0～M6](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/DEVELOPMENT_PLAN.md)
 - [实际验收记录](https://github.com/kyle061/ai-drama-editor/blob/codex/protocol-foundation/docs/validation.md)

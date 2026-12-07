@@ -7,9 +7,8 @@
 - 最终桌面方案使用 Electron，现有 React 界面继续保留；产品需求以 PRODUCT_SPEC_V1.md 为全量验收基准，页面按钮必须接真实业务。Electron 的内置 Node 仅用于桌面生命周期、系统集成、安全凭据与迁移期传输适配；禁止继续增加 Node 业务规则或供应商适配。目标业务后端为 Go，AI 工作流/模型适配为 Python/FastAPI，FFmpeg 实际处理媒体。当前存量 TypeScript 编辑协调尚未迁完，不能声称已经完全移除 Node 后端。
 - React / TypeScript strict / Vite 界面在 `src/ui`，Electron 壳在 `electron`，本机 HTTP 服务在 `src/server/main.ts`，FFmpeg 负责真实探测、波形和渲染。新增 UI 使用 Tailwind，局部编辑状态由 Zustand 管理，预览请求使用 TanStack Query。
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
-- 服务器浏览器入口经独立 Go HTTPS access gateway 托管现有协调器。新装默认密码模式；部署所有者可在服务端显式设置 `AUTO_STUDIO_ACCESS_MODE=anonymous`，允许能够访问该 HTTPS 地址的访客直接使用共享工作区。Go/Python 和协调器仍只监听本机。网关保留 Host/Origin 校验、应用会话、媒体 Cookie 和 Range。托管凭据由 Go `credentials.Vault` 以独立 AES-256-GCM 主密钥保存，成功落盘后才更新内存，明文不进入工程、任务、响应和发布包。开发模式未配置主密钥时仅在内存保存，桌面使用 Electron safeStorage。运维见 `docs/SERVER_DEPLOYMENT.md`。
-- GitHub 网页发布复用 verify 工作流。main 的每次 push（包括纯文档）和 main 手动运行通过验证后自动部署。PR 只验证；桌面打包走独立工作流。生产部署排队，按同一 SHA 校验归档，SSH 提交前比对当前 main，过期运行跳过生产切换。服务器专用 SSH Key 只能调用固定 root-owned 接收器，不允许 shell/转发，不执行归档中的部署脚本；依赖由隔离的非登录 build 用户安装。发布保留数据/凭据，活动任务阻止重启，切换失败回滚程序和环境；SSH仅允许对未执行远程命令的连接建立重试最多3次，部署命令提交后状态未知不能自动重放；不得用 CI 存储 root 密码。接收器策略升级须经运维显式安装，不能随普通发布自动以 root 替换。
-- 服务器归档与桌面安装包优先经同一 Actions run 的 artifact 交接。上传失败时可用独立 Actions cache 传输同一验证产物；发布 job 必须按生产 job 给出的精确键和 SHA-256 验证后才使用，不接受前缀恢复，不缓存工程、日志或凭据。
+- ClipForge 通过 GitHub Releases 分发桌面安装包。verify 工作流运行协议、测试及构建校验。桌面打包与发布走独立工作流。旧服务器部署说明仅用于历史运维。
+- 桌面安装包优先经同一 Actions run 的 artifact 交接。上传失败时可用独立 Actions cache 传输同一验证产物。发布 job 按生产 job 给出的精确键和 SHA-256 验证后使用，拒绝前缀恢复。缓存内容限安装包和验收报告。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
 - 片头动效沿用原 Cue 和 OperationPreview。可选 CueStyle.animation 的首个支持值为 fade-in，按字幕起点线性淡入 300 毫秒，播放器、Go 导出预览和 FFmpeg 烧录须共享时间语义，SRT 继续保留纯文本和时间。现有片头仅通过原子 updateCue 更新，详见 docs/EDITING_PROTOCOL.md。

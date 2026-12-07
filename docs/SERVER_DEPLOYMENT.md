@@ -1,4 +1,6 @@
-# 服务器部署
+# 服务器部署历史
+
+2026-12-07 起，ClipForge 使用 [GitHub Releases](https://github.com/kyle061/ai-drama-editor/releases) 分发桌面版，GitHub Actions 已移除服务器部署步骤。以下记录留作旧部署环境的运维参考。
 
 本部署提供现有编辑器的单操作者浏览器入口，复用原 Project、OperationPreview、Go 执行器和 Python Model Gateway。它不是多租户平台，也不替代 Electron 的 macOS / Windows 安装包。未使用未接入业务的 Compose、PostgreSQL 或 Redis 脚手架。
 
@@ -53,9 +55,9 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 ## 验收与运维
 
-### GitHub 自动发布
+### 原 GitHub 自动发布流程
 
-`.github/workflows/verify.yml` 在 `main` 的每次 push（包括纯文档）、PR 及手动运行时检查协议漂移、TypeScript / Go / Python 和部署策略，再构建 Linux amd64 归档。网页发布由 `main` 的 push 或手动运行触发。PR 和其他分支的手动运行只做验证。桌面安装包继续使用独立工作流。
+原 `.github/workflows/verify.yml` 在 `main` 的每次 push（包括纯文档）、PR 及手动运行时检查协议漂移、TypeScript / Go / Python 和部署策略，再构建 Linux amd64 归档。网页发布由 `main` 的 push 或手动运行触发。PR 和其他分支的手动运行只做验证。桌面安装包继续使用独立工作流。
 
 生产部署排队执行。从同一 run 恢复 artifact（保留 7 天）或包含提交、run 和 attempt 的精确 cache 键，与验证 job 的 SHA-256 比对。发送前重新读取 GitHub 当前 `main` 的 SHA。过期运行在 Actions 摘要标明原因并跳过切换。同一提交仍在 `main` 顶端时，可重跑失败的生产作业。成功后通过 HTTPS 校验实际运行的 `release.json` 与本次提交一致。
 
