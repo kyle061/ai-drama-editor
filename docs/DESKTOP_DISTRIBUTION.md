@@ -1,6 +1,6 @@
 # 桌面安装包与 GitHub 分发
 
-README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) 与 [Windows x64 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe)；[全部版本](https://github.com/kyle061/ai-drama-editor/releases)保留每批源码 SHA、包内验收报告、安装包摘要及清单。仓库为私有，需登录拥有访问权限的 GitHub 账号，不能匿名下载。
+README 顶部提供 [macOS Apple Silicon DMG](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-macOS-Apple-Silicon.dmg) 与 [Windows x64 EXE](https://github.com/kyle061/ai-drama-editor/releases/latest/download/AI-Auto-Studio-Windows-x64.exe)；[全部版本](https://github.com/kyle061/ai-drama-editor/releases)保留每批源码 SHA、包内验收报告、安装包摘要及清单。两个安装包均可直接从 GitHub 下载。
 
 2026-11-19用户确认：当前没有Apple开发者账号，先交付可校验开发版。`desktop-v0.3.0-311d30457ec8`已提供两平台安装包、包内报告、manifest及SHA-256清单；正式Developer ID签名和公证保留为后续事项，不影响本阶段开发版交付，但仍如实保留系统拦截边界。
 

@@ -11,7 +11,7 @@ ClipForge 通过 GitHub Releases 分发桌面安装包。剪辑、工程保存�
 
 [全部版本与验收报告](https://github.com/kyle061/ai-drama-editor/releases) · [SHA-256 校验清单](https://github.com/kyle061/ai-drama-editor/releases/latest/download/SHA256SUMS.txt) · [安装与分发说明](https://github.com/kyle061/ai-drama-editor/blob/main/docs/DESKTOP_DISTRIBUTION.md)
 
-当前为开发预览版：macOS已校验完整ad-hoc资源签名，但尚无Apple Developer ID和公证，Gatekeeper仍可能阻止启动；Windows尚未签名。旧macOS包的无效资源签名已修复，正式免拦截安装仍待完成，处理方式见安装说明。仓库为私有，需登录有仓库权限的 GitHub 账号下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
+当前为开发预览版：macOS已校验完整ad-hoc资源签名，但尚无Apple Developer ID和公证，Gatekeeper仍可能阻止启动；Windows尚未签名。旧macOS包的无效资源签名已修复，正式免拦截安装仍待完成，处理方式见安装说明。两个安装包均可直接从 GitHub 下载。安装后无需自行安装 Node.js、Go 或 Python；macOS 当前仅提供 Apple Silicon 包，Intel Mac 尚未提供。
 
 ## 在剪辑中使用 AI
 
