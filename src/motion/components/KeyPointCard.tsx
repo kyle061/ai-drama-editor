@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import { Sparkles, Zap, Layers, Cpu, CheckCircle2, Target } from "lucide-react";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
@@ -32,6 +33,7 @@ export function KeyPointCard({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.36, 0.25);
@@ -92,6 +94,7 @@ export function KeyPointCard({
           </div>
 
           <span
+            {...textTarget("index")}
             style={{
               fontFamily: '"SF Mono", ui-monospace, monospace',
               fontSize: 28 * scaleFactor,
@@ -106,6 +109,7 @@ export function KeyPointCard({
         </div>
 
         <h2
+          {...textTarget("title")}
           style={{
             margin: 0,
             color: palette.text,
@@ -122,6 +126,7 @@ export function KeyPointCard({
 
         {props.description && (
           <p
+            {...textTarget("description")}
             style={{
               margin: `${20 * scaleFactor}px 0 0`,
               color: palette.muted,

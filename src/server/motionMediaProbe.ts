@@ -4,10 +4,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
-import {
-  detectBeatsFromMonoPcm,
-  type BeatAnalysisResult,
-} from "../shared/beatDetector.js";
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -385,40 +381,4 @@ export async function scanMediaBlackAndSilence(
 
   const loudness = await measureAudioLoudness(filePath, options?.targetLufs ?? -16);
   return { blackIntervals, silenceIntervals, loudness };
-}
-
-export async function detectAudioBeatsFromFile(
-  filePath: string,
-): Promise<BeatAnalysisResult> {
-  const sampleRate = 11025;
-  const { stdout } = await execFileAsync(
-    resolveFfmpegPath(),
-    [
-      "-hide_banner",
-      "-loglevel",
-      "error",
-      "-i",
-      filePath,
-      "-vn",
-      "-ac",
-      "1",
-      "-ar",
-      String(sampleRate),
-      "-f",
-      "f32le",
-      "pipe:1",
-    ],
-    {
-      encoding: "buffer",
-      timeout: 25000,
-      maxBuffer: 32 * 1024 * 1024,
-    },
-  );
-  const buf = stdout as unknown as Buffer;
-  const sampleCount = Math.floor(buf.byteLength / 4);
-  const samples = new Float32Array(sampleCount);
-  for (let i = 0; i < sampleCount; i++) {
-    samples[i] = buf.readFloatLE(i * 4);
-  }
-  return detectBeatsFromMonoPcm(samples, sampleRate);
 }

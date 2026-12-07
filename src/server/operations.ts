@@ -8,6 +8,7 @@ import { Store } from "./store.js";
 import { AppError } from "../core/errors.js";
 import { nid } from "../core/ids.js";
 import { operationChanges, toEdl, type OperationPreview } from "../core/edl.js";
+import { cueStyleInput } from "../core/protocol.js";
 import type { Command, Project } from "../core/types.js";
 import { renderPreviewFrame } from "./previewFrame.js";
 import type { PreviewFrames } from "../core/edl.js";
@@ -89,6 +90,7 @@ const cmdSchema = z.discriminatedUnion("type", [
     cueId: text,
     text: text.optional(),
     manualProof: z.boolean().optional(),
+    style: cueStyleInput.optional(),
     offsetInClipMs: number.nonnegative().optional(),
     durationMs: number.positive().optional(),
   }),
@@ -137,6 +139,8 @@ async function applyAction(
   p: Project,
   action: string,
   body: any,
+  voiceCopyId?: string,
+  automaticArticle?: boolean,
 ) {
   switch (action) {
     case "fit-music": {
@@ -180,8 +184,8 @@ async function applyAction(
       const options = z
         .object({
           text: z.string().trim().min(1).max(120),
-          durationMs: number.int().min(1000).max(8000),
-          animation: z.literal("fade-in").optional(),
+          durationMs: number.int().min(100).max(8000),
+          animation: z.enum(["fade-in", "tech-line"]).optional(),
           cueId: z.string().min(1).max(200).optional(),
         })
         .strict()
@@ -224,12 +228,14 @@ async function applyAction(
                 })
                 .strict(),
             )
-            .min(1)
-            .max(20),
+            .max(20)
+            .optional(),
+          useImageOrder: z.boolean().optional(),
         })
         .strict()
+        .refine((value) => value.useImageOrder ? !value.shots?.length : !!value.shots?.length)
         .parse(body);
-      await engine.productionAssembly(p, b);
+      await engine.productionAssembly(p, b, voiceCopyId, automaticArticle);
       break;
     }
     case "production-captions": {
@@ -548,6 +554,7 @@ type Staged = {
   sceneSplitSourceHashes?: Record<string, string>;
   executionStarted?: boolean;
   assistantTaskId?: string;
+  verifyArticleAssembly?: () => Promise<unknown>;
   preview: OperationPreview;
   project: Project;
   files: string[];
@@ -580,6 +587,7 @@ export class OperationService {
     action: string,
     body: unknown,
     assistantRun?: AssistantRun,
+    automaticArticle?: boolean,
   ): Promise<OperationPreview> {
     if (!PREVIEW_ACTIONS.has(action))
       throw new AppError("operation", "不支持的编辑操作");
@@ -589,6 +597,8 @@ export class OperationService {
       body !== null &&
       "cueId" in body &&
       typeof body.cueId === "string";
+    const voiceCopyId =
+      action === "production-assembly" ? nid("article-voice-") : undefined;
     return this.prepareDraft(
       p,
       action,
@@ -599,8 +609,13 @@ export class OperationService {
           : labels[action],
       (engine, store, draft) => {
         engine.assistantRun = assistantRun;
-        return applyAction(engine, store, draft, action, body);
+        return applyAction(engine, store, draft, action, body, voiceCopyId, automaticArticle);
       },
+      voiceCopyId
+        ? [".wav", ".music.wav"].map((suffix) =>
+            path.join(p.directory, "imports", voiceCopyId + suffix),
+          )
+        : [],
     );
   }
   async imported(
@@ -799,6 +814,7 @@ export class OperationService {
         roughCutSourceHashes: engine.roughCutSourceHashes,
         sceneSplitSourceHashes: engine.sceneSplitSourceHashes,
         assistantTaskId,
+        verifyArticleAssembly: engine.verifyArticleAssembly,
         preview,
         project: draft,
         files,
@@ -830,7 +846,7 @@ export class OperationService {
       throw error;
     }
   }
-  async confirm(p: Project, id: string): Promise<Project> {
+  async confirm(p: Project, id: string, signal?: AbortSignal): Promise<Project> {
     // A retried confirmation never replays edits, even after application restart.
     if (p.history.some((h) => h.id === id)) return p;
     this.engine.assertIdle(p);
@@ -886,6 +902,8 @@ export class OperationService {
           if (!verification?.verified)
             throw new AppError("backend", "镜头分割需要确认源素材未修改");
         }
+        await staged.verifyArticleAssembly?.();
+        signal?.throwIfAborted();
         await this.store.save(next);
         this.store.projects.set(p.id, next);
         staged.frameAbort?.abort();

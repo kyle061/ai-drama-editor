@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -6,8 +6,8 @@ import {
   Sparkles,
   AlertTriangle,
   CheckCircle2,
+  Columns2,
   History,
-  RotateCcw,
   Wrench,
   Volume2,
 } from "lucide-react";
@@ -15,13 +15,20 @@ import {
   MIN_CLIP_DURATION_SEC,
   MotionClipSchema,
   SfxNameSchema,
+  type AspectFitMode,
+  type BeatGrid,
   type MotionClip,
   type MotionTimeline,
   type SfxName,
   type TimelineIssue,
 } from "./schema";
 import { buildLocalEditPrompt, copyText } from "./clipboard";
-import { DirectorAgentPanel } from "./panels/DirectorAgentPanel";
+import { MOTION_FONT_LABELS } from "./stylePreferences";
+import { captionSources } from "./captionGeneration";
+import { WordAnchorEditor } from "./panels/WordAnchorEditor";
+import { DirectorAgentPanel, type DirectorEditResult, type DirectorStartCommand } from "./panels/DirectorAgentPanel";
+import type { DiskProjectEntry } from "./panels/ProjectHome";
+import { MEDIA_LIBRARY_DRAG, type WorkspaceMediaAsset } from "./panels/MediaLibraryPanel";
 import { QcAuditPanel } from "./panels/QcAuditPanel";
 import type {
   MepAuditReceipt,
@@ -29,27 +36,84 @@ import type {
   MepPreviewResult,
 } from "../shared/mepProtocol";
 import type { TimelineQcReport } from "../shared/motionQc";
-
-export interface SnapshotEntry {
-  id: string;
-  createdAt: string;
-  reason: string;
-  clipCount: number;
-}
+import type { SnapshotEntry, TalkingHeadSummary, VersionTarget } from "./versions";
+import type { ProjectExportResult, ProjectInspection, RenderProgressPayload } from "./desktopBridge";
 
 type InspectorTab = "chat" | "props" | "validate" | "snapshots" | "json";
 
+function VisualSourceField({ label, src, assets, locked, onChange }: {
+  label: string;
+  src?: string;
+  assets: readonly WorkspaceMediaAsset[];
+  locked: boolean;
+  onChange: (asset: WorkspaceMediaAsset) => void;
+}) {
+  const current = assets.find((asset) => asset.src === src);
+  const assign = (id: string) => {
+    if (locked) return;
+    const chosen = assets.find((asset) => asset.id === id);
+    if (chosen && chosen.src !== src) onChange(chosen);
+  };
+  return (
+    <label className="motion-field pip-source-field"
+      onDragOver={(event) => {
+        if (locked || !event.dataTransfer.types.includes(MEDIA_LIBRARY_DRAG.media)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        const id = event.dataTransfer.getData(MEDIA_LIBRARY_DRAG.media);
+        if (locked || !id) return;
+        event.preventDefault();
+        assign(id);
+      }}>
+      <span>{label}</span>
+      {current?.kind === "image" &&
+        <img className="h-20 w-full rounded-md object-contain" src={current.src} alt="" draggable={false} />}
+      <select aria-label={label} disabled={locked || !assets.length} value={current?.id ?? ""}
+        onChange={(event) => assign(event.target.value)}>
+        <option value="" disabled>{src ? "当前素材未列出" : "从素材库拖入或选择"}</option>
+        {assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+      </select>
+    </label>
+  );
+}
+
 export const MotionInspector = React.memo(function MotionInspector({
   timeline,
+  projectId,
+  referenceProjects,
+  startupCommand,
+  onTakeStartupCommand,
   revision = 1,
   selectedClip,
+  mediaAssets,
+  selectedClipId,
+  selectedOverlayId,
+  overlayTextEditRequest,
+  motionTextEditRequest,
+  overlayProperties,
   issues,
   snapshots,
   qcReport,
   mepReceipts = [],
   onSelectClip,
   onSeek,
-  onApproveMepBatch,
+  onApplyMepBatch,
+  onMeasuredBeatGrid,
+  onInsertIntro,
+  onCreateTalkingHead,
+  onEditVideoClip,
+  onChangeMediaFit,
+  onReplaceImage,
+  onChangePhotoMotion,
+  onGenerateClipCaptions,
+  videoClipEdit,
+  canFreezeFrame = false,
+  onExportTalkingHead,
+  onPausePlayback,
+  onInspectProject,
+  renderProgress,
   onAutoFixQc,
   onRunDeepMediaQc,
   deepQcBusy = false,
@@ -57,38 +121,94 @@ export const MotionInspector = React.memo(function MotionInspector({
   onUndoSingleOp,
   onMarkIntentionalGap,
   onUpdateClip,
+  onRememberStyle,
   onAutoAlign,
   onCreateSnapshot,
-  onRestoreSnapshot,
+  onCompareSnapshot,
+  versionBusy,
+  versionError,
 }: {
   timeline: MotionTimeline;
+  projectId: string;
+  referenceProjects: readonly DiskProjectEntry[];
+  startupCommand?: DirectorStartCommand;
+  onTakeStartupCommand?: (request: DirectorStartCommand) => boolean;
   revision?: number;
   selectedClip?: MotionClip;
+  mediaAssets: readonly WorkspaceMediaAsset[];
+  selectedClipId?: string;
+  selectedOverlayId?: string;
+  overlayTextEditRequest?: { id: string };
+  motionTextEditRequest?: { id: string; field: string };
+  overlayProperties?: (onDirector: (text: string) => void) => React.ReactNode;
   issues: TimelineIssue[];
   snapshots: SnapshotEntry[];
   qcReport?: TimelineQcReport;
   mepReceipts?: MepAuditReceipt[];
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
-  onApproveMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult) => void;
+  onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  onMeasuredBeatGrid: (grid: BeatGrid, sourceTimeline: MotionTimeline) => void;
+  onInsertIntro?: (durationSec?: number) => Promise<number>;
+  onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
+  onEditVideoClip?: (clipId: string, rate?: number) => Promise<void>;
+  onChangeMediaFit: (clipId: string, fit?: AspectFitMode) => void;
+  onReplaceImage: (clipId: string, asset: WorkspaceMediaAsset) => void;
+  onChangePhotoMotion: (clipId: string, motion?: "gallery") => void;
+  onGenerateClipCaptions: (sourceId: string) => void;
+  videoClipEdit?: "freeze" | "speed" | null;
+  canFreezeFrame?: boolean;
+  onPausePlayback: () => void;
+  onExportTalkingHead?: (target?: VersionTarget) => Promise<ProjectExportResult>;
+  onInspectProject?: () => Promise<ProjectInspection>;
+  renderProgress?: RenderProgressPayload | null;
   onAutoFixQc?: (selectedFindingIds?: string[]) => void;
   onRunDeepMediaQc?: () => void;
   deepQcBusy?: boolean;
   onRollbackReceipt?: (receiptId: string) => void;
-  onUndoSingleOp?: (receiptId: string, opIndex: number) => void;
+  onUndoSingleOp?: (receiptId: string, opIndex: number, reportError?: (message: string) => void) => Promise<void>;
   onMarkIntentionalGap?: (gapId: string) => void;
   onUpdateClip: (updated: MotionClip, originalId?: string) => void;
+  onRememberStyle?: (clip: MotionClip) => void;
   onAutoAlign: () => void;
   onCreateSnapshot: (reason: string) => void;
-  onRestoreSnapshot: (id: string) => void;
+  onCompareSnapshot: (id: string, at?: number) => void;
+  versionBusy: boolean;
+  versionError: string;
 }) {
   const [tab, setTab] = useState<InspectorTab>(
-    onApproveMepBatch ? "chat" : "props",
+    onApplyMepBatch ? "chat" : "props",
   );
+  const inspectorRef = useRef<HTMLElement>(null);
+  const focusedTextRequest = useRef<typeof motionTextEditRequest>();
+  useLayoutEffect(() => {
+    if (!motionTextEditRequest || motionTextEditRequest === focusedTextRequest.current ||
+        motionTextEditRequest.id !== selectedClip?.id || timeline.lockedTracks?.motion) return;
+    if (tab !== "props") {
+      setTab("props");
+      return;
+    }
+    const field = CSS.escape(motionTextEditRequest.field);
+    const input = inspectorRef.current?.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      `[data-motion-text-input="${field}"]`,
+    );
+    if (!input) return;
+    focusedTextRequest.current = motionTextEditRequest;
+    input.focus({ preventScroll: true });
+    input.select();
+    input.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [motionTextEditRequest, selectedClip?.id, tab, timeline.lockedTracks?.motion]);
   const [jsonDraft, setJsonDraft] = useState("");
   const [jsonError, setJsonError] = useState("");
   const [copiedKey, setCopiedKey] = useState<string>("");
   const [keywordsDraft, setKeywordsDraft] = useState("");
+  const [versionName, setVersionName] = useState("");
+  const [directorPrefill, setDirectorPrefill] = useState<{ scope: "clip" | "whole"; text: string }>();
+  const selectedAudio = timeline.audioTracks.find(({ id }) => id === selectedClipId);
+  const selectedAudioId = selectedAudio?.id;
+  useEffect(() => {
+    if (selectedAudioId) setTab("props");
+  }, [selectedAudioId]);
   const copiedTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -112,6 +232,14 @@ export const MotionInspector = React.memo(function MotionInspector({
       setKeywordsDraft("");
     }
   }, [selectedClip]);
+
+  useEffect(() => {
+    if (selectedOverlayId || selectedClip?.component === "PipOverlay") setTab("props");
+  }, [selectedOverlayId, selectedClip?.component, selectedClip?.id, overlayTextEditRequest]);
+
+  useEffect(() => {
+    if (startupCommand) setTab("chat");
+  }, [startupCommand]);
 
   const handleCopy = async (key: string, value: string) => {
     const ok = await copyText(value);
@@ -157,16 +285,28 @@ export const MotionInspector = React.memo(function MotionInspector({
   };
 
   const errorCount = issues.filter((i) => i.severity === "error").length;
+  const selectedMedia = timeline.mediaTrack.find((item) => item.id === selectedClipId);
+  const selectedVideo = selectedMedia?.type === "video" ? selectedMedia : undefined;
+  const selectedCaptionSource = selectedVideo &&
+    !timeline.subtitleTrack.some((cue) => cue.start < selectedVideo.end && cue.end > selectedVideo.start) &&
+    captionSources(timeline).find(({ id }) => id === `media:${selectedVideo.id}`);
+  const prefillDirector = (scope: "clip" | "whole", text: string) => {
+    setDirectorPrefill({ scope, text });
+    setTab("chat");
+  };
 
   return (
-    <aside className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
+    <aside ref={inspectorRef} className="inspector-panel motion-inspector" aria-label="AI 助手与属性检查器">
       <div className="panel-tabs apple-right-tabs" role="tablist">
-        {onApproveMepBatch && (
+        {onApplyMepBatch && (
           <button
             type="button"
             role="tab"
             aria-selected={tab === "chat"}
-            onClick={() => setTab("chat")}
+            onClick={() => {
+              if (tab !== "chat") setDirectorPrefill(undefined);
+              setTab("chat");
+            }}
           >
             AI 助手
           </button>
@@ -206,18 +346,137 @@ export const MotionInspector = React.memo(function MotionInspector({
       </div>
 
       <div className="inspector-content motion-inspector-body">
-        {tab === "chat" && onApproveMepBatch && onSelectClip && onSeek && (
+        {tab === "chat" && onApplyMepBatch && onSelectClip && onSeek && (
           <DirectorAgentPanel
+            key={projectId}
+            projectId={projectId}
+            referenceProjects={referenceProjects}
+            startupCommand={startupCommand}
+            onTakeStartupCommand={onTakeStartupCommand}
             timeline={timeline}
+            mediaAssets={mediaAssets}
             revision={revision}
-            selectedClipId={selectedClip?.id || ""}
+            selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
+            prefill={directorPrefill}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
-            onApproveMepBatch={onApproveMepBatch}
+            onApplyMepBatch={onApplyMepBatch}
+            onMeasuredBeatGrid={onMeasuredBeatGrid}
+            receipts={mepReceipts}
+            onCompareSnapshot={onCompareSnapshot}
+            onUndoSingleOp={onUndoSingleOp}
+            versionBusy={versionBusy}
+            onInsertIntro={onInsertIntro}
+            onCreateTalkingHead={onCreateTalkingHead}
+            onExportTalkingHead={onExportTalkingHead}
+            onPausePlayback={onPausePlayback}
+            onInspectProject={onInspectProject}
+            renderProgress={renderProgress}
           />
         )}
         {tab === "props" &&
-          (!selectedClip ? (
+          (overlayProperties?.((text) => prefillDirector("clip", text)) ?? (selectedAudio ? (
+            <div className="motion-prop-groups">
+              <div className="inspector-file">
+                <div>
+                  <strong>{selectedAudio.label || "音频片段"}</strong>
+                  <span>{selectedAudio.start.toFixed(2)}–{selectedAudio.end.toFixed(2)} 秒</span>
+                </div>
+              </div>
+              <section className="property-group">
+                <span>音量 {Math.round(selectedAudio.volume * 100)}%</span>
+                {selectedAudio.role === "bgm" && onApplyMepBatch && (
+                  <>
+                    <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.audio}
+                      onClick={() => prefillDirector("whole", "降低对白期间的配乐")}>
+                      <Sparkles size={13} /> 避让人声
+                    </button>
+                    <button type="button" className="button subtle small" disabled={selectedAudio.muted || selectedAudio.volume <= 0}
+                      onClick={() => prefillDirector("whole", "按音乐节拍切画面")}>
+                      <Sparkles size={13} /> 按节拍切画面
+                    </button>
+                  </>
+                )}
+              </section>
+            </div>
+          ) : selectedMedia ? (
+            <div className="motion-prop-groups">
+              <div className="inspector-file">
+                <div>
+                  <strong>{selectedMedia.label || (selectedVideo ? "视频片段" : "图片片段")}</strong>
+                  <span>{selectedMedia.start.toFixed(2)}–{selectedMedia.end.toFixed(2)} 秒</span>
+                </div>
+              </div>
+              <section className="property-group">
+                {selectedMedia.type === "image" && (
+                  <>
+                    <VisualSourceField label="照片素材" src={selectedMedia.src}
+                      assets={mediaAssets.filter((asset) => !asset.missing && asset.kind === "image")}
+                      locked={timeline.lockedTracks?.media === true}
+                      onChange={(asset) => onReplaceImage(selectedMedia.id, asset)} />
+                    <label className="motion-field">
+                      <span>照片动效</span>
+                      <select aria-label="照片动效" disabled={timeline.lockedTracks?.media}
+                        value={selectedMedia.photoMotion ?? ""}
+                        onChange={(event) => onChangePhotoMotion(selectedMedia.id, event.target.value === "gallery" ? "gallery" : undefined)}>
+                        <option value="">静态</option>
+                        <option value="gallery">空间画廊</option>
+                      </select>
+                    </label>
+                  </>
+                )}
+                <label className="motion-field">
+                  <span>画布填充</span>
+                  <select aria-label="画布填充" value={selectedMedia.aspectFitMode ?? ""}
+                    disabled={Boolean(videoClipEdit) || timeline.lockedTracks?.media}
+                    onChange={(event) => onChangeMediaFit(selectedMedia.id, (event.target.value || undefined) as AspectFitMode | undefined)}>
+                    <option value="">跟随工程</option>
+                    <option value="cover">铺满画布</option>
+                    <option value="contain">完整显示</option>
+                    <option value="blur">模糊背景</option>
+                  </select>
+                </label>
+                {selectedVideo && onEditVideoClip && (
+                  <>
+                    <label className="motion-field">
+                      <span>片段变速</span>
+                      <select aria-label="片段变速" value="" disabled={Boolean(videoClipEdit) || timeline.lockedTracks?.media}
+                        title="按当前片段的速度调整，后续时间同步移动"
+                        onChange={(event) => {
+                          if (event.target.value) void onEditVideoClip(selectedVideo.id, Number(event.target.value));
+                        }}>
+                        <option value="">{videoClipEdit === "speed" ? "正在变速…" : "选择倍速"}</option>
+                        {[0.5, 0.75, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+                      </select>
+                    </label>
+                    <button type="button" className="button small" disabled={!canFreezeFrame || Boolean(videoClipEdit)}
+                      title="用播放头所在帧覆盖整个片段，原声作为独立音轨保留"
+                      onClick={() => void onEditVideoClip(selectedVideo.id)}>
+                      {videoClipEdit === "freeze" ? "正在定格…" : "定格当前帧"}
+                    </button>
+                  </>
+                )}
+                {selectedVideo && onApplyMepBatch && (
+                  <>
+                    <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.motion}
+                      onClick={() => prefillDirector("clip", "给选中片段加标题动画")}>
+                      <Sparkles size={13} /> 加标题动画
+                    </button>
+                    <button type="button" className="button subtle small"
+                      onClick={() => prefillDirector("clip", "查找选中片段内的停顿和口误")}>
+                      <Sparkles size={13} /> 找停顿和口误
+                    </button>
+                  </>
+                )}
+                {selectedCaptionSource && (
+                  <button type="button" className="button subtle small" disabled={timeline.lockedTracks?.subtitle}
+                    onClick={() => onGenerateClipCaptions(selectedCaptionSource.id)}>
+                    <Sparkles size={13} /> 生成字幕
+                  </button>
+                )}
+              </section>
+            </div>
+          ) : !selectedClip ? (
             <div className="inspector-empty">
               <Sparkles />
               <h3>选中时间线上的动效镜头</h3>
@@ -240,6 +499,39 @@ export const MotionInspector = React.memo(function MotionInspector({
                   </span>
                 </div>
               </div>
+
+              <section className="property-group">
+                <h3>动效样式</h3>
+                <div className="property-grid">
+                  <label>
+                    字体风格
+                    <select value={selectedClip.props.fontFamily ?? ""}
+                      disabled={timeline.lockedTracks?.motion}
+                      onChange={(event) => updateProps({ fontFamily: event.target.value || undefined })}>
+                      <option value="">模板默认</option>
+                      {Object.entries(MOTION_FONT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>
+                    动画倍速 <span>x</span>
+                    <input key={`${selectedClip.id}-${selectedClip.props.animationSpeed ?? 1}`} type="number"
+                      min={0.5} max={2.5} step={0.01} defaultValue={selectedClip.props.animationSpeed ?? 1}
+                      disabled={timeline.lockedTracks?.motion}
+                      onBlur={(event) => {
+                        const value = event.currentTarget.valueAsNumber;
+                        if (event.currentTarget.validity.valid && Number.isFinite(value)) {
+                          if (value !== (selectedClip.props.animationSpeed ?? 1)) updateProps({ animationSpeed: value });
+                        } else event.currentTarget.value = String(selectedClip.props.animationSpeed ?? 1);
+                      }}
+                    />
+                  </label>
+                </div>
+                {onRememberStyle && (
+                  <button type="button" className="button subtle small" onClick={() => onRememberStyle(selectedClip)}>
+                    记为工程偏好
+                  </button>
+                )}
+              </section>
 
               <section className="property-group">
                 <h3>镜头时间与标识</h3>
@@ -297,6 +589,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>主标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "标题" })
@@ -315,6 +609,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>副标题</span>
                       <input
+                        data-motion-text-input="subtitle"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.subtitle}
                         onChange={(e) =>
                           updateProps({ subtitle: e.target.value })
@@ -335,12 +631,14 @@ export const MotionInspector = React.memo(function MotionInspector({
                         />
                       </label>
                       <label>
-                        强调色
+                        {selectedClip.props.techLines ? "光点颜色" : "强调色"}
                         <input
                           type="color"
-                          value={selectedClip.props.highlightColor}
+                          value={selectedClip.props.techLines ? selectedClip.props.accentColor : selectedClip.props.highlightColor}
                           onChange={(e) =>
-                            updateProps({ highlightColor: e.target.value })
+                            updateProps(selectedClip.props.techLines
+                              ? { accentColor: e.target.value }
+                              : { highlightColor: e.target.value })
                           }
                         />
                       </label>
@@ -354,6 +652,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <label>
                         序号
                         <input
+                          data-motion-text-input="index"
+                          disabled={timeline.lockedTracks?.motion}
                           value={selectedClip.props.index}
                           onChange={(e) =>
                             updateProps({ index: e.target.value })
@@ -374,6 +674,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>卡片主标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "要点" })
@@ -384,6 +686,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <span>说明文案</span>
                       <textarea
                         rows={3}
+                        data-motion-text-input="description"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.description}
                         onChange={(e) =>
                           updateProps({ description: e.target.value })
@@ -398,6 +702,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>数据标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({ headline: e.target.value || "数据" })
@@ -407,6 +713,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>副说明</span>
                       <input
+                        data-motion-text-input="caption"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.caption}
                         onChange={(e) =>
                           updateProps({ caption: e.target.value })
@@ -418,6 +726,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                         <label className="motion-field">
                           <span>指标 {idx + 1} 名称</span>
                           <input
+                            data-motion-text-input={`metric-label-${idx}`}
+                            disabled={timeline.lockedTracks?.motion}
                             value={m.label}
                             onChange={(e) => {
                               const metrics = selectedClip.props.metrics.map(
@@ -477,6 +787,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>对比标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({ headline: e.target.value })
@@ -498,6 +810,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>左侧 / 上方标题</span>
                       <input
+                        data-motion-text-input="before-title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.before.title}
                         onChange={(e) =>
                           updateProps({
@@ -512,6 +826,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>右侧 / 下方标题</span>
                       <input
+                        data-motion-text-input="after-title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.after.title}
                         onChange={(e) =>
                           updateProps({
@@ -532,6 +848,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <span>金句文本</span>
                       <textarea
                         rows={3}
+                        data-motion-text-input="quote"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.quote}
                         onChange={(e) =>
                           updateProps({ quote: e.target.value || "金句" })
@@ -557,20 +875,33 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>说话人 / 署名</span>
                       <input
+                        data-motion-text-input="speaker"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.speaker}
                         onChange={(e) =>
                           updateProps({ speaker: e.target.value })
                         }
                       />
                     </label>
+                    <label className="template-bgm-toggle">
+                      <input type="checkbox" checked={selectedClip.props.holdUntilEnd ?? false} disabled={timeline.lockedTracks?.motion}
+                        onChange={(event) => updateProps({ holdUntilEnd: event.target.checked })} />
+                      <span>文字保留到镜头结束</span>
+                    </label>
                   </>
                 )}
 
                 {selectedClip.component === "PipOverlay" && (
                   <>
+                    <VisualSourceField label="画中画素材" src={selectedClip.props.mediaSrc}
+                      assets={mediaAssets.filter((asset) => !asset.missing && (asset.kind === "image" || asset.kind === "video"))}
+                      locked={timeline.lockedTracks?.motion === true}
+                      onChange={(asset) => updateProps({ mediaSrc: asset.src, mediaType: asset.kind, mediaInSec: undefined })} />
                     <label className="motion-field">
                       <span>画中画标题</span>
                       <input
+                        data-motion-text-input="title"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.title}
                         onChange={(e) =>
                           updateProps({ title: e.target.value || "演示" })
@@ -580,6 +911,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>说明文案</span>
                       <input
+                        data-motion-text-input="caption"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.caption}
                         onChange={(e) =>
                           updateProps({ caption: e.target.value })
@@ -615,6 +948,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>流程标题</span>
                       <input
+                        data-motion-text-input="headline"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.headline}
                         onChange={(e) =>
                           updateProps({
@@ -638,6 +973,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                     <label className="motion-field">
                       <span>顶部角标</span>
                       <input
+                        data-motion-text-input="badge"
+                        disabled={timeline.lockedTracks?.motion}
                         value={selectedClip.props.badge}
                         onChange={(e) =>
                           updateProps({ badge: e.target.value.slice(0, 24) })
@@ -662,20 +999,6 @@ export const MotionInspector = React.memo(function MotionInspector({
                           <option value="bezier">柔光曲线 (bezier)</option>
                         </select>
                       </label>
-                      <label>
-                        字体风格
-                        <select
-                          value={selectedClip.props.fontFamily || "sf-pro"}
-                          onChange={(e) =>
-                            updateProps({ fontFamily: e.target.value })
-                          }
-                        >
-                          <option value="sf-pro">SF Pro 现代无衬线</option>
-                          <option value="pingfang">苹方中文</option>
-                          <option value="serif">思源宋体</option>
-                          <option value="mono">SF Mono 极客等宽</option>
-                        </select>
-                      </label>
                     </div>
                     <div className="property-grid">
                       <label>
@@ -691,24 +1014,6 @@ export const MotionInspector = React.memo(function MotionInspector({
                             if (Number.isFinite(v)) {
                               updateProps({
                                 strokeWidth: Math.max(1.5, Math.min(6, v)),
-                              });
-                            }
-                          }}
-                        />
-                      </label>
-                      <label>
-                        动画倍速 <span>x</span>
-                        <input
-                          type="number"
-                          min={0.5}
-                          max={2.5}
-                          step={0.1}
-                          value={selectedClip.props.animationSpeed ?? 1}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (Number.isFinite(v)) {
-                              updateProps({
-                                animationSpeed: Math.max(0.5, Math.min(2.5, v)),
                               });
                             }
                           }}
@@ -773,6 +1078,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                       <div key={node.id} className="motion-field">
                         <span>节点 {node.step} 标题与说明</span>
                         <input
+                          data-motion-text-input={`node-title-${node.id}`}
+                          disabled={timeline.lockedTracks?.motion}
                           value={node.title}
                           onChange={(e) => {
                             const nextNodes = selectedClip.props.nodes.map(
@@ -788,6 +1095,8 @@ export const MotionInspector = React.memo(function MotionInspector({
                           }}
                         />
                         <input
+                          data-motion-text-input={`node-subtitle-${node.id}`}
+                          disabled={timeline.lockedTracks?.motion}
                           value={node.subtitle}
                           placeholder="节点说明"
                           onChange={(e) => {
@@ -868,53 +1177,15 @@ export const MotionInspector = React.memo(function MotionInspector({
                 </div>
               </section>
 
-              <section className="property-group">
-                <h3>口播词锚点绑定 (F09)</h3>
-                <div className="property-grid">
-                  <label>
-                    绑定词 / 短语
-                    <input
-                      value={selectedClip.wordAnchor?.phrase || ""}
-                      placeholder="例如：破万"
-                      onChange={(e) => {
-                        const phrase = e.target.value;
-                        onUpdateClip({
-                          ...selectedClip,
-                          wordAnchor: phrase.trim()
-                            ? {
-                                phrase: phrase.slice(0, 40),
-                                offsetSec: selectedClip.wordAnchor?.offsetSec ?? 0,
-                              }
-                            : undefined,
-                        });
-                      }}
-                    />
-                  </label>
-                  <label>
-                    偏移 <span>秒</span>
-                    <input
-                      type="number"
-                      step={0.1}
-                      value={selectedClip.wordAnchor?.offsetSec ?? 0}
-                      disabled={!selectedClip.wordAnchor}
-                      onChange={(e) => {
-                        if (!selectedClip.wordAnchor) return;
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        onUpdateClip({
-                          ...selectedClip,
-                          wordAnchor: {
-                            ...selectedClip.wordAnchor,
-                            offsetSec: Math.max(-5, Math.min(5, v)),
-                          },
-                        });
-                      }}
-                    />
-                  </label>
-                </div>
-              </section>
+              <WordAnchorEditor
+                key={JSON.stringify([selectedClip.id, selectedClip.wordAnchor])}
+                clip={selectedClip}
+                captions={timeline.subtitleTrack}
+                locked={timeline.lockedTracks?.motion === true}
+                onUpdate={onUpdateClip}
+              />
             </div>
-          ))}
+          )))}
 
         {tab === "json" && (
           <div className="motion-json-tab">
@@ -1073,38 +1344,54 @@ export const MotionInspector = React.memo(function MotionInspector({
 
         {tab === "snapshots" && (
           <div className="motion-snapshots-tab">
-            <div className="motion-snapshot-actions">
+            <form
+              className="motion-snapshot-actions grid gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                onCreateSnapshot(versionName.trim() || "手动保存版本");
+              }}
+            >
+              <input
+                aria-label="版本名称"
+                placeholder="版本名称"
+                maxLength={100}
+                value={versionName}
+                onChange={(event) => setVersionName(event.target.value)}
+              />
               <button
-                type="button"
+                type="submit"
                 className="button primary full"
-                onClick={() => onCreateSnapshot("手动创建工程快照")}
+                disabled={versionBusy}
               >
                 <History size={14} />
-                立即保存工程快照
+                保存当前版本
               </button>
-            </div>
+            </form>
+            {versionError && <p className="warning" role="alert">{versionError}</p>}
             {snapshots.length === 0 ? (
-              <p className="hint">
-                每次修改或自动分镜都会生成快照，点击即可无损回滚到任意版本。
-              </p>
+              <p className="hint">当前工程还没有保存的版本。</p>
             ) : (
               <ul className="motion-snapshot-list">
                 {snapshots.map((snap) => (
                   <li key={snap.id}>
-                    <div>
-                      <strong>{snap.reason}</strong>
+                    <div className="min-w-0">
+                      <strong className="block truncate" title={snap.reason}>{snap.reason}</strong>
                       <span>
-                        {new Date(snap.createdAt).toLocaleTimeString("zh-CN")} ·{" "}
-                        {snap.clipCount} 个镜头
+                        <time dateTime={snap.createdAt}>
+                          {new Date(snap.createdAt).toLocaleString("zh-CN")}
+                        </time>
+                        {!snap.projectId && " · 工作区旧版本"}
                       </span>
                     </div>
                     <button
                       type="button"
-                      className="button"
-                      onClick={() => onRestoreSnapshot(snap.id)}
+                      className="button shrink-0"
+                      aria-label={`对照 ${snap.reason}`}
+                      disabled={versionBusy}
+                      onClick={() => onCompareSnapshot(snap.id)}
                     >
-                      <RotateCcw size={13} />
-                      回滚
+                      <Columns2 size={14} />
+                      对照
                     </button>
                   </li>
                 ))}

@@ -7,11 +7,18 @@ import (
 	"strings"
 )
 
+type TranscriptWord struct {
+	StartMS float64 `json:"startMs"`
+	EndMS   float64 `json:"endMs"`
+	Text    string  `json:"text"`
+}
+
 type TranscriptSegment struct {
-	StartMS  float64 `json:"startMs"`
-	EndMS    float64 `json:"endMs"`
-	Text     string  `json:"text"`
-	Language string  `json:"language"`
+	StartMS  float64          `json:"startMs"`
+	EndMS    float64          `json:"endMs"`
+	Text     string           `json:"text"`
+	Language string           `json:"language"`
+	Words    []TranscriptWord `json:"words,omitempty"`
 }
 
 // TranscriptCommands maps real source timestamps through the current trimmed,

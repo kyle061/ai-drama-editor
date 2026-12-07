@@ -25,6 +25,7 @@ import type {
   WorkflowState,
   PublishCopy,
   AssemblyInput,
+  ArticleExportSource,
 } from "../core/workflow";
 import {
   PublicationReview,
@@ -62,26 +63,46 @@ function StateIcon({ state }: { state: WorkflowState }) {
 
 export function ProductionPage({
   project,
+  knowledgeMode = false,
   onImportVoice,
   onImportImage,
   onImportCaptions,
   onAssemble,
+  onExportArticle,
+  onCancelExport,
   onConfigureAI,
+  onSeek,
 }: {
   project: Project | null;
+  knowledgeMode?: boolean;
   onImportVoice: (audio: Blob, name: string) => Promise<void>;
   onImportImage: (image: Blob, name: string) => Promise<void>;
   onImportCaptions: (taskId: string, nodeId: string) => Promise<void>;
-  onAssemble: (input: AssemblyInput) => Promise<void>;
+  onAssemble: (input: AssemblyInput, deliver?: boolean) => Promise<boolean>;
+  onExportArticle: (source: ArticleExportSource) => Promise<void>;
+  onCancelExport: () => void;
   onConfigureAI: (providerId?: string) => void;
+  onSeek?: (atMs: number) => void;
 }) {
   const draftKey = project?.id || "unassigned";
   const draft = useEditorState(
     (s) => s.productionDrafts[draftKey] || emptyProductionDraft,
   );
   const setDraft = useEditorState((s) => s.setProductionDraft);
-  const { article, goal, mode, provider, seconds, voice, speed, templateKey } =
-    draft;
+  const {
+    article,
+    goal,
+    mode,
+    provider,
+    seconds,
+    voice,
+    speed,
+    templateKey,
+    voiceProvider,
+    asrProvider,
+    productionLanguage,
+    openingEffect,
+  } = draft;
   const setArticle = (article: string) => setDraft(draftKey, { article });
   const setGoal = (goal: string) => setDraft(draftKey, { goal });
   const setMode = (mode: string) => setDraft(draftKey, { mode });
@@ -116,24 +137,60 @@ export function ProductionPage({
     ["running", "queued", "waiting_approval", "paused"].includes(item.state),
   );
   const activeTaskId = activeTask?.id;
-  const activeView = view ?? (activeTask ? "tasks" : "setup");
+  const currentArticle = project && data?.currentArticle?.projectRevision === project.mutationGeneration
+    ? data.currentArticle
+    : undefined;
+  const currentTask = data?.tasks.find((item) => item.id === currentArticle?.taskId);
+  const recoveredTaskId = currentArticle && project?.history.at(-1)?.id !== currentArticle.operationId
+    ? currentTask?.id
+    : undefined;
+  const activeView = view ?? (activeTask || (knowledgeMode && currentTask) ? "tasks" : "setup");
   useEffect(() => {
     if (view !== null || !activeTaskId) return;
     setView("tasks");
     setSelected(activeTaskId);
   }, [activeTaskId, view]);
-  // Timestamped captions must originate from a reviewed, imported voice task.
+  useEffect(() => {
+    if (recoveredTaskId && activeView === "tasks" && !activeTaskId) {
+      setSelected(recoveredTaskId);
+    }
+  }, [recoveredTaskId, project?.mutationGeneration, activeView, activeTaskId]);
   const creatableTemplates = data?.templates.filter(
-    (d) => !d.nodes.some((n) => n.toolId === "transcribe_audio"),
+    (d) =>
+      d.id === "article-production" ||
+      !d.nodes.some((n) => n.toolId === "transcribe_audio"),
   );
+  const preferredTemplate = templateKey || (knowledgeMode ? "article-production:2" : "");
   const template =
-    creatableTemplates?.find((d) => d.id + ":" + d.version === templateKey) ||
+    creatableTemplates?.find((d) => d.id + ":" + d.version === preferredTemplate) ||
     creatableTemplates?.find((d) => d.id === "project-readiness") ||
     creatableTemplates?.[0];
   const task =
-    data?.tasks.find((t) => t.id === selected) || activeTask || data?.tasks[0];
+    data?.tasks.find((t) => t.id === selected) || activeTask || currentTask || data?.tasks[0];
   const [retryProvider, setRetryProvider] = useState("");
   useEffect(() => setRetryProvider(""), [task?.id]);
+  const articleTask = task?.input.agent?.articleProduction;
+  const articleExport = articleTask
+    ? project?.jobs
+        .slice()
+        .reverse()
+        .find((job) => job.articleExport?.taskId === task?.id)
+    : undefined;
+  const articleFlow = template?.id === "article-production";
+  const autoDeliver = articleFlow && template.version >= 2;
+  const matchImages = articleFlow && template.version === 3;
+  const useSourceNarration = articleFlow && (draft.sourceNarration ?? knowledgeMode);
+  const useBackgroundMusic = autoDeliver && (draft.backgroundMusic ?? knowledgeMode);
+  const imagesReady = project?.assets.some(
+    (asset) => asset.kind === "image" && asset.status === "ready",
+  );
+  const articleIsRunning =
+    task?.state === "running" || task?.state === "queued";
+  const retryTool = task?.workflow.nodes.find(
+    (node, index) =>
+      node.kind === "tool" &&
+      (task.steps[index].requiresRetry || task.steps[index].state === "failed"),
+  )?.toolId;
   const transcribesVoice = !!task?.input.agent?.voiceSource;
   const retryProviders =
     bootstrap.data?.settings.providers.filter((p) => {
@@ -142,12 +199,18 @@ export function ProductionPage({
         bootstrap.data.settings.dataScope,
         p.id,
       );
-      if (transcribesVoice)
+      if (transcribesVoice || (articleTask && retryTool === "transcribe_audio"))
         return (
           grants.audio && ["openai", "compatible", "local"].includes(p.kind)
         );
       if (!grants.text) return false;
-      if (task?.workflow.nodes.some((n) => n.toolId === "generate_voice"))
+      if (retryTool === "match_article_images")
+        return grants.frames && p.kind !== "video" && p.kind !== "deepseek";
+      if (
+        articleTask
+          ? retryTool === "generate_voice"
+          : task?.workflow.nodes.some((n) => n.toolId === "generate_voice")
+      )
         return p.supportsSpeech;
       if (task?.workflow.nodes.some((n) => n.toolId === "generate_image"))
         return p.supportsImageGeneration;
@@ -160,9 +223,9 @@ export function ProductionPage({
   const publicationTask = !!task?.workflow.nodes.some(
     (n) => n.toolId === "generate_publish_copy",
   );
-  const usesVoice = !!template?.nodes.some(
-    (n) => n.toolId === "generate_voice",
-  );
+  const usesVoice =
+    !articleFlow &&
+    !!template?.nodes.some((n) => n.toolId === "generate_voice");
   const usesImage = !!template?.nodes.some(
     (n) => n.toolId === "generate_image",
   );
@@ -195,8 +258,35 @@ export function ProductionPage({
       (providerConfig.supportsImageGeneration &&
         ["openai", "compatible", "local"].includes(providerConfig.kind)))
   );
+  const visualReady =
+    !matchImages ||
+    !!(
+      bootstrap.data &&
+      providerConfig &&
+      providerConfig.kind !== "deepseek" &&
+      providerConfig.kind !== "video" &&
+      providerPermissions(bootstrap.data.settings.dataScope, selectedProvider)
+        .frames
+    );
+  const speechProviders = (bootstrap.data?.settings.providers || []).filter(
+    (p) =>
+      p.enabled &&
+      p.model &&
+      ["openai", "compatible", "local"].includes(p.kind),
+  );
+  const canSend = (id: string, category: "text" | "audio") => {
+    const config = speechProviders.find((p) => p.id === id);
+    const settings = bootstrap.data;
+    return !!(
+      config &&
+      settings &&
+      (settings.hasKeys[id] ||
+        /^http:\/\/(127\.0\.0\.1|localhost)(:|\/)/.test(config.baseUrl)) &&
+      providerPermissions(settings.settings.dataScope, id)[category]
+    );
+  };
   const requiresRetry = task?.steps.some((s) => s.requiresRetry);
-  const startIssue = query.isPending
+  const baselineIssue = query.isPending
     ? "正在读取可用流程，请稍候。"
     : !project
       ? "请先在上方选择或新建工程，保存本次任务。"
@@ -215,6 +305,24 @@ export function ProductionPage({
               : usesVoice && !voice.trim()
                 ? "请填写语音服务实际支持的音色 ID。"
                 : "";
+  const selectedASR =
+    asrProvider || bootstrap.data?.settings.assignments.transcribe || "";
+  const startIssue =
+    baselineIssue ||
+    (autoDeliver && !imagesReady ? "请先导入用于成片的 PNG/JPEG 图片。" : "") ||
+    (!visualReady
+      ? "请在 AI 设置中选择支持图片输入的模型，并开启画面发送授权。"
+      : "") ||
+    (articleFlow
+      ? !canSend(voiceProvider, "text") ||
+        !speechProviders.find((p) => p.id === voiceProvider)?.supportsSpeech
+        ? "请选择已开启语音合成与文字发送授权的配音服务。"
+        : !canSend(selectedASR, "audio")
+          ? "请选择已开启音频发送授权、支持时间戳的转写服务。"
+          : !voice.trim()
+            ? "请填写配音服务支持的音色 ID。"
+            : ""
+      : "");
   const perform = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -243,21 +351,37 @@ export function ProductionPage({
           ...(usesModels
             ? {
                 article,
-                goal: usesVoice ? "将正文合成配音并试听审核" : goal,
-                mode: usesVoice || usesImage ? "copilot" : mode,
+                goal: usesVoice ? "将正文合成为配音" : goal,
+                mode: articleFlow || usesVoice || usesImage ? "auto" : mode,
                 providerId: selectedProvider,
                 targetSeconds: usesVoice || usesImage ? 10 : seconds,
-                ...(usesVoice ? { voice, speed } : {}),
+                ...(usesVoice || articleFlow ? { voice, speed } : {}),
+                ...(articleFlow
+                  ? {
+                      voiceProviderId: voiceProvider,
+                      asrProviderId: selectedASR,
+                      language: productionLanguage.trim().toLowerCase(),
+                      ...(useSourceNarration ? { sourceNarration: true } : {}),
+                      ...(useBackgroundMusic ? { backgroundMusic: true } : {}),
+                      ...(autoDeliver && openingEffect === "tech-line"
+                        ? { techTitle: true }
+                        : {}),
+                      ...(autoDeliver && openingEffect === "tech-flow"
+                        ? { techFlow: true }
+                        : {}),
+                    }
+                  : {}),
               }
             : {}),
         },
       );
       setSelected(saved.id);
       setView("tasks");
-      await api("/production/tasks/" + saved.id + "/control", {
-        action: "start",
-        revision: saved.revision,
-      });
+      if (saved.state === "pending")
+        await api("/production/tasks/" + saved.id + "/control", {
+          action: "start",
+          revision: saved.revision,
+        });
     });
   const control = (
     action: string,
@@ -363,7 +487,10 @@ export function ProductionPage({
         </button>
       </div>
       {(error || query.error) && (
-        <div role="alert" className="production-alert mb-4">
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-red-400/30 bg-red-400/5 p-4 text-sm text-red-200"
+        >
           {error ||
             (query.error instanceof Error
               ? query.error.message
@@ -378,34 +505,44 @@ export function ProductionPage({
         <div className="production-setup-intro">
           <div>
             <h2 className="mb-1 text-base font-semibold">
-              {usesImage
-                ? "生成图像素材"
-                : usesVoice
-                  ? "文字配音"
-                  : usesPublication
-                    ? "制作发布文案"
-                    : usesModels
-                      ? "文章策划"
-                      : checksExport
-                        ? "成片检查"
-                        : checksScenes
-                          ? "检测场景切换"
-                          : "工程检查"}
+              {useSourceNarration
+                ? "知识讲解 · 按原稿配音"
+                : articleFlow
+                ? template.name
+                : usesImage
+                  ? "生成图像素材"
+                  : usesVoice
+                    ? "文字配音"
+                    : usesPublication
+                      ? "制作发布文案"
+                      : usesModels
+                        ? "文章策划"
+                        : checksExport
+                          ? "成片检查"
+                          : checksScenes
+                            ? "检测场景切换"
+                            : "工程检查"}
             </h2>
             <p className="text-sm text-[var(--muted)]">
-              {usesImage
-                ? "描述 → 可用模型核对 → 生成PNG → 解码校验 → 人工审核 → 预览加入视频轨"
-                : usesVoice
-                  ? "正文 → 语音合成 → 完整解码 → 试听审核 → 预览加入音频轨"
-                  : usesPublication
-                    ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
-                    : usesModels
-                      ? "文章 → 视频脚本 → 分镜 → 人工审核 → 保存策划报告"
-                      : checksExport
-                        ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
-                        : checksScenes
-                          ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
-                          : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
+              {articleFlow
+                ? matchImages
+                  ? "脚本 → 分镜 → AI 选图 → 配音与字幕 → MP4 与检查报告"
+                  : autoDeliver
+                    ? "脚本 → 分镜 → 配音与字幕 → 可编辑时间线 → MP4 与检查报告"
+                    : "脚本 → 分镜 → 配音 → 时间戳字幕"
+                : usesImage
+                  ? "描述 → 可用模型核对 → 生成 PNG → 解码校验 → 保存素材"
+                  : usesVoice
+                    ? "正文 → 语音合成 → 完整解码 → 保存可试听配音"
+                    : usesPublication
+                      ? "脚本或内容说明 → 标题与简介 → 标签与封面文字 → 校对 → 下载"
+                      : usesModels
+                        ? "文章 → 视频脚本 → 分镜 → 保存策划报告"
+                        : checksExport
+                          ? "读取最近成片 → 画面与音频实测 → 人工复核 → 保存报告"
+                          : checksScenes
+                            ? "读取源视频 → 逐帧检测 → 复核源时间 → 保存报告"
+                            : "读取工程 → 并行检查 EDL 与素材 → 人工审核 → 保存报告"}
             </p>
           </div>
           <span className="production-tag">
@@ -416,259 +553,382 @@ export function ProductionPage({
                 : "本地执行 · 不调用模型 · 费用 ¥0"}
           </span>
         </div>
-        <div className="production-setup-body">
-          <div className="production-setup-inputs">
-            <label className="grid gap-2 text-xs text-[var(--muted)]">
-              工作流模板
-              <select
-                aria-label="工作流模板"
-                value={template ? template.id + ":" + template.version : ""}
-                disabled={busy || !data}
-                onChange={(e) => setTemplateKey(e.target.value)}
-              >
-                {creatableTemplates?.map((d) => (
-                  <option
-                    key={d.id + ":" + d.version}
-                    value={d.id + ":" + d.version}
-                  >
-                    {d.name} · v{d.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          {usesModels && (
-            <div className="production-model-fields">
-              <label className="grid gap-2 text-sm">
-                {usesImage
-                  ? "图像描述"
-                  : usesVoice
-                    ? "配音正文"
-                    : usesPublication
-                      ? "视频脚本或内容说明"
-                      : "文章内容"}
-                <textarea
-                  className="min-h-40 w-full"
-                  maxLength={usesImage ? 5900 : usesVoice ? 3000 : 50000}
-                  value={article}
-                  onChange={(e) => setArticle(e.target.value)}
-                  placeholder={
-                    usesImage
-                      ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
-                      : usesVoice
-                        ? "输入要朗读的正文，最多3000字。已审核脚本也可在其结果节点直接创建配音任务。"
-                        : usesPublication
-                          ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
+        <div className="production-setup-inputs">
+          <label className="grid gap-2 text-xs text-[var(--muted)]">
+            工作流模板
+            <select
+              aria-label="工作流模板"
+              value={template ? template.id + ":" + template.version : ""}
+              disabled={busy || !data}
+              onChange={(e) => setTemplateKey(e.target.value)}
+            >
+              {creatableTemplates?.map((d) => (
+                <option
+                  key={d.id + ":" + d.version}
+                  value={d.id + ":" + d.version}
+                >
+                  {d.name} · v{d.version}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {usesModels && (
+          <div className="mt-5 grid gap-4 border-t border-[var(--line)] pt-5">
+            {articleFlow && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={useSourceNarration} disabled={busy}
+                  onChange={(e) => setDraft(draftKey, { sourceNarration: e.target.checked })} />
+                按原稿配音
+              </label>
+            )}
+            {autoDeliver && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={useBackgroundMusic} disabled={busy}
+                  onChange={(e) => setDraft(draftKey, { backgroundMusic: e.target.checked })} />
+                添加背景音乐
+              </label>
+            )}
+            <label className="grid gap-2 text-sm">
+              {useSourceNarration ? "讲解原稿" : usesImage
+                ? "图像描述"
+                : usesVoice
+                  ? "配音正文"
+                  : usesPublication
+                    ? "视频脚本或内容说明"
+                    : "文章内容"}
+              <textarea
+                className="min-h-40 w-full"
+                maxLength={usesImage ? 5900 : usesVoice || useSourceNarration ? 3000 : 50000}
+                value={article}
+                onChange={(e) => setArticle(e.target.value)}
+                placeholder={
+                  useSourceNarration ? "每行一段讲解，配音使用原文。" :
+                  usesImage
+                    ? "描述画面主体、场景、构图和风格。不会发送工程视频、音频或其他文件。"
+                    : usesVoice
+                      ? "输入要朗读的正文，最多3000字。已审核脚本也可在其结果节点直接创建配音任务。"
+                      : usesPublication
+                        ? "粘贴最终脚本或准确的内容说明。模型仅使用这些文字；不会读取或观看工程视频。"
+                        : articleFlow
+                          ? "粘贴文章，或填写视频主题和已有事实。"
                           : "粘贴需要改编的文章。模型只会使用此内容和你的制作要求。"
-                  }
+                }
+                disabled={busy}
+              />
+            </label>
+            {!usesVoice && (
+              <label className="grid gap-2 text-sm">
+                {usesPublication
+                  ? "发布要求（受众、平台、语气等）"
+                  : "制作要求"}
+                <input
+                  value={goal}
+                  maxLength={2000}
+                  onChange={(e) => setGoal(e.target.value)}
                   disabled={busy}
                 />
               </label>
-              {!usesVoice && (
-                <label className="grid gap-2 text-sm">
-                  {usesPublication
-                    ? "发布要求（受众、平台、语气等）"
-                    : "制作要求"}
+            )}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <label className="grid gap-2 text-xs">
+                模型服务
+                <select
+                  aria-label="生产模型服务"
+                  value={selectedProvider}
+                  onChange={(e) => setProvider(e.target.value)}
+                  disabled={busy}
+                >
+                  {bootstrap.data?.settings.providers
+                    .filter(
+                      (p) =>
+                        p.kind !== "video" &&
+                        (!(usesVoice || usesImage) ||
+                          ["openai", "compatible", "local"].includes(p.kind)),
+                    )
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ·{" "}
+                        {usesImage
+                          ? p.imageModel || "自动核对GPT图像模型"
+                          : p.model || "未选择模型"}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              {usesImage ? (
+                <p className="text-xs text-[var(--muted)]">
+                  Auto · 校验后保存图像
+                </p>
+              ) : usesVoice ? (
+                <label className="grid gap-2 text-xs">
+                  音色ID
                   <input
-                    value={goal}
-                    maxLength={2000}
-                    onChange={(e) => setGoal(e.target.value)}
+                    aria-label="配音音色ID"
+                    value={voice}
+                    maxLength={100}
+                    onChange={(e) => setVoice(e.target.value)}
+                    placeholder="填写服务方提供的音色ID"
                     disabled={busy}
                   />
                 </label>
-              )}
-              <div className="production-model-options">
+              ) : articleFlow ? (
+                <p className="text-xs text-[var(--muted)]">
+                  自动执行 · 逐步保存结果
+                </p>
+              ) : (
                 <label className="grid gap-2 text-xs">
-                  模型服务
+                  执行模式
                   <select
-                    aria-label="生产模型服务"
-                    value={selectedProvider}
-                    onChange={(e) => setProvider(e.target.value)}
+                    aria-label="执行模式"
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value)}
                     disabled={busy}
                   >
-                    {bootstrap.data?.settings.providers
-                      .filter(
-                        (p) =>
-                          p.kind !== "video" &&
-                          (!(usesVoice || usesImage) ||
-                            ["openai", "compatible", "local"].includes(p.kind)),
-                      )
+                    <option value="assistant">Assistant · 只生成方案</option>
+                    <option value="copilot">Copilot · 关键步骤审核</option>
+                    <option value="auto">Auto · 授权内连续执行</option>
+                  </select>
+                </label>
+              )}
+              {usesImage ? (
+                <p className="text-xs text-[var(--muted)]">
+                  输出：1024 × 1024 PNG · 每次1张
+                </p>
+              ) : usesVoice ? (
+                <label className="grid gap-2 text-xs">
+                  语速
+                  <input
+                    aria-label="配音语速"
+                    type="number"
+                    min={0.25}
+                    max={4}
+                    step={0.05}
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    disabled={busy}
+                  />
+                </label>
+              ) : (
+                !usesPublication && (
+                  <label className="grid gap-2 text-xs">
+                    目标时长（秒）
+                    <input
+                      aria-label="生产目标时长"
+                      type="number"
+                      min={10}
+                      max={300}
+                      value={seconds}
+                      onChange={(e) => setSeconds(Number(e.target.value))}
+                      disabled={busy}
+                    />
+                  </label>
+                )
+              )}
+            </div>
+            {articleFlow && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <label className="grid gap-2 text-xs">
+                  配音服务
+                  <select
+                    aria-label="配音服务"
+                    value={voiceProvider}
+                    disabled={busy}
+                    onChange={(e) =>
+                      setDraft(draftKey, { voiceProvider: e.target.value })
+                    }
+                  >
+                    <option value="">选择配音服务</option>
+                    {speechProviders
+                      .filter((p) => p.supportsSpeech)
                       .map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} ·{" "}
-                          {usesImage
-                            ? p.imageModel || "自动核对GPT图像模型"
-                            : p.model || "未选择模型"}
+                          {p.name}
                         </option>
                       ))}
                   </select>
                 </label>
-                {usesImage ? (
-                  <p className="text-xs text-[var(--muted)]">
-                    Copilot · 图像审核后，通过操作预览加入视频轨
-                  </p>
-                ) : usesVoice ? (
-                  <label className="grid gap-2 text-xs">
-                    音色ID
-                    <input
-                      aria-label="配音音色ID"
-                      value={voice}
-                      maxLength={100}
-                      onChange={(e) => setVoice(e.target.value)}
-                      placeholder="填写服务方提供的音色ID"
-                      disabled={busy}
-                    />
-                  </label>
-                ) : (
-                  <label className="grid gap-2 text-xs">
-                    执行模式
-                    <select
-                      aria-label="执行模式"
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value)}
-                      disabled={busy}
-                    >
-                      <option value="assistant">Assistant · 只生成方案</option>
-                      <option value="copilot">Copilot · 关键步骤审核</option>
-                      <option value="auto">Auto · 授权内连续执行</option>
-                    </select>
-                  </label>
-                )}
-                {usesImage ? (
-                  <p className="text-xs text-[var(--muted)]">
-                    输出：1024 × 1024 PNG · 每次1张
-                  </p>
-                ) : usesVoice ? (
-                  <label className="grid gap-2 text-xs">
-                    语速
-                    <input
-                      aria-label="配音语速"
-                      type="number"
-                      min={0.25}
-                      max={4}
-                      step={0.05}
-                      value={speed}
-                      onChange={(e) => setSpeed(Number(e.target.value))}
-                      disabled={busy}
-                    />
-                  </label>
-                ) : (
-                  !usesPublication && (
-                    <label className="grid gap-2 text-xs">
-                      目标时长（秒）
-                      <input
-                        aria-label="生产目标时长"
-                        type="number"
-                        min={10}
-                        max={300}
-                        value={seconds}
-                        onChange={(e) => setSeconds(Number(e.target.value))}
-                        disabled={busy}
-                      />
-                    </label>
-                  )
-                )}
-              </div>
-              <p className="text-xs text-[var(--muted)]">
-                {usesImage
-                  ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
-                  : usesVoice
-                    ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，再通过编辑预览加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
-                    : usesPublication && modelReady
-                      ? "依据提供的文字生成发布文案，校对批准后下载。不会生成封面图片或对外发布；记录真实Token，未知价格以服务商账单为准。"
-                      : modelReady
-                        ? "脚本与分镜会连续执行，结果等待审核。当前工具只生成策划，不修改时间线、不生成配音或成片。价格未知时只记录 Token，费用以服务商账单为准。"
-                        : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
-              </p>
-            </div>
-          )}
-          <div className="production-setup-footer">
-            {startIssue && (
-              <div className="production-start-help">
-                <p role="status">{startIssue}</p>
-                {usesModels && !modelReady && (
-                  <button
-                    className="button"
+                <label className="grid gap-2 text-xs">
+                  转写服务
+                  <select
+                    aria-label="转写服务"
+                    value={selectedASR}
                     disabled={busy}
-                    onClick={() => onConfigureAI(selectedProvider)}
+                    onChange={(e) =>
+                      setDraft(draftKey, { asrProvider: e.target.value })
+                    }
                   >
-                    在 App 配置 AI 服务
-                  </button>
-                )}
+                    <option value="">选择转写服务</option>
+                    {speechProviders.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} · {p.model}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grid gap-2 text-xs">
+                  音色 ID
+                  <input
+                    value={voice}
+                    maxLength={100}
+                    onChange={(e) => setVoice(e.target.value)}
+                    disabled={busy}
+                  />
+                </label>
+                <label className="grid gap-2 text-xs">
+                  配音语速
+                  <input
+                    type="number"
+                    min={0.25}
+                    max={4}
+                    step={0.05}
+                    value={speed}
+                    onChange={(e) => setSpeed(Number(e.target.value))}
+                    disabled={busy}
+                  />
+                </label>
+                <label className="grid gap-2 text-xs">
+                  转写语言
+                  <input
+                    value={productionLanguage}
+                    maxLength={12}
+                    onChange={(e) =>
+                      setDraft(draftKey, { productionLanguage: e.target.value })
+                    }
+                    placeholder="留空自动识别，或填 zh、en"
+                    disabled={busy}
+                  />
+                </label>
               </div>
             )}
-            <button
-              className="button primary"
-              disabled={busy || !!startIssue}
-              onClick={() => void create()}
-            >
-              {busy ? <Loader2 className="spin" /> : <Play />}
-              新建并运行
-            </button>
-          </div>
-          <details className="production-template-options">
-            <summary>模板维护</summary>
-            <div className="flex flex-wrap items-center gap-2">
-              {template?.description && (
-                <p className="w-full text-xs text-[var(--muted)]">
-                  {template.description}
-                </p>
-              )}
-              <button
-                className="button"
-                disabled={!template || busy}
-                onClick={() => editTemplate(true)}
-              >
-                复制模板
-              </button>
-              <button
-                className="button"
-                disabled={!template || busy}
-                onClick={() => editTemplate(false)}
-              >
-                编辑新版本
-              </button>
-            </div>
-          </details>
-          {editing && (
-            <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <label
-                className="mb-2 block text-sm font-semibold"
-                htmlFor="workflow-definition"
-              >
-                模板定义
+            {autoDeliver && (
+              <label className="grid gap-2 text-xs">
+                画面动效
+                <select
+                  aria-label="画面动效"
+                  value={openingEffect}
+                  onChange={(event) => {
+                    const effect = event.target.value;
+                    setDraft(draftKey, {
+                      openingEffect:
+                        effect === "tech-line" || effect === "tech-flow"
+                          ? effect
+                          : "none",
+                    });
+                  }}
+                  disabled={busy}
+                >
+                  <option value="none">无</option>
+                  <option value="tech-line">科技线条片头</option>
+                  <option value="tech-flow">科技流程图 · 分镜节点</option>
+                </select>
               </label>
-              <p className="mb-3 text-xs text-[var(--muted)]">
-                可修改名称、节点、依赖与超时。保存会校验 DAG
-                和可用能力；已有任务始终使用创建时的版本。
-              </p>
-              <textarea
-                id="workflow-definition"
-                className="min-h-64 w-full font-mono text-xs"
-                value={definitionText}
-                onChange={(e) => setDefinitionText(e.target.value)}
-                disabled={busy}
-                spellCheck={false}
-              />
-              <div className="mt-3 flex justify-end gap-2">
+            )}
+            <p className="text-xs text-[var(--muted)]">
+              {articleFlow
+                ? matchImages
+                  ? "最多向策划模型发送 8 张工程图片的压缩预览。模型按可见内容为每段分镜选图，未选图片保留在素材库。"
+                  : autoDeliver
+                    ? "按工程图片顺序编排。配音、字幕、入轨、导出和检查会依次执行。"
+                    : "配音使用已校验的脚本。任务完成后可用工程里的图片组合时间线。"
+                : usesImage
+                  ? "在AI设置启用图像生成及文字授权。生成前核对当前Key可用模型，优先gpt-image-2.5、gpt-image-2；列表没有图像模型则暂停。费用未知且存在预算上限时不发送生成请求。"
+                  : usesVoice
+                    ? "请选择支持语音合成的服务，并在 AI 设置中勾选语音合成能力和文字授权。生成后可试听、下载，并直接加入音频轨。实际时长由音频测量；不生成逐词字幕，费用未知时不虚记为零，有预算上限则暂停。"
+                    : usesPublication && modelReady
+                      ? "依据提供的文字生成发布文案，校验通过后可下载文案。"
+                      : modelReady
+                        ? "脚本和分镜依次生成。Auto 模式通过校验后直接保存策划报告。"
+                        : "请先在 AI 设置中保存有效密钥、模型和文字授权；本地工程检查与专业编辑仍可使用。"}
+            </p>
+          </div>
+        )}
+        <div className="production-setup-footer">
+          {startIssue && (
+            <div className="production-start-help">
+              <p role="status">{startIssue}</p>
+              {usesModels && (!modelReady || !visualReady) && (
                 <button
                   className="button"
                   disabled={busy}
-                  onClick={() => setEditing(false)}
+                  onClick={() => onConfigureAI(selectedProvider)}
                 >
-                  取消
+                  在 App 配置 AI 服务
                 </button>
-                <button
-                  className="button primary"
-                  disabled={busy}
-                  onClick={() => void saveTemplate()}
-                >
-                  保存模板
-                </button>
-              </div>
+              )}
             </div>
           )}
+          <button
+            className="button primary"
+            disabled={busy || !!startIssue}
+            onClick={() => void create()}
+          >
+            {busy ? <Loader2 className="spin" /> : <Play />}
+            新建并运行
+          </button>
         </div>
+        <details className="production-template-options">
+          <summary>模板维护</summary>
+          <div className="flex flex-wrap items-center gap-2">
+            {template?.description && (
+              <p className="w-full text-xs text-[var(--muted)]">
+                {template.description}
+              </p>
+            )}
+            <button
+              className="button"
+              disabled={!template || busy}
+              onClick={() => editTemplate(true)}
+            >
+              复制模板
+            </button>
+            <button
+              className="button"
+              disabled={!template || busy}
+              onClick={() => editTemplate(false)}
+            >
+              编辑新版本
+            </button>
+          </div>
+        </details>
+        {editing && (
+          <div className="mt-5 border-t border-[var(--line)] pt-4">
+            <label
+              className="mb-2 block text-sm font-semibold"
+              htmlFor="workflow-definition"
+            >
+              模板定义
+            </label>
+            <p className="mb-3 text-xs text-[var(--muted)]">
+              可修改名称、节点、依赖与超时。保存会校验 DAG
+              和可用能力；已有任务始终使用创建时的版本。
+            </p>
+            <textarea
+              id="workflow-definition"
+              className="min-h-64 w-full font-mono text-xs"
+              value={definitionText}
+              onChange={(e) => setDefinitionText(e.target.value)}
+              disabled={busy}
+              spellCheck={false}
+            />
+            <div className="mt-3 flex justify-end gap-2">
+              <button
+                className="button"
+                disabled={busy}
+                onClick={() => setEditing(false)}
+              >
+                取消
+              </button>
+              <button
+                className="button primary"
+                disabled={busy}
+                onClick={() => void saveTemplate()}
+              >
+                保存模板
+              </button>
+            </div>
+          </div>
+        )}
       </section>
       <div
         className={
@@ -801,12 +1061,23 @@ export function ProductionPage({
               {task.error && (
                 <div
                   role="status"
-                  className="production-alert production-alert-warning m-5"
+                  className="m-5 rounded-lg border border-amber-300/25 p-4 text-sm text-amber-200"
                 >
                   {task.error}
                 </div>
               )}
               <div className="production-nodes p-5" aria-label="工作流节点">
+                {articleTask?.backgroundMusic && (
+                  <p className="text-xs text-[var(--muted)]">
+                    背景音乐 · 轻柔脉冲 · 独立配乐轨
+                  </p>
+                )}
+                {articleTask?.sourceNarration && task.input.agent && (
+                  <details className="tool-disclosure">
+                    <summary>{articleTask.paragraph ? "本次重配正文" : "已保存的讲解原稿"}</summary>
+                    <p className="whitespace-pre-wrap text-sm">{task.input.agent.article}</p>
+                  </details>
+                )}
                 {task.input.agent && (
                   <div className="text-xs text-[var(--muted)]">
                     <p>
@@ -919,7 +1190,9 @@ export function ProductionPage({
                               : "起始节点"}{" "}
                             ·{" "}
                             {n.kind === "approval"
-                              ? "人工确认，不自动过期"
+                              ? task.input.agent?.mode === "auto"
+                                ? "自动校验"
+                                : "人工审核"
                               : `${n.timeoutMs / 1000} 秒执行超时`}
                           </p>
                         </div>
@@ -933,14 +1206,16 @@ export function ProductionPage({
                             task={task}
                             nodeId={n.id}
                             output={s.output}
-                            onImport={onImportVoice}
+                            onImport={articleTask ? undefined : onImportVoice}
                             canImport={
+                              !articleTask &&
                               project?.id === task.projectId &&
                               task.state === "succeeded"
                             }
                           />
                         )}
-                      {s.output !== undefined &&
+                      {!articleTask &&
+                        s.output !== undefined &&
                         n.toolId === "generate_voice" &&
                         task.state === "succeeded" &&
                         data?.templates.some(
@@ -971,22 +1246,38 @@ export function ProductionPage({
                             canImport={
                               project?.id === task.projectId &&
                               task.state === "succeeded" &&
+                              !articleTask &&
                               !busy
                             }
-                            onImport={() => onImportCaptions(task.id, n.id)}
+                            onImport={articleTask ? undefined : () => onImportCaptions(task.id, n.id)}
                           />
                         )}
                       {n.toolId === "transcribe_audio" &&
-                        task.state === "succeeded" &&
+                        (task.state === "succeeded" ||
+                          (articleTask?.autoDeliver && articleExport)) &&
                         project?.id === task.projectId && (
-                          <ProductionAssembly
-                            key={task.id + n.id + ":assembly"}
-                            task={task}
-                            nodeId={n.id}
-                            project={project}
-                            disabled={busy}
-                            onAssemble={onAssemble}
-                          />
+                          <>
+                            <ProductionAssembly
+                              key={task.id + n.id + ":assembly"}
+                              task={task}
+                              nodeId={n.id}
+                              project={project}
+                              disabled={busy || articleIsRunning}
+                              exportJob={articleExport}
+                              currentArticle={currentArticle}
+                              onAssemble={onAssemble}
+                              onExport={onExportArticle}
+                              onCancelExport={onCancelExport}
+                              onSeek={onSeek}
+                              onParagraphCreated={async (next) => {
+                                await query.refetch();
+                                setSelected(next.id);
+                              }}
+                            />
+                            {articleExport?.quality && (
+                              <QualityResult output={articleExport.quality} />
+                            )}
+                          </>
                         )}
                       {s.output !== undefined &&
                         n.toolId === "generate_image" && (
@@ -1002,13 +1293,22 @@ export function ProductionPage({
                           />
                         )}
                       {s.output !== undefined &&
+                        n.toolId === "match_article_images" && (
+                          <ArticleImageMatches
+                            output={s.output}
+                            project={project}
+                          />
+                        )}
+                      {s.output !== undefined &&
                         n.kind === "tool" &&
+                        n.toolId !== "match_article_images" &&
                         n.toolId !== "generate_voice" &&
                         n.toolId !== "transcribe_audio" &&
                         n.toolId !== "generate_image" && (
                           <>
                             <PlanningResult output={s.output} />
-                            {n.toolId === "generate_script" &&
+                            {!articleTask &&
+                              n.toolId === "generate_script" &&
                               task.state === "succeeded" && (
                                 <ScriptNarration
                                   key={task.id + n.id}
@@ -1057,7 +1357,7 @@ export function ProductionPage({
                               : ""}
                           </summary>
                           {s.error && (
-                            <p className="production-error-text mt-2 text-xs">
+                            <p className="mt-2 text-xs text-red-200">
                               {s.error}
                             </p>
                           )}
@@ -1073,11 +1373,11 @@ export function ProductionPage({
                           <div className="mt-4 rounded-lg border border-[var(--mint)]/25 bg-[var(--mint)]/5 p-4">
                             <p className="mb-3 text-sm">
                               {task.input.agent?.voice
-                                ? "请试听完整配音并核对正文。批准后保存报告；加入音频轨仍会显示编辑预览，不会自动修改工程。"
+                                ? "请试听完整配音并核对正文。批准后保存报告，可直接将配音加入音频轨。"
                                 : transcribesVoice
-                                  ? "请对照配音核对逐句正文和源时间戳。批准后保存字幕报告；加入字幕轨仍需操作预览确认，可在字幕页继续校对。"
+                                  ? "请对照配音核对逐句正文和源时间戳。批准后保存字幕报告，可直接将字幕加入时间线。"
                                   : imageTask
-                                    ? "请核对已生成图像。批准后保存图像报告；加入视频轨仍会显示编辑预览，不会自动修改工程。"
+                                    ? "请核对已生成图像。批准后保存图像报告，可直接将图像加入视频轨。"
                                     : publication
                                       ? "请核对事实、标题与标签，可以直接修改后批准。原始模型回执保持完整，批准后才能下载审核版文案。"
                                       : task.input.agent
@@ -1128,7 +1428,9 @@ export function ProductionPage({
                 <div className="mx-5 mb-5 rounded-lg border border-[var(--mint)]/25 p-4">
                   <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--mint)]">
                     <CheckCircle2 size={17} />
-                    {task.input.agent?.voice
+                    {articleTask
+                      ? "讲解制作报告已保存"
+                      : task.input.agent?.voice
                       ? "配音报告已保存"
                       : transcribesVoice
                         ? "字幕报告已保存"
@@ -1145,7 +1447,9 @@ export function ProductionPage({
                                   : "检查报告已保存"}
                   </div>
                   <p className="text-sm leading-6 text-[var(--muted)]">
-                    {task.input.agent?.voice
+                    {articleTask
+                      ? "分镜、配音和字幕的校验结果已保存。可在组合分镜画面中查看成片状态。"
+                      : task.input.agent?.voice
                       ? "配音已保存，可试听、下载或预览加入音频轨；确认导入后可继续制作时间戳字幕。已有视频可在专业编辑器继续调整和导出。"
                       : transcribesVoice
                         ? "真实时间戳、配音来源和审核记录已保存。可在识别节点预览加入字幕轨，随后在字幕页校对、翻译并导出；确认不会重新请求转写。"
@@ -1275,6 +1579,44 @@ function SceneResult({
   );
 }
 
+function ArticleImageMatches({
+  output,
+  project,
+}: {
+  output: unknown;
+  project: Project | null;
+}) {
+  const receipt = output as {
+    model?: string;
+    result?: {
+      matches?: { segmentId: string; assetId: string; reason: string }[];
+    };
+    evidence?: { frames?: unknown[] };
+  };
+  if (!Array.isArray(receipt?.result?.matches)) return null;
+  return (
+    <div className="mt-4 space-y-2 border-t border-[var(--line)] pt-4 text-sm">
+      <p className="font-semibold">
+        已比较 {receipt.evidence?.frames?.length || 0} 张图片 · {receipt.model}
+      </p>
+      <ol className="space-y-2">
+        {receipt.result.matches.map((match, index) => (
+          <li key={match.segmentId}>
+            <strong>
+              分镜 {index + 1} ·{" "}
+              {project?.assets.find((asset) => asset.id === match.assetId)
+                ?.name || match.assetId}
+            </strong>
+            <p className="mt-1 break-words text-xs text-[var(--muted)]">
+              {match.reason}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function QualityResult({ output }: { output: unknown }) {
   if (!output || typeof output !== "object") return null;
   const report = output as Record<string, unknown>;
@@ -1340,7 +1682,7 @@ function QualityResult({ output }: { output: unknown }) {
           if (!value || typeof value !== "object") return null;
           const finding = value as Record<string, unknown>;
           return (
-            <li key={index} className="production-warning-text">
+            <li key={index} className="text-amber-200">
               {typeof finding.startMs === "number" && (
                 <p className="mb-1 font-mono text-xs">
                   {seconds(finding.startMs)} → {seconds(finding.endMs)}
@@ -1368,7 +1710,7 @@ function VoiceResult({
   task: ProductionTask;
   nodeId: string;
   output: unknown;
-  onImport: (audio: Blob, name: string) => Promise<void>;
+  onImport?: (audio: Blob, name: string) => Promise<void>;
   canImport: boolean;
 }) {
   const [audio, setAudio] = useState<{ blob: Blob; url: string }>();
@@ -1439,25 +1781,27 @@ function VoiceResult({
               <Download size={16} />
               下载WAV
             </a>
-            <button
-              className="button primary"
-              disabled={!canImport || busy}
-              onClick={() => {
-                setBusy(true);
-                setError("");
-                void onImport(audio.blob, filename)
-                  .catch((e: unknown) =>
-                    setError(
-                      e instanceof Error ? e.message : "无法准备编辑预览",
-                    ),
-                  )
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {busy ? "正在处理…" : "预览加入音频轨"}
-            </button>
+            {onImport && (
+              <button
+                className="button primary"
+                disabled={!canImport || busy}
+                onClick={() => {
+                  setBusy(true);
+                  setError("");
+                  void onImport(audio.blob, filename)
+                    .catch((e: unknown) =>
+                      setError(
+                        e instanceof Error ? e.message : "无法准备编辑预览",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {busy ? "正在处理…" : "预览加入音频轨"}
+              </button>
+            )}
           </div>
-          {!canImport && (
+          {onImport && !canImport && (
             <p className="text-xs text-[var(--muted)]">
               试听核对并批准报告后，可预览加入当前工程音频轨。
             </p>
@@ -1539,14 +1883,18 @@ function PlanningResult({ output }: { output: unknown }) {
           );
         })}
       </ol>
-      <p className="text-xs text-[var(--muted)]">
-        {typeof receipt.providerId === "string" ? receipt.providerId : ""} ·{" "}
-        {typeof receipt.model === "string" ? receipt.model : ""} · 输入{" "}
-        {typeof usage.inputTokens === "number" ? usage.inputTokens : "未知"} /
-        输出{" "}
-        {typeof usage.outputTokens === "number" ? usage.outputTokens : "未知"}{" "}
-        Token · 费用以服务商账单为准
-      </p>
+      {receipt.model === "本地原稿" && receipt.providerId === "" ? (
+        <p className="text-xs text-[var(--muted)]">按原稿分段 · 本机处理</p>
+      ) : (
+        <p className="text-xs text-[var(--muted)]">
+          {typeof receipt.providerId === "string" ? receipt.providerId : ""} ·{" "}
+          {typeof receipt.model === "string" ? receipt.model : ""} · 输入{" "}
+          {typeof usage.inputTokens === "number" ? usage.inputTokens : "未知"} /
+          输出{" "}
+          {typeof usage.outputTokens === "number" ? usage.outputTokens : "未知"}{" "}
+          Token · 费用以服务商账单为准
+        </p>
+      )}
     </div>
   );
 }

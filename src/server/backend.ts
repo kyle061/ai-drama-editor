@@ -1,5 +1,7 @@
 // Temporary transport/lifecycle adapter while the existing editor service is
 // migrated. Configuration rules and persistence belong exclusively to Go.
+import type { MotionAssetRecord, MotionProjectMeta, ReferenceRelinkResult } from "./motionWorkspace.js";
+import type { MotionPackageMedia, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -16,6 +18,7 @@ import type {
   CueStyle,
   TrendLibrary,
 } from "../core/types.js";
+import type { ExportQueueRequest, ExportQueueResult } from "../motion/exportQueue.js";
 import type { Edl } from "@auto-studio/edl";
 import type { AssemblyInput } from "../core/workflow.js";
 import type { AssistantExecutor } from "../core/assistant.js";
@@ -28,9 +31,8 @@ import { toProtocolEdl } from "../core/protocol.js";
 export async function startBackend(directory: string) {
   const name =
     "auto-studio-backend" + (process.platform === "win32" ? ".exe" : "");
-  const binary =
-    process.env.AUTO_STUDIO_BACKEND_BINARY ||
-    path.join(process.cwd(), ".tools/backend", name);
+  const binary = path.resolve(process.env.AUTO_STUDIO_BACKEND_BINARY ||
+    path.join(".tools/backend", name));
   if (!existsSync(binary))
     throw new Error("缺少 Go 业务服务，请先运行 npm run backend:build");
   const token = randomBytes(32).toString("hex");
@@ -240,11 +242,15 @@ export async function startBackend(directory: string) {
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-captions",
         { projectId: project.id, nodeId },
       ),
-    productionAssembly: (project: Project, input: AssemblyInput) => {
+    productionAssembly: (
+      project: Project,
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean; automatic?: boolean },
+    ) => {
       const { taskId, ...body } = input;
       return request<{ project: Project; operations: AtomicOperationRecord[] }>(
         "/production/tasks/" + encodeURIComponent(taskId) + "/prepare-assembly",
         { ...body, projectId: project.id },
+        125000,
       );
     },
     production: (route: string, data?: unknown, signal?: AbortSignal) =>
@@ -381,13 +387,89 @@ export async function startBackend(directory: string) {
         { projectId, path: file, name },
         120000,
       ),
+    assistantCommand: binary,
+    configureMotionAssistant: (url: string, token: string) =>
+      request<{ file: string }>("/motion/assistant/endpoint", { url, token }),
     motion: {
+      editAssistantConfig: (projectId: string, action: string, name?: string) =>
+        request<{ grant: { id: string; name: string } | null; backupName?: string }>(
+          "/motion/assistant/config", { projectId, action, name },
+        ),
+      authorizeAssistant: (projectId: string, grantId: string) =>
+        request<{ id: string; name: string }>("/motion/assistant/check", { projectId, grantId }),
+      prepareIntro: (timeline: unknown, durationSec: number) =>
+        request<{ timeline: unknown; clipId: string; durationSec: number }>("/motion/intro/prepare", { timeline, durationSec }),
+      freezeClip: (timeline: unknown, clipId: string, timeSec: number) =>
+        request<{ timeline: unknown }>("/motion/freeze", { timeline, clipId, timeSec }, 65000),
+      changeClipSpeed: (timeline: unknown, clipId: string, rate: number) =>
+        request<{ timeline: unknown }>("/motion/clip-speed", { timeline, clipId, rate }, 175000),
+      restoreCopiedAsset: (id: string, source: string) =>
+        request<{ ok: true; asset: MotionAssetRecord }>("/motion/assets/restore", { id, source }, 175000),
+      relinkReferences: (input: { id?: string; ids?: string[]; source: string }, signal?: AbortSignal) =>
+        request<ReferenceRelinkResult>("/motion/assets/relink", input, 175000, signal),
+      exportProjectPackage: (input: {
+        id: string; projectId: string; tag: string; builtins: Record<string, string>; versions: MotionPackageVersionTarget[];
+      }) =>
+        request<{ title: string }>("/motion/packages/export", input, 175000),
+      previewProjectPackage: (id: string, signal: AbortSignal) =>
+        request<{ media: MotionPackageMedia[]; timeline: unknown; digest: string; versions: unknown[] }>(
+          "/motion/packages/preview", { id }, 175000, signal,
+        ),
+      importProjectPackage: (id: string, digest: string) =>
+        request<{ project: MotionProjectMeta; index: { activeProjectId: string; projects: MotionProjectMeta[] } }>(
+          "/motion/packages/import", { id, digest }, 175000,
+        ),
       listProjects: () => request<{ activeProjectId: string; projects: unknown[] }>("/motion/projects"),
       syncProjectTimeline: (projectId: string, timeline: unknown) =>
         request<{ ok: boolean; project: unknown }>(
           `/motion/projects/${encodeURIComponent(projectId)}/timeline`,
           { timeline },
         ),
+      detectBeats: (sourceKey: string) =>
+        request<import("./motionWorkspace.js").BeatAnalysisResult>("/motion/beats", { sourceKey }, 35000),
+      coverFrames: (input: import("../motion/coverFrames.js").CoverFrameRequest, signal?: AbortSignal) =>
+        request<import("../motion/coverFrames.js").CoverFrameResult>("/motion/cover-frames", input, 70000, signal),
+      prepareTalkingHeadSource: (assetId: string, timeline: import("../motion/schema.js").MotionTimeline) =>
+        request<{ timeline: unknown }>("/motion/talking-head/source", { assetId, timeline }),
+      preparePhotoStory: (input: { photoIds: string[]; musicKey: string; fps: number }) =>
+        request<import("../shared/photoStory.js").PhotoStoryTiming>("/motion/photo-story/prepare", input, 65000),
+      prepareBeatCuts: (input: import("./motionWorkspace.js").MotionBeatInput) =>
+        request<import("./motionWorkspace.js").MotionBeatPlan>("/motion/beats/prepare", input, 65000),
+      verifyBeatSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/beats/verify", { sourceHashes }, 50000),
+      resolveWordAnchors: (input: import("./motionWorkspace.js").MotionAnchorInput) =>
+        request<import("./motionWorkspace.js").MotionAnchorResolution[]>("/motion/word-anchors", input),
+      prepareHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
+        request<import("../shared/semanticHighlights.js").HighlightContext>("/motion/highlights/prepare", input, 105000),
+      prepareVisualHighlights: (input: import("../shared/semanticHighlights.js").HighlightInput) =>
+        request<import("../shared/semanticHighlights.js").VisualHighlightContext>("/motion/highlights/visual", input, 110000),
+      selectHighlights: (
+        candidates: import("../shared/semanticHighlights.js").HighlightCandidate[],
+        reply: string,
+        targetSec: number,
+      ) => request<{ selected: import("../shared/semanticHighlights.js").HighlightSelection[] }>(
+        "/motion/highlights/select", { candidates, reply, targetSec },
+      ),
+      verifyHighlightSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/highlights/verify", { sourceHashes }, 105000),
+      prepareDucking: (voices: import("../motion/audioDucking.js").DuckingVoice[], signal?: AbortSignal) =>
+        request<import("../motion/audioDucking.js").DuckingPlan>("/motion/audio/ducking", { voices }, 105000, signal),
+      prepareClipGainFilters: (clips: Array<{ sourceStart: number; gainPoints: import("../motion/clipGain.js").ClipGainPoints }>, signal?: AbortSignal) =>
+        request<{ filters: string[] }>("/motion/audio/clip-gain-filters", { clips }, 5000, signal),
+      prepareMixFilter: (ranges: import("../motion/mixGain.js").MixGainRange[], signal?: AbortSignal) =>
+        request<{ filter: string }>("/motion/audio/mix-filter", { ranges }, 5000, signal),
+      measureTrackPeaks: (tracks: import("./motionWorkspace.js").MotionTrackPeakInput[]) =>
+        request<Record<string, import("./motionWorkspace.js").MotionTrackPeak>>("/motion/audio/track-peaks", { tracks }, 50000),
+      measureAudioBalance: (tracks: import("./motionWorkspace.js").MotionAudioBalanceInput[], builtins: Record<string, string>) =>
+        request<unknown>("/motion/audio/balance", { tracks, builtins }, 130000),
+      masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
+        request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
+      inspectExport: (path: string, spec: import("../motion/desktopBridge.js").RenderQualitySpec, signal?: AbortSignal) =>
+        request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/export-quality", { path, spec }, 145000, signal),
+      measurePauses: (payload: import("./motionWorkspace.js").MotionPauseRequest) =>
+        request<import("./motionWorkspace.js").MotionPauseResult>("/motion/pauses", payload, 120000),
+      verifyPauseSources: (sourceHashes: Record<string, string>) =>
+        request<{ ok: true }>("/motion/pauses/verify", { sourceHashes }, 120000),
       validateMep: (payload: {
         baseRevision: number;
         currentRevision: number;
@@ -398,12 +480,9 @@ export async function startBackend(directory: string) {
           "/motion/mep/validate",
           payload,
         ),
-      recordProvenance: (entry: {
-        projectId: string;
-        stage: string;
-        summary: string;
-        durationMs?: number;
-      }) => request<{ ok: boolean }>("/motion/provenance", entry),
+      changeExportQueue: (input: ExportQueueRequest) => request<ExportQueueResult>("/motion/export-queue", input, 60000),
+      recordProvenance: (entry: Omit<import("./motionWorkspace.js").ProvenanceLogEntry, "id" | "timestamp">) =>
+        request<{ ok: boolean; entry: import("./motionWorkspace.js").ProvenanceLogEntry }>("/motion/provenance", entry),
     },
     renderEdl: createEdlRenderer(request),
     stop: () => {

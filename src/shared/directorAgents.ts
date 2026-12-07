@@ -1,13 +1,18 @@
 import {
   MIN_CLIP_DURATION_SEC,
+  MotionAnimationSpeedSchema,
+  MotionStrokeWidthSchema,
+  type MediaClip,
   type MotionClip,
   type MotionComponentType,
   type MotionTheme,
   type MotionTimeline,
 } from "../motion/schema.js";
-import { BGM_LIBRARY, recommendBgmForTimeline } from "./bgmLibrary.js";
-import { runTimelineQc } from "./motionQc.js";
+import { originalAudioMediaId } from "../motion/linkedAudio.js";
+import { MOTION_FONT_LABELS, type MotionAppearance } from "../motion/stylePreferences.js";
+import { recommendBgmForTimeline } from "./bgmLibrary.js";
 import {
+  MepBatchRequestSchema,
   type DirectorAgentRole,
   type MepBatchRequest,
   type MepOperation,
@@ -33,7 +38,7 @@ export const DIRECTOR_AGENTS: AgentPersona[] = [
     description: "统筹画面节奏、主题风格、BGM 情绪与全轨无缝衔接。",
     quickPrompts: [
       "切换到午夜青主题、匹配科技感 BGM 并磁力无缝衔接",
-      "把节奏压缩紧凑，去掉语气词和停顿并自动配乐",
+      "去除长停顿并波纹衔接",
       "在结尾追加一个金句总结镜头并自动对齐",
     ],
   },
@@ -44,7 +49,7 @@ export const DIRECTOR_AGENTS: AgentPersona[] = [
     color: "#bf5af2",
     description: "精炼口播台词、剔除冗余语气词、改写前 3 秒爆款钩子。",
     quickPrompts: [
-      "去掉全部口播语气词和长停顿",
+      "去除口播中的长停顿",
       "把开场标题改为「3分钟搞定AI视频剪辑」",
       "把最后一句金句改为「让AI管执行，你只管创意」",
     ],
@@ -120,7 +125,7 @@ function parseTimestampQuery(q: string): number | null {
 }
 
 /**
- * Precision Shot / Subtitle / Timestamp / Color Locator (ClipForge parity).
+ * Precision Shot / Subtitle / Timestamp / Color Locator (ADu Director parity).
  */
 export function locateTimelineTargets(
   timeline: MotionTimeline,
@@ -143,6 +148,18 @@ export function locateTimelineTargets(
           start: c.start,
           end: c.end,
           accentColor: (c.props as { accentColor?: string }).accentColor,
+        });
+      }
+    }
+    for (const m of timeline.mediaTrack) {
+      if (timeSec >= m.start && timeSec <= m.end) {
+        hits.push({
+          kind: "media",
+          id: m.id,
+          label: m.label || m.id,
+          detail: `素材 · ${m.start.toFixed(1)}s–${m.end.toFixed(1)}s`,
+          start: m.start,
+          end: m.end,
         });
       }
     }
@@ -221,25 +238,152 @@ export function locateTimelineTargets(
 }
 
 export type ChatEditScope = "whole" | "clip" | "range";
-export type ChatEditGear = "small" | "segment" | "whole" | "auto";
 
-export interface WorkspacePreferenceProfile {
-  theme?: MotionTheme;
-  bgmVolume?: number;
-  maxClipSec?: number;
-  forbidden?: string[];
-  notes?: string;
+type DirectorClipTarget =
+  | { track: "motion"; clip: MotionClip }
+  | { track: "media"; clip: MediaClip };
+
+interface DirectorEditSelection {
+  scope: ChatEditScope;
+  selectedClipId?: string;
+  rangeStartSec?: number;
+  rangeEndSec?: number;
+}
+
+interface EditSpan {
+  start: number;
+  end: number;
+}
+
+export function resolveDirectorClipTarget(
+  timeline: MotionTimeline,
+  id?: string,
+): DirectorClipTarget | undefined {
+  if (!id) return undefined;
+  const motion = timeline.motionTrack.find((clip) => clip.id === id);
+  if (motion) return { track: "motion", clip: motion };
+  const media = timeline.mediaTrack.find((clip) => clip.id === id);
+  return media ? { track: "media", clip: media } : undefined;
+}
+
+function containsSpan(bounds: EditSpan, span: EditSpan): boolean {
+  return span.start >= bounds.start && span.end <= bounds.end && span.end > span.start;
+}
+
+export function resolveDirectorEditBounds(
+  timeline: MotionTimeline,
+  selection: DirectorEditSelection,
+): EditSpan | undefined {
+  if (selection.scope === "clip") {
+    return resolveDirectorClipTarget(timeline, selection.selectedClipId)?.clip ??
+      timeline.canvasOverlays?.find(({ id }) => id === selection.selectedClipId);
+  }
+  const { rangeStartSec, rangeEndSec } = selection;
+  if (rangeStartSec === undefined || rangeEndSec === undefined) return undefined;
+  const bounds = { start: rangeStartSec, end: rangeEndSec };
+  return containsSpan({ start: 0, end: timeline.durationSec }, bounds) ? bounds : undefined;
+}
+
+export function directorSelectionError(
+  timeline: MotionTimeline,
+  selection: DirectorEditSelection,
+): string | undefined {
+  if (selection.scope === "whole" || resolveDirectorEditBounds(timeline, selection)) {
+    return undefined;
+  }
+  return selection.scope === "clip" ? "请先在时间线上选中一个片段。" : "请输入工程时长内的有效起止时间。";
+}
+
+export function directorBatchScopeError(
+  timeline: MotionTimeline,
+  selection: DirectorEditSelection,
+  rawBatch: unknown,
+): string | undefined {
+  if (selection.scope === "whole") return undefined;
+  const bounds = resolveDirectorEditBounds(timeline, selection);
+  if (!bounds) return directorSelectionError(timeline, selection);
+  const parsed = MepBatchRequestSchema.safeParse(rawBatch);
+  if (!parsed.success) return undefined; // The normal MEP preview reports invalid batches.
+  const selectedOverlay = selection.scope === "clip" &&
+    timeline.canvasOverlays?.find(({ id }) => id === selection.selectedClipId);
+  if (selectedOverlay && parsed.data.ops.some((op) => op.op !== "patchOverlay" || op.id !== selectedOverlay.id)) {
+    return "图层指令只能修改选中的画布图层。";
+  }
+
+  const validTarget = (track: DirectorClipTarget["track"], id: string) => {
+    if (selection.scope === "clip" && id !== selection.selectedClipId) return undefined;
+    const target = resolveDirectorClipTarget(timeline, id);
+    return target?.track === track && containsSpan(bounds, target.clip) ? target.clip : undefined;
+  };
+  const editStaysInside = (op: MepOperation): boolean => {
+    switch (op.op) {
+      case "addClip":
+        return op.clip.component === "TitleHook" && op.clip.start !== undefined && op.clip.end !== undefined &&
+          containsSpan(bounds, { start: op.clip.start, end: op.clip.end }) &&
+          (selection.scope === "range" || Boolean(validTarget("media", selection.selectedClipId ?? "")));
+      case "patchOverlay": {
+        const overlay = timeline.canvasOverlays?.find(({ id }) => id === op.id);
+        return Boolean(overlay && containsSpan(bounds, overlay) &&
+          (selection.scope !== "clip" || overlay.id === selection.selectedClipId));
+      }
+      case "patchClip": {
+        const clip = validTarget("motion", op.id);
+        return !!clip && containsSpan(clip, { start: op.start ?? clip.start, end: op.end ?? clip.end });
+      }
+      case "trimClip": {
+        const clip = validTarget(op.track, op.id);
+        return !!clip && !op.magnetic && containsSpan(clip, op);
+      }
+      case "splitClip": {
+        const clip = validTarget(op.track, op.id);
+        return !!clip && op.atSec > clip.start && op.atSec < clip.end;
+      }
+      case "removeClip":
+        return !op.magnetic && Boolean(validTarget(op.track, op.id));
+      case "setAudioVolume": {
+        const audio = timeline.audioTracks.find((item) => item.id === op.id);
+        if (!audio || !containsSpan(bounds, audio)) return false;
+        if (selection.scope === "range") return true;
+        const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+        return originalAudioMediaId(audio, media) === selection.selectedClipId;
+      }
+      case "setMixGain":
+        return containsSpan(bounds, op);
+      case "addOpeningMusic":
+        return containsSpan(bounds, { start: 0, end: op.end });
+      case "keepSemanticHighlights":
+        return containsSpan(bounds, op.scope) && op.selected.every((segment) =>
+          containsSpan(op.scope, segment) && (selection.scope !== "clip" || segment.clipId === selection.selectedClipId));
+      case "cutMeasuredPauses":
+        return op.cuts.filter((_, index) => !op.selected || op.selected.includes(index + 1)).every((cut) => containsSpan(bounds, cut) &&
+          (selection.scope !== "clip" || cut.clipId === selection.selectedClipId));
+      case "addSubtitle":
+        return containsSpan(bounds, op.cue);
+      case "patchSubtitle":
+      case "removeSubtitle": {
+        const cue = timeline.subtitleTrack.find((item) => item.id === op.id);
+        return !!cue && containsSpan(bounds, cue) && (op.op === "removeSubtitle" ||
+          containsSpan(bounds, { start: op.start ?? cue.start, end: op.end ?? cue.end }));
+      }
+      default:
+        return false;
+    }
+  };
+  const outside = parsed.data.ops.find((op) => !editStaysInside(op));
+  return outside ? `操作 ${outside.op} 超出当前作用范围，请调整指令或编辑范围。` : undefined;
 }
 
 export interface DirectorPlanResponse {
   agentRole: DirectorAgentRole;
   reply: string;
   focusSec?: number;
+  needsClarification?: boolean;
   batch: MepBatchRequest | null;
   preview: ReturnType<typeof previewMepBatch> | null;
-  diagnosticOnly?: boolean;
-  needsClarification?: boolean;
 }
+
+export const vagueDirectorFeedback = /^(感觉不太对|不太对|不好看|怪怪的|不太好|改一下|优化一下|再改改|不行)[。！!？?]*$/u;
+export const directorClarification = "请补充时间点和具体改法，例如「把 3 秒处的字幕往上移」。";
 
 function detectColorInPrompt(prompt: string): string | null {
   const hex = prompt.match(/#[0-9a-fA-F]{6}/);
@@ -274,9 +418,231 @@ function detectBgmPresetInPrompt(prompt: string, timeline: MotionTimeline): stri
 
 function extractQuotedText(prompt: string): string | null {
   const m =
-    prompt.match(/[「“"']([^」”"']{2,140})[」”"']/) ||
-    prompt.match(/改为\s*([^\s，。！？,]{2,60})/);
+    prompt.match(/[「『“"']([^」』”"']{1,140})[」』”"']/) ||
+    prompt.match(/改为\s*([^\s，。！？,]{1,60})/);
   return m ? m[1].trim() : null;
+}
+
+function findInlineRange(prompt: string): EditSpan | undefined {
+  const match =
+    prompt.match(/(\d+(?:\.\d+)?)\s*(?:-|–|~|到|至)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)/i) ||
+    prompt.match(/seconds?\s+(\d+(?:\.\d+)?)\s+(?:to|and|-)\s+(\d+(?:\.\d+)?)/i);
+  return match ? { start: Number(match[1]), end: Number(match[2]) } : undefined;
+}
+
+const MOTION_ACCENTS = new Map([
+  ["蓝色", "#0a84ff"], ["青色", "#64d2ff"], ["绿色", "#30d158"],
+  ["黄色", "#ffd60a"], ["橙色", "#ff9f0a"], ["红色", "#ff453a"], ["紫色", "#bf5af2"],
+]);
+
+export function directorAppearance(command: string): {
+  appearance: MotionAppearance;
+  speedFactor?: number;
+  error?: string;
+} | undefined {
+  const appearance: MotionAppearance = {};
+  let speedFactor: number | undefined;
+  const clauses = command.split(/[，,、]/).map((item) => item.trim());
+  const edit = "(?:改为|改成|改|换成|换为|调到|调整为|设为|调为|用)";
+  const color = new RegExp("^(?:主色|配色|强调色|颜色)\\s*" + edit + "\\s*(#[0-9a-f]{6}|[\\u4e00-\\u9fa5]+)$", "i");
+  const font = new RegExp("^(?:字体|字形)\\s*" + edit + "\\s*(系统无衬线|苹方|衬线|等宽)(?:字体)?$");
+  const speed = new RegExp("^(?:动画倍速|动画速度|节奏)\\s*" + edit + "\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(?:倍|x|×)$", "i");
+  const width = new RegExp("^(?:线宽|线条宽度)\\s*" + edit + "\\s*([0-9]+(?:\\.[0-9]+)?)(?:\\s*(?:px|像素))?$", "i");
+  for (const raw of clauses) {
+    const clause = raw.replace(/^(?:把|将)?\s*(?:(?:整片|全部|所有|当前|选中的|所选|整体|模板)(?:的)?\s*)?(?:动效(?:的)?\s*)?/, "");
+    const tint = color.exec(clause)?.[1];
+    const family = font.exec(clause)?.[1];
+    const rate = speed.exec(clause)?.[1];
+    const stroke = width.exec(clause)?.[1];
+    const relative = /^(?:动画(?:速度)?|节奏)(?:再|调|变)?\s*(快|慢)(?:一点|一些|半拍)$/.exec(clause)?.[1];
+    if (tint) {
+      const chosen = tint.startsWith("#") ? tint.toLowerCase() : MOTION_ACCENTS.get(tint);
+      if (!chosen) return { appearance, error: "请输入六位颜色值，例如 #ff9f0a，或使用基础色名。" };
+      appearance.accentColor = chosen;
+    } else if (family) {
+      appearance.fontFamily = (Object.keys(MOTION_FONT_LABELS) as Array<keyof typeof MOTION_FONT_LABELS>)
+        .find((key) => MOTION_FONT_LABELS[key] === family);
+    } else if (rate) {
+      const parsed = MotionAnimationSpeedSchema.safeParse(Number(rate));
+      if (!parsed.success) return { appearance, error: "动效速度须在 0.5–2.5 倍之间。" };
+      appearance.animationSpeed = parsed.data;
+      speedFactor = undefined;
+    } else if (stroke) {
+      const parsed = MotionStrokeWidthSchema.safeParse(Number(stroke));
+      if (!parsed.success) return { appearance, error: "科技流程线宽须在 1.5–6 之间。" };
+      appearance.strokeWidth = parsed.data;
+    } else if (relative) {
+      speedFactor = relative === "快" ? 1.2 : 0.8;
+      delete appearance.animationSpeed;
+    } else {
+      return undefined;
+    }
+  }
+  return { appearance, speedFactor };
+}
+
+export function directorPauseRange(
+  timeline: MotionTimeline,
+  selection: DirectorEditSelection,
+  prompt: string,
+): { bounds: EditSpan; review: boolean; retakes: boolean } | { error: string } | undefined {
+  const command = prompt.trim().replace(/[。！!]+$/, "");
+  const pause = "(?:长)?(?:停顿|静音)(?:段|区间)?";
+  const verb = "(?:去除|去掉|移除|删除|剪掉|剪除|剪去|缩短)";
+  const where = "(?:全部|所有|当前(?:选中)?片段(?:内的?)?|选中片段(?:内的?)?|选定范围(?:内的?)?|范围内(?:的)?|这段(?:里的?)?|口播(?:中的?)?|[0-9.]+\\s*(?:–|-|~|到|至)\\s*[0-9.]+\\s*(?:s|秒)(?:内的?|的)?)";
+  const ripple = "(?:[，,]?\\s*(?:并|然后)?\\s*(?:波纹衔接|磁力无缝衔接|无缝衔接|前移下游|自动补位))?";
+  const chinese = new RegExp(`^(?:请\\s*)?(?:${verb}\\s*(?:${where}\\s*)?${pause}|(?:把|将)\\s*(?:${where}\\s*)?${pause}\\s*${verb})${ripple}$`, "i");
+  const english = /^(?:please +)?(?:remove|cut|trim) +(?:all +)?(?:long +)?(?:pauses?|silence)(?: +in +(?:the +)?(?:selected clip|range))?$/i;
+  const inspect = new RegExp(`^(?:请\\s*)?(?:只)?(?:查找|找出?|检查|检测|列出)\\s*(?:${where}\\s*)?${pause}(?:[，,]\\s*先别改)?$`, "i");
+  const inspectRetakes = new RegExp(`^(?:请\\s*)?(?:只)?(?:查找|找出?|检查|检测|列出)\\s*(?:${where}\\s*)?(?:${pause}(?:和|与|、)(?:口误|重说)|(?:口误|重说))(?:[，,]\\s*先别改)?$`, "i");
+  const retakes = inspectRetakes.test(command);
+  const review = retakes || inspect.test(command);
+  if (!review && !chinese.test(command) && !english.test(command)) return undefined;
+  const bounds = selection.scope === "whole"
+    ? { start: 0, end: timeline.durationSec }
+    : resolveDirectorEditBounds(timeline, selection);
+  const inline = findInlineRange(command);
+  if (!bounds || (inline && !containsSpan(bounds, inline))) {
+    return { error: "指令中的时间超出当前作用范围。" };
+  }
+  const { start, end } = inline ?? bounds;
+  return { bounds: { start, end }, review, retakes };
+}
+
+const splitInstruction = /(?:在\s*)?(\d+(?:\.\d+)?)\s*(?:s|秒)(?:处)?\s*(?:剪开|切开|分割|split)/i;
+
+function planScopedDirectorEdit(
+  timeline: MotionTimeline,
+  revision: number,
+  agentRole: DirectorAgentRole,
+  text: string,
+  selection: DirectorEditSelection,
+): DirectorPlanResponse {
+  const replyOnly = (reply: string) => ({ agentRole, reply, batch: null, preview: null });
+  const bounds = resolveDirectorEditBounds(timeline, selection);
+  if (!bounds) return replyOnly(directorSelectionError(timeline, selection) ?? "请检查编辑范围。");
+
+  const command = text.replace(/[「『“"'][^」』”"']+[」』”"']/g, "");
+  const inlineRange = findInlineRange(command);
+  if (inlineRange && !containsSpan(bounds, inlineRange)) return replyOnly("指令中的时间超出当前作用范围。");
+  const span = inlineRange ?? bounds;
+  if (/bgm|配乐|切换.{0,8}主题|竖屏|横屏|无缝|磁[力吸]|波纹|停顿|静音|语气词|粗剪/i.test(command)) {
+    return replyOnly("当前范围支持片段裁剪、分割、删除、动效样式及范围内字幕修改。配乐、主题、画幅和磁力粗剪请使用整条视频范围。");
+  }
+
+  let op: MepOperation | undefined;
+  let focusSec = span.start;
+  const quoted = extractQuotedText(text);
+  if (/字幕|台词|caption|subtitle/i.test(command)) {
+    const candidates = timeline.subtitleTrack
+      .filter((cue) => containsSpan(span, cue))
+      .sort((a, b) => (b.end - b.start) - (a.end - a.start) || a.start - b.start);
+    const cue = candidates[0];
+    if (/删除|移除|remove/i.test(command)) {
+      const match = quoted
+        ? candidates.find((cue) => cue.text.includes(quoted))
+        : candidates.length === 1 ? cue : undefined;
+      if (!match) return replyOnly("请输入范围内要删除的字幕原文，或将范围缩小到一条完整字幕。");
+      op = { op: "removeSubtitle", id: match.id };
+      focusSec = match.start;
+    } else if (!quoted) {
+      return replyOnly("请用引号写出完整的新字幕，例如「修正后的口播文案」。");
+    } else if (cue) {
+      const replacement = text.match(/(?:改[为成]|替换[为成])\s*[「『“"']([^」』”"']+)[」』”"']/)?.[1] ?? quoted;
+      const target = candidates.find((item) => item.text.includes(quoted)) ?? cue;
+      op = { op: "patchSubtitle", id: target.id, text: replacement };
+      focusSec = target.start;
+    } else if (timeline.subtitleTrack.some((item) => item.start < span.end && item.end > span.start)) {
+      return replyOnly("已有字幕跨过范围边界，请扩大范围覆盖整条字幕。");
+    } else {
+      op = { op: "addSubtitle", cue: { id: `sub_ai_${Date.now().toString(36)}`, ...span, text: quoted } };
+    }
+  } else {
+    const selected = resolveDirectorClipTarget(timeline, selection.selectedClipId);
+    const split = command.match(splitInstruction);
+    const candidates = [...timeline.motionTrack, ...timeline.mediaTrack]
+      .filter((clip) => containsSpan(bounds, clip))
+      .filter((clip) => !split || (Number(split[1]) > clip.start && Number(split[1]) < clip.end));
+    const target = selection.scope === "clip" || (selected && containsSpan(bounds, selected.clip))
+      ? selected
+      : candidates.length === 1
+        ? resolveDirectorClipTarget(timeline, candidates[0].id)
+        : undefined;
+    if (!target) return replyOnly("请在时间线上选中要编辑的片段，或指定仅覆盖该片段的时间范围。");
+    const { track, clip } = target;
+    focusSec = clip.start;
+
+    if (split) {
+      const atSec = Number(split[1]);
+      if (atSec <= clip.start + MIN_CLIP_DURATION_SEC || atSec >= clip.end - MIN_CLIP_DURATION_SEC) {
+        return replyOnly("分割点须在目标片段内，并在两端留出最短片段时长。");
+      }
+      op = { op: "splitClip", track, id: clip.id, atSec };
+      focusSec = atSec;
+    } else if (/删除|remove\s*clip/i.test(command)) {
+      op = { op: "removeClip", track, id: clip.id, magnetic: false };
+    } else if (/裁剪|裁切|裁到|缩短|时长|调整为|trim/i.test(command)) {
+      const duration = command.match(/(\d+(?:\.\d+)?)\s*(?:s|秒)/i);
+      const trim = inlineRange ?? (duration && { start: clip.start, end: clip.start + Number(duration[1]) });
+      if (!trim || !containsSpan(clip, trim) || trim.end - trim.start < MIN_CLIP_DURATION_SEC) {
+        return replyOnly("裁剪的起止点须位于目标片段内，并保留最短片段时长。");
+      }
+      op = { op: "trimClip", track, id: clip.id, ...trim, magnetic: false };
+      focusSec = trim.start;
+    } else if (track === "motion") {
+      const component = detectClipComponent(command, clip.component);
+      const props = buildClipStyleProps(component, quoted, detectColorInPrompt(command));
+      if (component !== clip.component || Object.keys(props).length > 0) {
+        op = { op: "patchClip", id: clip.id, component, props };
+      }
+    }
+  }
+
+  if (!op) return replyOnly("请输入具体修改，例如「在 5.5 秒处分割」或「把字幕改为『新的字幕』」。");
+  const batch: MepBatchRequest = {
+    protocolVersion: "mep/1.0",
+    baseRevision: revision,
+    agentRole,
+    reason: text.slice(0, 120),
+    ops: [op],
+  };
+  const outside = directorBatchScopeError(timeline, selection, batch);
+  if (outside) return replyOnly(outside);
+  const preview = previewMepBatch(timeline, revision, batch);
+  return {
+    agentRole,
+    reply: preview.ok ? "已生成当前范围的剪辑方案。" : `方案预演未通过：${preview.error}`,
+    focusSec,
+    batch,
+    preview,
+  };
+}
+
+function detectClipComponent(text: string, current: MotionComponentType): MotionComponentType {
+  if (/电路|科技线|流程图/i.test(text)) return "TechFlowDiagram";
+  if (/数据|指标|增长/i.test(text)) return "DataCounter";
+  if (/对比|分屏/i.test(text)) return "SplitCompare";
+  if (/金句/i.test(text)) return "HighlightQuote";
+  if (/画中画|录屏/i.test(text)) return "PipOverlay";
+  return current;
+}
+
+function buildClipStyleProps(
+  component: MotionComponentType,
+  quoted: string | null,
+  accentColor: string | null,
+): Record<string, unknown> {
+  const props: Record<string, unknown> = {};
+  if (accentColor && component !== "SplitCompare") props.accentColor = accentColor;
+  if (quoted) {
+    if (component === "HighlightQuote") props.quote = quoted.slice(0, 200);
+    else if (component === "DataCounter" || component === "TechFlowDiagram" || component === "SplitCompare") {
+      props.headline = quoted.slice(0, 50);
+    } else {
+      props.title = quoted.slice(0, 60);
+    }
+  }
+  return props;
 }
 
 function resolveTargetClip(
@@ -305,7 +671,7 @@ function resolveTargetClip(
 }
 
 /**
- * Deterministic Natural-Language -> MEP Batch Planner for the 5 ClipForge Agents.
+ * Deterministic Natural-Language -> MEP Batch Planner for the 5 ADu Director Agents.
  * Always produces a reviewable, version-checked MEP batch before mutating any state.
  */
 export function planDirectorPrompt({
@@ -315,10 +681,8 @@ export function planDirectorPrompt({
   prompt,
   selectedClipId,
   scope = "whole",
-  gear = "auto",
   rangeStartSec,
   rangeEndSec,
-  preferences,
 }: {
   timeline: MotionTimeline;
   revision: number;
@@ -326,12 +690,13 @@ export function planDirectorPrompt({
   prompt: string;
   selectedClipId?: string;
   scope?: ChatEditScope;
-  gear?: ChatEditGear;
   rangeStartSec?: number;
   rangeEndSec?: number;
-  preferences?: WorkspacePreferenceProfile;
 }): DirectorPlanResponse {
   const text = prompt.trim();
+  if (vagueDirectorFeedback.test(text)) {
+    return { agentRole, reply: directorClarification, needsClarification: true, batch: null, preview: null };
+  }
   if (!text) {
     return {
       agentRole,
@@ -340,113 +705,22 @@ export function planDirectorPrompt({
       preview: null,
     };
   }
-
-  // FR-33: Diagnostic-only self-check when user says "先别改 / 只检查 / 体检单"
-  if (/先别改|只检查|只诊断|体检单|出片前.*查/.test(text)) {
-    const qc = runTimelineQc(timeline);
-    const items = qc.findings
-      .slice(0, 6)
-      .map(
-        (f, i) =>
-          `${i + 1}. [${f.severity === "blocker" ? "严重" : "提示"}] ${f.title}：${f.detail}`,
-      )
-      .join("\n");
-    return {
-      agentRole: "editor",
-      diagnosticOnly: true,
-      reply:
-        `【出片前体检单（只诊断，未改动任何轨道）】\n` +
-        `体检评分：${qc.score}/100 · 严重 ${qc.blockers} 项 · 提示 ${qc.warnings} 项（小问题仅提醒不拦截导出）\n` +
-        (items ? `${items}\n` : "✓ 全片无黑屏间隙、无轨道重叠、响度与音画对齐正常。\n") +
-        `可选方案：A) 仅修复声音与响度；B) 仅闭合画面间隙与对齐；C) 两项都改并复检。`,
-      batch: null,
-      preview: null,
-    };
+  if (scope !== "whole") {
+    return planScopedDirectorEdit(timeline, revision, agentRole, text, {
+      scope,
+      selectedClipId,
+      rangeStartSec,
+      rangeEndSec,
+    });
   }
-
-  // FR-13: Vague complaint guard — require timecode + concrete expectation
-  if (
-    /^(感觉不太对|不太对|不好看|怪怪的|不太好|改一下|优化一下|再改改|不行)[。！!？?]*$/.test(
-      text,
-    )
-  ) {
-    return {
-      agentRole,
-      needsClarification: true,
-      reply:
-        "收到反馈！为了避免误改其他片段，请按「时间点 + 期望改法」补充具体信息，例如：「第 3 秒字幕和画面里的字叠在一起了，把字幕挪到上面」或「第 2 秒到第 5 秒听错了，原话是…」。",
-      batch: null,
-      preview: null,
-    };
-  }
-
-  // FR-16: Workspace Preference Memory ("按我的偏好来改")
-  if (/按我的偏好|按偏好|偏好清单/.test(text)) {
-    const prefTheme = preferences?.theme || timeline.theme;
-    const prefVol = preferences?.bgmVolume ?? 0.22;
-    const forbiddenText =
-      preferences?.forbidden && preferences.forbidden.length > 0
-        ? preferences.forbidden.join("、")
-        : "字太小、音乐盖住人声、一页塞太多";
-    const prefOps: MepOperation[] = [
-      { op: "setTheme", theme: prefTheme },
-      { op: "packTracks" },
-    ];
-    const bgm = timeline.audioTracks.find((a) => a.role === "bgm");
-    if (bgm) {
-      prefOps.push({ op: "setAudioVolume", id: bgm.id, volume: prefVol });
-    }
-    const batch: MepBatchRequest = {
-      protocolVersion: "mep/1.0",
-      baseRevision: revision,
-      agentRole,
-      reason: `按工作区偏好清单调整（遵守禁止项：${forbiddenText}）`,
-      ops: prefOps,
-    };
-    const preview = previewMepBatch(timeline, revision, batch);
-    return {
-      agentRole,
-      reply:
-        `已读取工程工作区偏好清单（禁止项：${forbiddenText}）。\n` +
-        `• 检查范围：全片 0.0s–${timeline.durationSec.toFixed(1)}s\n` +
-        `• 计划改动：统一视觉主题为 ${prefTheme}、BGM 音量压低至 ${Math.round(prefVol * 100)}% 避让人声、磁力无缝衔接\n` +
-        `• 未改动部分：保留全部原始口播文案、原素材引用与已有镜头顺序。请确认后执行。`,
-      batch,
-      preview,
-    };
-  }
-
-  // FR-34: Gear "small" restricts scope strictly to single selected clip
-  const effectiveScope: ChatEditScope = gear === "small" ? "clip" : scope;
-  void effectiveScope;
 
   const ops: MepOperation[] = [];
   let focusSec: number | undefined;
 
-  // Detect explicit time range in prompt (e.g., "2-5秒", "2到5秒", "seconds 2 to 5") or scope="range"
-  const inlineRange =
-    text.match(/(\d+(?:\.\d+)?)\s*(?:-|–|~|到|至)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)/i) ||
-    text.match(/seconds?\s+(\d+(?:\.\d+)?)\s+(?:to|and|-)\s+(\d+(?:\.\d+)?)/i);
-  const effRangeStart = inlineRange
-    ? Number(inlineRange[1])
-    : scope === "range" && typeof rangeStartSec === "number"
-      ? rangeStartSec
-      : undefined;
-  const effRangeEnd = inlineRange
-    ? Number(inlineRange[2])
-    : scope === "range" && typeof rangeEndSec === "number"
-      ? rangeEndSec
-      : undefined;
-
-  const targetClip =
-    scope === "range" && effRangeStart !== undefined && effRangeEnd !== undefined
-      ? timeline.motionTrack.find(
-          (c) => c.end > effRangeStart && c.start < effRangeEnd,
-        ) || resolveTargetClip(timeline, text, selectedClipId)
-      : scope === "clip" && selectedClipId
-        ? timeline.motionTrack.find((c) => c.id === selectedClipId) ||
-          resolveTargetClip(timeline, text, selectedClipId)
-        : resolveTargetClip(timeline, text, selectedClipId);
+  const inlineRange = findInlineRange(text);
+  const effRangeStart = inlineRange?.start;
+  const effRangeEnd = inlineRange?.end;
+  const targetClip = resolveTargetClip(timeline, text, selectedClipId);
 
   const quoted = extractQuotedText(text);
   const accentColor = detectColorInPrompt(text);
@@ -525,7 +799,7 @@ export function planDirectorPrompt({
   }
 
   // 4. Split at specific second
-  const splitMatch = text.match(/(?:在\s*)?(\d+(?:\.\d+)?)\s*(?:s|秒)(?:处)?\s*(?:剪开|切开|分割|split)/i);
+  const splitMatch = text.match(splitInstruction);
   if (splitMatch && targetClip) {
     const atSec = Number(splitMatch[1]);
     const clipAt =
@@ -583,7 +857,9 @@ export function planDirectorPrompt({
     });
   } else if (targetClip && !ops.some((o) => o.op === "removeClip")) {
     // 7. Patch existing target clip (component swap, duration, title/quote, color)
-    const secMatch = !splitMatch
+    const captionEdited = ops.some((op) => op.op === "patchSubtitle" || op.op === "addSubtitle");
+    const explicitMotion = /镜头|动效|标题|钩子/i.test(text);
+    const secMatch = !splitMatch && (!captionEdited || explicitMotion)
       ? text.match(/(\d+(?:\.\d+)?)\s*(?:s|秒)/i)
       : null;
     let nextComp: MotionComponentType | undefined;
@@ -599,23 +875,8 @@ export function planDirectorPrompt({
       nextComp = "PipOverlay";
     }
 
-    const patchProps: Record<string, unknown> = {};
     const effectiveComp = nextComp ?? targetClip.component;
-    if (accentColor && effectiveComp !== "SplitCompare") {
-      patchProps.accentColor = accentColor;
-    }
-    if (quoted) {
-      if (effectiveComp === "HighlightQuote") patchProps.quote = quoted.slice(0, 200);
-      else if (
-        effectiveComp === "DataCounter" ||
-        effectiveComp === "TechFlowDiagram" ||
-        effectiveComp === "SplitCompare"
-      ) {
-        patchProps.headline = quoted.slice(0, 50);
-      } else {
-        patchProps.title = quoted.slice(0, 60);
-      }
-    }
+    const patchProps = buildClipStyleProps(effectiveComp, captionEdited && !explicitMotion ? null : quoted, accentColor);
 
     const hasPropsPatch = Object.keys(patchProps).length > 0;
     const hasDurationPatch = Boolean(secMatch) && !/3\s*秒开场/i.test(text);
@@ -726,7 +987,7 @@ export function planDirectorPrompt({
 
   return {
     agentRole,
-    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），所有轨道与锁定校验已通过，确认后将原子写入并生成审计回执。`,
+    reply: `${persona.name}已生成 ${ops.length} 步确定性 MEP 修改方案（${deltaStr}），轨道与锁定校验已通过。`,
     focusSec: focusSec ?? targetClip?.start ?? 0,
     batch,
     preview,

@@ -229,17 +229,16 @@ export async function verifyEditorPlanningPackage({
     assert.equal(await projectFile(route), before);
     preview = await call(route + "/saved-ai-edit", { taskId: task.id });
     if (verifySourceChange) await verifySourceChange({ route, preview });
-    project = await call(route + "/confirm-operation", {
-      previewId: preview.id,
-    });
+    await call(route + "/discard-operation", { previewId: preview.id });
+    project = await call(route + "/saved-ai-edit", { taskId: task.id, execute: true });
     const confirmed = await projectFile(route);
     assert.equal(project.clips[0].sourceOutMs, 2000);
     assert.equal(project.history.at(-1).assistantTaskId, task.id);
-    await call(route + "/confirm-operation", { previewId: preview.id });
+    await call(route + "/saved-ai-edit", { taskId: task.id, execute: true });
     assert.equal(
       await projectFile(route),
       confirmed,
-      "Repeated confirmation must be idempotent",
+      "Repeated automatic execution must be idempotent",
     );
     assert.equal(
       requests,
@@ -297,6 +296,10 @@ export async function verifyEditorPlanningPackage({
       /无需改动/,
     );
     await call(route + "/discard-operation", { previewId: preview.id });
+    const beforeReadOnly = await projectFile(route);
+    await call(route + "/saved-ai-edit", { taskId: readOnly.id, execute: true });
+    assert.equal(await projectFile(route), beforeReadOnly);
+    assert.equal(await call(route + "/pending-operation"), null);
     mode = "truncated";
     let incomplete = await call("/production/editor-planning", {
       ...request,

@@ -14,14 +14,14 @@ export function generateCompositionHtml(timeline: MotionTimeline): string {
   const mediaLines = (timeline.mediaTrack || [])
     .map(
       (m) =>
-        `    <clip id="${escapeHtml(m.id)}" type="${m.type}" src="${escapeHtml(m.src)}" at="${m.start.toFixed(3)}" in="0.000" duration="${Math.max(0.1, m.end - m.start).toFixed(3)}" readonly="true" />`,
+        `    <clip id="${escapeHtml(m.id)}" type="${m.type}" src="${escapeHtml(m.src)}" at="${m.start.toFixed(3)}" in="${(m.sourceStart ?? 0).toFixed(3)}" duration="${Math.max(0.1, m.end - m.start).toFixed(3)}" readonly="true" />`,
     )
     .join("\n");
 
   const motionLines = (timeline.motionTrack || [])
     .map(
       (c) =>
-        `    <page id="${escapeHtml(c.id)}" component="${c.component}" src="pages/${escapeHtml(c.id)}.html" at="${c.start.toFixed(3)}" in="0.000" duration="${Math.max(0.1, c.end - c.start).toFixed(3)}" />`,
+        `    <page id="${escapeHtml(c.id)}" component="${c.component}" src="pages/${c.id.replace(/[^a-zA-Z0-9_-]/g, "_")}.html" at="${c.start.toFixed(3)}" in="0.000" duration="${Math.max(0.1, c.end - c.start).toFixed(3)}" />`,
     )
     .join("\n");
 
@@ -72,7 +72,8 @@ export function generateDeterministicPageHtml(
   fpsNum = 30,
   fpsDen = 1,
 ): string {
-  const serialized = JSON.stringify(props, null, 2);
+  const scriptJson = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c");
+  const serialized = scriptJson(props);
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head><meta charset="UTF-8" /><title>${escapeHtml(clipId)} (${component})</title></head>
@@ -96,8 +97,8 @@ export function generateDeterministicPageHtml(
       const clamped = Math.max(0, Math.min(DURATION, Number(t) || 0));
       const progress = DURATION > 0 ? clamped / DURATION : 0;
       return {
-        clipId: ${JSON.stringify(clipId)},
-        component: ${JSON.stringify(component)},
+        clipId: ${scriptJson(clipId)},
+        component: ${scriptJson(component)},
         t: Number(clamped.toFixed(6)),
         progress: Number(progress.toFixed(6)),
         noise: seededRandom(seed + Math.round(clamped * 1000)),

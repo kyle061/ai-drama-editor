@@ -31,9 +31,13 @@ type AudioQuality struct {
 type audioRange struct{ start, end float64 }
 type audioScan struct {
 	AudioQuality
-	ranges    []audioRange
-	truncated bool
+	ranges        []audioRange
+	truncated     bool
+	firstSignalMS *float64
+	mixLevels     []mixLevelRange
 }
+
+const openingQuietAmplitude = 0.00316227766 // −50 dBFS
 
 func decibels(amplitude float64) *float64 {
 	if amplitude <= 0 {
@@ -55,6 +59,9 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 	var frame, active int64
 	active = -1
 	var peak, sum float64
+	windowFrames := int64(rate / 4)
+	nextWindow := windowFrames
+	var previousEnergy float64
 	add := func(start, end int64) {
 		s, e := float64(start)*1000/float64(rate), float64(end)*1000/float64(rate)
 		if len(result.ranges) > 0 && s-result.ranges[len(result.ranges)-1].end <= 100 {
@@ -81,6 +88,10 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 				if math.IsNaN(value) || math.IsInf(value, 0) {
 					return result, errors.New("解码音频包含无效样本")
 				}
+				if result.firstSignalMS == nil && value > openingQuietAmplitude {
+					at := float64(frame) * 1000 / float64(rate)
+					result.firstSignalMS = &at
+				}
 				peak = math.Max(peak, value)
 				sum += value * value
 				result.Samples++
@@ -100,6 +111,14 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 				active = -1
 			}
 			frame++
+			if frame == nextWindow {
+				start := float64(frame-windowFrames) * 1000 / float64(rate)
+				end := float64(frame) * 1000 / float64(rate)
+				energy := (sum - previousEnergy) / float64(windowFrames*int64(channels))
+				result.mixLevels = appendMixWindow(result.mixLevels, start, end, energy)
+				previousEnergy = sum
+				nextWindow += windowFrames
+			}
 		}
 		if readErr == io.EOF || readErr == io.ErrUnexpectedEOF {
 			break
@@ -122,8 +141,8 @@ func scanAudioPCM(ctx context.Context, source io.Reader, rate, channels int) (au
 }
 
 type loudnessReading struct {
-	integrated, truePeak *float64
-	err                  error
+	integrated, truePeak, rangeLU *float64
+	err                           error
 }
 
 func readLoudness(source io.Reader) loudnessReading {
@@ -146,6 +165,10 @@ func readLoudness(source io.Reader) loudnessReading {
 		if fields[0] == "Peak:" && fields[2] == "dBFS" {
 			copy := value
 			result.truePeak = &copy
+		}
+		if fields[0] == "LRA:" && fields[2] == "LU" && value >= 0 {
+			copy := value
+			result.rangeLU = &copy
 		}
 	}
 	result.err = scanner.Err()

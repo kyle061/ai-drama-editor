@@ -5,12 +5,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { startBackend } from "./backend.js";
 import { Store } from "./store.js";
 import { ModelGateway, type Cipher } from "./ai.js";
 import { Engine } from "./engine.js";
 import { OperationService, PREVIEW_ACTIONS } from "./operations.js";
+import { appliedArticleSource, articleSource } from "../core/workflow.js";
 import { toEdl } from "../core/edl.js";
 import { toProtocolEdl } from "../core/protocol.js";
 import { serializeEdl } from "@auto-studio/edl";
@@ -20,6 +22,9 @@ import { nid } from "../core/ids.js";
 import { toSrt } from "../core/subtitles.js";
 import { AppError } from "../core/errors.js";
 import { MotionWorkspaceService } from "./motionWorkspace.js";
+import { assistantCallInput, assistantConfigInput, assistantTools } from "./motionAssistant.js";
+import { prepareMotionExport } from "../motion/exportSettings.js";
+import type { Project } from "../core/types.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -65,6 +70,7 @@ export async function startServer(
     directory?: string;
     cipher?: Cipher;
     uiDir?: string;
+    localMotionAssistant?: boolean;
   } = {},
 ) {
   const directory =
@@ -102,21 +108,31 @@ export async function startServer(
   );
   const token = randomBytes(32).toString("hex");
   const productionToken = randomBytes(32).toString("hex");
+  const assistantToken = randomBytes(32).toString("hex");
+  let assistantEndpointFile: string | undefined;
   const uiDir =
     options.uiDir ||
     (fs.existsSync(path.join(root, "ui"))
       ? path.join(root, "ui")
       : path.join(root, "dist", "ui"));
-  const seedTimelinePath = fs.existsSync(
-    path.join(uiDir, "workspace", "timeline.json"),
-  )
-    ? path.join(uiDir, "workspace", "timeline.json")
-    : path.join(root, "public", "workspace", "timeline.json");
   const motionWorkspace = new MotionWorkspaceService(
     store.directory,
-    seedTimelinePath,
+    undefined,
     { aiGateway: ai, goBackend: backend.motion },
   );
+  const exportPlayback = new Map<string, { file: string; size: number; ino: number; mtimeMs: number }>();
+  const registerMotionExportPlayback = async (file: string) => {
+    if (!options.localMotionAssistant || path.extname(file) !== ".mp4") return;
+    const stat = await fsp.lstat(file).catch(() => undefined);
+    if (!stat?.isFile() || stat.size === 0) return;
+    if (exportPlayback.size >= 64) {
+      const oldest = exportPlayback.keys().next();
+      if (!oldest.done) exportPlayback.delete(oldest.value);
+    }
+    const id = randomBytes(24).toString("hex");
+    exportPlayback.set(id, { file, size: stat.size, ino: stat.ino, mtimeMs: stat.mtimeMs });
+    return "/__motion/exports/play/" + id;
+  };
   const mutations = new Set<string>();
   const apiJson = (res: ServerResponse, data: unknown, status = 200) => {
     res.writeHead(status, {
@@ -124,6 +140,87 @@ export async function startServer(
       "Cache-Control": "no-store",
     });
     res.end(JSON.stringify(data));
+  };
+  const applyArticle = async (
+    p: Project,
+    taskId: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ) => {
+    const previous = appliedArticleSource(p, taskId);
+    if (previous) return { project: p, article: previous };
+    if (await operations.pendingOperation(p))
+      throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
+    signal?.throwIfAborted();
+    const prepared = await operations.prepare(p, "production-assembly", body, undefined, !!signal);
+    try {
+      const article = articleSource(prepared.operations, taskId, prepared.id);
+      if (!article) throw new AppError("workflow_input", "请使用完成的文章生产任务");
+      const project = await operations.confirm(p, prepared.id, signal);
+      return { project, article };
+    } catch (error) {
+      await operations.discard(p.id, prepared.id);
+      throw error;
+    }
+  };
+  const articleStageInput = z.object({
+    taskId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+    projectId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+    revision: z.number().int().positive(),
+    projectSha256: z.string().regex(/^[a-f0-9]{64}$/),
+    operationId: z.string().regex(/^[a-zA-Z0-9_-]{0,128}$/),
+  }).strict();
+  const articleStage = async (
+    stage: "article_assembly" | "article_export",
+    input: z.infer<typeof articleStageInput>,
+    signal: AbortSignal,
+  ) => {
+    const { projectId, taskId, operationId, revision, projectSha256 } = input;
+    let jobId: string;
+    signal.throwIfAborted();
+    if (mutations.has(projectId))
+      throw new AppError("busy", "工程正在处理另一项操作");
+    mutations.add(projectId);
+    try {
+      const project = store.get(projectId);
+      if (stage === "article_assembly") {
+        const { article } = await applyArticle(project, taskId, {
+          taskId, nodeId: "transcript", revision, projectSha256, useImageOrder: true,
+        }, signal);
+        return { operationId: article.operationId };
+      }
+      if (!operationId)
+        throw new AppError("workflow_stale", "已保存的文章时间线已变化");
+      const article = { taskId, operationId };
+      await engine.export(project, "burn-in", article);
+      const job = project.jobs.slice().reverse().find((record) =>
+        record.articleExport?.taskId === taskId && record.articleExport.operationId === operationId);
+      if (!job) throw new AppError("renderer", "未找到本次成片的导出任务");
+      jobId = job.id;
+    } finally {
+      mutations.delete(projectId);
+    }
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const project = await store.readAfterSaves(projectId);
+        const job = project.jobs.find((record) => record.id === jobId);
+        if (!job) throw new AppError("renderer", "导出任务记录已丢失");
+        if (job.state === "completed") {
+          const file = project.deliverables.find((item) => item.path === job.outputPath);
+          if (!file || project.saveState === "save_failed")
+            throw new AppError("renderer", "导出文件或检查报告尚未保存");
+          return { operationId, jobId, deliverableId: file.id };
+        }
+        if (job.state === "failed" || job.state === "cancelled")
+          throw new AppError("renderer", job.error || "文章导出已停止");
+        await delay(300, undefined, { signal });
+      }
+    } finally {
+      const project = store.get(projectId);
+      if (signal.aborted && project.jobs.some((job) => job.id === jobId && job.state === "running"))
+        engine.cancelExport(project);
+    }
   };
   const server = http.createServer(async (req, res) => {
     const localPort = (server.address() as { port: number }).port;
@@ -138,6 +235,17 @@ export async function startServer(
       if (!allowedHosts.has(req.headers.host || ""))
         throw new AppError("host", "无效的本地请求");
       const url = new URL(req.url || "/", "http://127.0.0.1:" + localPort);
+      if (url.pathname === "/internal/motion-assistant") {
+        if (!assistantEndpointFile || req.method !== "POST" || req.headers.origin ||
+            req.headers["sec-fetch-site"] || req.headers.authorization !== "Bearer " + assistantToken) {
+          throw new AppError("auth", "需要 ClipForge 本机助手连接");
+        }
+        const input = assistantCallInput.parse(await jsonBody(req, 1024 * 1024));
+        if (input.action === "tools") return apiJson(res, assistantTools);
+        return apiJson(res, await motionWorkspace.callMotionAssistant(
+          input.projectId, input.grantId, input.action, input.arguments,
+        ));
+      }
       if (url.pathname === "/internal/production-tool") {
         if (
           req.method !== "POST" ||
@@ -155,6 +263,13 @@ export async function startServer(
           .parse(await jsonBody(req));
         const controller = new AbortController();
         res.once("close", () => controller.abort());
+        if (body.toolId === "article_assembly" || body.toolId === "article_export") {
+          if (body.providerId !== "local-article")
+            throw new AppError("workflow_input", "文章成片只能由本机任务执行");
+          const result = await articleStage(body.toolId, articleStageInput.parse(body.input), controller.signal);
+          if (!controller.signal.aborted) apiJson(res, result);
+          return;
+        }
         const result = await ai.production(
           body.providerId,
           body.toolId,
@@ -210,6 +325,23 @@ export async function startServer(
               ));
           if (!mediaRequest || cookie !== token)
             throw new AppError("auth", "本地会话已失效，请刷新页面");
+        }
+        if (url.pathname === "/api/motion-assistant") {
+          if (!assistantEndpointFile)
+            return apiJson(res, { error: "请在 ClipForge 桌面应用中连接外部助手。" }, 404);
+          if (req.method === "GET") {
+            const projectId = url.searchParams.get("projectId") || "";
+            return apiJson(res, await motionWorkspace.motionAssistantConfig(
+              projectId, "view", undefined, backend.assistantCommand, assistantEndpointFile,
+            ));
+          }
+          if (req.method === "POST") {
+            const input = assistantConfigInput.parse(await jsonBody(req, 4096));
+            return apiJson(res, await motionWorkspace.motionAssistantConfig(
+              input.projectId, input.action, input.name, backend.assistantCommand, assistantEndpointFile,
+            ));
+          }
+          return apiJson(res, { error: "外部助手操作无效" }, 405);
         }
         if (url.pathname === "/api/bootstrap") {
           res.setHeader(
@@ -293,14 +425,15 @@ export async function startServer(
           return;
         }
         const productionRoute = url.pathname.match(
-          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|editor-conversation|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
+          /^\/api\/production(\/(?:tools|agents|templates|editor-planning|editor-conversation|tasks(?:\/[a-zA-Z0-9_-]+(?:\/(?:control|narration|transcription|assembly|paragraphs|packages(?:\/bundle_[a-f0-9]{32}\/publications)?))?)?))?$/,
         );
         if (productionRoute && ["GET", "POST"].includes(req.method || "")) {
           const suffix = productionRoute[1] || "";
           const body = req.method === "POST" ? await jsonBody(req) : undefined;
           if (
             (suffix === "/editor-planning" ||
-              suffix === "/editor-conversation") &&
+              suffix === "/editor-conversation" ||
+              suffix === "/agents") &&
             body
           ) {
             const p = store.get(z.string().parse(body.projectId));
@@ -396,8 +529,7 @@ export async function startServer(
         if (!action && req.method === "GET") {
           // Go workflows read the saved project; do not expose a terminal job
           // state while its existing Store save is still in flight.
-          await store.flush(p.id);
-          return apiJson(res, store.get(p.id));
+          return apiJson(res, await store.readAfterSaves(p.id));
         }
         if (action === "batch-context" && req.method === "GET")
           return apiJson(res, await backend.batchContext(p));
@@ -482,7 +614,7 @@ export async function startServer(
         if (action === "project-file") {
           res.writeHead(200, {
             "Content-Type": "application/json",
-            "Content-Disposition": "attachment; filename=project.jingxu.json",
+            "Content-Disposition": "attachment; filename=project.clipforge.json",
           });
           res.end(JSON.stringify(p, null, 2));
           return;
@@ -647,6 +779,29 @@ export async function startServer(
           }
           return;
         }
+        if (action === "saved-ai-edit" && body?.execute === true) {
+          const { taskId } = z.object({ taskId: z.string(), execute: z.literal(true) }).strict().parse(body);
+          if (p.history.some((entry) => entry.assistantTaskId === taskId))
+            return apiJson(res, p);
+          if (await operations.pendingOperation(p))
+            throw new AppError("preview_busy", "工程中还有未保存的操作，请先处理该操作");
+          const prepared = await operations.prepare(p, action, { taskId });
+          if (prepared.readOnly) {
+            await operations.discard(p.id, prepared.id);
+            return apiJson(res, p);
+          }
+          try {
+            return apiJson(res, await operations.confirm(p, prepared.id));
+          } catch (error) {
+            await operations.discard(p.id, prepared.id);
+            throw error;
+          }
+        }
+        if (action === "production-assembly" && url.searchParams.get("deliver") === "mp4") {
+          const taskId = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/).parse(body?.taskId);
+          const { project, article } = await applyArticle(p, taskId, body);
+          return apiJson(res, await engine.export(project, "burn-in", article));
+        }
         if (PREVIEW_ACTIONS.has(action))
           return apiJson(res, await operations.prepare(p, action, body));
         if (action === "operation-execution") {
@@ -702,18 +857,20 @@ export async function startServer(
           case "start":
             await engine.start(p);
             break;
-          case "export":
-            await engine.export(
-              p,
-              z
-                .object({
-                  subtitleMode: z
-                    .enum(["sidecar", "burn-in"])
-                    .default("sidecar"),
-                })
-                .parse(body).subtitleMode,
-            );
+          case "export": {
+            const request = z
+              .object({
+                subtitleMode: z.enum(["sidecar", "burn-in"]).default("sidecar"),
+                article: z.object({
+                  taskId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+                  operationId: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
+                }).strict().optional(),
+              })
+              .strict()
+              .parse(body);
+            await engine.export(p, request.subtitleMode, request.article);
             break;
+          }
           default:
             throw new AppError("not_found", "操作不存在");
         }
@@ -725,6 +882,23 @@ export async function startServer(
           throw new AppError("origin", "拒绝跨站请求");
         if (req.headers["sec-fetch-site"] === "cross-site")
           throw new AppError("origin", "拒绝跨站请求");
+      }
+      if (url.pathname.startsWith("/__motion/exports/play/")) {
+        const id = url.pathname.slice("/__motion/exports/play/".length);
+        const saved = req.method === "GET" ? exportPlayback.get(id) : undefined;
+        const file = saved && await fsp.open(saved.file, "r").catch(() => undefined);
+        try {
+          const stat = await file?.stat();
+          if (!saved || !file || !stat?.isFile() || stat.size !== saved.size || stat.ino !== saved.ino || stat.mtimeMs !== saved.mtimeMs) {
+            return apiJson(res, { error: "成片已移动或更改，请从最新导出结果打开。" }, 404);
+          }
+          res.setHeader("Cache-Control", "no-store");
+          res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+          await sendFile(req, res, saved.file, false, file);
+          return;
+        } finally {
+          await file?.close();
+        }
       }
       if (
         await motionWorkspace.handleHttp(
@@ -753,12 +927,15 @@ export async function startServer(
       );
       if (file !== uiDir && !file.startsWith(uiDir + path.sep))
         throw new AppError("path", "无效路径");
+      const ocrWorker = /^\/assets\/worker\.min-[\w-]+\.js$/.test(decoded);
+      const scriptPolicy = ocrWorker ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'";
       res.setHeader(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+        `default-src 'self'; ${scriptPolicy}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`,
       );
       await sendFile(req, res, file, false);
     } catch (e) {
+      if (res.destroyed) return;
       if (res.headersSent) {
         res.destroy();
         return;
@@ -808,6 +985,14 @@ export async function startServer(
     );
   });
   const port = (server.address() as { port: number }).port;
+  if (options.localMotionAssistant) {
+    try {
+      const result = await backend.configureMotionAssistant("http://127.0.0.1:" + port + "/internal/motion-assistant", assistantToken);
+      assistantEndpointFile = result.file;
+    } catch {
+      console.warn("外部助手服务配置不可用，ClipForge 继续运行");
+    }
+  }
   try {
     await backend.configureProduction(
       "http://127.0.0.1:" + port + "/internal/production-tool",
@@ -823,6 +1008,13 @@ export async function startServer(
     engine,
     operations,
     motionWorkspace,
+    prepareMotionExport,
+    registerMotionExportPlayback,
+    changeMotionExportQueue: backend.motion.changeExportQueue,
+    masterMotionExport: backend.motion.masterExport,
+    inspectMotionExport: backend.motion.inspectExport,
+    prepareMotionMixFilter: backend.motion.prepareMixFilter,
+    prepareMotionClipGainFilters: backend.motion.prepareClipGainFilters,
   };
 }
 
@@ -831,8 +1023,9 @@ async function sendFile(
   res: ServerResponse,
   file: string,
   attachment: boolean,
+  opened?: fsp.FileHandle,
 ) {
-  const stat = await fsp.stat(file);
+  const stat = await (opened?.stat() ?? fsp.stat(file));
   if (!stat.isFile()) throw new AppError("not_file", "文件不存在");
   const ext = path.extname(file).toLowerCase();
   const type: Record<string, string> = {
@@ -840,6 +1033,7 @@ async function sendFile(
     ".js": "text/javascript",
     ".css": "text/css",
     ".json": "application/json",
+    ".zip": "application/zip",
     ".svg": "image/svg+xml",
     ".jpg": "image/jpeg",
     ".png": "image/png",
@@ -878,7 +1072,10 @@ async function sendFile(
   }
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Content-Length", end - start + 1);
-  await pipeline(fs.createReadStream(file, { start, end }), res);
+  const stream = opened
+    ? opened.createReadStream({ start, end, autoClose: false })
+    : fs.createReadStream(file, { start, end });
+  await pipeline(stream, res);
 }
 
 if (
@@ -886,7 +1083,7 @@ if (
   fileURLToPath(import.meta.url) === path.resolve(process.argv[1])
 ) {
   startServer()
-    .then(({ url }) => console.log("AI Auto Studio本地服务：" + url))
+    .then(({ url }) => console.log("ClipForge 本地服务：" + url))
     .catch((e) => {
       console.error(e.message);
       process.exitCode = 1;

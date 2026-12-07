@@ -20,7 +20,7 @@ class EditContext(BaseModel):
     frames: list[FrameInput] = Field(default_factory=list, max_length=8)
 
 
-async def inspect_frames(gateway, request, value):
+async def inspect_frames(gateway, request, value, *, suffixes=None, max_bytes=1024**3):
     """Bounded actual source frames, never a model-generated description fixture."""
     import asyncio
     import base64
@@ -44,7 +44,7 @@ async def inspect_frames(gateway, request, value):
         for frame in value.frames:
             original = Path(frame.mediaPath)
             file = original.resolve()
-            if not original.is_absolute() or original != file or not file.is_relative_to(directory) or not file.is_file() or file.stat().st_size > 1024**3:
+            if not original.is_absolute() or original != file or not file.is_relative_to(directory) or not file.is_file() or file.stat().st_size > max_bytes or (suffixes is not None and file.suffix.lower() not in suffixes):
                 raise GatewayError("media_path", "画面分析只能读取当前工程的常规素材副本")
             if file not in checked:
                 checked[file] = await asyncio.to_thread(content_hash, file)

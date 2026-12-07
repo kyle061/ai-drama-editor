@@ -1,7 +1,14 @@
+import { clipGainAt } from "./clipGain";
+import { duckingGain, type DuckingPlan } from "./audioDucking";
 import type { AudioClip, SfxName } from "./schema";
+
+function isWorkspaceSfx(src: string | undefined): src is string {
+  return !!src && /^\/__motion\/(media|linked|sfx)\//.test(src);
+}
 
 export class MotionAudioEngine {
   private ctx: AudioContext | null = null;
+  private sfxOutput: GainNode | null = null;
   private sfxBuffers = new Map<string, AudioBuffer>();
   private loadingSfx = new Set<string>();
   private trackElements = new Map<string, HTMLAudioElement>();
@@ -14,7 +21,11 @@ export class MotionAudioEngine {
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext })
           .webkitAudioContext;
-      if (AudioCtx) this.ctx = new AudioCtx();
+      if (AudioCtx) {
+        this.ctx = new AudioCtx();
+        this.sfxOutput = this.ctx.createGain();
+        this.sfxOutput.connect(this.ctx.destination);
+      }
     }
     if (this.ctx && this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => undefined);
@@ -22,42 +33,45 @@ export class MotionAudioEngine {
     return this.ctx;
   }
 
-  async preloadSfx(names: SfxName[]) {
+  async preloadSfx(names: SfxName[], sourceUrls: string[] = []) {
     const ctx = this.ensureContext();
     if (!ctx) return;
-    for (const name of names) {
-      if (this.sfxBuffers.has(name) || this.loadingSfx.has(name)) continue;
-      this.loadingSfx.add(name);
-      const urls = [`/__motion/sfx/${name}.wav`, `/workspace/sfx/${name}.wav`];
+    const sources = [
+      ...names.map((name) => [name, [`/__motion/sfx/${name}.wav`, `/workspace/sfx/${name}.wav`]] as const),
+      ...sourceUrls.filter(isWorkspaceSfx).map((src) => [src, [src]] as const),
+    ];
+    await Promise.all(sources.map(async ([key, urls]) => {
+      if (this.sfxBuffers.has(key) || this.loadingSfx.has(key)) return;
+      this.loadingSfx.add(key);
       for (const url of urls) {
         try {
           const res = await fetch(url);
           if (!res.ok) continue;
-          const arr = await res.arrayBuffer();
-          const decoded = await ctx.decodeAudioData(arr.slice(0));
-          this.sfxBuffers.set(name, decoded);
+          const decoded = await ctx.decodeAudioData(await res.arrayBuffer());
+          this.sfxBuffers.set(key, decoded);
           break;
         } catch {
-          // try next url
+          // Allow the next built-in location or a later retry.
         }
       }
-      this.loadingSfx.delete(name);
-    }
+      this.loadingSfx.delete(key);
+    }));
   }
 
-  playSfx(name: SfxName, volume = 0.85, muted = false) {
+  playSfx(name: SfxName, volume = 0.85, muted = false, sourceUrl?: string) {
     if (muted || volume <= 0) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const buffer = this.sfxBuffers.get(name);
+    const source = isWorkspaceSfx(sourceUrl) ? sourceUrl : undefined;
+    const buffer = this.sfxBuffers.get(source ?? name);
     if (buffer) {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       const gain = ctx.createGain();
       gain.gain.value = Math.min(1.5, Math.max(0, volume));
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxOutput ?? ctx.destination);
       src.onended = () => {
         src.disconnect();
         gain.disconnect();
@@ -65,6 +79,8 @@ export class MotionAudioEngine {
       src.start();
       return;
     }
+
+    if (source) return;
 
     // Procedural instant fallback if WAV hasn't finished decoding
     const now = ctx.currentTime;
@@ -97,7 +113,7 @@ export class MotionAudioEngine {
     gain.gain.setValueAtTime(Math.min(0.45, volume * 0.4), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxOutput ?? ctx.destination);
     osc.onended = () => {
       osc.disconnect();
       gain.disconnect();
@@ -112,8 +128,11 @@ export class MotionAudioEngine {
     playing: boolean,
     rate: number,
     muted: boolean,
+    ducking?: DuckingPlan,
+    mixGain = 1,
   ) {
     if (typeof Audio === "undefined") return;
+    if (this.sfxOutput) this.sfxOutput.gain.value = muted ? 0 : mixGain;
     const activeIds = new Set(tracks.map((t) => t.id));
     for (const [id, el] of this.trackElements) {
       if (!activeIds.has(id)) {
@@ -125,13 +144,7 @@ export class MotionAudioEngine {
       }
     }
 
-    // Detect active voiceover at currentTimeSec to apply live preview ducking on BGM tracks
-    const voiceActive = tracks.some(
-      (t) =>
-        t.role === "voice" &&
-        currentTimeSec >= t.start &&
-        currentTimeSec < t.end,
-    );
+    const musicGain = duckingGain(ducking, currentTimeSec);
 
     for (const track of tracks) {
       let el = this.trackElements.get(track.id);
@@ -149,19 +162,20 @@ export class MotionAudioEngine {
       }
 
       const baseVol = Math.min(1, Math.max(0, track.volume ?? 1));
-      const duckFactor = track.role === "bgm" && voiceActive ? 0.35 : 1;
+      const duckFactor = track.role === "bgm" ? musicGain : 1;
       const localElapsed = Math.max(0, currentTimeSec - track.start);
       const localRemain = Math.max(0, track.end - currentTimeSec);
       const fadeIn =
         track.fadeInSec && track.fadeInSec > 0
           ? Math.min(1, localElapsed / track.fadeInSec)
           : 1;
-      const fadeOut =
-        track.fadeOutSec && track.fadeOutSec > 0
-          ? Math.min(1, localRemain / track.fadeOutSec)
-          : 1;
+      const length = track.end - track.start;
+      const defaultFadeOut = track.role === "bgm" && length >= 1.5 ? Math.min(1.2, length * 0.15) : 0;
+      const fadeOutSec = track.fadeOutSec || defaultFadeOut;
+      const fadeOut = fadeOutSec > 0 && length > fadeOutSec ? Math.min(1, localRemain / fadeOutSec) : 1;
       el.muted = muted || Boolean(track.muted);
-      el.volume = Math.min(1, Math.max(0, baseVol * duckFactor * fadeIn * fadeOut));
+      const gain = clipGainAt(track.gainPoints, (track.sourceStart ?? 0) + localElapsed);
+      el.volume = Math.min(1, Math.max(0, baseVol * gain * duckFactor * fadeIn * fadeOut * mixGain));
       el.playbackRate = rate;
 
       const inRange =
@@ -224,6 +238,7 @@ export class MotionAudioEngine {
     if (this.ctx) {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
+      this.sfxOutput = null;
     }
   }
 }

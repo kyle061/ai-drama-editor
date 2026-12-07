@@ -35,12 +35,12 @@
     "motion:sfx": "node scripts/generate_sfx.mjs",
     "motion:frames": "node scripts/render_frames.mjs",
     "motion:render": "node scripts/render_video.mjs",
-    "motion:mcp": "node scripts/mcp_motion_server.mjs",
     "motion:partial": "node scripts/partial_render.mjs plan",
     "motion:qc": "node scripts/qc_verify.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",
+    "acorn": "8.19.0",
     "ajv": "^8.20.0",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",
@@ -54,6 +54,8 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "@types/node": "^22.10.0",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
@@ -63,6 +65,7 @@
     "electron-builder": "^26.18.0",
     "prettier": "^3.10.1",
     "tailwindcss": "^4.3.5",
+    "tesseract.js": "7.0.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^8.3.8",

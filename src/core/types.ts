@@ -63,6 +63,7 @@ export interface Clip {
   track: "video" | "audio";
   /** 0 is the main picture; 1..3 are composited above it. */
   videoLayer?: number;
+  audioLayer?: number;
   box?: VideoBox;
   timelineInMs: number;
   sourceInMs: number;
@@ -87,7 +88,8 @@ export interface CueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
-  animation?: "fade-in";
+  animation?: "fade-in" | "tech-line" | "tech-flow";
+  techFlow?: import("@auto-studio/edl").EdlTechFlow;
 }
 
 export interface Cue {
@@ -482,6 +484,14 @@ export interface Job {
   progress: number | null;
   error?: string;
   outputPath?: string;
+  articleExport?: import("./workflow.js").ArticleExportSource;
+  quality?: import("../motion/desktopBridge.js").RenderQualityReport & {
+    type: "export-quality";
+    jobId: string;
+    file: string;
+    sha256: string;
+  };
+  qualityError?: string;
   createdAt: string;
   updatedAt: string;
 }

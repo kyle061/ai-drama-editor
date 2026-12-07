@@ -9,12 +9,27 @@ import {
   packClipsSeamlessly,
 } from "../shared/motionMagnetic.js";
 
+import { originalAudioMediaId, retimeUnlockedLinkedAudio } from "./linkedAudio.js";
+
+export type TimelineGapTrack = "motion" | "media";
+
+export function timelineGaps(clips: readonly { start: number; end: number }[], minimum: number) {
+  const gaps: Array<{ start: number; end: number }> = [];
+  let cursor = 0;
+  for (const clip of [...clips].sort((a, b) => a.start - b.start)) {
+    if (clip.start - cursor >= minimum - 0.000001) gaps.push({ start: cursor, end: clip.start });
+    cursor = Math.max(cursor, clip.end);
+  }
+  return gaps;
+}
+
 export function computeTimelineDurationSec(
   timeline: Pick<
     MotionTimeline,
-    "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks"
+    "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks" | "canvasOverlays"
   >,
   floorSec = 2,
+  precision = 3,
 ): number {
   const maxEnd = Math.max(
     floorSec,
@@ -22,8 +37,9 @@ export function computeTimelineDurationSec(
     ...(timeline.mediaTrack || []).map((m) => m.end),
     ...(timeline.subtitleTrack || []).map((s) => s.end),
     ...(timeline.audioTracks || []).map((a) => a.end),
+    ...(timeline.canvasOverlays ?? []).map((overlay) => overlay.end),
   );
-  return Number(maxEnd.toFixed(3));
+  return Number(maxEnd.toFixed(precision));
 }
 
 export function splitMotionClip(
@@ -154,23 +170,25 @@ export function trimMotionClip(
   };
 }
 
+function updateMediaTrack(
+  timeline: MotionTimeline,
+  mediaTrack: MediaClip[],
+  floor: number,
+  parts?: ReadonlyMap<string, readonly MediaClip[]>,
+): MotionTimeline {
+  const audioTracks = retimeUnlockedLinkedAudio(timeline, mediaTrack, parts);
+  const next = { ...timeline, mediaTrack, audioTracks };
+  return { ...next, durationSec: computeTimelineDurationSec(next, floor) };
+}
+
 export function packAllTracks(timeline: MotionTimeline): MotionTimeline {
-  const packedMotion = packClipsSeamlessly(
-    [...timeline.motionTrack].sort((a, b) => a.start - b.start),
-  );
-  const packedMedia = packClipsSeamlessly(
-    [...timeline.mediaTrack].sort((a, b) => a.start - b.start),
-  );
-  return {
-    ...timeline,
-    motionTrack: packedMotion,
-    mediaTrack: packedMedia,
-    durationSec: computeTimelineDurationSec({
-      ...timeline,
-      motionTrack: packedMotion,
-      mediaTrack: packedMedia,
-    }),
-  };
+  const motionTrack = timeline.lockedTracks?.motion
+    ? timeline.motionTrack
+    : packClipsSeamlessly([...timeline.motionTrack].sort((a, b) => a.start - b.start));
+  const mediaTrack = timeline.lockedTracks?.media
+    ? timeline.mediaTrack
+    : packClipsSeamlessly([...timeline.mediaTrack].sort((a, b) => a.start - b.start));
+  return updateMediaTrack({ ...timeline, motionTrack }, mediaTrack, 2);
 }
 
 export function moveMediaClip(
@@ -189,14 +207,7 @@ export function moveMediaClip(
         const start = Number(Math.max(0, newStart).toFixed(3));
         return { ...m, start, end: Number((start + dur).toFixed(3)) };
       });
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function trimMediaClip(
@@ -226,14 +237,7 @@ export function trimMediaClip(
   const nextMedia = magnetic
     ? packClipsSeamlessly([...updated].sort((a, b) => a.start - b.start))
     : updated;
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function splitMediaClip(
@@ -262,7 +266,7 @@ export function splitMediaClip(
   const nextMedia = timeline.mediaTrack.flatMap((m) =>
     m.id === media.id ? [left, right] : [m],
   );
-  return { ...timeline, mediaTrack: nextMedia };
+  return updateMediaTrack(timeline, nextMedia, timeline.durationSec, new Map([[media.id, [left, right]]]));
 }
 
 export function deleteMediaClip(
@@ -272,14 +276,7 @@ export function deleteMediaClip(
 ): MotionTimeline {
   const filtered = timeline.mediaTrack.filter((m) => m.id !== mediaId);
   const nextMedia = magnetic ? packClipsSeamlessly(filtered) : filtered;
-  return {
-    ...timeline,
-    mediaTrack: nextMedia,
-    durationSec: computeTimelineDurationSec(
-      { ...timeline, mediaTrack: nextMedia },
-      magnetic ? 2 : timeline.durationSec,
-    ),
-  };
+  return updateMediaTrack(timeline, nextMedia, magnetic ? 2 : timeline.durationSec);
 }
 
 export function updateMotionClipInTimeline(
@@ -310,67 +307,107 @@ export function closeGapInTimeline(
   timeline: MotionTimeline,
   gapStart: number,
   gapEnd: number,
+  track: TimelineGapTrack = "motion",
 ): { ok: true; timeline: MotionTimeline; shiftedSec: number } | { ok: false; error: string } {
-  const delta = Number((gapEnd - gapStart).toFixed(3));
-  if (delta <= 0.01) {
+  const mediaGap = track === "media";
+  const precision = mediaGap ? 9 : 3;
+  const round = (value: number) => Number(value.toFixed(precision));
+  const delta = round(gapEnd - gapStart);
+  if (!Number.isFinite(delta) || gapStart < 0 || delta <= 0.01) {
     return { ok: false, error: "空隙时长过小，无需消除" };
   }
+  const downstream = gapEnd - (mediaGap ? 0.000001 : 0.005);
+  const overlays = timeline.canvasOverlays ?? [];
+  const mix = timeline.mixGainRanges ?? [];
   const locks = timeline.lockedTracks;
-  if (locks?.motion) {
+  if (mediaGap) {
+    const gapStillExists = timelineGaps(timeline.mediaTrack, MIN_CLIP_DURATION_SEC).some(
+      ({ start, end }) => start === gapStart && end === gapEnd,
+    );
+    if (!gapStillExists) return { ok: false, error: "画面空隙已经变化，请重新选择。" };
+    const touchesGap = (item: { start: number; end: number }) => item.start < downstream && item.end > gapStart + 0.000001;
+    const protectedItems = [
+      ...timeline.motionTrack, ...timeline.subtitleTrack, ...overlays, ...mix,
+      ...timeline.audioTracks.filter((audio) => audio.role !== "bgm" || audio.start > gapStart ||
+        audio.end < gapEnd || audio.end - audio.start - delta < MIN_CLIP_DURATION_SEC),
+    ];
+    if (protectedItems.some(touchesGap)) {
+      return { ok: false, error: "空隙里还有字幕、动效或音频，请先调整这些内容。" };
+    }
+  }
+  if (locks?.motion && (!mediaGap || timeline.motionTrack.some((clip) => clip.start >= downstream))) {
     return { ok: false, error: "动效轨道已锁定，无法波纹消除空隙" };
   }
-  const hasAffectedSub = timeline.subtitleTrack.some((s) => s.start >= gapEnd - 0.005);
+  const hasAffectedSub = timeline.subtitleTrack.some((s) => s.start >= downstream);
   if (hasAffectedSub && locks?.subtitle) {
     return { ok: false, error: "字幕轨道已锁定，波纹消除空隙会造成音画与字幕失同步，已拒绝" };
   }
-  const hasAffectedMedia = timeline.mediaTrack.some((m) => m.start >= gapEnd - 0.005);
+  const hasAffectedMedia = timeline.mediaTrack.some((m) => m.start >= downstream);
   if (hasAffectedMedia && locks?.media) {
     return { ok: false, error: "视频素材轨道已锁定，无法执行波纹前移，已拒绝" };
   }
 
+  if (locks?.overlay && overlays.some((overlay) => overlay.start >= downstream)) {
+    return { ok: false, error: "画布图层轨已锁定，无法执行波纹前移。" };
+  }
+
   const shiftItem = <T extends { start: number; end: number }>(item: T): T =>
-    item.start >= gapEnd - 0.005
+    item.start >= downstream
       ? {
           ...item,
-          start: Number(Math.max(0, item.start - delta).toFixed(3)),
-          end: Number(Math.max(0.1, item.end - delta).toFixed(3)),
+          start: round(Math.max(0, item.start - delta)),
+          end: round(Math.max(mediaGap ? 0 : 0.1, item.end - delta)),
         }
       : item;
 
+  const nextOverlays = timeline.canvasOverlays?.map(shiftItem);
   const nextMotion = timeline.motionTrack.map(shiftItem);
   const nextMedia = timeline.mediaTrack.map(shiftItem);
   const nextSubs = timeline.subtitleTrack.map((s) => {
-    if (s.start < gapEnd - 0.005) return s;
+    if (s.start < downstream) return s;
     return {
       ...shiftItem(s),
       ...(s.words
         ? {
             words: s.words.map((w) => ({
               ...w,
-              start: Number(Math.max(0, w.start - delta).toFixed(3)),
-              end: Number(Math.max(0.05, w.end - delta).toFixed(3)),
+              start: round(Math.max(0, w.start - delta)),
+              end: round(Math.max(mediaGap ? 0 : 0.05, w.end - delta)),
             })),
           }
         : {}),
     };
   });
-  const nextAudio = timeline.audioTracks.map((a) =>
-    a.role === "bgm" ? a : shiftItem(a),
-  );
+  const nextAudio = timeline.audioTracks.map((audio) => {
+    if (audio.role !== "bgm") return shiftItem(audio);
+    if (!mediaGap || audio.end <= gapStart) return audio;
+    if (audio.start >= downstream) return shiftItem(audio);
+    const end = round(audio.end - delta);
+    const fadeOutSec = Math.min(audio.fadeOutSec ?? 0, end - audio.start);
+    return { ...audio, end, fadeOutSec };
+  });
+  const nextMix = mediaGap ? timeline.mixGainRanges?.map(shiftItem) : timeline.mixGainRanges;
   const nextDur = computeTimelineDurationSec(
     {
       motionTrack: nextMotion,
       mediaTrack: nextMedia,
       subtitleTrack: nextSubs,
       audioTracks: nextAudio,
+      canvasOverlays: nextOverlays,
     },
-    Math.max(2, Number((timeline.durationSec - delta).toFixed(3))),
+    Math.max(mediaGap ? MIN_CLIP_DURATION_SEC : 2, round(timeline.durationSec - delta)),
+    precision,
   );
   const adjustedAudio = nextAudio.map((a) =>
     a.role === "bgm"
-      ? { ...a, end: Number(Math.min(a.end, nextDur).toFixed(3)) }
+      ? { ...a, end: round(Math.min(a.end, nextDur)) }
       : a,
   );
+
+  if (locks?.audio && (adjustedAudio.some((audio, index) => audio.start !== timeline.audioTracks[index].start || audio.end !== timeline.audioTracks[index].end) ||
+      nextMix?.some((range, index) => range !== mix[index]))) {
+    return { ok: false, error: "音频轨道已锁定。请解锁后再消除空隙。" };
+  }
 
   return {
     ok: true,
@@ -382,6 +419,8 @@ export function closeGapInTimeline(
       mediaTrack: nextMedia,
       subtitleTrack: nextSubs,
       audioTracks: adjustedAudio,
+      canvasOverlays: nextOverlays,
+      ...(nextMix ? { mixGainRanges: nextMix } : {}),
     },
   };
 }
@@ -452,9 +491,10 @@ function shiftBoundNonBgmAudio(
   if (Math.abs(delta) < 0.001 && clampStart === undefined && clampEnd === undefined) {
     return timeline.audioTracks;
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   return timeline.audioTracks
     .map((a) => {
-      if (a.role === "bgm") return a;
+      if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return a;
       const midpoint = (a.start + a.end) / 2;
       const bound = midpoint >= oldStart - 0.05 && midpoint <= oldEnd + 0.05;
       if (!bound) return a;
@@ -508,8 +548,9 @@ export function moveClipWithLinkedSubtitles(
       error: "字幕轨道已锁定，开启「联动字幕」移动片段会导致音画与字幕失同步，已拒绝",
     };
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   const boundAudio = timeline.audioTracks.filter((a) => {
-    if (a.role === "bgm") return false;
+    if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return false;
     const mid = (a.start + a.end) / 2;
     return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
   });
@@ -596,8 +637,9 @@ export function trimClipWithLinkedSubtitles(
       error: "字幕轨道已锁定，开启「联动字幕」裁剪会触发字幕重排，已拒绝",
     };
   }
+  const mediaById = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
   const boundAudio = timeline.audioTracks.filter((a) => {
-    if (a.role === "bgm") return false;
+    if (a.role === "bgm" || originalAudioMediaId(a, mediaById)) return false;
     const mid = (a.start + a.end) / 2;
     return mid >= sourceClip.start - 0.05 && mid <= sourceClip.end + 0.05;
   });

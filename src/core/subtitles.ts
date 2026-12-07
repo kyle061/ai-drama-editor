@@ -6,6 +6,10 @@ import { VERIFIED_SUBTITLE_LANGS } from "./types.js";
 
 export const CUE_FADE_IN_MS = 300;
 
+export function isVisualCue(cue: Pick<Cue, "style">) {
+  return cue.style?.animation === "tech-line" || cue.style?.animation === "tech-flow";
+}
+
 export const defaultCueStyle = (): CueStyle => ({
   fontFamily: "PingFang SC",
   fontSize: 42,
@@ -61,7 +65,7 @@ export function ensureTranslations(
     pending: [],
   };
   const sources = project.cues.filter(
-    (cue) => cue.role === "source" && cue.language !== targetLanguage,
+    (cue) => cue.role === "source" && !isVisualCue(cue) && cue.language !== targetLanguage,
   );
   for (const source of sources) {
     const existing = project.cues.find(
@@ -142,7 +146,7 @@ export function previewGlossary(
 ): GlossaryChange[] {
   const changes: GlossaryChange[] = [];
   for (const cue of cues) {
-    if (cue.language !== language) continue;
+    if (isVisualCue(cue) || cue.language !== language) continue;
     let next = cue.text;
     for (const term of terms) {
       if (term.language !== language || !term.source) continue;
@@ -176,7 +180,7 @@ export function applyGlossary(
 
 export function toSrt(project: Project, language?: string): string {
   const cues = project.cues
-    .filter((cue) => (language ? cue.language === language : true))
+    .filter((cue) => !isVisualCue(cue) && (!language || cue.language === language))
     .map((cue) => ({ cue, range: cueRange(cue, project.clips) }))
     .filter(
       (item): item is { cue: Cue; range: { inMs: number; outMs: number } } =>

@@ -61,7 +61,7 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'AutoStudioInstalled'
           $installed = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S', "/D=$target" -PassThru -Wait
           if ($installed.ExitCode -ne 0) { throw "Installer failed: $($installed.ExitCode)" }
-          node scripts/verify-desktop-package.mjs (Join-Path $target 'AI Auto Studio.exe')
+          node scripts/verify-desktop-package.mjs (Join-Path $target 'ClipForge.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Installed application verification failed' }
           New-Item -ItemType Directory -Force .tools/desktop-release | Out-Null
           Copy-Item $installer[0].FullName .tools/desktop-release/AI-Auto-Studio-Windows-x64.exe
@@ -144,8 +144,8 @@ jobs:
           mkdir -p "$mount"
           hdiutil attach "${images[0]}" -readonly -nobrowse -mountpoint "$mount"
           trap 'hdiutil detach "$mount"' EXIT
-          codesign --verify --deep --strict --verbose=2 "$mount/AI Auto Studio.app"
-          node scripts/verify-desktop-package.mjs "$mount/AI Auto Studio.app/Contents/MacOS/AI Auto Studio"
+          codesign --verify --deep --strict --verbose=2 "$mount/ClipForge.app"
+          node scripts/verify-desktop-package.mjs "$mount/ClipForge.app/Contents/MacOS/ClipForge"
           mkdir -p .tools/desktop-release
           cp "${images[0]}" .tools/desktop-release/AI-Auto-Studio-macOS-Apple-Silicon.dmg
           cp .tools/desktop-verification.json .tools/desktop-release/macOS-arm64-verification.json

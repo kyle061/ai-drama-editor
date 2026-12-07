@@ -84,7 +84,11 @@ func (e *Engine) CreateNarration(sourceID string, req NarrationRequest) (Task, e
 	if !identifier.MatchString(req.ProviderID) {
 		return Task{}, problem("workflow_input", "请选择已配置的语音服务")
 	}
-	session := &AgentSession{Mode: "copilot", Goal: "使用已审核脚本生成配音，试听审核后预览加入音轨", Article: text, ProviderID: req.ProviderID, TargetSeconds: 10, Voice: req.Voice, Speed: req.Speed,
+	mode := "copilot"
+	if source.Input.Agent != nil && source.Input.Agent.Mode == "auto" {
+		mode = "auto"
+	}
+	session := &AgentSession{Mode: mode, Goal: "使用已校验脚本生成配音", Article: text, ProviderID: req.ProviderID, TargetSeconds: 10, Voice: req.Voice, Speed: req.Speed,
 		ScriptSource: &ScriptSource{source.ID, source.Revision, req.NodeID, digest(raw), digest([]byte(text))}}
 	if !validVoiceSession(session) {
 		return Task{}, problem("workflow_input", "请提供有效音色ID和0.25～4倍语速")

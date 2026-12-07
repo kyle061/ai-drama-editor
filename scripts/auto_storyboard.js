@@ -162,7 +162,7 @@ export function buildStoryboardTimeline(transcript, existing = {}) {
       case "HighlightQuote":
         props = {
           quote: String(beat.text || "").slice(0, 200),
-          speaker: String(existing.title || "AI Motion Studio").slice(0, 40),
+          speaker: String(existing.title || "ClipForge").slice(0, 40),
           keywords: [headline].filter(Boolean),
           accentColor: "#ffd60a",
           fontSize: 44,

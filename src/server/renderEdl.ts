@@ -2,7 +2,8 @@
 // executes FFmpeg and owns cancellation/cleanup. Never fall back to Node.
 import { setTimeout as delay } from "node:timers/promises";
 import type { Edl } from "@auto-studio/edl";
-import type { MediaAsset } from "../core/types.js";
+import type { Job, MediaAsset } from "../core/types.js";
+import type { ArticleExportSource } from "../core/workflow.js";
 import { AppError } from "../core/errors.js";
 
 interface RenderReceipt {
@@ -12,7 +13,16 @@ interface RenderReceipt {
   phase: string;
   outputPath?: string;
   error?: string;
+  quality?: Job["quality"];
+  qualityError?: string;
 }
+
+type RenderResult = Pick<
+  RenderReceipt,
+  "phase" | "quality" | "qualityError"
+> & {
+  outputPath: string;
+};
 
 export type EdlRenderer = (
   id: string,
@@ -20,12 +30,13 @@ export type EdlRenderer = (
   assets: MediaAsset[],
   signal: AbortSignal,
   progress: (value: number, phase: string) => void,
-) => Promise<string>;
+  article?: ArticleExportSource,
+) => Promise<RenderResult>;
 
 export function createEdlRenderer(
   request: <T>(route: string, body?: unknown) => Promise<T>,
 ): EdlRenderer {
-  return async (id, edl, assets, signal, progress) => {
+  return async (id, edl, assets, signal, progress, article) => {
     signal.throwIfAborted();
     const route = "/render-jobs/" + encodeURIComponent(id);
     let terminal = false;
@@ -35,13 +46,15 @@ export function createEdlRenderer(
         id,
         edl,
         assets,
+        article,
       });
       while (true) {
         if (signal.aborted && job.state === "running")
           job = await request<RenderReceipt>(route + "/cancel", {});
         terminal = job.state !== "running";
         progress(job.progress, job.phase);
-        if (job.state === "completed" && job.outputPath) return job.outputPath;
+        if (job.state === "completed" && job.outputPath)
+          return { ...job, outputPath: job.outputPath };
         if (terminal)
           throw new AppError(
             "render_" + job.state,
@@ -66,7 +79,7 @@ export function createEdlRenderer(
           );
         }
         if (receipt.state === "completed" && receipt.outputPath)
-          return receipt.outputPath;
+          return { ...receipt, outputPath: receipt.outputPath };
       }
       throw error;
     }

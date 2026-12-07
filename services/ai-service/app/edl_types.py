@@ -60,6 +60,12 @@ class EdlTrack(TypedDict):
     muted: bool
     locked: bool
     clips: List[EdlClip]
+class EdlTechFlow(TypedDict):
+    nodes: List[str]
+    firstStep: int
+    accentColor: str
+    strokeWidth: float
+    speed: float
 class EdlCueStyle(TypedDict):
     fontFamily: str
     fontSize: float
@@ -67,7 +73,8 @@ class EdlCueStyle(TypedDict):
     background: str
     position: Literal["bottom", "top", "center"]
     maxLines: int
-    animation: NotRequired[Literal["fade-in"]]
+    animation: NotRequired[Literal["fade-in", "tech-line", "tech-flow"]]
+    techFlow: NotRequired[EdlTechFlow]
 class EdlSubtitle(TypedDict):
     id: str
     groupId: str

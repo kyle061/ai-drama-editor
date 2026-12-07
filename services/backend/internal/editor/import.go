@@ -33,7 +33,7 @@ type ImportResult struct {
 // PrepareImport operates only on an owned upload and an immutable project
 // snapshot. Publication, history and disk commit stay behind preview/confirm.
 func (s *Renderer) PrepareImport(ctx context.Context, request ImportRequest) (ImportResult, error) {
-	if request.AudioRole != "" && request.AudioRole != "narration" {
+	if request.AudioRole != "" && request.AudioRole != "narration" && request.AudioRole != "music" {
 		return ImportResult{}, errors.New("无效的音频导入用途")
 	}
 	p := request.Project
@@ -62,7 +62,7 @@ func (s *Renderer) PrepareImport(ctx context.Context, request ImportRequest) (Im
 	ext := strings.ToLower(filepath.Ext(request.Name))
 	if ext == ".srt" || ext == ".vtt" {
 		if request.AudioRole != "" {
-			return ImportResult{}, errors.New("配音用途只能导入音频")
+			return ImportResult{}, errors.New("指定的音频用途只能导入音频")
 		}
 		input, err := os.Open(file)
 		if err != nil {
@@ -114,7 +114,7 @@ func (s *Renderer) PrepareImport(ctx context.Context, request ImportRequest) (Im
 		}
 	}()
 	if request.AudioRole != "" && inspection.Asset.Kind != "audio" {
-		return ImportResult{}, errors.New("配音用途只能导入音频")
+		return ImportResult{}, errors.New("指定的音频用途只能导入音频")
 	}
 	next, err := clone(p)
 	if err != nil {
@@ -132,8 +132,13 @@ func (s *Renderer) PrepareImport(ctx context.Context, request ImportRequest) (Im
 		audio = "native"
 	}
 	clip := Clip{ID: id("clip"), AssetID: inspection.Asset.ID, Track: track, SourceOutMS: inspection.Asset.DurationMS, Volume: volume, CropX: .5, CropY: .5, AudioStatus: audio}
+	if request.AudioRole == "music" {
+		clip.AudioLayer, clip.Volume = 1, .22
+		clip.AudioFadeInMS = math.Min(500, math.Floor(clip.Duration()*.2))
+		clip.AudioFadeOutMS = math.Min(900, math.Floor(clip.Duration()*.3))
+	}
 	for _, c := range p.Clips {
-		if c.Track == track {
+		if c.Track == track && c.AudioLayer == clip.AudioLayer {
 			clip.TimelineInMS = math.Max(clip.TimelineInMS, c.TimelineInMS+c.Duration())
 		}
 	}

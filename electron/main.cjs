@@ -4,6 +4,7 @@ const {
   Menu,
   dialog,
   ipcMain,
+  nativeImage,
   safeStorage,
   session,
   shell,
@@ -12,7 +13,9 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { pathToFileURL } = require("node:url");
+const { workbenchRecorder } = require("./workbenchRecording.cjs");
 
 // Isolate package verification from an already running editor and its projects.
 // Normal launches preserve Electron's existing userData location.
@@ -24,6 +27,10 @@ let service;
 let window;
 let ipcRegistered = false;
 let activeRender = null;
+// Screenshots are disposable and stay in this desktop session.
+const motionFrameCache = new Map();
+const motionFrameCacheLimit = 96 * 1024 * 1024;
+let motionFrameCacheBytes = 0;
 const primaryInstance = app.requestSingleInstanceLock();
 
 app.on("second-instance", () => {
@@ -36,12 +43,22 @@ app.on("second-instance", () => {
 function resolveFfmpegBin() {
   try {
     const bin = require("ffmpeg-static");
-    if (bin && fs.existsSync(bin)) return bin;
+    const executable = bin?.replace(/app\.asar([/\\])/, "app.asar.unpacked$1");
+    if (executable && fs.existsSync(executable)) return executable;
   } catch {
     // ignore
   }
   return "ffmpeg";
 }
+
+const recording = workbenchRecorder({
+  executable: resolveFfmpegBin,
+  temporaryRoot: app.getPath("temp"),
+  notify: (status) => {
+    if (window && !window.isDestroyed()) window.webContents.send("desktop:recording-status", status);
+  },
+  importMedia: (file) => service.motionWorkspace.importLocalMedia(file),
+});
 
 function sendMenuAction(action) {
   if (window && !window.isDestroyed()) {
@@ -55,7 +72,7 @@ function setupDesktopMenu() {
     ...(isMac
       ? [
           {
-            label: app.name,
+            label: "ClipForge",
             submenu: [
               { role: "about" },
               { type: "separator" },
@@ -133,102 +150,263 @@ function setupDesktopMenu() {
 }
 
 function resolveNonOverwritingPath(targetPath) {
-  if (!fs.existsSync(targetPath)) return targetPath;
+  if (!fs.lstatSync(targetPath, { throwIfNoEntry: false })) return targetPath;
   const dir = path.dirname(targetPath);
   const ext = path.extname(targetPath);
   const base = path.basename(targetPath, ext);
   for (let i = 2; i < 1000; i++) {
     const candidate = path.join(dir, `${base} (${i})${ext}`);
-    if (!fs.existsSync(candidate)) return candidate;
+    if (!fs.lstatSync(candidate, { throwIfNoEntry: false })) return candidate;
   }
   return path.join(dir, `${base}_${Date.now()}${ext}`);
 }
 
-function scaleDimensionsForPreset(width, height, resolution) {
-  const shortSideTarget =
-    resolution === "720p" ? 720 : resolution === "4k" ? 2160 : 1080;
-  const curShort = Math.min(width, height) || 1080;
-  const ratio = shortSideTarget / curShort;
-  const outW = Math.max(320, Math.round((width * ratio) / 2) * 2);
-  const outH = Math.max(320, Math.round((height * ratio) / 2) * 2);
-  return { width: outW, height: outH };
+async function publishRenderedFile(stagedPath, requestedPath, beforePublish) {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const outputPath = resolveNonOverwritingPath(requestedPath);
+    if (beforePublish) await beforePublish(path.basename(outputPath));
+    try {
+      try {
+        await fsp.link(stagedPath, outputPath);
+      } catch (error) {
+        if (!["ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EPERM", "EXDEV"].includes(error.code)) {
+          throw error;
+        }
+        await fsp.copyFile(stagedPath, outputPath, fs.constants.COPYFILE_EXCL);
+      }
+      return outputPath;
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error("无法选择可用的导出文件名");
 }
 
-async function renderOffscreenMp4(rawOutputPath, options = {}) {
+function buildDesktopAudioFilter(audioInputs, { encodedDuration, lufsTarget, masterAudio, duckingFilter, mixFilter, videoInput }) {
+  const filters = audioInputs.map((input, index) => {
+    const chain = [];
+    const sourceStart = input.sourceStart ?? 0;
+    const duration = input.durationSec ?? 0;
+    if (sourceStart > 0 || duration > 0) {
+      const trim = [];
+      if (sourceStart > 0) trim.push(`start=${sourceStart.toFixed(3)}`);
+      if (duration > 0) trim.push(`duration=${duration.toFixed(3)}`);
+      chain.push(`atrim=${trim.join(":")}`, "asetpts=PTS-STARTPTS");
+    }
+    if (input.fadeInSec > 0) {
+      chain.push(`afade=t=in:st=0:d=${input.fadeInSec.toFixed(3)}`);
+    }
+    const fadeOut = input.fadeOutSec > 0
+      ? input.fadeOutSec
+      : input.role === "bgm" && duration >= 1.5 ? Math.min(1.2, duration * 0.15) : 0;
+    if (fadeOut > 0 && duration > fadeOut) {
+      chain.push(`afade=t=out:st=${(duration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`);
+    }
+    if (input.role === "voiceover" || input.role === "voice") {
+      chain.push("highpass=f=80", "afftdn=nf=-25");
+    }
+    if (input.gainFilter) chain.push(input.gainFilter);
+    chain.push(`volume=${input.volume}`, `adelay=delays=${input.delayMs}:all=1`);
+    if (input.role === "bgm" && duckingFilter) chain.push(duckingFilter);
+    return `[${index + (videoInput ? 1 : 0)}:a]${chain.join(",")}[a${index}]`;
+  });
+  const labels = audioInputs.map((_, index) => `[a${index}]`).join("");
+  const mix = audioInputs.length === 1
+    ? labels
+    : `${labels}amix=inputs=${audioInputs.length}:duration=longest:normalize=0,`;
+  const master = masterAudio
+    ? `aresample=48000,apad=whole_dur=${encodedDuration},atrim=duration=${encodedDuration}`
+    : `loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11`;
+  filters.push(`${mix}${mixFilter ? mixFilter + "," : ""}${master}[aout]`);
+  return filters.join(";\n");
+}
+
+function getCachedMotionFrame(key) {
+  const png = motionFrameCache.get(key);
+  if (png) {
+    motionFrameCache.delete(key);
+    motionFrameCache.set(key, png);
+  }
+  return png;
+}
+
+function rememberMotionFrame(key, png) {
+  if (png.length === 0 || png.length > motionFrameCacheLimit) return;
+  while (motionFrameCache.size >= 2400 || motionFrameCacheBytes + png.length > motionFrameCacheLimit) {
+    const oldest = motionFrameCache.keys().next().value;
+    motionFrameCacheBytes -= motionFrameCache.get(oldest).length;
+    motionFrameCache.delete(oldest);
+  }
+  motionFrameCache.set(key, png);
+  motionFrameCacheBytes += png.length;
+}
+
+function captionInspectionFrames(timeline, totalFrames) {
+  if (timeline.burnInSubtitles === false) return new Set();
+  const frames = new Set();
+  for (const cue of timeline.subtitleTrack) {
+    const start = Math.max(0, Math.ceil(cue.start * timeline.fps));
+    const end = Math.min(totalFrames, Math.ceil(cue.end * timeline.fps));
+    if (end <= start) continue;
+    const count = Math.min(32, Math.ceil((end - start) / (timeline.fps * 3)));
+    for (let i = 0; i < count; i++) {
+      frames.add(start + Math.floor((i + 0.5) * (end - start) / count));
+    }
+  }
+  if (frames.size <= 32) return frames;
+  const ordered = [...frames].sort((a, b) => a - b);
+  return new Set(Array.from({ length: 32 }, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 31)]));
+}
+
+// Windows can clamp a BrowserWindow to the available desktop size. Explicit
+// Chromium device metrics keep the output independent of the host display.
+async function motionFrameCapture(contents, width, height) {
+  const viewport = await contents.executeJavaScript("({width: innerWidth, height: innerHeight, scale: devicePixelRatio})");
+  const probe = (await contents.capturePage()).getSize();
+  if (viewport.width === width && viewport.height === height && viewport.scale === 1 &&
+      probe.width === width && probe.height === height) return () => contents.capturePage();
+
+  console.info(`调整离屏画布为 ${width}×${height}，窗口为 ${viewport.width}×${viewport.height}，` +
+    `设备像素比 ${viewport.scale}，实际取帧为 ${probe.width}×${probe.height}。`);
+  const devtools = contents.debugger;
+  devtools.attach("1.3");
+  await devtools.sendCommand("Emulation.setDeviceMetricsOverride", {
+    width, height, screenWidth: width, screenHeight: height, deviceScaleFactor: 1, mobile: false,
+  });
+  return async () => {
+    const { data } = await devtools.sendCommand("Page.captureScreenshot", {
+      format: "png", fromSurface: true, captureBeyondViewport: true, optimizeForSpeed: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 },
+    });
+    return nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+  };
+}
+
+async function captureCaptionCheck(offscreen, frame, capture) {
+  const contents = offscreen.webContents;
+  const caption = await contents.executeJavaScript(`(async () => {
+    const stage = document.querySelector('[data-motion-stage="true"]');
+    const pill = stage?.querySelector('[data-clipforge-caption]');
+    if (!pill) return null;
+    const bounds = stage.getBoundingClientRect();
+    const rect = pill.getBoundingClientRect();
+    pill.style.visibility = 'hidden';
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { cueId: pill.dataset.clipforgeCaption, box: [
+      (rect.x - bounds.x) / bounds.width, (rect.y - bounds.y) / bounds.height,
+      rect.width / bounds.width, rect.height / bounds.height,
+    ] };
+  })()`);
+  if (!caption) return null;
+  try {
+    const image = await capture();
+    const { width, height } = image.getSize();
+    const scale = Math.min(1, 1080 / Math.max(width, height));
+    const sample = scale < 1 ? image.resize({ width: Math.round(width * scale), height: Math.round(height * scale) }) : image;
+    const size = sample.getSize();
+    return { ...caption, frame, image: "data:image/jpeg;base64," + sample.toJPEG(86).toString("base64"), ...size };
+  } finally {
+    if (!contents.isDestroyed()) {
+      await contents.executeJavaScript(`document.querySelector('[data-clipforge-caption]')?.style.removeProperty('visibility')`);
+    }
+  }
+}
+
+async function recognizeCaptionFrames(offscreen, captured) {
+  const samples = [];
+  const deadline = Date.now() + 45000;
+  for (const { image, width, height, ...sample } of captured) {
+    let textBoxes = null;
+    if (Date.now() < deadline && !offscreen.isDestroyed()) {
+      let timer;
+      try {
+        textBoxes = await Promise.race([
+          offscreen.webContents.executeJavaScript(
+            `window.__readCaptionTextBoxes?.(${JSON.stringify(image)}, ${width}, ${height}) ?? null`,
+          ),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(null), deadline - Date.now()); }),
+        ]);
+      } catch {
+        // Keep the measured subtitle bounds even when recognition fails.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    samples.push({ ...sample, textBoxes });
+  }
+  return samples;
+}
+
+async function renderOffscreenMp4(rawOutputPath, options = {}, pinnedTimeline, inspectOnly = false, beforePublish) {
   if (!service?.motionWorkspace) {
     throw new Error("桌面引擎尚未就绪");
   }
-  const outputPath = resolveNonOverwritingPath(rawOutputPath);
-  const { timeline } = await service.motionWorkspace.readTimeline();
-  const format = options.format || "mp4";
-  const fps = Number(options.fps) || timeline.fps || 30;
-  const baseWidth = timeline.width || 1080;
-  const baseHeight = timeline.height || 1920;
-  const scaled = options.resolution
-    ? scaleDimensionsForPreset(baseWidth, baseHeight, options.resolution)
-    : { width: baseWidth, height: baseHeight };
-  const width = scaled.width;
-  const height = scaled.height;
-  const lufsTarget = Number.isFinite(Number(options.lufsTarget))
-    ? Number(options.lufsTarget)
-    : -16;
+  const requestedPath = path.resolve(rawOutputPath);
+  let outputPath = "";
+  const saved = pinnedTimeline ?? await service.motionWorkspace.readVisualRenderTimeline(
+    undefined, options.format === "wav" ? "audio" : "visual",
+  );
+  const { timeline, width, height, format, includeAudio } = service.prepareMotionExport(saved, options);
+  const { fps } = timeline;
+  const requestedLufs = Number(options.lufsTarget);
+  const lufsTarget = requestedLufs >= -30 && requestedLufs <= -6 ? requestedLufs : -16;
   const durationSec = Math.max(0.5, timeline.durationSec || 10);
-  const totalFrames = Math.max(1, Math.ceil(durationSec * fps));
+  const encodeVideo = format !== "wav";
+  const totalFrames = encodeVideo ? Math.max(1, Math.ceil(durationSec * fps)) : 0;
+  const encodedDuration = (totalFrames / fps).toFixed(6);
+  const frameWork = format === "mp4" ? { reused: 0, captured: 0 } : undefined;
+  const captionFrames = inspectOnly ? captionInspectionFrames(timeline, totalFrames) : new Set();
+  const captionCheck = captionFrames.size > 0 ? { requested: captionFrames.size, samples: [] } : undefined;
+  const captionCaptures = [];
 
-  const notify = (frame, stage) => {
+  const notify = (frame, stage, checking = false, indeterminate = checking) => {
     if (window && !window.isDestroyed()) {
       window.webContents.send("desktop:render-progress", {
         frame,
         totalFrames,
-        percent: Math.min(100, Math.round((frame / totalFrames) * 100)),
+        percent: totalFrames > 0 ? Math.min(100, Math.round((frame / totalFrames) * 100)) : 100,
         stage,
+        checking,
+        indeterminate,
+        frameWork,
       });
     }
   };
 
   // Prepare audio + SFX inputs (respecting muted + fadeInSec + fadeOutSec)
   const audioInputs = [];
-  for (const track of timeline.audioTracks || []) {
+  for (const track of includeAudio ? timeline.audioTracks : []) {
     if (track.muted) continue;
-    let abs = track.src;
-    if (String(track.src).startsWith("/__motion/bgm/")) {
-      const u = new URL("http://127.0.0.1" + track.src);
-      const presetId = decodeURIComponent(
-        u.pathname.slice("/__motion/bgm/".length),
-      ).replace(/\.wav$/i, "");
-      const dur = Number(u.searchParams.get("duration")) || durationSec;
-      abs = await service.motionWorkspace.ensureBgm(presetId, dur);
-    } else if (String(track.src).startsWith("/__motion/media/")) {
-      const name = path.basename(
-        decodeURIComponent(track.src.slice("/__motion/media/".length)),
+    const workspace = service.motionWorkspace;
+    let abs = await workspace.resolveLocalAssetFile(track.src);
+    if (!abs && !track.src.startsWith("/__motion/")) {
+      abs = path.resolve(workspace.baseDir, track.src);
+    }
+    if (!abs || !(await fsp.stat(abs).catch(() => null))?.isFile()) {
+      throw new Error(
+        `找不到音轨素材「${track.label || track.id}」，请重新关联素材后导出`,
       );
-      abs = path.join(service.motionWorkspace.mediaDir, name);
-    } else if (!path.isAbsolute(abs)) {
-      abs = path.resolve(service.motionWorkspace.baseDir, abs);
     }
-    if (fs.existsSync(abs)) {
-      const clipDurationSec =
-        typeof track.end === "number" &&
-        typeof track.start === "number" &&
-        track.end > track.start
-          ? Number((track.end - track.start).toFixed(3))
-          : 0;
-      audioInputs.push({
-        file: abs,
-        role: track.role || "voiceover",
-        delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
-        sourceStart: Math.max(0, Number(track.sourceStart || 0)),
-        durationSec: clipDurationSec,
-        volume: track.volume ?? 1,
-        fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
-        fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
-      });
-    }
+    audioInputs.push({
+      file: abs,
+      role: track.role || "voice",
+      delayMs: Math.max(0, Math.round((track.start || 0) * 1000)),
+      sourceStart: Math.max(0, Number(track.sourceStart || 0)),
+      durationSec: Math.max(0, track.end - track.start),
+      volume: track.volume ?? 1,
+      gainPoints: track.gainPoints,
+      fadeInSec: Math.max(0, Number(track.fadeInSec || 0)),
+      fadeOutSec: Math.max(0, Number(track.fadeOutSec || 0)),
+    });
   }
 
-  for (const clip of timeline.motionTrack || []) {
+  for (const clip of includeAudio ? timeline.motionTrack : []) {
     if (!clip.sfx?.name) continue;
-    const sfxFile = await service.motionWorkspace.ensureSfx(clip.sfx.name);
+    const source = clip.sfx.src;
+    const sfxFile = source && /^\/__motion\/(media|linked|sfx)\//.test(source)
+      ? await service.motionWorkspace.resolveLocalAssetFile(source)
+      : await service.motionWorkspace.ensureSfx(clip.sfx.name);
+    if (!sfxFile) throw new Error(`找不到动效音效「${clip.label || clip.id}」`);
     if (fs.existsSync(sfxFile)) {
       audioInputs.push({
         file: sfxFile,
@@ -242,106 +420,21 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
     }
   }
 
-  const ffArgs = [
-    "-y",
-    "-f",
-    "image2pipe",
-    "-vcodec",
-    "png",
-    "-framerate",
-    String(fps),
-    "-i",
-    "pipe:0",
-  ];
+  const masterAudio = format === "mp4" && audioInputs.length > 0;
+  const ffArgs = ["-y"];
+  if (encodeVideo) {
+    ffArgs.push("-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "pipe:0");
+  }
   for (const input of audioInputs) {
     ffArgs.push("-i", input.file);
   }
 
+  if (audioInputs.length === 0 && format === "wav") {
+    throw new Error("当前工程没有可用的音轨，无法导出纯音频 WAV");
+  }
+  if (format !== "wav") ffArgs.push("-map", "0:v");
   if (audioInputs.length > 0) {
-    const filters = [];
-    const voiceIndices = [];
-    const bgmIndices = [];
-    const sfxIndices = [];
-    audioInputs.forEach((a, idx) => {
-      const chain = [];
-      const srcStart = Number(a.sourceStart || 0);
-      const clipDur = Number(a.durationSec || 0);
-      if (srcStart > 0 || clipDur > 0) {
-        const trimParts = [];
-        if (srcStart > 0) trimParts.push(`start=${srcStart.toFixed(3)}`);
-        if (clipDur > 0) trimParts.push(`duration=${clipDur.toFixed(3)}`);
-        chain.push(`atrim=${trimParts.join(":")}`, "asetpts=PTS-STARTPTS");
-      }
-      if (a.fadeInSec > 0) {
-        chain.push(`afade=t=in:st=0:d=${a.fadeInSec.toFixed(3)}`);
-      }
-      const explicitFadeOut = a.fadeOutSec > 0 ? a.fadeOutSec : a.role === "bgm" && clipDur >= 1.5 ? Math.min(1.2, clipDur * 0.15) : 0;
-      if (explicitFadeOut > 0 && clipDur > explicitFadeOut) {
-        const fadeStart = Math.max(0, clipDur - explicitFadeOut);
-        chain.push(
-          `afade=t=out:st=${fadeStart.toFixed(3)}:d=${explicitFadeOut.toFixed(3)}`,
-        );
-      }
-      chain.push(`adelay=${a.delayMs}|${a.delayMs}`);
-      if (a.role === "voiceover" || a.role === "voice") {
-        chain.push("highpass=f=80", "afftdn=nf=-25");
-        voiceIndices.push(idx);
-      } else if (a.role === "bgm") {
-        bgmIndices.push(idx);
-      } else {
-        sfxIndices.push(idx);
-      }
-      chain.push(`volume=${a.volume}`);
-      filters.push(`[${idx + 1}:a]${chain.join(",")}[a${idx}]`);
-    });
-    const mixLabels = [];
-    if (voiceIndices.length > 0 && bgmIndices.length > 0) {
-      let voBus = `a${voiceIndices[0]}`;
-      if (voiceIndices.length > 1) {
-        const voIn = voiceIndices.map((i) => `[a${i}]`).join("");
-        filters.push(
-          `${voIn}amix=inputs=${voiceIndices.length}:duration=longest:dropout_transition=0[vobus]`,
-        );
-        voBus = "vobus";
-      }
-      const scLabels = bgmIndices.map((_, n) => `[vo_sc${n}]`);
-      filters.push(
-        `[${voBus}]asplit=${1 + bgmIndices.length}[vo_main]${scLabels.join("")}`,
-      );
-      mixLabels.push("[vo_main]");
-      bgmIndices.forEach((bgmIdx, n) => {
-        filters.push(
-          `[a${bgmIdx}][vo_sc${n}]sidechaincompress=threshold=0.04:ratio=6:attack=25:release=250:makeup=1[bgm_duck${n}]`,
-        );
-        mixLabels.push(`[bgm_duck${n}]`);
-      });
-      for (const sfxIdx of sfxIndices) mixLabels.push(`[a${sfxIdx}]`);
-    } else {
-      for (let idx = 0; idx < audioInputs.length; idx++) {
-        mixLabels.push(`[a${idx}]`);
-      }
-    }
-    if (mixLabels.length === 1) {
-      filters.push(`${mixLabels[0]}loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`);
-    } else {
-      filters.push(
-        `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=longest:dropout_transition=2,loudnorm=I=${lufsTarget}:TP=-1.5:LRA=11[aout]`,
-      );
-    }
-    ffArgs.push("-filter_complex", filters.join(";"));
-    if (format === "wav") {
-      ffArgs.push("-map", "[aout]", "-vn", "-c:a", "pcm_s16le", outputPath);
-    } else if (format === "gif") {
-      ffArgs.push("-map", "0:v", "-vf", `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`, outputPath);
-    } else {
-      ffArgs.push("-map", "0:v", "-map", "[aout]");
-      ffArgs.push("-c:a", "aac", "-b:a", "192k");
-    }
-  } else {
-    if (format === "wav") {
-      throw new Error("当前工程没有可用的音轨，无法导出纯音频 WAV");
-    }
-    ffArgs.push("-map", "0:v");
+    ffArgs.push("-map", "[aout]", "-c:a", format === "wav" ? "pcm_s16le" : "pcm_f32le");
   }
 
   if (format === "mp4") {
@@ -352,154 +445,294 @@ async function renderOffscreenMp4(rawOutputPath, options = {}) {
       "yuv420p",
       "-movflags",
       "+faststart",
-      "-shortest",
-      outputPath,
     );
-  } else if (format === "gif" && audioInputs.length === 0) {
+  } else if (format === "gif") {
     ffArgs.push(
       "-vf",
       `fps=${Math.min(15, fps)},scale=${Math.min(720, width)}:-1:flags=lanczos`,
-      outputPath,
     );
   }
 
-  await fsp.mkdir(path.dirname(outputPath), { recursive: true });
-  notify(0, "正在初始化离屏渲染器…");
-
-  const offscreen = new BrowserWindow({
-    width,
-    height,
-    show: false,
-    frame: false,
-    useContentSize: true,
-    backgroundColor: "#000000",
-    webPreferences: {
-      offscreen: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true,
-    },
-  });
-
-  const ffmpeg = spawn(resolveFfmpegBin(), ffArgs, {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const outputDirectory = path.dirname(requestedPath);
+  await fsp.mkdir(outputDirectory, { recursive: true });
+  const stagingDir = await fsp.mkdtemp(path.join(outputDirectory, ".jingxu-export-"));
+  const stagedName = format === "wav" ? "audio.wav" : `video.${format}`;
+  const stagedPath = path.join(stagingDir, stagedName);
+  const encodedPath = masterAudio ? path.join(stagingDir, "mix.mov") : stagedPath;
+  let offscreen;
+  let ffmpeg;
+  let ffDone;
   let ffErr = "";
   let ffClosed = false;
   let stdinError = null;
-  const renderToken = {
-    ffmpeg,
-    offscreen,
-    outputPath,
-    canceled: false,
-  };
-  activeRender = renderToken;
-  ffmpeg.stderr.on("data", (d) => (ffErr += d.toString()));
-  ffmpeg.stdin.on("error", (err) => {
-    stdinError = err;
-  });
-
-  const ffDone = new Promise((resolve, reject) => {
-    ffmpeg.on("error", (err) => {
-      ffClosed = true;
-      reject(err);
-    });
-    ffmpeg.on("close", (code) => {
-      ffClosed = true;
-      if (code === 0) resolve();
-      else
-        reject(
-          new Error(`FFmpeg 编码失败 (code ${code}): ${ffErr.slice(-500)}`),
-        );
-    });
-  });
-
+  let unresolvedDucking = 0;
+  let quality;
+  const renderToken = { ffmpeg: null, offscreen: null, master: new AbortController(), canceled: false };
+  const inspect = (file) => service.inspectMotionExport(file, {
+    durationMs: Number(encodedDuration) * 1000, width, height, fps,
+    targetLufs: includeAudio ? lufsTarget : undefined,
+    omitAudio: !includeAudio,
+    captionCheck,
+    mixReview: inspectOnly || undefined,
+  }, renderToken.master.signal);
   try {
-    await offscreen.loadURL(`${service.url}/?t=0&render=1`);
-    // Wait until MotionStudio has finished async timeline hydration and mounted the stage
-    await offscreen.webContents.executeJavaScript(
-      `new Promise((resolve, reject) => {
-        const deadline = Date.now() + 15000;
-        const check = () => {
-          if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
-            requestAnimationFrame(() => requestAnimationFrame(resolve));
-            return;
-          }
-          if (Date.now() > deadline) {
-            reject(new Error("离屏舞台初始化超时"));
-            return;
-          }
-          setTimeout(check, 50);
-        };
-        check();
-      })`,
-    );
+    if (activeRender) throw new Error("已有视频正在导出");
+    activeRender = renderToken;
+    if (audioInputs.length > 0) {
+      if (timeline.audioDucking !== false &&
+          audioInputs.some(({ role, volume }) => role === "voice" && volume > 0) &&
+          audioInputs.some(({ role, volume }) => role === "bgm" && volume > 0)) {
+        notify(0, "正在测量人声音轨的避让区间…", false, true);
+      }
+      const plan = await service.motionWorkspace.prepareTimelineDucking(timeline, renderToken.master.signal);
+      const mixFilter = timeline.mixGainRanges?.length
+        ? (await service.prepareMotionMixFilter(timeline.mixGainRanges, renderToken.master.signal)).filter
+        : undefined;
+      const shapedInputs = audioInputs.filter(({ gainPoints }) => gainPoints?.length);
+      if (shapedInputs.length) {
+        const { filters } = await service.prepareMotionClipGainFilters(
+          shapedInputs.map(({ sourceStart, gainPoints }) => ({ sourceStart, gainPoints })), renderToken.master.signal,
+        );
+        shapedInputs.forEach((input, index) => { input.gainFilter = filters[index]; });
+      }
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+      unresolvedDucking = plan?.unresolved ?? 0;
+      const filters = buildDesktopAudioFilter(audioInputs, {
+        encodedDuration, lufsTarget, masterAudio, duckingFilter: plan?.filter, mixFilter, videoInput: encodeVideo,
+      });
+      const scriptPath = path.join(stagingDir, "audio.ffmpeg");
+      await fsp.writeFile(scriptPath, filters, "utf8");
+      ffArgs.push("-filter_complex_script", scriptPath);
+    }
+    if (encodeVideo) {
+      notify(0, "正在初始化离屏渲染器…");
+      offscreen = new BrowserWindow({
+        width,
+        height,
+        show: false,
+        frame: false,
+        useContentSize: true,
+        backgroundColor: "#000000",
+        webPreferences: {
+          offscreen: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          webSecurity: true,
+        },
+      });
+      renderToken.offscreen = offscreen;
+    } else {
+      notify(0, "正在混音并写入 WAV…", false, true);
+    }
+    if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    ffmpeg = spawn(resolveFfmpegBin(), [...ffArgs, encodedPath], {
+      stdio: [encodeVideo ? "pipe" : "ignore", "pipe", "pipe"],
+    });
+    renderToken.ffmpeg = ffmpeg;
+    ffmpeg.stderr.on("data", (data) => { ffErr = (ffErr + data.toString()).slice(-8192); });
+    ffmpeg.stdin?.on("error", (error) => { stdinError = error; });
+    ffDone = new Promise((resolve, reject) => {
+      ffmpeg.on("error", (error) => {
+        ffClosed = true;
+        reject(error);
+      });
+      ffmpeg.on("close", (code) => {
+        ffClosed = true;
+        if (code === 0) resolve();
+        else reject(new Error(`FFmpeg 编码失败 (code ${code}): ${ffErr.slice(-500)}`));
+      });
+    });
+    void ffDone.catch(() => undefined);
 
-    for (let i = 0; i < totalFrames; i++) {
-      if (renderToken.canceled) {
-        throw new Error("RENDER_CANCELED");
-      }
-      if (ffClosed || stdinError) {
-        throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
-      }
-      const t = i / fps;
+    if (offscreen) {
+      await offscreen.loadURL(`${service.url}/?t=0&render=1&snapshot=1`);
+      const capture = await motionFrameCapture(offscreen.webContents, width, height);
+      const snapshot = JSON.stringify(JSON.stringify(timeline));
+      // Draw the same immutable snapshot used to determine dimensions and mix audio.
       await offscreen.webContents.executeJavaScript(
-        `window.__setMotionTime && window.__setMotionTime(${t});
-         new Promise((resolve) => {
-           requestAnimationFrame(() => {
-             const vid = document.querySelector('[data-motion-stage="true"] video');
-             if (vid && vid.seeking) {
-               const done = () => requestAnimationFrame(resolve);
-               const fallback = setTimeout(done, 400);
-               vid.addEventListener('seeked', () => { clearTimeout(fallback); done(); }, { once: true });
-             } else {
-               requestAnimationFrame(resolve);
-             }
-           });
-         })`,
+        `new Promise((resolve, reject) => {
+          const deadline = Date.now() + 15000;
+          let loaded = false;
+          const check = async () => {
+            if (!loaded && window.__setMotionSnapshot) {
+              loaded = true;
+              try {
+                await window.__setMotionSnapshot(JSON.parse(${snapshot}), ${Boolean(frameWork)});
+              } catch (error) {
+                reject(error);
+                return;
+              }
+            }
+            if (window.__motionReady && document.querySelector('[data-motion-stage="true"]')) {
+              requestAnimationFrame(() => requestAnimationFrame(resolve));
+              return;
+            }
+            if (Date.now() > deadline) {
+              reject(new Error("离屏舞台初始化超时"));
+              return;
+            }
+            setTimeout(check, 50);
+          };
+          check();
+        })`,
       );
-      const image = await offscreen.webContents.capturePage();
-      const png = image.toPNG();
-      if (!ffmpeg.stdin.write(png)) {
-        await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
+
+      const keyBatchSize = 60;
+      let keys = [];
+      for (let i = 0; i < totalFrames; i++) {
+        if (renderToken.canceled) {
+          throw new Error("RENDER_CANCELED");
+        }
+        if (ffClosed || stdinError) {
+          throw stdinError || new Error(`FFmpeg 提前退出: ${ffErr.slice(-400)}`);
+        }
+        const offset = i % keyBatchSize;
+        if (frameWork && offset === 0) {
+          keys = await offscreen.webContents.executeJavaScript(
+            `window.__describeMotionFrames?.(${i}, ${Math.min(totalFrames - i, keyBatchSize)}) ?? []`,
+          );
+        }
+        const signature = keys[offset];
+        const key = signature && createHash("sha256").update(signature).digest("hex");
+        const checkCaption = captionFrames.has(i);
+        let png = key && getCachedMotionFrame(key);
+        if (png && !checkCaption) {
+          frameWork.reused++;
+        } else {
+          const frame = await offscreen.webContents.executeJavaScript(
+            `window.__prepareMotionFrame(${i / fps}, ${Boolean(key)}).then(
+              ready => ({ ready }),
+              error => ({ error: error instanceof Error ? error.message : "读取源画面失败。" }),
+            )`,
+          );
+          if (frame.error) throw new Error(`无法绘制第 ${i + 1} 帧（${(i / fps).toFixed(3)} 秒）。${frame.error}`);
+          const image = await capture();
+          const dimensions = image.getSize();
+          if (dimensions.width !== width || dimensions.height !== height) {
+            throw new Error(`离屏取帧为 ${dimensions.width}×${dimensions.height}，输出需要 ${width}×${height}。`);
+          }
+          png = image.toPNG();
+          if (frameWork) frameWork.captured++;
+          if (key && frame.ready) rememberMotionFrame(key, png);
+          if (checkCaption) {
+            const sample = await captureCaptionCheck(offscreen, i, capture).catch(() => null);
+            if (sample) captionCaptures.push(sample);
+          }
+        }
+        if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+        await new Promise((resolve, reject) => {
+          ffmpeg.stdin.write(png, (error) => error ? reject(error) : resolve());
+        });
+        if (i % Math.max(1, Math.floor(fps / 3)) === 0 || i + 1 === totalFrames) {
+          notify(i + 1, `正在渲染并编码第 ${i + 1} / ${totalFrames} 帧…`);
+        }
       }
-      if (i % Math.max(1, Math.floor(fps / 3)) === 0 || i + 1 === totalFrames) {
-        notify(i + 1, `正在渲染并编码第 ${i + 1} / ${totalFrames} 帧…`);
-      }
+      ffmpeg.stdin.end();
+      notify(totalFrames, "正在完成视频编码…");
     }
-    ffmpeg.stdin.end();
-    notify(totalFrames, "正在执行 -16 LUFS 混音封装…");
     await ffDone;
-  } catch (err) {
-    if (!ffClosed) {
-      try {
-        ffmpeg.stdin.destroy();
-        ffmpeg.kill("SIGTERM");
-      } catch {
-        // ignore cleanup error
+    if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    if (captionCaptures.length) {
+      notify(totalFrames, "正在抽查字幕遮挡…", true);
+      captionCheck.samples = await recognizeCaptionFrames(offscreen, captionCaptures);
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    }
+    if (offscreen && !offscreen.isDestroyed()) offscreen.destroy();
+    if (masterAudio) {
+      notify(totalFrames, "正在测量并校准整片响度…", false, true);
+      await service.masterMotionExport(encodedPath, lufsTarget, renderToken.master.signal);
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+    }
+    if (format === "mp4" && pinnedTimeline) {
+      notify(totalFrames, inspectOnly ? "正在检查试渲染的画面和声音…" : "正在核验暂存 MP4…", true);
+      quality = await inspect(stagedPath);
+      if (renderToken.canceled) throw new Error("RENDER_CANCELED");
+      if (!inspectOnly && (!quality.decodable || quality.width !== width || quality.height !== height ||
+          (audioInputs.length > 0 && !quality.hasAudio) || (!includeAudio && quality.hasAudio) ||
+          quality.findings.some(({ code }) => code === "duration_mismatch"))) {
+        throw new Error(`成片规格检查失败。预期 ${width}×${height}、${encodedDuration} 秒，` +
+          `实测 ${quality.width}×${quality.height}、${(quality.durationMs / 1000).toFixed(3)} 秒、` +
+          `${quality.hasAudio ? "有音轨" : "无音轨"}、${quality.decodable ? "解码通过" : "解码失败"}。`);
       }
     }
-    if (renderToken.canceled || (err && err.message === "RENDER_CANCELED")) {
-      // Remove any partial output file so canceled exports never leave corrupt artifacts
-      await fsp.unlink(outputPath).catch(() => undefined);
-      notify(0, "已取消导出并清理临时文件");
+    if (!inspectOnly) {
+      activeRender = null;
+      notify(totalFrames, "正在保存成片…", true);
+      outputPath = await publishRenderedFile(stagedPath, requestedPath, beforePublish &&
+        ((file) => beforePublish(file, quality.sha256)));
+    }
+  } catch (error) {
+    if (ffmpeg && !ffClosed) {
+      ffmpeg.stdin?.destroy();
+      ffmpeg.kill("SIGTERM");
+      await ffDone?.catch(() => undefined);
+    }
+    if (renderToken.canceled) {
+      notify(0, inspectOnly ? "已取消试渲染并清理临时文件" : "已取消导出并清理临时文件");
       return { ok: false, canceled: true, outputPath, frames: 0, durationSec };
     }
-    await fsp.unlink(outputPath).catch(() => undefined);
-    throw err;
+    throw error;
   } finally {
     if (activeRender === renderToken) activeRender = null;
-    if (!offscreen.isDestroyed()) offscreen.destroy();
+    if (offscreen && !offscreen.isDestroyed()) offscreen.destroy();
+    await fsp.rm(stagingDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 })
+      .catch((error) => console.warn("无法清理导出暂存目录", error.code));
   }
 
-  notify(totalFrames, "导出完成");
-  return { ok: true, outputPath, frames: totalFrames, durationSec };
+
+  const result = { ok: true, outputPath, frames: totalFrames, durationSec, frameWork };
+  if (inspectOnly) {
+    notify(totalFrames, "试渲染自查完成");
+    return { ...result, quality, unresolvedDucking };
+  }
+  if (quality) {
+    result.quality = { ...quality, file: path.basename(outputPath) };
+  } else if (format === "mp4" && options.inspect === true) {
+    notify(totalFrames, "正在检查已编码的 MP4…", true);
+    try {
+      result.quality = await inspect(outputPath);
+    } catch (error) {
+      result.qualityError = error instanceof Error ? error.message : "成片检查失败";
+    }
+  }
+  notify(totalFrames, unresolvedDucking > 0
+    ? `导出完成，有 ${unresolvedDucking} 段人声音轨未能测量避让区间`
+    : "导出完成");
+  return result;
+}
+
+async function readPinnedRenderTarget(target, mode = "visual", queued = false) {
+  const workspace = service?.motionWorkspace;
+  if (!workspace) throw new Error("桌面引擎尚未就绪");
+  if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId) ||
+      typeof target.timelineTag !== "string" || !/^"[a-f0-9]{64}"$/.test(target.timelineTag)) {
+    throw new Error("工程版本无效。");
+  }
+  const timeline = await workspace.readVisualRenderTimeline(target, mode, queued);
+  if (mode === "visual" && !timeline.mediaTrack.length &&
+      (timeline.hideMotionLayer || (!timeline.motionTrack.length && !timeline.canvasOverlays?.length))) {
+    throw new Error("工程没有可渲染的画面。");
+  }
+  return { workspace, timeline };
 }
 
 function registerDesktopIpc() {
   if (ipcRegistered) return;
   ipcRegistered = true;
+
+  const workbenchAction = (channel, action) => {
+    ipcMain.handle("desktop:" + channel, (event, ...args) => {
+      if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
+          new URL(event.senderFrame.url).origin !== service.url) throw new Error("请选择 ClipForge 工作台");
+      return action(...args);
+    });
+  };
+  workbenchAction("recording-status", () => recording.status());
+  workbenchAction("recording-start", (idleOnly) => recording.start(window, idleOnly === true));
+  workbenchAction("recording-pause", (paused) => recording.pause(paused === true));
+  workbenchAction("recording-stop", () => recording.stop());
+  workbenchAction("recording-discard", () => recording.discard());
 
   ipcMain.handle("desktop:open-media", async () => {
     const res = await dialog.showOpenDialog(window, {
@@ -518,6 +751,8 @@ function registerDesktopIpc() {
             "mp4",
             "mov",
             "webm",
+            "mkv",
+            "avi",
             "png",
             "jpg",
             "jpeg",
@@ -529,6 +764,14 @@ function registerDesktopIpc() {
     if (res.canceled || !res.filePaths[0]) return { canceled: true };
     const filePath = res.filePaths[0];
     return { canceled: false, filePath, name: path.basename(filePath) };
+  });
+
+  ipcMain.handle("desktop:open-media-folder", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "选择要只读引用的素材文件夹",
+      properties: ["openDirectory"],
+    });
+    return canceled ? null : filePaths[0] ?? null;
   });
 
   ipcMain.handle("desktop:open-subtitle", async () => {
@@ -548,39 +791,123 @@ function registerDesktopIpc() {
     };
   });
 
-  ipcMain.handle("desktop:save-export-path", async (_event, defaultName) => {
-    const res = await dialog.showSaveDialog(window, {
-      title: "选择 MP4 成片保存位置",
-      defaultPath: defaultName || "AI-Motion-Studio-Export.mp4",
-      filters: [{ name: "MP4 视频", extensions: ["mp4"] }],
+  let exportDirectory;
+  ipcMain.handle("desktop:choose-export-destination", async (_event, defaultName) => {
+    const filename = typeof defaultName === "string" ? path.basename(defaultName) : "";
+    if (!/\.(mp4|wav|gif)$/i.test(filename)) throw new Error("无法识别导出文件格式。");
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "选择导出文件夹",
+      properties: ["openDirectory", "createDirectory"],
+      defaultPath: exportDirectory,
     });
-    if (res.canceled || !res.filePath) return { canceled: true };
-    return { canceled: false, filePath: res.filePath };
+    if (canceled || !filePaths[0]) return { canceled: true };
+    exportDirectory = filePaths[0];
+    return { canceled: false, filePath: path.join(exportDirectory, filename) };
   });
 
   ipcMain.handle("desktop:render-mp4", async (_event, options) => {
     const outputPath = options?.outputPath;
     if (!outputPath) throw new Error("未指定导出文件路径");
-    return renderOffscreenMp4(outputPath, options);
+    const pinned = options.target && await readPinnedRenderTarget(options.target, options.format === "wav" ? "audio" : "visual");
+    return renderOffscreenMp4(outputPath, options, pinned?.timeline);
+  });
+
+  workbenchAction("export-queue", async (input) => {
+    if (!["list", "add", "retry", "cancel"].includes(input?.action)) throw new Error("无效的导出队列操作。");
+    const { jobs } = await service.changeMotionExportQueue(input);
+    return jobs.map(job => ({
+      ...job,
+      format: "mp4",
+      outputPath: job.status === "done" && job.file
+        ? path.join(service.motionWorkspace.projectsDir, job.target.projectId, "exports", job.file)
+        : undefined,
+    }));
+  });
+
+  workbenchAction("render-project-mp4", async (target, options) => {
+    const started = Date.now();
+    const queueId = options?.queueId;
+    if (queueId !== undefined) {
+      if (typeof queueId !== "string" || activeRender) throw new Error("请等待当前渲染结束。");
+      const { job } = await service.changeMotionExportQueue({ action: "start", id: queueId });
+      target = job.target;
+      options = { resolution: job.resolution, fps: job.fps, lufsTarget: job.lufsTarget };
+    }
+    const finish = (status, error) => queueId && service.changeMotionExportQueue({
+      action: "finish", id: queueId, status, error,
+    });
+    const record = (state, detail) => {
+      if (!target || typeof target.projectId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(target.projectId)) return;
+      const summary = state === "done" ? (queueId ? "批量导出 MP4" : "自动导出口播 MP4")
+        : state === "canceled" ? "已取消 MP4 导出" : "MP4 导出失败";
+      return service?.motionWorkspace?.appendProvenance("export", summary, Date.now() - started, {
+        timelineTag: target.timelineTag, queueId, state, ...detail,
+      }, target.projectId);
+    };
+    let result;
+    try {
+      const { workspace, timeline } = await readPinnedRenderTarget(target, "visual", queueId !== undefined);
+      const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: queueId !== undefined });
+      const blocker = report.findings.find(({ severity }) => severity === "blocker");
+      if (blocker) throw new Error(blocker.detail);
+      const title = timeline.title.normalize("NFKC").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 60);
+      const requestedPath = path.join(workspace.projectsDir, target.projectId, "exports", `ClipForge-${title || "Project"}.mp4`);
+      result = await renderOffscreenMp4(requestedPath, {
+        ...options, format: "mp4",
+      }, timeline, false, queueId && ((file, sha256) => service.changeMotionExportQueue({
+        action: "publish", id: queueId, file, sha256,
+      })));
+      if (result.ok) {
+        await record("done", {
+          file: path.basename(result.outputPath), sha256: result.quality?.sha256,
+          width: result.quality?.width, height: result.quality?.height,
+          fps: Number.isInteger(options?.fps) ? options.fps : timeline.fps,
+          captions: timeline.subtitleTrack.length,
+          media: timeline.mediaTrack.length,
+          findings: result.quality?.findings.length,
+        });
+      } else if (result.canceled) {
+        await record("canceled");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message.slice(0, 200) : "导出异常";
+      await record("failed", { error: message });
+      await finish("failed", message);
+      throw error;
+    }
+    await finish(result.ok ? "done" : "canceled");
+    if (result.ok && !queueId) result.playbackUrl = await service.registerMotionExportPlayback(result.outputPath);
+    return result;
+  });
+
+  ipcMain.handle("desktop:inspect-project-mp4", async (_event, target, options) => {
+    const started = Date.now();
+    const { workspace, timeline } = await readPinnedRenderTarget(target);
+    const report = await workspace.runQc(timeline, { deepMediaScan: false, readOnly: true });
+    const blocker = report.findings.find(({ severity }) => severity === "blocker");
+    if (blocker) throw new Error(blocker.detail);
+    const result = await renderOffscreenMp4(path.join(app.getPath("temp"), "ClipForge-check.mp4"), {
+      ...options, format: "mp4",
+    }, timeline, true);
+    if (result.ok) {
+      await workspace.readVisualRenderTimeline(target);
+      await workspace.appendProvenance("qc", "试渲染自查完成", Date.now() - started, {
+        timelineTag: target.timelineTag, findings: result.quality?.findings.length,
+      }, target.projectId);
+    }
+    return result;
   });
 
   ipcMain.handle("desktop:cancel-render", async () => {
-    if (!activeRender) return { canceled: false };
-    activeRender.canceled = true;
-    try {
-      activeRender.ffmpeg.stdin.destroy();
-      activeRender.ffmpeg.kill("SIGTERM");
-    } catch {
-      // ignore
+    const render = activeRender;
+    if (!render) return { canceled: false };
+    render.canceled = true;
+    render.master.abort();
+    render.ffmpeg?.stdin?.destroy();
+    render.ffmpeg?.kill("SIGTERM");
+    if (render.offscreen && !render.offscreen.isDestroyed()) {
+      render.offscreen.destroy();
     }
-    try {
-      if (!activeRender.offscreen.isDestroyed()) {
-        activeRender.offscreen.destroy();
-      }
-    } catch {
-      // ignore
-    }
-    await fsp.unlink(activeRender.outputPath).catch(() => undefined);
     return { canceled: true };
   });
 
@@ -625,6 +952,7 @@ async function openWindow() {
     };
     service = await startServer({
       port: 0,
+      localMotionAssistant: true,
       directory: path.join(app.getPath("userData"), "workspace"),
       uiDir: path.join(__dirname, "../dist/ui"),
       cipher,
@@ -640,7 +968,7 @@ async function openWindow() {
     height: 960,
     minWidth: 960,
     minHeight: 680,
-    title: "AI Motion Studio · 视频剪辑工作台",
+    title: "ClipForge · 视频剪辑工作台",
     backgroundColor: "#141416",
     autoHideMenuBar: !isMac,
     ...(isMac
@@ -693,16 +1021,17 @@ async function openWindow() {
       origin.replace(/\/$/, "") === service.url,
   );
   window.webContents.session.on("will-download", (_event, item) => {
-    item.setSaveDialogOptions({ title: "保存AI Auto Studio导出文件" });
+    item.setSaveDialogOptions({ title: "保存 ClipForge 导出文件" });
   });
   window.on("closed", () => {
     window = undefined;
+    void recording.discard();
   });
-  await window.loadURL(service.url);
+  await window.loadURL(`${service.url}/?home=1`);
 }
 
 function handleStartupError(error) {
-  dialog.showErrorBox("AI Auto Studio启动失败", error.message);
+  dialog.showErrorBox("ClipForge 启动失败", error.message);
   app.quit();
 }
 
@@ -718,7 +1047,7 @@ if (primaryInstance) {
       for (const result of results) {
         if (result.status === "rejected")
           console.warn(
-            "AI Auto Studio could not clear its startup cache",
+            "ClipForge could not clear its startup cache",
             result.reason,
           );
       }

@@ -115,6 +115,40 @@ func probeWithInputOptions(ctx context.Context, file, name string, inputOptions 
 	a.Fingerprint, err = json.Marshal(map[string]any{"size": stat.Size(), "mtimeMs": float64(stat.ModTime().UnixNano()) / 1e6})
 	return a, err
 }
+
+// ProbePortableMedia inspects a staged package asset with local, container-only
+// demuxers and translates the existing probe to the Motion asset record.
+func ProbePortableMedia(ctx context.Context, file, kind string) (json.RawMessage, error) {
+	format := map[string]string{
+		".mp4": "mov", ".mov": "mov", ".m4a": "mov", ".mkv": "matroska,webm", ".webm": "matroska,webm",
+		".avi": "avi", ".wav": "wav", ".mp3": "mp3", ".aac": "aac", ".ogg": "ogg", ".flac": "flac",
+		".png": "png_pipe", ".jpg": "jpeg_pipe", ".jpeg": "jpeg_pipe", ".webp": "webp_pipe",
+	}[filepath.Ext(file)]
+	if format == "" {
+		return nil, errors.New("工程包素材格式不受支持")
+	}
+	asset, err := probeWithInputOptions(ctx, file, filepath.Base(file),
+		"-protocol_whitelist", "file", "-format_whitelist", format)
+	if err != nil || (kind == "audio" && !asset.HasAudio) ||
+		(kind != "audio" && (asset.Width <= 0 || asset.Height <= 0 || asset.Kind != kind)) {
+		return nil, errors.New("素材内容与声明的媒体格式不一致或无法读取")
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
+	duration := asset.DurationMS / 1000
+	if kind == "image" {
+		duration = 0
+	}
+	return json.Marshal(map[string]any{
+		"ok": true, "sizeBytes": info.Size(), "formatName": format, "durationSec": duration,
+		"width": asset.Width, "height": asset.Height, "fps": asset.FPS,
+		"videoCodec": strings.ToUpper(asset.VideoCodec), "audioCodec": strings.ToUpper(asset.AudioCodec),
+		"hasVideo": asset.Width > 0, "hasAudio": asset.HasAudio, "sampleRate": asset.SampleRate, "channels": 0,
+	})
+}
+
 func (s *Store) Import(projectID, file string) (Preview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -303,10 +337,14 @@ func render(ctx context.Context, p Project, progress func(float64, string)) (str
 	if err != nil {
 		return "", err
 	}
-	return renderDocument(ctx, p, doc, progress)
+	return renderDocument(ctx, p, doc, progress, nil)
 }
 
-func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string)) (string, error) {
+func coverVideoFilter(w, h int64, cropX, cropY float64) string {
+	return fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*%s:(ih-oh)*%s,setsar=1", w, h, w, h, f(cropX), f(cropY))
+}
+
+func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string), photos *photoRenderSession) (string, error) {
 	if hasVideoLayout(p) {
 		return renderLayers(ctx, p, doc, progress)
 	}
@@ -342,10 +380,6 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		return "", err
 	}
 	defer os.RemoveAll(temp)
-	subtitles, err := subtitleFilter(doc, temp)
-	if err != nil {
-		return "", err
-	}
 	outDir := filepath.Join(p.Directory, "exports")
 	if err = os.MkdirAll(outDir, 0700); err != nil {
 		return "", err
@@ -368,6 +402,24 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 			os.Remove(strings.TrimSuffix(output, ".mp4") + ".srt")
 		}
 	}()
+	if photos != nil {
+		used, err := renderPhotoTimeline(ctx, p, doc, assets, clips, temp, output, progress, photos)
+		if err != nil {
+			return "", err
+		}
+		if used {
+			if err := finishRender(ctx, p, output); err != nil {
+				return "", err
+			}
+			completed = true
+			progress(100, "完成成片封装 · "+photos.summary())
+			return output, nil
+		}
+	}
+	subtitles, err := subtitleFilter(doc, temp)
+	if err != nil {
+		return "", err
+	}
 	w, h := doc.Project.Resolution.Width, doc.Project.Resolution.Height
 	rate := fmt.Sprintf("%d/%d", doc.Project.FrameRate.Numerator, doc.Project.FrameRate.Denominator)
 	encode := []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-r", rate, "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2"}
@@ -417,7 +469,7 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		if imported || !native {
 			audioMap = "1:a:0"
 		}
-		vf := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*%s:(ih-oh)*%s,setsar=1", w, h, w, h, f(c.CropX), f(c.CropY))
+		vf := coverVideoFilter(w, h, c.CropX, c.CropY)
 		if c.TransitionIn != nil {
 			vf += ",fade=t=in:d=" + f(c.TransitionIn.DurationMS/1000)
 		}
@@ -444,33 +496,16 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 		return "", err
 	}
 	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-i", joined}
-	labels := []string{"[0:a]"}
-	filters := []string{}
-	for _, c := range clips {
-		if c.Track != "audio" {
-			continue
-		}
-		a, ok := assets[c.AssetID]
-		if !ok || a.Status != "ready" {
-			return "", errors.New("背景音频缺失")
-		}
-		i := len(labels)
-		args = append(args, "-ss", f(c.SourceInMS/1000), "-t", f(c.Duration()/1000), "-i", a.Path)
-		filters = append(filters, fmt.Sprintf("[%d:a]%s,adelay=%d:all=1[a%d]", i, audioFilter(c), int64(math.Round(c.TimelineInMS)), i))
-		labels = append(labels, fmt.Sprintf("[a%d]", i))
-	}
-	if len(labels) > 1 {
-		filters = append(filters, strings.Join(labels, "")+fmt.Sprintf("amix=inputs=%d:duration=first:normalize=0[mix]", len(labels)))
-		args = append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "0:v", "-map", "[mix]", "-c:a", "aac")
-	} else {
-		args = append(args, "-map", "0:v", "-map", "0:a", "-c:a", "copy")
+	args, mixed, err := mixIndependentAudio(args, clips, assets, 0, "copy")
+	if err != nil {
+		return "", err
 	}
 	if subtitles != "" {
 		args = append(args, "-vf", subtitles, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p")
 	} else {
 		args = append(args, "-c:v", "copy")
 	}
-	if len(labels) > 1 || subtitles != "" {
+	if mixed || subtitles != "" {
 		args = append(args, "-movflags", "+faststart", output)
 		if _, err = run(ctx, "ffmpeg", args...); err != nil {
 			return "", err
@@ -478,16 +513,45 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 	} else if err = os.Rename(joined, output); err != nil {
 		return "", err
 	}
-	if err = os.WriteFile(strings.TrimSuffix(output, ".mp4")+".srt", []byte(SRT(p)), 0600); err != nil {
+	if err = finishRender(ctx, p, output); err != nil {
 		return "", err
-	}
-	if ctx.Err() != nil {
-		return "", ctx.Err()
 	}
 	progress(100, "完成实际媒体封装")
 	completed = true
 	return output, nil
 }
+
+func finishRender(ctx context.Context, p Project, output string) error {
+	if err := os.WriteFile(strings.TrimSuffix(output, ".mp4")+".srt", []byte(SRT(p)), 0600); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+func mixIndependentAudio(args []string, clips []Clip, assets map[string]Asset, baseInput int, baseCodec string) ([]string, bool, error) {
+	base := fmt.Sprintf("%d:a", baseInput)
+	labels := []string{"[" + base + "]"}
+	var filters []string
+	for _, c := range clips {
+		if c.Track != "audio" {
+			continue
+		}
+		a, ok := assets[c.AssetID]
+		if !ok || a.Status != "ready" {
+			return nil, false, errors.New("背景音频缺失")
+		}
+		i := baseInput + len(labels)
+		args = append(args, "-ss", f(c.SourceInMS/1000), "-t", f(c.Duration()/1000), "-i", a.Path)
+		filters = append(filters, fmt.Sprintf("[%d:a]%s,adelay=%d:all=1[a%d]", i, audioFilter(c), int64(math.Round(c.TimelineInMS)), i))
+		labels = append(labels, fmt.Sprintf("[a%d]", i))
+	}
+	if len(labels) == 1 {
+		return append(args, "-map", "0:v", "-map", base, "-c:a", baseCodec), false, nil
+	}
+	filters = append(filters, strings.Join(labels, "")+fmt.Sprintf("amix=inputs=%d:duration=first:normalize=0[mix]", len(labels)))
+	return append(args, "-filter_complex", strings.Join(filters, ";"), "-map", "0:v", "-map", "[mix]", "-c:a", "aac"), true, nil
+}
+
 func stamp(ms float64) string {
 	n := int64(math.Round(ms))
 	return fmt.Sprintf("%02d:%02d:%02d,%03d", n/3600000, (n/60000)%60, (n/1000)%60, n%1000)
@@ -499,20 +563,10 @@ func SRT(p Project) string {
 	}
 	rows := []row{}
 	for _, cue := range p.Cues {
-		start := 0.0
-		valid := false
-		if cue.ClipID != "" {
-			for _, clip := range p.Clips {
-				if clip.ID == cue.ClipID {
-					start = clip.TimelineInMS + cue.OffsetMS
-					valid = true
-					break
-				}
-			}
-		} else if cue.AbsoluteMS != nil {
-			start = *cue.AbsoluteMS
-			valid = true
+		if visualProjectCue(cue) {
+			continue
 		}
+		start, valid := cueStart(p, cue)
 		if valid && cue.DurationMS > 0 {
 			rows = append(rows, row{start, start + cue.DurationMS, cue.Text})
 		}

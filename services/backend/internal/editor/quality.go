@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -18,27 +19,41 @@ import (
 
 // Quality findings are measurements or review candidates, never automatic edits.
 type QualityFinding struct {
-	Code     string   `json:"code"`
-	Severity string   `json:"severity"`
-	Message  string   `json:"message"`
-	StartMS  *float64 `json:"startMs,omitempty"`
-	EndMS    *float64 `json:"endMs,omitempty"`
+	Code         string            `json:"code"`
+	Severity     string            `json:"severity"`
+	Message      string            `json:"message"`
+	StartMS      *float64          `json:"startMs,omitempty"`
+	EndMS        *float64          `json:"endMs,omitempty"`
+	GainDB       *float64          `json:"gainDb,omitempty"`
+	OpeningMusic *OpeningMusicPlan `json:"openingMusic,omitempty"`
 }
 type QualityReport struct {
-	Type               string           `json:"type"`
-	JobID              string           `json:"jobId"`
-	File               string           `json:"file"`
-	SHA256             string           `json:"sha256"`
-	DurationMS         float64          `json:"durationMs"`
-	ExpectedDurationMS float64          `json:"expectedDurationMs"`
-	Width              int              `json:"width"`
-	Height             int              `json:"height"`
-	HasAudio           bool             `json:"hasAudio"`
-	Audio              *AudioQuality    `json:"audio,omitempty"`
-	Decodable          bool             `json:"decodable"`
-	Findings           []QualityFinding `json:"findings"`
-	FindingsTruncated  bool             `json:"findingsTruncated"`
-	Scope              string           `json:"scope"`
+	Type               string                 `json:"type"`
+	JobID              string                 `json:"jobId"`
+	File               string                 `json:"file"`
+	SHA256             string                 `json:"sha256"`
+	DurationMS         float64                `json:"durationMs"`
+	ExpectedDurationMS float64                `json:"expectedDurationMs"`
+	Width              int                    `json:"width"`
+	Height             int                    `json:"height"`
+	HasAudio           bool                   `json:"hasAudio"`
+	Audio              *AudioQuality          `json:"audio,omitempty"`
+	Decodable          bool                   `json:"decodable"`
+	Findings           []QualityFinding       `json:"findings"`
+	FindingsTruncated  bool                   `json:"findingsTruncated"`
+	CaptionReview      *CaptionReviewCoverage `json:"captionReview,omitempty"`
+	Scope              string                 `json:"scope"`
+}
+
+type ExportQualitySpec struct {
+	DurationMS   float64           `json:"durationMs"`
+	Width        int               `json:"width"`
+	Height       int               `json:"height"`
+	FPS          float64           `json:"fps"`
+	TargetLUFS   *float64          `json:"targetLufs,omitempty"`
+	CaptionCheck *CaptionCheckSpec `json:"captionCheck,omitempty"`
+	MixReview    bool              `json:"mixReview,omitempty"`
+	OmitAudio    bool              `json:"omitAudio,omitempty"`
 }
 
 var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:|freeze_end:)\s*([0-9]+(?:\.[0-9]+)?)`)
@@ -46,7 +61,7 @@ var qualityNumber = regexp.MustCompile(`(?:black_start:|black_end:|freeze_start:
 // InspectLatestExport reuses the media toolchain and reads only a registered,
 // completed export. It neither opens an editor Store nor repairs project data.
 func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) {
-	report := QualityReport{Type: "export-quality", Findings: []QualityFinding{}, Scope: "完整解码、当前工程时长/画幅比对、黑场≥0.5秒与冻结≥1秒候选；音频含原声道样本峰值/RMS、EBU R128综合响度与真峰值。同声道连续≥3个接近满幅样本为削波候选，有意失真也可能触发，需试听。未检查字幕安全区/语音同步或语义内容。"}
+	var report QualityReport
 	var job *Job
 	for i := len(p.Jobs) - 1; i >= 0; i-- {
 		if j := &p.Jobs[i]; j.Kind == "export" && j.State == "completed" && j.OutputPath != "" {
@@ -69,13 +84,37 @@ func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) 
 	if err != nil || projectErr != nil || dirErr != nil || realExports != exports || file != logicalFile || real != filepath.Join(exports, filepath.Base(file)) || !within(exports, real) || strings.ToLower(filepath.Ext(real)) != ".mp4" {
 		return report, errors.New("成片缺失或不属于当前工程导出目录")
 	}
-	info, err := os.Stat(real)
+	w, h := resolution(p.Aspect)
+	report, err = InspectRenderedMP4(ctx, real, ExportQualitySpec{DurationMS: duration(p), Width: int(w), Height: int(h), FPS: math.Max(p.FPS, 1)})
+	report.JobID = job.ID
+	report.File = filepath.Join("exports", filepath.Base(real))
+	return report, err
+}
+
+// InspectRenderedMP4 inspects a completed render from a trusted local caller.
+// Desktop callers pass the exact render settings, independently of the project.
+func InspectRenderedMP4(ctx context.Context, file string, spec ExportQualitySpec) (QualityReport, error) {
+	report := QualityReport{
+		Type: "export-quality", Findings: []QualityFinding{},
+		Scope: "检查完整解码、时长、画幅、黑场、冻结、音频峰值和响度。静态画面、黑场和失真候选需人工复核。字幕安全区、语音同步和内容语义需另行检查。",
+		File:  filepath.Base(file), ExpectedDurationMS: spec.DurationMS,
+	}
+	if spec.TargetLUFS != nil && (*spec.TargetLUFS < -30 || *spec.TargetLUFS > -6 || math.IsNaN(*spec.TargetLUFS)) {
+		return report, errors.New("成片响度目标无效")
+	}
+	if !filepath.IsAbs(file) || strings.ToLower(filepath.Ext(file)) != ".mp4" ||
+		spec.DurationMS < 0 || math.IsNaN(spec.DurationMS) || math.IsInf(spec.DurationMS, 0) ||
+		spec.Width <= 0 || spec.Height <= 0 || spec.FPS <= 0 || math.IsNaN(spec.FPS) || math.IsInf(spec.FPS, 0) {
+		return report, errors.New("成片文件或导出规格无效")
+	}
+	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 32<<30 {
 		return report, errors.New("成片文件不可读、为空或超过32GB")
 	}
-	report.JobID = job.ID
-	report.File = filepath.Join("exports", filepath.Base(real))
-	report.ExpectedDurationMS = duration(p)
+	real, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return report, errors.New("成片路径不可读")
+	}
 	digest, err := qualityHash(ctx, real)
 	if err != nil {
 		return report, err
@@ -99,15 +138,17 @@ func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) 
 	if asset.Width == 0 || asset.Height == 0 {
 		return report, errors.New("成片没有有效视频流")
 	}
-	if math.Abs(asset.DurationMS-report.ExpectedDurationMS) > math.Max(150, 2000/math.Max(p.FPS, 1)) {
-		add(QualityFinding{Code: "duration_mismatch", Severity: "warning", Message: "成片时长与当前工程不同；工程可能在导出后被修改，请人工核对"})
+	if math.Abs(asset.DurationMS-report.ExpectedDurationMS) > math.Max(150, 2000/math.Max(spec.FPS, 1)) {
+		add(QualityFinding{Code: "duration_mismatch", Severity: "warning", Message: "成片时长与预期不同，请核对导出范围"})
 	}
-	w, h := resolution(p.Aspect)
-	if int64(asset.Width) != w || int64(asset.Height) != h {
-		add(QualityFinding{Code: "resolution_mismatch", Severity: "warning", Message: "成片尺寸与当前工程导出画幅不同，请核对目标平台要求"})
+	if asset.Width != spec.Width || asset.Height != spec.Height {
+		add(QualityFinding{Code: "resolution_mismatch", Severity: "warning", Message: "成片尺寸与预期画幅不同，请核对导出规格"})
 	}
-	if !asset.HasAudio {
+	if !asset.HasAudio && !spec.OmitAudio {
 		add(QualityFinding{Code: "audio_missing", Severity: "warning", Message: "成片没有音轨；请确认是否为有意的无声视频"})
+	}
+	if asset.HasAudio && spec.OmitAudio {
+		add(QualityFinding{Code: "audio_unexpected", Severity: "warning", Message: "成片包含音轨，但导出时已关闭声音"})
 	}
 	// Stream diagnostic lines instead of retaining arbitrary FFmpeg logs or paths.
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "info", "-xerror", "-i", real, "-map", "0:v:0", "-map", "0:a:0?", "-vf", "blackdetect=d=0.5:pix_th=0.10:pic_th=0.98,freezedetect=n=-50dB:d=1", "-f", "null", "-")
@@ -181,6 +222,12 @@ func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) 
 			return report, err
 		}
 		report.Audio = &audio.AudioQuality
+		if spec.TargetLUFS != nil && audio.IntegratedLUFS != nil && math.Abs(*audio.IntegratedLUFS-*spec.TargetLUFS) > 1 {
+			add(QualityFinding{
+				Code: "loudness_target", Severity: "warning",
+				Message: fmt.Sprintf("实测综合响度 %.1f LUFS，导出目标 %.1f LUFS，请试听并复核混音", *audio.IntegratedLUFS, *spec.TargetLUFS),
+			})
+		}
 		for _, candidate := range audio.ranges {
 			s, e := math.Max(0, candidate.start+audio.StartMS), math.Max(0, candidate.end+audio.StartMS)
 			if e <= s {
@@ -194,6 +241,30 @@ func InspectLatestExport(ctx context.Context, p Project) (QualityReport, error) 
 		}
 		if audio.Silent {
 			add(QualityFinding{Code: "audio_silent", Severity: "warning", Message: "音轨峰值不高于 -100 dBFS，接近静音，请确认声音是否符合预期"})
+		}
+		if audio.firstSignalMS != nil {
+			start, end := 0.0, math.Round(audio.StartMS+*audio.firstSignalMS)
+			if end >= 800 && end < asset.DurationMS {
+				add(QualityFinding{
+					Code: "audio_quiet_opening", Severity: "warning",
+					Message: "片头声音低于 −50 dBFS，随后才起声。请试听是否需要调整入场。",
+					StartMS: &start, EndMS: &end,
+					OpeningMusic: openingMusicPlan(end, spec),
+				})
+			}
+		}
+		if spec.MixReview {
+			for _, finding := range mixBalanceFindings(audio, math.Min(asset.DurationMS, spec.DurationMS)) {
+				add(finding)
+			}
+		}
+	}
+	if spec.CaptionCheck != nil {
+		coverage, findings := reviewCaptionSamples(spec)
+		report.CaptionReview = &coverage
+		report.Scope = "检查完整解码、时长、画幅、黑场、冻结、音频峰值和响度，并抽查烧录字幕的安全区和画面文字遮挡。候选需定位复核。语音同步和内容语义单独检查。"
+		for _, finding := range findings {
+			add(finding)
 		}
 	}
 	after, err := qualityHash(ctx, real)

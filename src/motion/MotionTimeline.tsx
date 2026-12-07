@@ -1,9 +1,12 @@
 import React, {
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type DragEvent,
+  type CSSProperties,
   type PointerEvent,
 } from "react";
 import {
@@ -29,11 +32,19 @@ import {
 } from "lucide-react";
 import {
   MIN_CLIP_DURATION_SEC,
+  type CanvasOverlay,
+  type LockedTracks,
   type MediaClip,
   type MotionClip,
   type MotionTimeline,
 } from "./schema";
+import { TimelineAudioClip, type EditClipGain } from "./TimelineAudioClip";
+import { packTimelineLanes } from "./timelineLanes";
+import type { CanvasOverlayEdit } from "./canvasOverlayActions";
 import { computeMagneticSnap } from "../shared/motionMagnetic";
+import type { FollowTrack, MepFollowStep } from "./mepFollow";
+import { MEDIA_LIBRARY_DRAG } from "./panels/MediaLibraryPanel";
+import { timelineGaps, type TimelineGapTrack } from "./timelineActions";
 import "../ui/timeline-action-motion.css";
 import "../ui/timeline-workspace.css";
 
@@ -44,6 +55,18 @@ const formatSec = (s: number) => {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
 };
 
+type EditableTrack = "motion" | "media" | "overlay";
+type LibraryTrack = keyof typeof MEDIA_LIBRARY_DRAG;
+type OverlayRange = Pick<CanvasOverlay, "id" | "start" | "end">;
+
+function canSplitAt(clip: { start: number; end: number }, atSec: number) {
+  const cut = Number(atSec.toFixed(3));
+  return (
+    cut > clip.start + MIN_CLIP_DURATION_SEC &&
+    cut < clip.end - MIN_CLIP_DURATION_SEC
+  );
+}
+
 export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   timeline,
   currentTimeSec,
@@ -51,6 +74,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   conflictIds,
   canUndo,
   canRedo,
+  editFollow,
   onSeek,
   onSelect,
   onSplitAt,
@@ -62,9 +86,15 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   onTrimMedia,
   onSplitMediaAt,
   onDeleteMedia,
+  onDropLibraryAsset,
+  showOverlayLane = false,
+  onEditOverlay,
+  onEditOverlayText,
+  onEditClipGain,
   onPackClips,
   onCloseGap,
   onSnapToBeats,
+  scanningBeats,
   beatsSec,
   onOpenAiEdit,
   onToggleTrackLock,
@@ -77,6 +107,15 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   conflictIds: Set<string>;
   canUndo: boolean;
   canRedo: boolean;
+  editFollow?: {
+    step: MepFollowStep;
+    index: number;
+    count: number;
+    active: boolean;
+    source?: string;
+    onStop: () => void;
+    onReplay: () => void;
+  };
   onSeek: (sec: number) => void;
   onSelect: (id: string) => void;
   onSplitAt: (clip: MotionClip, atSec: number) => void;
@@ -110,12 +149,18 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   ) => void;
   onSplitMediaAt?: (media: MediaClip, atSec: number) => void;
   onDeleteMedia?: (mediaId: string, magnetic: boolean) => void;
+  onDropLibraryAsset: (id: string, start: number, track: LibraryTrack) => void;
+  showOverlayLane?: boolean;
+  onEditOverlay: (overlay: OverlayRange, edit: CanvasOverlayEdit) => void;
+  onEditOverlayText: (id: string) => void;
+  onEditClipGain: EditClipGain;
   onPackClips?: () => void;
-  onCloseGap?: (gapStart: number, gapEnd: number) => void;
+  onCloseGap?: (gapStart: number, gapEnd: number, track: TimelineGapTrack) => void;
   onSnapToBeats?: () => void;
+  scanningBeats?: boolean;
   beatsSec?: number[];
   onOpenAiEdit?: () => void;
-  onToggleTrackLock?: (track: "motion" | "media" | "subtitle" | "audio") => void;
+  onToggleTrackLock?: (track: keyof LockedTracks) => void;
   onUndo: () => void;
   onRedo: () => void;
 }) {
@@ -124,6 +169,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   const [snap, setSnap] = useState(true);
   const [linkSubtitles, setLinkSubtitles] = useState(true);
   const [tool, setTool] = useState<"select" | "blade">("select");
+  const [selectedGap, setSelectedGap] = useState<{ start: number; end: number; track: MotionTimeline["mediaTrack"] } | null>(null);
   const [intent, setIntent] = useState<"split" | "duplicate" | "delete" | null>(
     null,
   );
@@ -134,26 +180,30 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
   } | null>(null);
   const [hoveredClipId, setHoveredClipId] = useState("");
   const [dropState, setDropState] = useState<{
-    track: "motion" | "media";
+    track: EditableTrack;
     sec: number;
+    laneIndex?: number;
   } | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [libraryDrop, setLibraryDrop] = useState<{ track: LibraryTrack; sec: number; laneIndex?: number } | null>(null);
   const [trim, setTrim] = useState<{
     id: string;
-    track: "motion" | "media";
+    track: EditableTrack;
     start: number;
     end: number;
   } | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
   const dragIdRef = useRef("");
-  const dragTrackRef = useRef<"motion" | "media">("motion");
+  const dragTrackRef = useRef<EditableTrack>("motion");
   const dragOffsetSecRef = useRef(0);
   const dragDurRef = useRef(3);
+  const draggedOverlay = useRef<CanvasOverlay>();
   const trimRef = useRef<{
     id: string;
-    track: "motion" | "media";
+    track: EditableTrack;
     side: "start" | "end";
     x: number;
     origStart: number;
@@ -179,63 +229,184 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const targetEl = e.target as HTMLElement | null;
-      if (
-        /INPUT|TEXTAREA|SELECT|BUTTON/.test(targetEl?.tagName || "") ||
-        targetEl?.isContentEditable
-      )
-        return;
-      // FR-07: Command+B / Ctrl+B splits the selected clip at the playhead
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        const clip = timeline.motionTrack.find((c) => c.id === selectedId);
-        if (
-          clip &&
-          currentTimeSec > clip.start + 0.15 &&
-          currentTimeSec < clip.end - 0.15
-        ) {
-          notify(`Command+B 已分割 · ${formatSec(currentTimeSec)}`);
-          onSplitAt(clip, currentTimeSec);
-        }
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() === "v") setTool("select");
-      if (e.key.toLowerCase() === "b") setTool("blade");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [timeline.motionTrack, selectedId, currentTimeSec, onSplitAt]);
-
   const totalSec = Math.max(8, timeline.durationSec + 1);
   const pps = (width / totalSec) * zoom;
   const canvasWidth = Math.max(width, totalSec * pps);
+  const followed = editFollow?.active ? editFollow.step : undefined;
+
+  const libraryDropTime = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const raw = Math.max(0, (event.clientX - rect.left) / pps);
+    const linked = track === "audio" ? timeline.audioTracks : track === "overlay" ? timeline.canvasOverlays ?? [] : [];
+    const clips = [...timeline.mediaTrack, ...linked];
+    const anchors = [0, currentTimeSec, ...clips.flatMap(({ start, end }) => [start, end])];
+    const nearest = anchors.reduce((best, sec) => Math.abs(sec - raw) < Math.abs(best - raw) ? sec : best);
+    const aligned = snap && Math.abs(nearest - raw) * pps <= 12 ? nearest : Math.round(raw * timeline.fps) / timeline.fps;
+    return Number(aligned.toFixed(3));
+  };
+
+  const acceptLibraryDrag = (event: DragEvent<HTMLDivElement>, track: LibraryTrack, laneIndex?: number) => {
+    if (!event.dataTransfer.types.includes(MEDIA_LIBRARY_DRAG[track])) return false;
+    event.preventDefault();
+    const canDrop = !timeline.lockedTracks?.[track] && tool === "select";
+    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+    if (canDrop) {
+      const sec = libraryDropTime(event, track);
+      setLibraryDrop((prev) => prev?.track === track && prev.sec === sec && prev.laneIndex === laneIndex
+        ? prev : { track, sec, laneIndex });
+    } else {
+      setLibraryDrop(null);
+    }
+    return true;
+  };
+
+  const dropLibraryAsset = (event: DragEvent<HTMLDivElement>, track: LibraryTrack) => {
+    const id = event.dataTransfer.getData(MEDIA_LIBRARY_DRAG[track]);
+    if (!id) return false;
+    event.preventDefault();
+    setLibraryDrop(null);
+    if (!timeline.lockedTracks?.[track] && tool === "select") {
+      onDropLibraryAsset(id, libraryDropTime(event, track), track);
+    }
+    return true;
+  };
+
+  const leaveLibraryTrack = (event: DragEvent<HTMLDivElement>) => {
+    if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+      setLibraryDrop(null);
+    }
+  };
+
+  const libraryDropMarker = (track: LibraryTrack, laneIndex?: number) =>
+    libraryDrop?.track === track && libraryDrop.laneIndex === laneIndex ? (
+    <div className="drop-line" style={{ left: libraryDrop.sec * pps }} aria-hidden="true" />
+  ) : null;
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || followed?.atSec === undefined) return;
+    const x = followed.atSec * pps;
+    if (x < scroller.scrollLeft + 28 || x > scroller.scrollLeft + scroller.clientWidth - 28) {
+      scroller.scrollLeft = Math.max(0, x - scroller.clientWidth * 0.36);
+    }
+    const layout = layoutRef.current;
+    const selector = followed.targetId
+      ? `[data-ai-target="clip-${CSS.escape(followed.targetId)}"]`
+      : '[data-ai-target="mep-follow-time"]';
+    const lane = scroller.querySelector(selector)?.closest(".pro-lane")?.getBoundingClientRect();
+    if (!layout || !lane) return;
+    const viewport = layout.getBoundingClientRect();
+    if (lane.top < viewport.top) layout.scrollTop += lane.top - viewport.top;
+    else if (lane.bottom > viewport.bottom) layout.scrollTop += lane.bottom - viewport.bottom;
+  }, [followed, pps]);
+
+  const followMarker = (track: FollowTrack) => followed?.track === track && !followed.targetId && followed.atSec !== undefined ? (
+    <i className="mep-follow-position" data-ai-target="mep-follow-time" aria-hidden="true"
+      style={{ left: followed.atSec * pps, backgroundColor: followed.color }} />
+  ) : null;
 
   const selectedClip = timeline.motionTrack.find((c) => c.id === selectedId);
+  const activeGap = !selectedId && selectedGap?.track === timeline.mediaTrack ? selectedGap : null;
+  const selectedMedia = selectedClip
+    ? undefined
+    : timeline.mediaTrack.find((c) => c.id === selectedId);
+  const editableClip = timeline.lockedTracks?.motion ? undefined : selectedClip;
+  const editableMedia = timeline.lockedTracks?.media ? undefined : selectedMedia;
+  const overlays = timeline.canvasOverlays;
+  const overlayLocked = timeline.lockedTracks?.overlay === true;
+  const editableOverlay = overlayLocked ? undefined : overlays?.find((overlay) => overlay.id === selectedId);
+  const packedOverlays = useMemo(() => packTimelineLanes(overlays ?? []), [overlays]);
+  const audioLanes = useMemo(() => packTimelineLanes(timeline.audioTracks), [timeline.audioTracks]);
+  const audioHeight = `calc(${Math.max(1, audioLanes.length)} * var(--audio-lane))`;
+  const overlayLanes = packedOverlays.length ? packedOverlays : overlayLocked || showOverlayLane ? [[]] : [];
   const canSplit =
-    !!selectedClip &&
-    currentTimeSec > selectedClip.start + MIN_CLIP_DURATION_SEC &&
-    currentTimeSec < selectedClip.end - MIN_CLIP_DURATION_SEC;
+    Boolean(editableClip && canSplitAt(editableClip, currentTimeSec)) ||
+    Boolean(
+      editableMedia && onSplitMediaAt && canSplitAt(editableMedia, currentTimeSec),
+    ) || Boolean(editableOverlay && canSplitAt(editableOverlay, currentTimeSec));
+  const canDelete = Boolean(editableClip || (editableMedia && onDeleteMedia) || editableOverlay ||
+    (activeGap && onCloseGap && !timeline.lockedTracks?.media));
+  const canDuplicate = Boolean(editableClip || editableOverlay);
+
+  const splitSelection = useCallback(() => {
+    if (editableClip && canSplitAt(editableClip, currentTimeSec)) {
+      onSplitAt(editableClip, currentTimeSec);
+    } else if (editableMedia && canSplitAt(editableMedia, currentTimeSec)) {
+      onSplitMediaAt?.(editableMedia, currentTimeSec);
+    } else if (editableOverlay && canSplitAt(editableOverlay, currentTimeSec)) {
+      onEditOverlay(editableOverlay, { type: "split", time: currentTimeSec, newId: "ov_" + crypto.randomUUID() });
+    }
+  }, [currentTimeSec, editableClip, editableMedia, editableOverlay, onEditOverlay, onSplitAt, onSplitMediaAt]);
+
+  const deleteSelection = useCallback(() => {
+    if (activeGap && !timeline.lockedTracks?.media) onCloseGap?.(activeGap.start, activeGap.end, "media");
+    else if (editableClip) onDelete(editableClip.id, false);
+    else if (editableMedia) onDeleteMedia?.(editableMedia.id, false);
+    else if (editableOverlay) onEditOverlay(editableOverlay, { type: "delete" });
+  }, [activeGap, editableClip, editableMedia, editableOverlay, onCloseGap, onDelete, onDeleteMedia, onEditOverlay, timeline.lockedTracks?.media]);
+
+  const selectionActions = useRef({
+    canDelete,
+    canSplit,
+    deleteSelection,
+    splitSelection,
+  });
+  selectionActions.current = { canDelete, canSplit, deleteSelection, splitSelection };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.shiftKey ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            target.closest("input, textarea, select, [role='textbox']"))) ||
+        document.querySelector("dialog[open]")
+      ) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      const modifier = event.metaKey || event.ctrlKey;
+      const actions = selectionActions.current;
+      if (actions.canSplit && (modifier ? key === "b" : key === "s")) {
+        event.preventDefault();
+        actions.splitSelection();
+      } else if (
+        actions.canDelete &&
+        !modifier &&
+        (key === "delete" || key === "backspace")
+      ) {
+        event.preventDefault();
+        actions.deleteSelection();
+      } else if (
+        !modifier &&
+        !(target instanceof HTMLElement && target.closest("button"))
+      ) {
+        if (key === "v") setTool("select");
+        if (key === "b") setTool("blade");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const hoverClip =
     hover &&
     hover.lane === "motion" &&
-    timeline.motionTrack.find(
-      (c) =>
-        hover.sec > c.start + MIN_CLIP_DURATION_SEC &&
-        hover.sec < c.end - MIN_CLIP_DURATION_SEC,
-    );
+    !timeline.lockedTracks?.motion &&
+    timeline.motionTrack.find((c) => canSplitAt(c, hover.sec));
   const hoverMedia =
     hover &&
     hover.lane === "media" &&
-    timeline.mediaTrack.find(
-      (m) =>
-        hover.sec > m.start + MIN_CLIP_DURATION_SEC &&
-        hover.sec < m.end - MIN_CLIP_DURATION_SEC,
-    );
-  const razorActive = tool === "blade" && (!!hoverClip || !!hoverMedia);
+    !timeline.lockedTracks?.media &&
+    timeline.mediaTrack.find((m) => canSplitAt(m, hover.sec));
+  const hoverOverlay = hover?.lane.startsWith("overlay:") && !overlayLocked &&
+    overlayLanes[Number(hover.lane.slice(8))]?.some((overlay) => canSplitAt(overlay, hover.sec));
+  const razorActive = tool === "blade" && (!!hoverClip || !!hoverMedia || !!hoverOverlay);
 
   const rulerStep = pps > 90 ? 1 : pps > 42 ? 2 : 5;
   const rulerTicks = useMemo(
@@ -248,26 +419,19 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     [totalSec, rulerStep, pps],
   );
 
-  // Detect explicit gaps >= 0.2s on motionTrack so user can click a gap to ripple-close it (F03)
-  const motionGaps = useMemo(() => {
-    const sorted = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
-    const out: Array<{ start: number; end: number }> = [];
-    let cursor = 0;
-    for (const c of sorted) {
-      if (c.start - cursor >= 0.2) {
-        out.push({ start: Number(cursor.toFixed(3)), end: Number(c.start.toFixed(3)) });
-      }
-      cursor = Math.max(cursor, c.end);
-    }
-    return out;
-  }, [timeline.motionTrack]);
+  const motionGaps = useMemo(() => timelineGaps(timeline.motionTrack, 0.2), [timeline.motionTrack]);
+  const mediaGaps = useMemo(() => timelineGaps(timeline.mediaTrack, MIN_CLIP_DURATION_SEC), [timeline.mediaTrack]);
 
-  const snapTime = (rawSec: number, excludeId?: string) => {
+  const snapTime = (rawSec: number, excludeId?: string, includeOverlays = false) => {
     const clamped = Math.max(0, rawSec);
     if (!snap) return Number(clamped.toFixed(3));
     const points = [
       0,
       currentTimeSec,
+      ...(includeOverlays ? [
+        timeline.durationSec,
+        ...(overlays ?? []).filter((overlay) => overlay.id !== excludeId).flatMap(({ start, end }) => [start, end]),
+      ] : []),
       ...timeline.motionTrack
         .filter((c) => c.id !== excludeId)
         .flatMap((c) => [c.start, c.end]),
@@ -345,19 +509,31 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     setSnapGuideSec(null);
   };
 
+  const overlayDropStart = (event: DragEvent) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const raw = (event.clientX - rect.left) / pps - dragOffsetSecRef.current;
+    return snapTime(raw, draggedOverlay.current?.id, true);
+  };
+
+  const clearOverlayDrag = () => {
+    draggedOverlay.current = undefined;
+    setDropState(null);
+  };
+
   const startTrim = (
     e: PointerEvent,
     clip: { id: string; start: number; end: number },
     side: "start" | "end",
-    track: "motion" | "media" = "motion",
+    track: EditableTrack = "motion",
   ) => {
     e.preventDefault();
     e.stopPropagation();
     if (
       (track === "motion" && timeline.lockedTracks?.motion) ||
-      (track === "media" && timeline.lockedTracks?.media)
+      (track === "media" && timeline.lockedTracks?.media) ||
+      (track === "overlay" && overlayLocked)
     ) {
-      notify(track === "motion" ? "动效轨道已锁定，无法裁切" : "视频素材轨道已锁定，无法裁切");
+      notify("所选轨道已锁定，无法裁切");
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -383,7 +559,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
         0,
         Math.min(
           d.origEnd - MIN_CLIP_DURATION_SEC,
-          snapTime(d.origStart + delta, d.id),
+          snapTime(d.origStart + delta, d.id, d.track === "overlay"),
         ),
       );
       d.curStart = nextStart;
@@ -392,7 +568,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
     } else {
       const nextEnd = Math.max(
         d.origStart + MIN_CLIP_DURATION_SEC,
-        snapTime(d.origEnd + delta, d.id),
+        snapTime(d.origEnd + delta, d.id, d.track === "overlay"),
       );
       d.curStart = d.origStart;
       d.curEnd = nextEnd;
@@ -408,13 +584,19 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     if (d.curStart !== d.origStart || d.curEnd !== d.origEnd) {
-      notify(`已裁切 · ${formatSec(d.curEnd - d.curStart)}`);
-      if (d.track === "media") {
-        onTrimMedia?.(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
+      if (d.track === "overlay") {
+        onEditOverlay({ id: d.id, start: d.origStart, end: d.origEnd }, { type: "trim", start: d.curStart, end: d.curEnd });
       } else {
-        onTrimClip(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
+        notify(`已裁切 · ${formatSec(d.curEnd - d.curStart)}`);
+        if (d.track === "media") onTrimMedia?.(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
+        else onTrimClip(d.id, d.curStart, d.curEnd, snap, linkSubtitles);
       }
     }
+    setTrim(null);
+  };
+
+  const cancelTrim = () => {
+    trimRef.current = null;
     setTrim(null);
   };
 
@@ -493,13 +675,9 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               disabled={!canSplit}
               onMouseEnter={() => canSplit && setIntent("split")}
               onMouseLeave={() => setIntent(null)}
-              onClick={() => {
-                if (selectedClip && canSplit) {
-                  notify(`已分割 · ${formatSec(currentTimeSec)}`);
-                  onSplitAt(selectedClip, currentTimeSec);
-                }
-              }}
-              title="在播放指针处分割（S）"
+              onClick={splitSelection}
+              title="在播放头处分割所选片段（⌘/Ctrl+B 或 S）"
+              aria-keyshortcuts="Meta+B Control+B S"
             >
               <Scissors />
               <span>分割</span>
@@ -507,34 +685,32 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             <button
               type="button"
               className="icon-button"
-              disabled={!selectedClip}
-              onMouseEnter={() => selectedClip && setIntent("duplicate")}
+              disabled={!canDuplicate}
+              onMouseEnter={() => canDuplicate && setIntent("duplicate")}
               onMouseLeave={() => setIntent(null)}
               onClick={() => {
-                if (selectedClip) {
+                if (editableClip) {
                   notify("已复制动效镜头");
-                  onDuplicate(selectedClip);
+                  onDuplicate(editableClip);
+                } else if (editableOverlay) {
+                  onEditOverlay(editableOverlay, { type: "duplicate", newId: "ov_" + crypto.randomUUID() });
                 }
               }}
-              title="复制选中镜头"
-              aria-label="复制选中镜头"
+              title="复制选中片段"
+              aria-label="复制选中片段"
             >
               <Copy />
             </button>
             <button
               type="button"
               className="icon-button"
-              disabled={!selectedClip}
-              onMouseEnter={() => selectedClip && setIntent("delete")}
+              disabled={!canDelete}
+              onMouseEnter={() => canDelete && setIntent("delete")}
               onMouseLeave={() => setIntent(null)}
-              onClick={() => {
-                if (selectedClip) {
-                  notify(snap ? "已删除并自动衔接" : "已删除镜头");
-                  onDelete(selectedClip.id, snap);
-                }
-              }}
-              title="删除选中镜头"
-              aria-label="删除选中镜头"
+              onClick={deleteSelection}
+              title={activeGap ? "补齐选中空隙（Delete）" : "删除选中片段并保留空隙（Delete）"}
+              aria-label={activeGap ? "补齐选中空隙" : "删除选中片段"}
+              aria-keyshortcuts="Delete Backspace"
             >
               <Trash2 />
             </button>
@@ -546,7 +722,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               className={"timeline-tool " + (snap ? "active" : "")}
               aria-label="切换磁吸衔接"
               aria-pressed={snap}
-              title="开启后：拖动/裁切/删除会自动磁力吸附并首尾无缝衔接"
+              title="开启后：拖动和裁切会自动磁力吸附并首尾无缝衔接"
               onClick={() => {
                 setSnap((s) => {
                   const next = !s;
@@ -578,11 +754,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               <button
                 type="button"
                 className="timeline-tool"
-                title="自动分析背景音乐节拍，将片段切点吸附对齐到鼓点"
+                title="按选中配乐的节拍对齐切点，未选时使用第一条可听配乐"
                 onClick={onSnapToBeats}
+                disabled={scanningBeats}
+                aria-busy={scanningBeats}
               >
                 <Volume2 size={13} />
-                <span>节拍卡点</span>
+                <span>{scanningBeats ? "检测节拍中" : "节拍卡点"}</span>
               </button>
             )}
             {onPackClips && (
@@ -654,9 +832,47 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
         </div>
       </div>
 
-      <div className="timeline-layout">
+      {editFollow && (
+        <div className="mep-follow-bar" data-active={editFollow.active}
+          style={{ "--mep-follow-color": editFollow.step.color } as CSSProperties}>
+          <div className="mep-follow-copy" role="status">
+            {editFollow.source && <span className="mep-follow-description" title={editFollow.source}>{editFollow.source}</span>}
+            <span className="mep-follow-kind">{editFollow.step.label}</span>
+            <span className="mono">{editFollow.index + 1}/{editFollow.count}</span>
+            {editFollow.step.atSec !== undefined && <span className="mono">{formatSec(editFollow.step.atSec)}</span>}
+            <span className="mep-follow-description" title={editFollow.step.description}>{editFollow.step.description}</span>
+          </div>
+          <button type="button" className="button subtle small" onClick={editFollow.active ? editFollow.onStop : editFollow.onReplay}>
+            {editFollow.active ? "停止跟随" : "回放已保存的改动"}
+          </button>
+        </div>
+      )}
+      <div className="timeline-layout" ref={layoutRef}>
         <div className="track-labels">
           <div className="track-label-ruler">时间标尺</div>
+          {overlayLanes.map((_, index) => (
+            <div
+              key={index}
+              className={`pro-track-label motion-overlay-track ${overlayLocked ? "locked" : ""}`}
+            >
+              {index === 0 && (
+                <div className="row between w-full">
+                  <span>画布图层</span>
+                  {onToggleTrackLock && (
+                    <button
+                      type="button"
+                      className={`track-lock-btn ${overlayLocked ? "locked" : ""}`}
+                      title={overlayLocked ? "解锁画布图层轨" : "锁定画布图层轨"}
+                      aria-label={overlayLocked ? "解锁画布图层轨" : "锁定画布图层轨"}
+                      onClick={() => onToggleTrackLock("overlay")}
+                    >
+                      {overlayLocked ? <Lock size={12} /> : <Unlock size={12} />}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
           <div className={`pro-track-label video ${timeline.lockedTracks?.motion ? "locked" : ""}`}>
             <div className="row between" style={{ width: "100%" }}>
               <div className="row">
@@ -711,7 +927,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               )}
             </div>
           </div>
-          <div className={`pro-track-label audio ${timeline.lockedTracks?.audio ? "locked" : ""}`}>
+          <div className={`pro-track-label audio ${timeline.lockedTracks?.audio ? "locked" : ""}`} style={{ height: audioHeight }}>
             <div className="row between" style={{ width: "100%" }}>
               <div className="row">
                 <Volume2 />
@@ -772,6 +988,135 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               ))}
             </div>
 
+            {overlayLanes.map((lane, index) => (
+              <div
+                key={index}
+                className="pro-lane motion-overlay-track"
+                aria-label="画布图层时间线"
+                style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+                onPointerMove={(event) => {
+                  const x = Math.max(0, event.clientX - event.currentTarget.getBoundingClientRect().left);
+                  setHover({ x, sec: x / pps, lane: "overlay:" + index });
+                }}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  onSeek(Math.max(0, (event.clientX - rect.left) / pps));
+                }}
+                onDragOver={(event) => {
+                  if (acceptLibraryDrag(event, "overlay", index)) return;
+                  if (!draggedOverlay.current || overlayLocked || tool !== "select") return;
+                  event.preventDefault();
+                  const sec = overlayDropStart(event);
+                  setDropState((previous) => previous?.track === "overlay" && previous.sec === sec && previous.laneIndex === index
+                    ? previous : { track: "overlay", sec, laneIndex: index });
+                }}
+                onDragLeave={(event) => {
+                  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+                  leaveLibraryTrack(event);
+                  setDropState((previous) => previous?.track === "overlay" ? null : previous);
+                }}
+                onDrop={(event) => {
+                  if (dropLibraryAsset(event, "overlay")) return;
+                  if (!draggedOverlay.current) return;
+                  event.preventDefault();
+                  if (!overlayLocked) onEditOverlay(draggedOverlay.current, { type: "move", start: overlayDropStart(event) });
+                  clearOverlayDrag();
+                }}
+              >
+                {lane.map((overlay) => {
+                  const picked = overlay.id === selectedId;
+                  const activeTrim = trim?.track === "overlay" && trim.id === overlay.id ? trim : undefined;
+                  const start = activeTrim?.start ?? overlay.start;
+                  const end = activeTrim?.end ?? overlay.end;
+                  const name = overlay.label || overlay.text || "画布图层";
+                  const locate = () => {
+                    onSelect(overlay.id);
+                    onSeek(overlay.start);
+                  };
+                  return (
+                    <div
+                      key={overlay.id}
+                      data-overlay-clip-id={overlay.id}
+                      data-ai-target={`clip-${overlay.id}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`图层 ${name}`}
+                      aria-pressed={picked}
+                      title={`${name} · ${formatSec(start)}–${formatSec(end)}`}
+                      className={`timeline-clip ${picked ? "selected" : ""}`}
+                      style={{ left: start * pps, width: Math.max(18, (end - start) * pps) }}
+                      draggable={tool === "select" && !overlayLocked}
+                      onDragStart={(event) => {
+                        if (overlayLocked || tool !== "select" || trimRef.current) {
+                          event.preventDefault();
+                          return;
+                        }
+                        draggedOverlay.current = overlay;
+                        dragTrackRef.current = "overlay";
+                        dragOffsetSecRef.current = Math.max(0,
+                          (event.clientX - event.currentTarget.getBoundingClientRect().left) / pps);
+                        event.dataTransfer.setData("text/motion-overlay", overlay.id);
+                        event.dataTransfer.effectAllowed = "move";
+                        onSelect(overlay.id);
+                      }}
+                      onDragEnd={clearOverlayDrag}
+                      onDoubleClick={(event) => {
+                        if (tool !== "select" || overlayLocked || (event.target as HTMLElement).closest("[data-overlay-trim]")) return;
+                        event.stopPropagation();
+                        locate();
+                        onEditOverlayText(overlay.id);
+                      }}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        if (tool === "blade" && !overlayLocked) {
+                          const time = overlay.start +
+                            (event.clientX - event.currentTarget.getBoundingClientRect().left) / pps;
+                          if (!canSplitAt(overlay, time)) return;
+                          onEditOverlay(overlay, { type: "split", time, newId: "ov_" + crypto.randomUUID() });
+                          onSeek(time);
+                        } else locate();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.target !== event.currentTarget || !["Enter", " "].includes(event.key)) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        locate();
+                      }}
+                    >
+                      <div className="clip-label">
+                        <Layers />
+                        <span>{name}</span>
+                      </div>
+                      {tool === "select" && !overlayLocked && picked && (["start", "end"] as const).map((side) => (
+                        <span
+                          key={side}
+                          className={`trim-handle ${side}`}
+                          title={side === "start" ? "拖动图层入点" : "拖动图层出点"}
+                          data-overlay-trim={side}
+                          onPointerDown={(event) => startTrim(event, overlay, side, "overlay")}
+                          onPointerMove={moveTrim}
+                          onPointerUp={endTrim}
+                          onPointerCancel={cancelTrim}
+                          onClick={(event) => event.stopPropagation()}
+                        />
+                      ))}
+                    </div>
+                  );
+                })}
+                {libraryDropMarker("overlay", index)}
+                {dropState?.track === "overlay" && dropState.laneIndex === index && draggedOverlay.current && (
+                  <div
+                    className="motion-drop-ghost"
+                    aria-hidden="true"
+                    style={{
+                      left: dropState.sec * pps,
+                      width: Math.max(18, (draggedOverlay.current.end - draggedOverlay.current.start) * pps),
+                    }}
+                  />
+                )}
+              </div>
+            ))}
+
             {/* Motion Track */}
             <div
               className="pro-lane video"
@@ -816,13 +1161,14 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       notify("动效轨道已锁定，无法消除空隙");
                       return;
                     }
-                    onCloseGap?.(gap.start, gap.end);
+                    onCloseGap?.(gap.start, gap.end, "motion");
                   }}
                 >
                   <span>× {(gap.end - gap.start).toFixed(1)}s</span>
                 </button>
               ))}
 
+              {followMarker("motion")}
               {timeline.motionTrack.map((clip) => {
                 const activeTrim = trim?.id === clip.id ? trim : null;
                 const renderStart = activeTrim ? activeTrim.start : clip.start;
@@ -834,8 +1180,8 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 const showSplitGuide =
                   isSelected &&
                   !activeTrim &&
-                  currentTimeSec > clip.start + 0.15 &&
-                  currentTimeSec < clip.end - 0.15;
+                  !timeline.lockedTracks?.motion &&
+                  canSplitAt(clip, currentTimeSec);
                 const splitLeft = (currentTimeSec - clip.start) * pps;
 
                 return (
@@ -888,10 +1234,10 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                     }
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (tool === "blade") {
+                      if (tool === "blade" && !timeline.lockedTracks?.motion) {
                         const rect = e.currentTarget.getBoundingClientRect();
                         const sec = clip.start + (e.clientX - rect.left) / pps;
-                        if (sec > clip.start + 0.15 && sec < clip.end - 0.15) {
+                        if (canSplitAt(clip, sec)) {
                           notify(`已剪开 · ${formatSec(sec)}`);
                           onSplitAt(clip, sec);
                           return;
@@ -1013,9 +1359,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 .map((c) => {
                   const left = c.start * pps;
                   const clipWidth = (c.end - c.start) * pps;
-                  const clipCanSplit =
-                    currentTimeSec > c.start + 0.15 &&
-                    currentTimeSec < c.end - 0.15;
+                  const clipCanSplit = canSplitAt(c, currentTimeSec);
                   return (
                     <div
                       key={"hud-" + c.id}
@@ -1028,7 +1372,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {clipCanSplit && (
+                      {clipCanSplit && !timeline.lockedTracks?.motion && (
                         <button
                           type="button"
                           title="在此分割"
@@ -1045,6 +1389,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       <button
                         type="button"
                         title="复制镜头"
+                        disabled={timeline.lockedTracks?.motion}
                         onMouseEnter={() => setIntent("duplicate")}
                         onMouseLeave={() => setIntent(null)}
                         onClick={() => {
@@ -1057,12 +1402,12 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                       <button
                         type="button"
                         className="danger"
-                        title="删除镜头"
+                        title="删除镜头并保留空隙"
+                        disabled={timeline.lockedTracks?.motion}
                         onMouseEnter={() => setIntent("delete")}
                         onMouseLeave={() => setIntent(null)}
                         onClick={() => {
-                          notify(snap ? "已删除并自动衔接" : "已删除镜头");
-                          onDelete(c.id, snap);
+                          onDelete(c.id, false);
                         }}
                       >
                         <Trash2 size={12} />
@@ -1091,6 +1436,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               data-ai-target="timeline-media-lane"
               style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
               onDragOver={(e) => {
+                if (acceptLibraryDrag(e, "media")) return;
                 if (tool !== "select" || dragTrackRef.current !== "media") return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
@@ -1129,11 +1475,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   prev === snapped.guideSec ? prev : snapped.guideSec,
                 );
               }}
-              onDragLeave={() => {
+              onDragLeave={(e) => {
+                leaveLibraryTrack(e);
                 setDropState((prev) => (prev?.track === "media" ? null : prev));
                 setSnapGuideSec(null);
               }}
               onDrop={(e) => {
+                if (dropLibraryAsset(e, "media")) return;
                 if (dragTrackRef.current !== "media") return;
                 e.preventDefault();
                 const id = dragIdRef.current || e.dataTransfer.getData("text/media-clip");
@@ -1159,6 +1507,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const sec = Math.max(0, (e.clientX - rect.left) / pps);
+                setSelectedGap(null);
                 if (tool === "blade" && hoverMedia && onSplitMediaAt) {
                   notify(`已剪开视频 · ${formatSec(sec)}`);
                   onSplitMediaAt(hoverMedia, sec);
@@ -1167,9 +1516,35 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(sec);
               }}
             >
+              {followMarker("media")}
+              {libraryDropMarker("media")}
+              {mediaGaps.map((gap) => {
+                const duration = gap.end - gap.start;
+                const label = `画面空隙 ${Number(duration.toFixed(2))} 秒`;
+                return (
+                  <button
+                    key={`${gap.start}-${gap.end}`}
+                    type="button"
+                    className="timeline-gap-block media-gap-block"
+                    aria-label={label}
+                    aria-pressed={activeGap?.start === gap.start}
+                    aria-keyshortcuts="Delete Backspace"
+                    title={`${label}，选中后按 Delete 补齐`}
+                    style={{ left: gap.start * pps, width: Math.max(2, duration * pps) }}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onSelect("");
+                      setSelectedGap({ ...gap, track: timeline.mediaTrack });
+                      onSeek(gap.start);
+                    }}
+                  >
+                    {duration * pps >= 40 ? `${Number(duration.toFixed(2))}s` : null}
+                  </button>
+                );
+              })}
               {timeline.mediaTrack.length === 0 ? (
                 <span className="motion-empty-media-hint">
-                  点击右上角「AI 智能剪辑」导入实拍视频，支持拖拽排序、边缘裁剪与剃刀剪开
+                  从素材库拖入视频或图片
                 </span>
               ) : (
                 timeline.mediaTrack.map((media) => {
@@ -1179,14 +1554,17 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                   const renderEnd = activeTrim ? activeTrim.end : media.end;
                   const left = renderStart * pps;
                   const clipWidth = Math.max(28, (renderEnd - renderStart) * pps);
+                  const isSelected = media.id === selectedId;
                   return (
                     <div
                       key={media.id}
+                      data-ai-target={`clip-${media.id}`}
                       role="button"
                       tabIndex={0}
-                      draggable={tool === "select"}
+                      aria-pressed={isSelected}
+                      draggable={tool === "select" && !timeline.lockedTracks?.media}
                       onDragStart={(e) => {
-                        if (tool !== "select") {
+                        if (tool !== "select" || timeline.lockedTracks?.media) {
                           e.preventDefault();
                           return;
                         }
@@ -1203,6 +1581,7 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                         );
                         e.dataTransfer.setData("text/media-clip", media.id);
                         e.dataTransfer.effectAllowed = "move";
+                        onSelect(media.id);
                       }}
                       onDragEnd={() => {
                         dragIdRef.current = "";
@@ -1210,22 +1589,39 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                         setDropState(null);
                         setSnapGuideSec(null);
                       }}
-                      className="timeline-clip motion-media-clip"
+                      className={
+                        "timeline-clip motion-media-clip" +
+                        (isSelected ? " selected" : "") +
+                        (isSelected && intent === "delete" ? " clip-intent-delete" : "")
+                      }
                       style={{ left, width: clipWidth }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (tool === "blade" && onSplitMediaAt) {
+                        if (
+                          tool === "blade" &&
+                          onSplitMediaAt &&
+                          !timeline.lockedTracks?.media
+                        ) {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const sec = media.start + (e.clientX - rect.left) / pps;
-                          if (
-                            sec > media.start + MIN_CLIP_DURATION_SEC &&
-                            sec < media.end - MIN_CLIP_DURATION_SEC
-                          ) {
-                            notify(`已剪开视频 · ${formatSec(sec)}`);
+                          if (canSplitAt(media, sec)) {
                             onSplitMediaAt(media, sec);
                             return;
                           }
                         }
+                        onSelect(media.id);
+                        onSeek(media.start);
+                      }}
+                      onKeyDown={(e) => {
+                        if (
+                          e.target !== e.currentTarget ||
+                          (e.key !== "Enter" && e.key !== " ")
+                        ) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onSelect(media.id);
                         onSeek(media.start);
                       }}
                     >
@@ -1239,11 +1635,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                           <button
                             type="button"
                             className="motion-media-del"
-                            title="删除视频片段"
+                            title="删除素材片段并保留空隙"
+                            disabled={timeline.lockedTracks?.media}
                             onClick={(e) => {
                               e.stopPropagation();
-                              notify(snap ? "已删除视频并自动衔接" : "已删除视频片段");
-                              onDeleteMedia(media.id, snap);
+                              onDeleteMedia(media.id, false);
                             }}
                           >
                             ×
@@ -1335,10 +1731,12 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(Math.max(0, (e.clientX - rect.left) / pps));
               }}
             >
+              {followMarker("subtitle")}
               {timeline.subtitleTrack.map((cue) => (
                 <button
                   type="button"
                   key={cue.id}
+                  data-ai-target={`clip-${cue.id}`}
                   className="timeline-cue"
                   title={cue.text}
                   style={{
@@ -1359,7 +1757,11 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
             {/* Audio / SFX Track */}
             <div
               className="pro-lane audio"
-              style={{ backgroundSize: `${rulerStep * pps}px 100%` }}
+              data-ai-target="timeline-audio-lane"
+              style={{ height: audioHeight, backgroundSize: `${rulerStep * pps}px 100%` }}
+              onDragOver={(event) => acceptLibraryDrag(event, "audio")}
+              onDragLeave={leaveLibraryTrack}
+              onDrop={(event) => dropLibraryAsset(event, "audio")}
               onPointerMove={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const x = Math.max(0, e.clientX - rect.left);
@@ -1370,21 +1772,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
                 onSeek(Math.max(0, (e.clientX - rect.left) / pps));
               }}
             >
-              {timeline.audioTracks.map((audio) => (
-                <div
-                  key={audio.id}
-                  className="timeline-clip"
-                  style={{
-                    left: audio.start * pps,
-                    width: Math.max(20, (audio.end - audio.start) * pps),
-                  }}
-                >
-                  <div className="clip-label">
-                    <Volume2 />
-                    <span>{audio.label || audio.src}</span>
-                  </div>
-                </div>
-              ))}
+              {followMarker("audio")}
+              {libraryDropMarker("audio")}
+              {audioLanes.flatMap((lane, row) => lane.map((clip) => (
+                <TimelineAudioClip key={clip.id} clip={clip} row={row} pps={pps} playhead={currentTimeSec}
+                  locked={timeline.lockedTracks?.audio === true} selected={clip.id === selectedId}
+                  onSelect={() => onSelect(clip.id)} onEdit={onEditClipGain} />
+              )))}
               {timeline.motionTrack
                 .filter((c) => !!c.sfx)
                 .map((c) => {
@@ -1443,12 +1837,13 @@ export const MotionTimelineBar = React.memo(function MotionTimelineBar({
       <div className="timeline-footer">
         <span className="timeline-counts">
           <span>{timeline.motionTrack.length} 个动效镜头</span>
+          {overlays && overlays.length > 0 && <span>{overlays.length} 个画布图层</span>}
           <span>{timeline.subtitleTrack.length} 条字幕</span>
           <span>{timeline.fps} fps</span>
         </span>
         <span className="timeline-footer-help">
-          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割 <kbd>空格</kbd>{" "}
-          播放
+          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割{" "}
+          <kbd>Delete</kbd> 删除 <kbd>空格</kbd> 播放
         </span>
       </div>
     </section>

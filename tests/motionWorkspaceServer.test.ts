@@ -1,14 +1,127 @@
 import { describe, expect, test, vi } from "vitest";
-import { once } from "node:events";
-import { createServer } from "node:http";
-import { json } from "node:stream/consumers";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
-import { TimelineSchema } from "../src/motion/schema";
 
 describe("desktop MotionWorkspaceService", () => {
+  test("refreshes only missing or stale translations in the requested languages", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-refresh-captions-"));
+    let rejectSpanish = true;
+    const chat = vi.fn(async (_task: string, _system: string, input: string) => {
+      const { translation, rows } = JSON.parse(input);
+      expect(rows).toEqual([{ index: 0, text: "原文已校对", polish: false, translate: true }]);
+      if (translation === "es-ES" && rejectSpanish) return '{"rows":[]}';
+      return JSON.stringify({ rows: [{ index: 0, translation: translation === "en-US" ? "Proofread" : "Revisado" }] });
+    });
+    try {
+      const service = new MotionWorkspaceService(tmp, undefined, { aiGateway: {
+        chat,
+        textTaskStatus: () => ({ ready: true }),
+        speechTaskStatus: () => ({ ready: false }),
+        transcribe: async () => { throw new Error("Unexpected speech recognition"); },
+      } });
+      const original = await service.writeTimeline({
+        title: "字幕校对", durationSec: 4, captionDisplayLanguage: "en-US",
+        subtitleTrack: [
+          { id: "corrected", start: 0, end: 1, text: "原文已校对", translations: {
+            "en-US": { text: "Old translation", stale: true },
+            "ja-JP": { text: "古い訳", stale: true },
+          } },
+          { id: "manual", start: 2, end: 3, text: "继续剪辑", translations: {
+            "en-US": { text: "Manually edited" }, "es-ES": { text: "Continuar" },
+          } },
+        ],
+      });
+      const { activeProjectId: projectId } = await service.listProjects();
+      const target = { projectId, timelineTag: original.tag };
+      const options = { mode: "translate", translations: ["en-US", "es-ES"] } as const;
+      const refresh = (timelineTag: string) => service.generateCaptions({ ...target, timelineTag }, {
+        ...options, translations: [...options.translations],
+      });
+      await expect(refresh(original.tag)).rejects.toThrow("字幕批次不完整");
+      expect((await service.readTimeline()).tag).toBe(original.tag);
+      rejectSpanish = false;
+      const updated = await refresh(original.tag);
+      expect(updated.translations).toBe(2);
+      expect(updated.timeline.subtitleTrack).toEqual([
+        { ...original.timeline.subtitleTrack[0], translations: {
+          "en-US": { text: "Proofread" }, "es-ES": { text: "Revisado" }, "ja-JP": { text: "古い訳", stale: true },
+        } },
+        original.timeline.subtitleTrack[1],
+      ]);
+      const saved = await service.readTimeline();
+      expect(await refresh(saved.tag)).toMatchObject({ changed: false, translations: 0 });
+      expect(chat).toHaveBeenCalledTimes(4);
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("concurrent first reads share the workspace initialization writes", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-startup-"));
+    const service = new MotionWorkspaceService(tmp, undefined);
+    const rename = fsp.rename;
+    const destinations = new Map<string, number>();
+    const writes = vi.spyOn(fsp, "rename").mockImplementation(async (source, dest) => {
+      const file = String(dest);
+      if (file.startsWith(service.baseDir + path.sep)) {
+        destinations.set(file, (destinations.get(file) ?? 0) + 1);
+        // Keep initialization in flight while the other requests check the empty workspace.
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      return rename(source, dest);
+    });
+    try {
+      const [projects, timeline, snapshots] = await Promise.all([
+        service.listProjects(),
+        service.readTimeline(),
+        service.listSnapshots(),
+      ]);
+      expect(projects.projects).toHaveLength(1);
+      expect(projects.projects[0]).toMatchObject({ id: projects.activeProjectId, title: timeline.timeline.title });
+      expect(snapshots).toEqual([]);
+      expect(destinations.size).toBe(3);
+      expect([...destinations.values()]).toEqual([1, 1, 1]);
+    } finally {
+      writes.mockRestore();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test("saves a talking-head edit once and keeps authored captions, motion, and aspect", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-talking-head-"));
+    try {
+      const service = new MotionWorkspaceService(tmp, undefined);
+      const initial = await service.writeTimeline({
+        title: "现有讲稿", width: 1280, height: 720, fps: 24, durationSec: 7,
+        mediaTrack: [{ id: "still", type: "image", src: "/__motion/media/still.png", start: 0, end: 7 }],
+        subtitleTrack: [{ id: "manual", text: "已校对记录", start: 3, end: 4 }],
+        motionTrack: [{ id: "authored", component: "TitleHook", start: 5, end: 7, props: { title: "原有片尾" } }],
+      });
+      const { activeProjectId: projectId } = await service.listProjects();
+      const version = async () => ({ projectId, timelineTag: (await service.readTimeline()).tag });
+      const original = await version();
+      const applied = await service.createTalkingHead(original);
+      expect(applied).toMatchObject({ asrUsed: false, changed: true, captions: 0, effects: 1 });
+      expect(applied.timeline).toMatchObject({ width: 1280, height: 720, durationSec: 7, subtitleTrack: initial.timeline.subtitleTrack });
+      expect(applied.timeline.motionTrack[1]).toEqual(initial.timeline.motionTrack[0]);
+      await expect(service.createTalkingHead(original)).rejects.toThrow("已更新");
+      await expect(service.readVisualRenderTimeline(original)).rejects.toThrow("已更新");
+      const after = await version();
+      expect(applied.exportTarget).toEqual(after);
+      expect(await service.readVisualRenderTimeline(applied.exportTarget)).toEqual(applied.timeline);
+      const versions = await service.listSnapshots();
+      expect(await service.createTalkingHead(after)).toMatchObject({ changed: false, exportTarget: after });
+      expect(await version()).toEqual(after);
+      expect(await service.listSnapshots()).toEqual(versions);
+      await service.writeTimeline({ ...applied.timeline, lockedTracks: { subtitle: true } });
+      await expect(service.createTalkingHead(await version())).rejects.toThrow("解锁");
+    } finally {
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("seeds timeline, saves snapshots, restores rollback, synthesizes SFX, and builds SRT storyboard", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "desktop-motion-"));
     const seed = path.resolve("public/workspace/timeline.json");
@@ -51,185 +164,57 @@ describe("desktop MotionWorkspaceService", () => {
     await fsp.rm(tmp, { recursive: true, force: true });
   });
 
-  test("director chat previews gateway subtitle splits without writing before confirmation", async () => {
-    const tmp = await fsp.mkdtemp(
-      path.join(os.tmpdir(), "director-subtitles-"),
-    );
-    const originalCue = {
-      id: "sub_ai_1",
-      start: 0,
-      end: 5,
-      text: "原口播文案",
-    };
-    const otherCue = { id: "sub_ai_3", start: 5, end: 13.8, text: "后续字幕" };
-    const newCue = {
-      id: "sub_ai_2",
-      start: 2,
-      end: 5,
-      text: "修正后的精准口播文案",
-      highlightWords: [],
-    };
-    const batch = {
-      protocolVersion: "mep/1.0",
-      baseRevision: 1,
-      agentRole: "director",
-      reason: "原字幕覆盖第 0–5 秒，在第 2 秒拆分，仅替换后半段文案。",
-      ops: [
-        {
-          op: "update",
-          track: "subtitleTrack",
-          id: originalCue.id,
-          patch: { end: 2 },
-        },
-        { op: "add", track: "subtitleTrack", value: newCue },
-      ],
-    };
-    const summary =
-      "将第 2–5 秒的字幕改为「修正后的精准口播文案」，保留第 0–2 秒的原字幕。";
-    const chat = vi.fn(async (_task: string, _system: string) =>
-      JSON.stringify({ summary, batch }),
-    );
-    const seed = path.join(tmp, "seed.json");
-    const svc = new MotionWorkspaceService(tmp, seed, {
-      aiGateway: {
-        textTaskStatus: () => ({ ready: true }),
-        speechTaskStatus: () => ({ ready: false }),
-        chat,
-        transcribe: async () => {
-          throw new Error("Unexpected ASR request");
-        },
-      },
-    });
-    const server = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      void svc
-        .handleHttp(req, res, url, json, async () => {
-          throw new Error("Unexpected file response");
-        })
-        .then((handled) => {
-          if (!handled) {
-            res.statusCode = 404;
-            res.end();
-          }
-        })
-        .catch((error: unknown) => {
-          res.statusCode = 500;
-          res.end(String(error));
-        });
-    });
-
+  test("compares saved versions without writing and checks both sides before restore", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-versions-"));
     try {
-      await fsp.writeFile(
-        seed,
-        JSON.stringify(
-          TimelineSchema.parse({
-            title: "字幕剪辑回归",
-            durationSec: 13.8,
-            subtitleTrack: [originalCue, otherCue],
-          }),
-        ),
-      );
-      await svc.ensureInitialized();
-      const originalFile = await fsp.readFile(svc.timelinePath);
-      const listening = once(server, "listening");
-      server.listen(0, "127.0.0.1");
-      await listening;
-      const address = server.address();
-      if (!address || typeof address === "string")
-        throw new Error("Missing HTTP port");
-      const post = (route: string, data: unknown) =>
-        fetch(`http://127.0.0.1:${address.port}/__motion/${route}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        });
-      const roughCut = "去除全部语气词和长停顿，并磁力无缝衔接";
-      const emptySource = await post("director-chat", { prompt: roughCut });
-      expect(emptySource.status).toBe(422);
-      expect(await emptySource.json()).toEqual({
-        ok: false, inputRequired: true, error: "请先把有声口播视频或人声音频加入时间线。",
-      });
-      const clip = { id: "speaker", type: "video", src: "/__motion/media/speaker.mp4", start: 0, end: 5 };
-      const emptyCaptions = await post("director-chat", {
-        prompt: roughCut,
-        timeline: { ...(await svc.readTimeline()).timeline, mediaTrack: [clip], subtitleTrack: [] },
-      });
-      expect(emptyCaptions.status).toBe(422);
-      expect(await emptyCaptions.json()).toMatchObject({
-        inputRequired: true, error: "请先生成或导入口播字幕，再去除语气词和长停顿。",
-      });
-      expect(chat).not.toHaveBeenCalled();
-      expect(await fsp.readFile(svc.timelinePath)).toEqual(originalFile);
-      const prompt = {
-        prompt: summary,
-        scope: "range",
-        rangeStart: 2,
-        rangeEnd: 5,
-      };
+      const svc = new MotionWorkspaceService(tmp, path.resolve("public/workspace/timeline.json"));
+      const original = await svc.readTimeline();
+      const projectId = (await svc.listProjects()).activeProjectId;
+      const snapshot = await svc.createCheckpoint("口播初版", { projectId, timelineTag: original.tag });
+      expect((await svc.readTimeline()).tag).toBe(original.tag);
+      expect(snapshot.projectId).toBe(projectId);
 
-      const response = await post("director-chat", prompt);
-      expect(response.status).toBe(200);
-      const planned = await response.json();
-      const approvedTrack = [{ ...originalCue, end: 2 }, newCue, otherCue];
-      expect(planned).toMatchObject({
-        ok: true,
-        source: "model-gateway",
-        summary,
-        batch: {
-          ...batch,
-          ops: [
-            { op: "patchSubtitle", id: originalCue.id, end: 2 },
-            { op: "addSubtitle", cue: newCue },
-          ],
-        },
-        preview: {
-          ok: true,
-          currentRevision: 1,
-          durationBeforeSec: 13.8,
-          durationAfterSec: 13.8,
-          nextTimeline: { subtitleTrack: approvedTrack },
-        },
-      });
-      expect(chat).toHaveBeenCalledTimes(1);
-      const system = chat.mock.calls[0][1];
-      expect(system).toContain('"op":"patchSubtitle"');
-      expect(system).toContain('"op":"addSubtitle","cue":');
+      await svc.writeTimeline({ ...original.timeline, title: "第二版" });
+      const compared = await svc.compareSnapshot(snapshot.id);
+      expect(compared.saved.title).toBe(original.timeline.title);
+      expect(compared.current.title).toBe("第二版");
+      expect((await svc.readTimeline()).tag).toBe(compared.restore.timelineTag);
 
-      // Compatibility applies only to known gateway output. Public MEP and
-      // unexpected gateway mutations remain subject to the canonical schema.
-      const direct = await post("mep/preview", batch);
-      expect(await direct.json()).toMatchObject({ ok: false });
-      const invalidOps = [
-        { ...batch.ops[0], track: "motionTrack" },
-        { ...batch.ops[0], patch: { end: 2, unexpected: true } },
-      ];
-      for (const invalidOp of invalidOps) {
-        chat.mockResolvedValueOnce(
-          JSON.stringify({
-            summary,
-            batch: { ...batch, ops: [invalidOp, batch.ops[1]] },
-          }),
-        );
-        const rejected = await post("director-chat", prompt);
-        expect(rejected.status).toBe(502);
-        expect(await rejected.json()).toMatchObject({
-          ok: false,
-          retryable: true,
-        });
-      }
-      expect(chat).toHaveBeenCalledTimes(3);
-      expect(await fsp.readFile(svc.timelinePath)).toEqual(originalFile);
-      expect((await svc.getMepContext()).revision).toBe(1);
+      await svc.writeTimeline({ ...original.timeline, title: "第三版" });
+      await expect(svc.restoreSnapshot(snapshot.id, compared.restore)).rejects.toThrow("已更新");
+      const reread = await svc.compareSnapshot(snapshot.id);
+      const recordPath = path.join(svc.historyDir, snapshot.id + ".json");
+      const stored: unknown = JSON.parse(await fsp.readFile(recordPath, "utf8"));
+      await fsp.writeFile(recordPath, JSON.stringify(stored));
+      await expect(svc.restoreSnapshot(snapshot.id, reread.restore)).rejects.toThrow("已更新");
+      expect((await svc.readTimeline()).timeline.title).toBe("第三版");
 
-      const applied = await post("mep/apply", planned.batch);
-      expect(applied.status).toBe(200);
-      expect(await applied.json()).toMatchObject({ ok: true, revision: 2 });
-      expect((await svc.readTimeline()).timeline.subtitleTrack).toEqual(
-        approvedTrack,
-      );
-      expect((await svc.getMepContext()).revision).toBe(2);
+      const latest = await svc.compareSnapshot(snapshot.id);
+      const second = await svc.createProject("独立工程");
+      expect((await svc.listSnapshots()).map((record) => record.id)).not.toContain(snapshot.id);
+      await expect(svc.compareSnapshot(snapshot.id)).rejects.toThrow("另一个工程");
+      await expect(svc.restoreSnapshot(snapshot.id, latest.restore)).rejects.toThrow("已切换");
+      await expect(svc.createCheckpoint("错误工程", latest.restore)).rejects.toThrow("已更新");
+      expect((await svc.readTimeline()).timeline.title).toBe(second.project.title);
+
+      await svc.switchProject(projectId);
+      const toRestore = await svc.compareSnapshot(snapshot.id);
+      const restored = await svc.restoreSnapshot(snapshot.id, toRestore.restore);
+      expect(restored.timeline.title).toBe(original.timeline.title);
+      const backup = (await svc.listSnapshots()).find((item) => item.reason === "恢复「口播初版」前的版本");
+      expect(backup).toBeDefined();
+      expect((await svc.compareSnapshot(backup!.id)).saved.title).toBe("第三版");
+
+      const legacy = "v_legacy";
+      await fsp.writeFile(path.join(svc.historyDir, legacy + ".json"), JSON.stringify({
+        id: legacy, createdAt: "2026-11-17T12:00:00Z", reason: "旧工作区", clipCount: 1, timeline: original.timeline,
+      }));
+      expect((await svc.compareSnapshot(legacy)).snapshot.projectId).toBeUndefined();
+      await fsp.writeFile(path.join(svc.historyDir, "v_invalid.json"), "invalid");
+      expect((await svc.listSnapshots()).map((item) => item.id)).toContain(legacy);
+      expect((await svc.listSnapshots()).map((item) => item.id)).not.toContain("v_invalid");
+      await expect(svc.compareSnapshot("v_invalid")).rejects.toThrow("无法读取");
     } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
       await fsp.rm(tmp, { recursive: true, force: true });
     }
   });

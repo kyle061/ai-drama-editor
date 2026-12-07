@@ -1,3 +1,5 @@
+import type { AtomicOperationRecord, Project } from "./types.js";
+
 export type WorkflowState =
   | "pending"
   | "queued"
@@ -38,8 +40,57 @@ export interface AssemblyInput {
   nodeId: string;
   revision: number;
   projectSha256: string;
-  shots: AssemblySelection[];
+  shots?: AssemblySelection[];
+  useImageOrder?: boolean;
 }
+export interface ArticleParagraphOptions {
+  projectSha256: string;
+  operationId: string;
+  paragraphs: {
+    segmentId: string;
+    text: string;
+    startMs: number;
+    endMs: number;
+  }[];
+}
+
+export interface ArticleExportSource {
+  taskId: string;
+  operationId: string;
+}
+
+export function articleSource(
+  operations: AtomicOperationRecord[] | undefined,
+  taskId: string,
+  operationId: string,
+): ArticleExportSource | undefined {
+  const operation = operations?.[0];
+  if (operation?.operationType !== "registerAsset") return;
+  const parameters = operation.parameters;
+  if (
+    !parameters ||
+    typeof parameters !== "object" ||
+    !("productionSource" in parameters)
+  )
+    return;
+  const source = parameters.productionSource;
+  if (
+    source &&
+    typeof source === "object" &&
+    "taskId" in source &&
+    source.taskId === taskId &&
+    "timing" in source &&
+    source.timing === "proportional-plan"
+  ) {
+    return { taskId, operationId };
+  }
+}
+
+export function appliedArticleSource(project: Project, taskId: string) {
+  const history = project.history.at(-1);
+  return history && articleSource(history.operations, taskId, history.id);
+}
+
 export interface DeliveryRecord {
   id: string;
   taskId: string;
@@ -82,6 +133,8 @@ export interface WorkflowNode {
     | "detect_scenes"
     | "approval"
     | "report"
+    | "article_assembly"
+    | "article_export"
     | "tool";
   toolId?: string;
   needs: string[];
@@ -148,6 +201,25 @@ export interface ProductionTask {
       targetSeconds: number;
       voice?: string;
       speed?: number;
+      articleProduction?: {
+        voiceProviderId: string;
+        asrProviderId: string;
+        language: string;
+        autoDeliver?: boolean;
+        matchImages?: boolean;
+        techTitle?: boolean;
+        techFlow?: boolean;
+        sourceNarration?: boolean;
+        backgroundMusic?: boolean;
+        paragraph?: {
+          parentTaskId: string;
+          operationId: string;
+          segmentId: string;
+          startMs: number;
+          endMs: number;
+        };
+        overrides?: Record<string, string>;
+      };
       scriptSource?: {
         taskId: string;
         revision: number;
@@ -184,4 +256,5 @@ export interface ProductionTask {
 export interface ProductionOverview {
   templates: WorkflowDefinition[];
   tasks: ProductionTask[];
+  currentArticle?: ArticleExportSource & { projectRevision: number };
 }

@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -22,6 +23,7 @@ export function SplitCompare({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
   const { opacity } = enterExitEnvelope(localTime, duration, 0.36, 0.25);
@@ -38,6 +40,7 @@ export function SplitCompare({
   ) => {
     const color = side.accentColor || defaultColor;
     const offset = (1 - progress) * 42 * slideSign * scaleFactor;
+    const points = side.points.filter((point) => point.trim());
     return (
       <div
         style={{
@@ -72,6 +75,7 @@ export function SplitCompare({
         </span>
 
         <h3
+          {...textTarget(slideSign < 0 ? "before-title" : "after-title")}
           style={{
             margin: 0,
             color: palette.text,
@@ -83,7 +87,7 @@ export function SplitCompare({
           {side.title}
         </h3>
 
-        <ul
+        {points.length > 0 && <ul
           style={{
             margin: `${18 * scaleFactor}px 0 0`,
             padding: 0,
@@ -92,7 +96,7 @@ export function SplitCompare({
             gap: 12 * scaleFactor,
           }}
         >
-          {side.points.map((pt, i) => (
+          {points.map((pt, i) => (
             <li
               key={i}
               style={{
@@ -116,7 +120,7 @@ export function SplitCompare({
               <span>{pt}</span>
             </li>
           ))}
-        </ul>
+        </ul>}
       </div>
     );
   };
@@ -135,6 +139,7 @@ export function SplitCompare({
     >
       {props.headline && (
         <h2
+          {...textTarget("headline")}
           style={{
             margin: `0 0 ${28 * scaleFactor}px`,
             color: palette.text,

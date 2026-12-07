@@ -4,6 +4,7 @@ export interface BgmPreset {
   id: string;
   name: string;
   mood: string;
+  category: "专注" | "动感" | "温暖";
   bpm: number;
   tags: string[];
   defaultVolume: number;
@@ -16,6 +17,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "tech-pulse",
     name: "科技脉动 · Tech Pulse",
     mood: "硬核科技 / 极客解说",
+    category: "动感",
     bpm: 122,
     tags: ["科技线条", "AI 工作流", "数据拆解"],
     defaultVolume: 0.26,
@@ -26,6 +28,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "apple-minimal",
     name: "极简发布会 · Keynote",
     mood: "高端克制 / 产品发布",
+    category: "专注",
     bpm: 96,
     tags: ["Apple 风格", "产品展示", "极简质感"],
     defaultVolume: 0.24,
@@ -36,6 +39,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "cyber-drift",
     name: "流光卡点 · Cyber Drift",
     mood: "快节奏 / 爆款短视频",
+    category: "动感",
     bpm: 128,
     tags: ["快节奏", "卡点转场", "高燃开场"],
     defaultVolume: 0.28,
@@ -46,6 +50,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "warm-story",
     name: "温和叙事 · Warm Talk",
     mood: "知识口播 / 深度分享",
+    category: "温暖",
     bpm: 88,
     tags: ["口播干货", "金句沉淀", "不抢人声"],
     defaultVolume: 0.22,
@@ -56,6 +61,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "cinematic-rise",
     name: "推进反转 · Cinematic Rise",
     mood: "对比反转 / 观点输出",
+    category: "动感",
     bpm: 110,
     tags: ["痛点对比", "情绪递进", "强记忆点"],
     defaultVolume: 0.27,
@@ -66,6 +72,7 @@ export const BGM_LIBRARY: BgmPreset[] = [
     id: "lofi-focus",
     name: "轻律教程 · Lo-Fi Focus",
     mood: "实操录屏 / 轻松讲解",
+    category: "专注",
     bpm: 82,
     tags: ["录屏教程", "画中画", "长时间观看"],
     defaultVolume: 0.22,
@@ -128,7 +135,7 @@ export function recommendBgmForTimeline(
   return {
     preset,
     score,
-    reason: `${reason}，已自动裁剪对齐至 ${duration}s（带淡入淡出）`,
+    reason: `${reason}。应用后对齐 ${duration}s，并添加淡入淡出。`,
     trimStartSec: 0,
     trimEndSec: duration,
   };
@@ -158,6 +165,8 @@ export function applyBgmToTimeline(
     start,
     end,
     volume,
+    fadeInSec: Number(Math.min(0.3, dur / 4).toFixed(3)),
+    fadeOutSec: Number(Math.min(1.2, dur / 4).toFixed(3)),
     lufsTarget: -16,
   };
 

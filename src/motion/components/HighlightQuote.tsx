@@ -1,3 +1,4 @@
+import { useMotionTextTargets } from "./motionTextTargets";
 import type { MotionClip, MotionTheme } from "../schema";
 import {
   clamp01,
@@ -21,12 +22,13 @@ export function HighlightQuote({
   theme: MotionTheme;
   scaleFactor: number;
 }) {
+  const textTarget = useMotionTextTargets();
   const palette = getThemePalette(theme);
   const { props } = clip;
-  const { opacity } = enterExitEnvelope(localTime, duration, 0.35, 0.25);
+  const { opacity } = enterExitEnvelope(localTime, duration, 0.35, props.holdUntilEnd ? 0 : 0.25);
 
   const revealRatio = easeOutCubic(
-    clamp01(localTime / Math.max(0.8, duration * 0.72)),
+    clamp01(localTime / Math.max(0.8, duration * 0.72 / (props.animationSpeed ?? 1))),
   );
   const chars = Array.from(props.quote);
   const litCharCount = Math.floor(chars.length * revealRatio);
@@ -82,6 +84,7 @@ export function HighlightQuote({
         </div>
 
         <p
+          {...textTarget("quote")}
           style={{
             margin: 0,
             fontSize: props.fontSize * scaleFactor,
@@ -140,7 +143,7 @@ export function HighlightQuote({
                 borderRadius: 9999,
               }}
             />
-            <span>{props.speaker}</span>
+            <span {...textTarget("speaker")}>{props.speaker}</span>
           </div>
         )}
       </div>

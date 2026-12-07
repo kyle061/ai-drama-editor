@@ -13,8 +13,10 @@ export interface QcFinding {
   title: string;
   detail: string;
   atSec?: number;
+  endSec?: number;
   clipId?: string;
   autoFixable: boolean;
+  saferVolume?: number;
 }
 
 export interface TimelineQcReport {
@@ -58,31 +60,21 @@ export function runTimelineQc(
     passedChecks++;
   }
 
-  // 2. Black-screen gap detection on motionTrack (when no background media covers the gap)
-  const sortedMotion = [...timeline.motionTrack].sort((a, b) => a.start - b.start);
+  // 2. A continuous run of adjacent visual clips also covers the canvas.
+  const visuals = [...timeline.motionTrack, ...timeline.mediaTrack].sort((a, b) => a.start - b.start);
   const gaps: Array<{ start: number; end: number }> = [];
   let cursor = 0;
-  for (const clip of sortedMotion) {
+  for (const clip of visuals) {
     if (clip.start - cursor >= 0.25) {
-      const coveredByMedia = timeline.mediaTrack.some(
-        (m) => m.start <= cursor + 0.05 && m.end >= clip.start - 0.05,
-      );
-      if (!coveredByMedia) {
-        gaps.push({ start: Number(cursor.toFixed(2)), end: Number(clip.start.toFixed(2)) });
-      }
+      gaps.push({ start: Number(cursor.toFixed(2)), end: Number(clip.start.toFixed(2)) });
     }
     cursor = Math.max(cursor, clip.end);
   }
   if (timeline.durationSec - cursor >= 0.35) {
-    const coveredTail = timeline.mediaTrack.some(
-      (m) => m.start <= cursor + 0.05 && m.end >= timeline.durationSec - 0.05,
-    );
-    if (!coveredTail) {
-      gaps.push({
-        start: Number(cursor.toFixed(2)),
-        end: Number(timeline.durationSec.toFixed(2)),
-      });
-    }
+    gaps.push({
+      start: Number(cursor.toFixed(2)),
+      end: Number(timeline.durationSec.toFixed(2)),
+    });
   }
   if (gaps.length > 0) {
     const ignoredGaps = new Set(timeline.ignoredQcGapIds || []);
@@ -96,6 +88,7 @@ export function runTimelineQc(
         title: `检测到黑场 / 空隙 (${g.start}s–${g.end}s)`,
         detail: `时长 ${(g.end - g.start).toFixed(2)}s 无动效或视频画面覆盖，建议磁力衔接或标记为有意黑场。`,
         atSec: g.start,
+        endSec: g.end,
         autoFixable: true,
       });
     });
@@ -127,7 +120,7 @@ export function runTimelineQc(
   }
 
   // 4. Audio clipping & loudness safety
-  const loudTracks = (timeline.audioTracks || []).filter((a) => (a.volume ?? 1) > 1.4);
+  const loudTracks = timeline.audioTracks.filter((a) => !a.muted && a.volume > 1.4);
   if (loudTracks.length > 0) {
     loudTracks.forEach((t) => {
       findings.push({
@@ -137,6 +130,7 @@ export function runTimelineQc(
         title: `音轨「${t.label || t.id}」增益过高 (${Math.round(t.volume * 100)}%)`,
         detail: "音量超过 140% 可能在导出时产生削波爆音，建议压回 100% 以下。",
         atSec: t.start,
+        endSec: t.end,
         clipId: t.id,
         autoFixable: true,
       });
@@ -228,23 +222,24 @@ export function buildQcAutoFixMepBatch(
   const hasGap = report.findings.some(
     (f) => f.autoFixable && f.category === "black_gap",
   );
-  const loudTrackIds = report.findings
-    .filter((f) => f.autoFixable && f.category === "audio_level" && f.clipId)
-    .map((f) => f.clipId!);
-
   if (hasOverlapOrOverflow) {
     ops.push({ op: "autoAlign" });
   }
   if (hasGap) {
     ops.push({ op: "packTracks" });
   }
-  for (const id of loudTrackIds) {
-    const track = timeline.audioTracks.find((a) => a.id === id);
-    if (track) {
+  for (const track of timeline.audioTracks) {
+    if (track.muted) continue;
+    const volume = report.findings.reduce((lowest, finding) => {
+      if (!finding.autoFixable || finding.category !== "audio_level" || finding.clipId !== track.id) return lowest;
+      const ceiling = finding.saferVolume ?? (track.role === "bgm" ? 0.3 : 1);
+      return Math.min(lowest, ceiling);
+    }, track.volume);
+    if (volume < track.volume) {
       ops.push({
         op: "setAudioVolume",
-        id,
-        volume: track.role === "bgm" ? 0.3 : 1.0,
+        id: track.id,
+        volume,
       });
     }
   }

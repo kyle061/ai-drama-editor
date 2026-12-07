@@ -58,7 +58,8 @@ export function EditorConversation({
   transcriptionEnabled,
   framesAllowed,
   providers,
-  onPreview,
+  onExecute,
+  onStarted,
   onSettings,
   onSeek,
   onCaptions,
@@ -74,7 +75,8 @@ export function EditorConversation({
   transcriptionEnabled: boolean;
   framesAllowed: boolean;
   providers: ProviderConfig[];
-  onPreview: (id: string) => void;
+  onExecute: (id: string) => void;
+  onStarted: (id: string) => void;
   onSettings: (providerId?: string) => void;
   onImport: () => void;
   advanced: boolean;
@@ -185,6 +187,7 @@ export function EditorConversation({
             }
           : {}),
       });
+      if (["start", "resume", "retry"].includes(action)) onStarted(task.id);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "操作失败，请核对任务状态",
@@ -245,6 +248,7 @@ export function EditorConversation({
         action: "start",
         revision: task.revision,
       });
+      onStarted(task.id);
     } catch (cause) {
       setError(
         (cause instanceof Error ? cause.message : "消息未能完成") +
@@ -279,6 +283,7 @@ export function EditorConversation({
         action: "start",
         revision: next.revision,
       });
+      onStarted(next.id);
     } catch (cause) {
       setError(
         (cause instanceof Error ? cause.message : "继续剪辑失败") +
@@ -467,14 +472,14 @@ export function EditorConversation({
                 <div className="conversation-preview-action">
                   <button
                     className="button primary"
-                    aria-label="预览剪辑方案"
+                    aria-label="执行剪辑方案"
                     aria-describedby={`conversation-preview-${task.id}`}
                     disabled={busy || sending || working}
-                    onClick={() => onPreview(task.id)}
+                    onClick={() => onExecute(task.id)}
                   >
                     <Eye size={16} aria-hidden="true" />
                     <span className="conversation-preview-text">
-                      <span>预览剪辑方案</span>
+                      <span>执行剪辑方案</span>
                       <small id={`conversation-preview-${task.id}`}>
                         {result.report.clips.length} 个片段 ·{" "}
                         {formatTimecode(result.report.durationMs)}
@@ -526,7 +531,7 @@ export function EditorConversation({
                   <p className="mt-2 leading-5">
                     {applied
                       ? "这些是原始识别结果；已确认的字幕随裁切映射，当前以字幕轨和人工校对为准。"
-                      : "识别结果尚未写入工程。确认整体方案后映射到保留片段，已校对字幕继续保留。"}
+                      : "识别结果尚未写入工程。剪辑保存时映射到保留片段，已校对字幕继续保留。"}
                   </p>
                   {asr.map((step) => {
                     const receipt = step.output as
@@ -894,7 +899,7 @@ export function EditorConversation({
               ? "目标时长为 1～3600 整数秒。"
               : prerequisite === "speech"
                 ? "自动字幕需要配置语音识别服务。"
-                : "确认方案后才会修改时间线。"}
+                : "生成后自动校验并修改时间线。"}
           </p>
         </form>
       )}

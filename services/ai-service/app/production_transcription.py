@@ -15,6 +15,7 @@ class TranscriptionInput(BaseModel):
     mediaPath: str = Field(min_length=1, max_length=10000)
     sourceHash: str = Field(pattern=r"^[a-f0-9]{64}$")
     editor: bool = False
+    wordTimings: bool = False
     expectedModel: str = Field(default="", max_length=200)
     language: str = Field(max_length=12, pattern=r"^(?:[a-z]{2,3}(?:-[a-z]{2,8})?)?$")
 
@@ -49,7 +50,7 @@ async def execute(gateway, request):
         # the ASR budget as well as audio grants, including cache hits.
         result = await transcribe(gateway, request.model_copy(update={
             "projectId": value.projectId, "assetId": value.assetId,
-            "mediaPath": str(file), "language": value.language,
+            "mediaPath": str(file), "language": value.language, "wordTimings": value.wordTimings,
         }))
         if result["sourceHash"] != value.sourceHash or await asyncio.to_thread(content_hash, file) != value.sourceHash:
             raise GatewayError("media_changed", "配音副本在转写期间发生变化，未发布字幕")

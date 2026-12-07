@@ -2,6 +2,7 @@ package editor
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -139,8 +140,43 @@ func parseSceneLines(source io.Reader, duration float64, limit int) ([]SceneCut,
 	return cuts, truncated, scanner.Err()
 }
 
+// MeasureSceneTransitions uses the same detector inside a registered clip range.
+func MeasureSceneTransitions(ctx context.Context, file string, sourceStart, duration float64) ([]SceneCut, bool, error) {
+	withinRange := []string{"-ss", f(sourceStart), "-t", f(duration)}
+	return inspectSceneCuts(ctx, file, withinRange, duration*1000, sceneCandidateLimit)
+}
+
+func SampleVisualFrame(ctx context.Context, file string, sourceSec, untilSec float64) ([]byte, error) {
+	return sampleVisualFrame(ctx, file, sourceSec, untilSec, "960", false)
+}
+
+func SampleCoverFrame(ctx context.Context, file string, sourceSec, untilSec float64, still bool) ([]byte, error) {
+	return sampleVisualFrame(ctx, file, sourceSec, untilSec, "640", still)
+}
+
+func sampleVisualFrame(ctx context.Context, file string, sourceSec, untilSec float64, size string, still bool) ([]byte, error) {
+	args := []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-xerror"}
+	if still {
+		args = append(args, "-protocol_whitelist", "file", "-format_whitelist", "image2,png_pipe,jpeg_pipe,webp_pipe", "-i", file)
+	} else {
+		args = append(args, sceneInputOptions()...)
+		args = append(args, "-ss", f(sourceSec), "-i", file, "-t", f(untilSec-sourceSec))
+	}
+	data, err := run(ctx, "ffmpeg", append(args, "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+		"-vf", "scale="+size+":"+size+":force_original_aspect_ratio=decrease", "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1")...)
+	if err != nil || len(data) > 500000 || !bytes.HasPrefix(data, []byte{0xff, 0xd8}) || !bytes.HasSuffix(data, []byte{0xff, 0xd9}) {
+		return nil, errors.New("无法取得所选源范围内的关键帧")
+	}
+	return data, nil
+}
+
 func detectSceneCuts(ctx context.Context, file string, duration float64, limit int) ([]SceneCut, bool, error) {
+	return inspectSceneCuts(ctx, file, nil, duration, limit)
+}
+
+func inspectSceneCuts(ctx context.Context, file string, inputRange []string, duration float64, limit int) ([]SceneCut, bool, error) {
 	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "info", "-xerror"}, sceneInputOptions()...)
+	args = append(args, inputRange...)
 	args = append(args, "-i", file, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", "scale=320:-2,select=gt(scene\\,0.30),metadata=print", "-fps_mode", "vfr", "-f", "null", "-")
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), args...)
 	cmd.Stdout = io.Discard

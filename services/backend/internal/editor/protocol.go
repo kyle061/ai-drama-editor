@@ -44,24 +44,29 @@ func protocol(p Project) (edl.Edl, error) {
 	for _, a := range p.Assets {
 		doc.Assets = append(doc.Assets, edl.EdlAsset{Id: a.ID, Type: a.Kind, Uri: "asset://" + a.ID, Name: a.Name, DurationTicks: ticks(a.DurationMS), HasAudio: a.HasAudio, Status: a.Status})
 	}
-	maxLayer := 0
+	maxVideo, maxAudio := 0, 0
 	for _, c := range p.Clips {
 		if c.VideoLayer < 0 || c.VideoLayer > 3 || c.Track != "video" && (c.VideoLayer != 0 || c.Box != nil) {
 			return doc, errors.New("画面层需为0～3，声音轨不能设置画面布局")
 		}
-		maxLayer = max(maxLayer, c.VideoLayer)
+		if c.AudioLayer < 0 || c.AudioLayer > 1 || c.Track != "audio" && c.AudioLayer != 0 {
+			return doc, errors.New("音频层需为0～1，且仅可用于音频片段")
+		}
+		maxVideo = max(maxVideo, c.VideoLayer)
+		maxAudio = max(maxAudio, c.AudioLayer)
 	}
-	for order := 0; order <= maxLayer+1; order++ {
-		kind, trackID, name := "video", "track-video", fmt.Sprintf("V%d", order+1)
-		if order > 0 {
-			trackID = fmt.Sprintf("track-video-%d", order)
+	for order := 0; order <= maxVideo+maxAudio+1; order++ {
+		kind, layer, prefix := "video", order, "V"
+		if order > maxVideo {
+			kind, layer, prefix = "audio", order-maxVideo-1, "A"
 		}
-		if order == maxLayer+1 {
-			kind, trackID, name = "audio", "track-audio", "A1"
+		trackID := "track-" + kind
+		if layer > 0 {
+			trackID = fmt.Sprintf("%s-%d", trackID, layer)
 		}
-		track := edl.EdlTrack{Id: trackID, Type: kind, Name: name, Order: int64(order), Clips: []edl.EdlClip{}}
+		track := edl.EdlTrack{Id: trackID, Type: kind, Name: fmt.Sprintf("%s%d", prefix, layer+1), Order: int64(order), Clips: []edl.EdlClip{}}
 		for _, c := range p.Clips {
-			if c.Track != kind || kind == "video" && c.VideoLayer != order {
+			if c.Track != kind || c.layer() != layer {
 				continue
 			}
 			clip := edl.EdlClip{Id: c.ID, AssetId: c.AssetID, TimelineStart: ticks(c.TimelineInMS), TimelineDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), SourceStart: ticks(c.SourceInMS), SourceDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), Speed: 1, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, Locked: c.Locked, MustKeep: c.MustKeep, AudioStatus: c.AudioStatus}
@@ -105,6 +110,14 @@ func protocol(p Project) (edl.Edl, error) {
 			var style edl.EdlCueStyle
 			if err := json.Unmarshal(c.Style, &style); err != nil {
 				return doc, err
+			}
+			if isVisualCue(&style) || style.TechFlow != nil {
+				if err := validateCueStyle(style); err != nil {
+					return doc, err
+				}
+			}
+			if isTechFlow(&style) && !isFlowLine(c.Text, 60) {
+				return doc, errors.New("科技流程图标题需为 1–60 个字符的单行文字")
 			}
 			cue.Style = &style
 		}
@@ -274,6 +287,9 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 				return Project{}, errors.New("画面轨需使用规范轨道ID及0～3层级")
 			}
 		}
+		if track.Type == "audio" && track.Id == "track-audio-1" {
+			layer, key = 1, "audio-1"
+		}
 		if seen[key] || track.Muted || track.Locked {
 			return Project{}, errors.New("不支持重复通道或轨道级状态")
 		}
@@ -283,7 +299,11 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 				return Project{}, errors.New("暂不支持速度映射")
 			}
 			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
-			clip.VideoLayer = layer
+			if track.Type == "audio" {
+				clip.AudioLayer = layer
+			} else {
+				clip.VideoLayer = layer
+			}
 			if c.Box != nil {
 				clip.Box = &VideoBox{X: c.Box.X, Y: c.Box.Y, W: c.Box.W, H: c.Box.H}
 			}

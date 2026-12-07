@@ -106,7 +106,7 @@ func AssistantContextFor(p Project, input AssistantInput, transcripts []Assistan
 	cues := []cue{}
 	for _, c := range clips {
 		for _, v := range p.Cues {
-			if v.ClipID == c.ID && v.Role == "source" {
+			if v.ClipID == c.ID && v.Role == "source" && !visualProjectCue(v) {
 				cues = append(cues, cue{c.ID, c.SourceInMS + v.OffsetMS, c.SourceInMS + v.OffsetMS + v.DurationMS, v.Text})
 			}
 		}

@@ -136,22 +136,23 @@ describe("ClipForge PRD 18 Acceptance Criteria Verification", () => {
     expect(res.reply).toContain("时间点");
   });
 
-  it("#8 FR-16: workspace preference memory ('按我的偏好来改') obeys preferences and reports untouched parts", () => {
-    const res = planDirectorPrompt({
-      timeline: makeTimeline(),
-      revision: 1,
-      agentRole: "director",
-      prompt: "按我的偏好来改",
-      preferences: {
-        theme: "midnight-cyan",
-        bgmVolume: 0.2,
-        forbidden: ["字太小", "音乐盖住人声"],
-      },
-    });
-    expect(res.batch).not.toBeNull();
-    expect(res.reply).toContain("偏好清单");
-    expect(res.reply).toContain("未改动部分");
-    expect(res.preview?.nextTimeline?.theme).toBe("midnight-cyan");
+  it("#8 FR-16: workspace preference memory ('按我的偏好来改') applies saved styling", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "director-preferences-"));
+    try {
+      const service = new MotionWorkspaceService(root, undefined);
+      const timeline = { ...makeTimeline(), stylePreferences: { accentColor: "#64d2ff" } };
+      const result = await service.handleDirectorChat({ timeline, prompt: "按我的偏好来改" });
+      expect(result).toMatchObject({
+        ok: true, source: "local-planner", summary: expect.stringContaining("工程偏好"),
+        preview: { nextTimeline: {
+          motionTrack: [expect.objectContaining({ props: expect.objectContaining({ accentColor: "#64d2ff" }) }),
+            expect.any(Object), expect.any(Object)],
+          mediaTrack: timeline.mediaTrack,
+        } },
+      });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("#10 FR-20: unified loudness analyzer outputs per-track dB suggestions", () => {
@@ -250,17 +251,17 @@ describe("ClipForge PRD 18 Acceptance Criteria Verification", () => {
     expect(serialized).toContain("safeField");
   });
 
-  it("#15 FR-33: pre-export self-check with '先别改' only outputs diagnostic report without mutating", () => {
-    const res = planDirectorPrompt({
-      timeline: makeTimeline(),
-      revision: 1,
-      agentRole: "editor",
-      prompt: "出片前帮我把整条片子查一遍，先别改",
-    });
-    expect(res.diagnosticOnly).toBe(true);
-    expect(res.batch).toBeNull();
-    expect(res.reply).toContain("体检单");
-    expect(res.reply).toContain("可选方案");
+  it("#15 FR-33: pre-export self-check with '先别改' only outputs diagnostic report without mutating", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "director-read-only-qc-"));
+    try {
+      const service = new MotionWorkspaceService(root, undefined);
+      const timeline = await service.readTimeline();
+      const result = await service.handleDirectorChat({ timeline: makeTimeline(), prompt: "出片前帮我把整条片子查一遍，先别改" });
+      expect(result).toMatchObject({ ok: true, noOp: true, batch: null, summary: expect.stringContaining("出片自查") });
+      expect((await service.readTimeline()).tag).toBe(timeline.tag);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("#16 FR-35: export warns on 16:9->9:16 letterbox ratio, upscale resolution, and auto-numbers duplicate filenames", () => {

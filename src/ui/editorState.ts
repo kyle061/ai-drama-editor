@@ -21,16 +21,26 @@ export interface ProductionDraft {
   voice: string;
   speed: number;
   templateKey: string;
+  voiceProvider: string;
+  asrProvider: string;
+  productionLanguage: string;
+  openingEffect: "none" | "tech-line" | "tech-flow";
+  sourceNarration?: boolean;
+  backgroundMusic?: boolean;
 }
 export const emptyProductionDraft: ProductionDraft = {
   article: "",
   goal: "准确保留核心信息，开头清晰有吸引力，表达自然",
-  mode: "copilot",
+  mode: "auto",
   provider: "",
   seconds: 60,
   voice: "",
   speed: 1,
   templateKey: "",
+  voiceProvider: "",
+  asrProvider: "",
+  productionLanguage: "",
+  openingEffect: "none",
 };
 interface EditorState {
   conversationDrafts: Record<string, string>;

@@ -10,6 +10,25 @@ import {
 import type { Project, Clip, Cue, Aspect } from "./types.js";
 import { frameSize } from "./time.js";
 import { AppError } from "./errors.js";
+export const cueStyleInput = z.object({
+  fontFamily: z.string(),
+  fontSize: z.number().positive(),
+  color: z.string(),
+  background: z.string(),
+  position: z.enum(["bottom", "top", "center"]),
+  maxLines: z.number().int().positive(),
+  animation: z.enum(["fade-in", "tech-line", "tech-flow"]).optional(),
+  techFlow: z
+    .object({
+      nodes: z.array(z.string()).min(1).max(5),
+      firstStep: z.number().int().min(1).max(20),
+      accentColor: z.string().regex(/^#[a-fA-F0-9]{6}$/),
+      strokeWidth: z.number().min(1.5).max(6),
+      speed: z.number().min(.5).max(2.5),
+    })
+    .strict()
+    .optional(),
+});
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export function rationalFrameRate(fps: number): EdlFrameRate {
   for (const n of [24000, 30000, 60000])
@@ -39,12 +58,15 @@ export function toProtocolEdl(
         !Number.isInteger(c.videoLayer ?? 0) ||
         (c.videoLayer ?? 0) < 0 ||
         (c.videoLayer ?? 0) > 3 ||
-        (c.track !== "video" && ((c.videoLayer ?? 0) !== 0 || c.box)),
+        (c.track !== "video" && ((c.videoLayer ?? 0) !== 0 || c.box)) ||
+        (c.audioLayer !== undefined &&
+          (c.audioLayer !== 0 && c.audioLayer !== 1 ||
+            c.track !== "audio" && c.audioLayer !== 0)),
     )
   )
     throw new AppError(
       "edl_capability",
-      "画面层需为0～3，声音轨不能设置画面布局",
+      "画面层需为0～3，音频层需为0～1，片段只可设置所属类型的层级",
     );
   const resolution = frameSize(p.aspect, "1080");
   return validateEdl({
@@ -72,10 +94,13 @@ export function toProtocolEdl(
         (_, layer) => ({ type: "video" as const, layer }),
       ),
       { type: "audio" as const, layer: 0 },
+      ...(p.clips.some((c) => c.audioLayer === 1)
+        ? [{ type: "audio" as const, layer: 1 }]
+        : []),
     ].map(({ type, layer }, order) => ({
-      id: `track-${type}${type === "video" && layer ? `-${layer}` : ""}`,
+      id: `track-${type}${layer ? `-${layer}` : ""}`,
       type,
-      name: type === "video" ? `V${layer + 1}` : "A1",
+      name: `${type === "video" ? "V" : "A"}${layer + 1}`,
       order,
       muted: false,
       locked: false,
@@ -83,7 +108,7 @@ export function toProtocolEdl(
         .filter(
           (c) =>
             c.track === type &&
-            (type !== "video" || (c.videoLayer ?? 0) === layer),
+            ((type === "video" ? c.videoLayer : c.audioLayer) ?? 0) === layer,
         )
         .map((c) => ({
           id: c.id,
@@ -169,6 +194,7 @@ export function migrateEdl(input: unknown): Edl {
           id: z.string(),
           assetId: z.string(),
           track: z.enum(["video", "audio"]),
+          audioLayer: z.number().int().min(0).max(1).optional(),
           timelineInMs: n,
           sourceInMs: n,
           sourceOutMs: n,
@@ -204,17 +230,7 @@ export function migrateEdl(input: unknown): Edl {
           uncertain: z.boolean(),
           origin: z.enum(["auto", "manual", "import"]),
           quality: z.enum(["translated", "pending", "source"]),
-          style: z
-            .object({
-              fontFamily: z.string(),
-              fontSize: z.number().positive(),
-              color: z.string(),
-              background: z.string(),
-              position: z.enum(["bottom", "top", "center"]),
-              maxLines: z.number().int().positive(),
-              animation: z.literal("fade-in").optional(),
-            })
-            .optional(),
+          style: cueStyleInput.optional(),
         }),
       ),
     })
@@ -254,7 +270,7 @@ export function restoreEdlContent(p: Project, input: unknown): void {
   if (!aspect)
     throw new AppError("edl_capability", "当前编辑器暂不支持此输出尺寸");
   if (
-    edl.tracks.filter((t) => t.type === "audio").length > 1 ||
+    edl.tracks.filter((t) => t.type === "audio" && t.id !== "track-audio-1").length > 1 ||
     new Set(edl.tracks.filter((t) => t.type === "video").map((t) => t.order))
       .size !== edl.tracks.filter((t) => t.type === "video").length ||
     edl.tracks.some(
@@ -289,6 +305,7 @@ export function restoreEdlContent(p: Project, input: unknown): void {
       assetId: c.assetId,
       track: t.type,
       ...(t.type === "video" && t.order ? { videoLayer: t.order } : {}),
+      ...(t.type === "audio" && t.id === "track-audio-1" ? { audioLayer: 1 } : {}),
       ...(c.box ? { box: c.box } : {}),
       timelineInMs: ticksToMs(c.timelineStart),
       sourceInMs: ticksToMs(c.sourceStart),

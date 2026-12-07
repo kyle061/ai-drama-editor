@@ -1,5 +1,5 @@
 appId: com.jingxu.editor
-productName: AI Auto Studio
+productName: ClipForge
 directories:
   output: release
 files:
@@ -10,6 +10,8 @@ asarUnpack:
   - node_modules/ffmpeg-static/**
   - node_modules/ffprobe-static/**
 extraResources:
+  - from: services/backend/internal/motion/facefinder/LICENSE
+    to: licenses/pigo.txt
   - from: .tools/backend
     to: backend
   - from: .tools/ai-service

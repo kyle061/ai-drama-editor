@@ -28,17 +28,21 @@ import {
   normalizeOpenverseAudioResults,
   parseSrtTime,
 } from "../src/server/motionWorkspace";
-import { TimelineSchema, type MotionTimeline } from "../src/motion/schema";
+import { autoAlignTimeline, TimelineSchema, type MotionTimeline } from "../src/motion/schema";
 import {
   deleteMediaClip,
   deleteMotionClip,
+  moveClipWithLinkedSubtitles,
+  moveMediaClip,
+  packAllTracks,
   splitMediaClip,
   trimMediaClip,
   updateMotionClipInTimeline,
 } from "../src/motion/timelineActions";
 
-// @ts-expect-error untyped ESM script
-import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
+import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
+import { applyMepBatch, undoSingleMepOp } from "../src/shared/mepProtocol";
+
 // @ts-expect-error untyped ESM script
 import { buildPartialRenderPlan, buildConcatFfmpegArgs } from "../scripts/partial_render.mjs";
 // @ts-expect-error untyped ESM script
@@ -114,67 +118,6 @@ function sampleTimeline(): MotionTimeline {
 }
 
 describe("AI automatic video editing refinements (P0–P4)", () => {
-  it("P0: MCP server handles initialize, incremental patch_clip, validation, and snapshot rollback", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-mcp-"));
-    const timelinePath = path.join(tmp, "timeline.json");
-    const historyDir = path.join(tmp, "history");
-    const cacheDir = path.join(tmp, "cache");
-    fs.writeFileSync(timelinePath, JSON.stringify(sampleTimeline(), null, 2));
-
-    const handle = createMcpHandler({ timelinePath, historyDir, cacheDir });
-
-    const init = await handle({ jsonrpc: "2.0", id: 1, method: "initialize" });
-    expect(init.result.serverInfo.name).toBe("ai-drama-editor-motion-mcp");
-
-    const tools = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(tools.result.tools.map((t: any) => t.name)).toContain("patch_clip");
-
-    const patch = await handle({
-      jsonrpc: "2.0",
-      id: 3,
-      method: "tools/call",
-      params: {
-        name: "patch_clip",
-        arguments: { id: "shot_01", props: { title: "新标题" } },
-      },
-    });
-    expect(patch.result.isError).toBeUndefined();
-    const updated = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-    expect(updated.motionTrack[0].props.title).toBe("新标题");
-    expect(updated.motionTrack[1].props.title).toBe("局部增量渲染");
-
-    // Reject overlapping patch
-    const badPatch = await handle({
-      jsonrpc: "2.0",
-      id: 4,
-      method: "tools/call",
-      params: {
-        name: "patch_clip",
-        arguments: { id: "shot_01", end: 6 },
-      },
-    });
-    expect(badPatch.result.isError).toBe(true);
-
-    // Roll back to pre-patch snapshot
-    const snaps = await handle({
-      jsonrpc: "2.0",
-      id: 5,
-      method: "tools/call",
-      params: { name: "list_snapshots" },
-    });
-    const snapList = JSON.parse(snaps.result.content[0].text).snapshots;
-    expect(snapList.length).toBeGreaterThanOrEqual(1);
-
-    await handle({
-      jsonrpc: "2.0",
-      id: 6,
-      method: "tools/call",
-      params: { name: "restore_snapshot", arguments: { id: snapList[0].id } },
-    });
-    const restored = JSON.parse(fs.readFileSync(timelinePath, "utf8"));
-    expect(restored.motionTrack[0].props.title).toBe("AI 自动剪辑");
-  });
-
   it("P1: partial render cache detects cached vs dirty segments and generates lossless concat args", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-cache-"));
     const tl = sampleTimeline();
@@ -303,13 +246,16 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(packed[1].end).toBe(6);
   });
 
-  it("AI video planner analyzes video, builds reviewable plan, and executes atomic cuts + tech overlays", () => {
+  it("measured workbench cuts align source video and audio and retain editable tech overlays", () => {
     const analysis = buildVideoAnalysisFromMeta({
       name: "demo_tech.mp4",
       src: "/media/demo_tech.mp4",
       durationSec: 15.0,
       width: 1080,
       height: 1920,
+      hasAudio: true,
+      detectedSilences: [{ start: 0, end: 0.8 }, { start: 4, end: 5 }, { start: 10, end: 11 }],
+      detectedSceneCuts: [3, 8],
     });
     expect(analysis.silentRanges.length).toBeGreaterThanOrEqual(2);
     expect(analysis.sceneCuts.length).toBeGreaterThanOrEqual(2);
@@ -329,6 +275,78 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       );
     }
     expect(executed.motionTrack.some((c) => c.component === "TechFlowDiagram")).toBe(true);
+    expect(executed.audioTracks.filter((track) => track.role === "voice").map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart }))).toEqual(
+      executed.mediaTrack.map(({ start, end, src, sourceStart }) => ({ start, end, src, sourceStart })),
+    );
+  });
+
+  it("keeps original audio attached through edits and migrates existing automatic rough cuts", () => {
+    const video = { id: "vid_1_fixture", type: "video" as const, src: "/source.mp4", start: 0, end: 8, sourceStart: 2, opacity: 1 };
+    const legacy = createVideoOriginalAudio(video);
+    delete legacy.linkedMediaId;
+    const original = { ...legacy, volume: 0.7, fadeInSec: 0.5, fadeOutSec: 0.25 };
+    const narration = { ...legacy, id: "independent", label: "旁白" };
+    const timeline = { ...sampleTimeline(), mediaTrack: [video], audioTracks: [original, narration] };
+
+    const split = splitMediaClip(timeline, video, 3)!;
+    const [left, right] = split.mediaTrack;
+    expect(split.audioTracks).toEqual([
+      expect.objectContaining({ linkedMediaId: left.id, start: 0, end: 3, sourceStart: 2, volume: 0.7, fadeInSec: 0.5, fadeOutSec: 0 }),
+      expect.objectContaining({ linkedMediaId: right.id, start: 3, end: 8, sourceStart: 5, volume: 0.7, fadeInSec: 0, fadeOutSec: 0.25 }),
+      narration,
+    ]);
+    const trimmed = trimMediaClip(split, right.id, 4, 7, false)!;
+    expect(trimmed.audioTracks[1]).toMatchObject({ start: 4, end: 7, sourceStart: 6 });
+    const moved = moveClipWithLinkedSubtitles(trimmed, "media", right.id, 5, false);
+    expect(moved.ok && moved.timeline.audioTracks[1]).toMatchObject({ start: 5, end: 8, sourceStart: 6 });
+    const packed = packAllTracks(trimmed);
+    expect(packed.audioTracks[1]).toMatchObject({ start: 3, end: 6, sourceStart: 6 });
+    const removed = deleteMediaClip(packed, left.id, false);
+    expect(removed.audioTracks).toHaveLength(2);
+    expect(removed.audioTracks[0]).toMatchObject({ linkedMediaId: right.id, start: 3, sourceStart: 6 });
+    const ripple = deleteMediaClip(packed, left.id, true);
+    expect(ripple.audioTracks[0]).toMatchObject({ linkedMediaId: right.id, start: 0, end: 3, sourceStart: 6 });
+    expect(ripple.audioTracks[1]).toBe(narration);
+    expect(TimelineSchema.safeParse(ripple).success).toBe(true);
+    expect(TimelineSchema.safeParse({ ...ripple, mediaTrack: [] }).success).toBe(false);
+  });
+
+  it("validates audio locks and updates source ranges for ripple, beat snaps and MEP undo", () => {
+    const a = { id: "vid_a", type: "video" as const, src: "/source.mp4", start: 0, end: 4, sourceStart: 2, opacity: 1 };
+    const b = { ...a, id: "vid_b", start: 4, end: 8, sourceStart: 6 };
+    const timeline = { ...sampleTimeline(), mediaTrack: [a, b], audioTracks: [createVideoOriginalAudio(a), createVideoOriginalAudio(b)] };
+    const bgm = { id: "music", src: "/music.wav", role: "bgm" as const, start: 0, end: 8, volume: 1, lufsTarget: -16 };
+    const atSec = Math.round(4.18 * timeline.fps) / timeline.fps;
+    const snapped = applyMepBatch({ ...timeline, audioTracks: [...timeline.audioTracks, bgm] }, 1, {
+      baseRevision: 1, reason: "measured beat",
+      ops: [{
+        op: "snapBeatCuts",
+        cuts: [{ track: "media", leftId: a.id, rightId: b.id, fromSec: 4, atSec, beatSec: 4.18 }],
+        grid: { audioId: bgm.id, src: bgm.src, bpm: 120, beats: [4.18] },
+        sourceHashes: { music: "1".repeat(64) },
+        expiresAt: 1000, signature: "0".repeat(64),
+      }],
+    }).preview.nextTimeline!;
+    expect(snapped.audioTracks[1]).toMatchObject({ start: atSec, end: 8, sourceStart: 6 + atSec - 4 });
+    const overlap = moveMediaClip(timeline, b.id, 3, false);
+    expect(autoAlignTimeline(overlap).audioTracks[1]).toMatchObject({ start: 4, end: 8, sourceStart: 6 });
+    const rough = computeRoughCut(timeline, new Set(["sub_2"])).nextTimeline;
+    expect(TimelineSchema.safeParse(rough).success).toBe(true);
+    expect(rough.audioTracks.map((track) => track.linkedMediaId)).toEqual(rough.mediaTrack.map((clip) => clip.id));
+
+    const locked = { ...timeline, lockedTracks: { audio: true, media: false, motion: false, subtitle: false } };
+    expect(() => splitMediaClip(locked, a, 2)).toThrow(/音频轨道已锁定/);
+    expect(() => deleteMediaClip(locked, a.id, true)).toThrow(/音频轨道已锁定/);
+    const batch = { baseRevision: 1, reason: "split fixture", ops: [{ op: "splitClip", track: "media", id: a.id, atSec: 2 }] };
+    expect(applyMepBatch(locked, 1, batch).preview.ok).toBe(false);
+    const applied = applyMepBatch(timeline, 1, batch);
+    const next = applied.preview.nextTimeline!;
+    const receipt = applied.receipt!;
+    expect(next.audioTracks).toHaveLength(3);
+    const undone = undoSingleMepOp(next, 2, [receipt], receipt.id, 0);
+    expect(undone.ok).toBe(true);
+    expect(undone.timeline?.mediaTrack).toEqual(timeline.mediaTrack);
+    expect(undone.timeline?.audioTracks).toEqual(TimelineSchema.parse(timeline).audioTracks);
   });
 
   it("BGM library recommends matching music, auto-trims to timeline duration, and synthesizes valid WAV", async () => {
@@ -345,6 +363,7 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
     expect(bgm?.start).toBe(0);
     expect(bgm?.end).toBe(tl.durationSec);
     expect(bgm?.src).toContain("/__motion/bgm/tech-pulse?duration=12");
+    expect([bgm?.fadeInSec, bgm?.fadeOutSec]).toEqual([0.3, 1.2]);
 
     // Verify real WAV generation on desktop workspace server
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "motion-bgm-"));
@@ -390,11 +409,12 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       name: "demo_tech.mp4",
       src: "/__motion/media/demo_tech.mp4",
       durationSec: 15.0,
+      detectedSilences: [{ start: 2, end: 3.2 }],
     });
     const realPlan = buildAiVideoPlan(realAnalysis, "科技口播");
     const realExecuted = applyAiVideoPlan(sampleTimeline(), realAnalysis, realPlan);
     expect(TimelineSchema.safeParse(realExecuted).success).toBe(true);
-    expect(realExecuted.mediaTrack[0].sourceStart).toBeGreaterThan(0);
+    expect(realExecuted.mediaTrack[0].sourceStart).toBe(0);
     expect(realExecuted.mediaTrack[1].sourceStart).toBeGreaterThan(
       realExecuted.mediaTrack[0].sourceStart ?? 0,
     );
@@ -404,6 +424,8 @@ describe("AI automatic video editing refinements (P0–P4)", () => {
       src: "",
       durationSec: 12.0,
     });
+    expect(demoAnalysis.silentRanges).toEqual([]);
+    expect(demoAnalysis.sceneCuts).toEqual([]);
     const demoExecuted = applyAiVideoPlan(
       sampleTimeline(),
       demoAnalysis,

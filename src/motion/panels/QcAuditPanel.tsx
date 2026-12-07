@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { MepAuditReceipt } from "../../shared/mepProtocol";
 import type { TimelineQcReport } from "../../shared/motionQc";
+import { copyText } from "../clipboard";
 
 export const QcAuditPanel = React.memo(function QcAuditPanel({
   qcReport,
@@ -38,6 +39,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
 }) {
   const [checkpointName, setCheckpointName] = useState("");
   const [compareReceiptId, setCompareReceiptId] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
   const [skippedFixIds, setSkippedFixIds] = useState<Record<string, boolean>>({});
   const autoFixableFindings = qcReport.findings.filter((f) => f.autoFixable);
   const selectedFixIds = autoFixableFindings
@@ -177,11 +179,12 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
       {/* MEP Audit Receipts & One-Step Rollback */}
       <div className="qc-audit-section">
         <h3>
-          <History size={13} /> MEP 审计历史（精确一步撤回）
+          <History size={13} /> 当前工程修改记录
         </h3>
+        {copyStatus && <p role="status">{copyStatus}</p>}
         {receipts.length === 0 ? (
           <p className="motion-empty-tip">
-            通过「AI 导演」或外部 MEP 协议执行的每一次修改，都会记录完整原因与前后差异并支持单步回滚。
+            导演指令或外部 MEP 批次保存后，修改原因和操作会显示在这里。
           </p>
         ) : (
           <ul className="qc-receipt-list">
@@ -189,7 +192,7 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
               <li key={r.id} className="qc-receipt-item">
                 <div className="qc-receipt-head">
                   <span className="qc-rev-pill mono">r{r.revision}</span>
-                  <span className="qc-role-pill">{r.agentRole}</span>
+                  <span className="qc-role-pill">{r.externalAssistant?.name ?? r.agentRole}</span>
                   <span className="mono qc-dur-diff">
                     {r.durationBeforeSec.toFixed(1)}s→{r.durationAfterSec.toFixed(1)}s
                   </span>
@@ -210,6 +213,20 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     >
                       {compareReceiptId === r.id ? "收起对比" : "对比差异"}
                     </button>
+                    <button type="button" className="button subtle small" onClick={async () => {
+                      const text = [
+                        `ClipForge · ${r.beforeTimeline.title}`,
+                        `r${r.baseRevision} → r${r.revision} · ${r.externalAssistant?.name ?? r.agentRole} · ${r.createdAt}`,
+                        r.reason,
+                        ...r.changes.map((change) => {
+                          const time = change.atSec === undefined ? "" : `${change.atSec.toFixed(2)} 秒 · `;
+                          return `- ${time}${change.description}`;
+                        }),
+                      ].join("\n");
+                      setCopyStatus(await copyText(text) ? `已复制 r${r.revision} 修改记录。` : "无法访问剪贴板。");
+                    }}>
+                      复制记录
+                    </button>
                     <button
                       type="button"
                       className="button subtle small"
@@ -229,14 +246,40 @@ export const QcAuditPanel = React.memo(function QcAuditPanel({
                     <ul>
                       {r.changes.map((c) => (
                         <li
-                          key={`${c.opIndex}-${c.op}`}
+                          key={`${c.opIndex}-${c.op}-${c.targetId ?? ""}`}
                           className="row between"
                           style={{ gap: 6, alignItems: "center" }}
                         >
-                          <span>
+                          <div>
                             <code>{c.op}</code> {c.description}
-                          </span>
-                          {onUndoSingleOp && (
+                            {c.atSec !== undefined && (
+                              <button type="button" className="button subtle small mono" onClick={() => onSeek(c.atSec!)}>
+                                {c.atSec.toFixed(2)} 秒
+                              </button>
+                            )}
+                            {c.beatCuts && (
+                              <ul>
+                                {c.beatCuts.map((cut) => (
+                                  <li key={cut.track + cut.leftId}>
+                                    {cut.track === "media" ? "视频" : "动效"} {cut.fromSec.toFixed(3)} → {cut.atSec.toFixed(3)} 秒 · 节拍 {cut.beatSec.toFixed(3)} 秒
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            {c.highlights && (
+                              <ul>
+                                {c.highlights.selected.map((segment) => (
+                                  <li key={segment.id}>
+                                    源视频 {segment.sourceStart.toFixed(2)}–{segment.sourceEnd.toFixed(2)} 秒 · {segment.reason}
+                                    {segment.frames && (
+                                      <div>抽样位置 {segment.frames.map((frame) => (frame.sourceMs / 1000).toFixed(2)).join("、")} 秒</div>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                          {onUndoSingleOp && c.opIndex >= 0 && c.op !== "snapBeatCuts" && (
                             <button
                               type="button"
                               className="button subtle small"

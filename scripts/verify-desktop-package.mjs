@@ -8,6 +8,7 @@ import {
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { openSync, closeSync } from "node:fs";
+import { once } from "node:events";
 import path from "node:path";
 import os from "node:os";
 import assert from "node:assert/strict";
@@ -21,12 +22,30 @@ import { verifyAdminPackage } from "./verify-admin-package.mjs";
 import { verifyEditorConversationPackage } from "./verify-editor-conversation-package.mjs";
 import { verifyEditorPlanningPackage } from "./verify-editor-planning-package.mjs";
 import { verifyMultiRangeAssistantPackage } from "./verify-multi-range-assistant-package.mjs";
+import { verifyCaptionReviewPackage } from "./verify-caption-review-package.mjs";
+import { verifyMotionMonitorPackage } from "./verify-motion-monitor-package.mjs";
+import { verifyFirstDeliveryPackage } from "./verify-first-delivery-package.mjs";
+import { verifyProjectHomePackage } from "./verify-project-home-package.mjs";
+import { verifyLibraryTabsPackage } from "./verify-library-tabs-package.mjs";
+import { verifyDirectorReceiptPackage } from "./verify-director-receipt-package.mjs";
+import { verifyExportDeliveryPackage } from "./verify-export-delivery-package.mjs";
+import { verifyMediaFitPackage } from "./verify-media-fit-package.mjs";
+import { verifyPhotoStoryPackage } from "./verify-photo-story-package.mjs";
+import { verifyBeatCutsPackage } from "./verify-beat-cuts-package.mjs";
+import { verifyTechIntroPackage } from "./verify-tech-intro-package.mjs";
+import { verifyStyleReferencePackage } from "./verify-style-reference-package.mjs";
+import { verifyCrossProjectExportPackage, resumeCrossProjectExportPackage } from "./verify-cross-project-export-package.mjs";
+import { verifyWorkbenchRecordingPackage } from "./verify-workbench-recording-package.mjs";
+import { verifyProjectPackage } from "./verify-project-package.mjs";
+import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
+import { verifyRetakeReviewPackage } from "./verify-retake-review-package.mjs";
+import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
 // Direct process startup alone does not prove the packaged macOS resource seal.
 if (process.platform === "darwin") {
-  assert(executable.endsWith(".app/Contents/MacOS/AI Auto Studio"));
+  assert(executable.endsWith(".app/Contents/MacOS/ClipForge"));
   execFileSync(
     "codesign",
     [
@@ -39,31 +58,63 @@ if (process.platform === "darwin") {
     { stdio: "pipe" },
   );
 }
+const resources = process.platform === "darwin"
+  ? path.join(path.dirname(executable), "..", "Resources")
+  : path.join(path.dirname(executable), "resources");
+const coverLicense = await fs.readFile(path.join(resources, "licenses", "pigo.txt"), "utf8");
+assert.match(coverLicense, /MIT License[\s\S]*Endre Simo/);
 const directory = await fs.mkdtemp(
   path.join(os.tmpdir(), "auto-studio-package-"),
 );
-const log = path.join(directory, "application.log");
-const fd = openSync(log, "w");
-const child = spawn(executable, ["--disable-gpu"], {
-  env: {
-    ...process.env,
-    AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
-    // Compatibility release keeps creation off by default; acceptance enables
-    // it only in this isolated workspace before the subsequent activation.
-    AUTO_STUDIO_EDITOR_TASKS: "1",
-    AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
-    AUTO_STUDIO_VIDEO_LAYERS: "1",
-  },
-  stdio: ["ignore", fd, fd],
-});
-child.on("error", (error) => {
-  launchError = error;
-});
+let log;
+let child;
 let launchError;
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const delay = () => new Promise((resolve) => setTimeout(resolve, 200));
-try {
+
+function launch(logName) {
+  log = path.join(directory, logName);
+  launchError = undefined;
+  const fd = openSync(log, "w");
+  try {
+    child = spawn(executable, ["--disable-gpu", "--remote-debugging-port=0"], {
+      env: {
+        ...process.env,
+        AUTO_STUDIO_USER_DATA_DIR: path.join(directory, "userData"),
+        // Compatibility release keeps creation off by default; acceptance enables
+        // it only in this isolated workspace before the subsequent activation.
+        AUTO_STUDIO_EDITOR_TASKS: "1",
+        AUTO_STUDIO_EDITOR_TRANSCRIPTION: "1",
+        AUTO_STUDIO_VIDEO_LAYERS: "1",
+      },
+      stdio: ["ignore", fd, fd],
+    });
+    child.on("error", (error) => {
+      launchError = error;
+    });
+  } finally {
+    closeSync(fd);
+  }
+}
+
+async function stopApplication() {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) throw error;
+    }
+  } else {
+    child.kill();
+  }
+  await exited;
+}
+
+async function discoverApplication() {
   let base;
+  let token;
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
     if (launchError) throw launchError;
@@ -72,6 +123,7 @@ try {
       "Installed application exited during startup",
     );
     try {
+      let ports;
       if (process.platform === "win32") {
         const result = execFileSync(
           "powershell.exe",
@@ -79,7 +131,7 @@ try {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            `(Get-NetTCPConnection -State Listen -OwningProcess ${child.pid} -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -First 1 -ExpandProperty LocalPort)`,
+            `(Get-NetTCPConnection -State Listen -OwningProcess ${child.pid} -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -eq '127.0.0.1' } | Select-Object -ExpandProperty LocalPort)`,
           ],
           {
             encoding: "utf8",
@@ -87,7 +139,7 @@ try {
             stdio: ["ignore", "pipe", "ignore"],
           },
         ).trim();
-        if (/^[0-9]+$/.test(result)) base = "http://127.0.0.1:" + result;
+        ports = result.split(/\r?\n/).filter((port) => /^[0-9]+$/.test(port));
       } else {
         const result = execFileSync(
           "lsof",
@@ -102,8 +154,21 @@ try {
           ],
           { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
         );
-        const match = result.match(/n127\.0\.0\.1:([0-9]+)/);
-        if (match) base = "http://127.0.0.1:" + match[1];
+        ports = [...result.matchAll(/n127\.0\.0\.1:([0-9]+)/g)].map((match) => match[1]);
+      }
+      for (const port of ports) {
+        const candidate = "http://127.0.0.1:" + port;
+        const session = await fetch(candidate + "/api/session", {
+          headers: { "X-Jingxu-Client": "desktop-v1" },
+          signal: AbortSignal.timeout(1500),
+        }).catch(() => null);
+        if (session?.ok && session.headers.get("content-type")?.includes("application/json")) {
+          const data = await session.json();
+          if (typeof data.token !== "string") continue;
+          base = candidate;
+          token = data.token;
+          break;
+        }
       }
     } catch {
       /* A listener may not yet exist; bounded startup polling only. */
@@ -111,17 +176,19 @@ try {
     if (base) break;
     await delay();
   }
-  assert(base, "Installed application did not start its local service");
-  const session = await fetch(base + "/api/session", {
-    headers: { "X-Jingxu-Client": "desktop-v1" },
-  });
-  assert.equal(session.status, 200);
-  const { token } = await session.json();
+  assert(base && token, "Installed application did not start its local service");
+  return { base, token };
+}
+
+try {
+  launch("application.log");
+  let { base, token } = await discoverApplication();
   async function call(route, body) {
     const response = await fetch(base + "/api" + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         Authorization: "Bearer " + token,
+        Connection: "close",
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -161,6 +228,79 @@ try {
     { stdio: "pipe" },
   );
   const original = await fs.readFile(source);
+  const referenceDir = path.join(directory, "原素材 目录");
+  const relocatedDir = path.join(directory, "新素材 目录");
+  await fs.mkdir(referenceDir);
+  for (const name of ["原始画面.mp4", "第二镜头.mp4"]) {
+    await fs.copyFile(source, path.join(referenceDir, name));
+  }
+  const motion = async (route, body) => {
+    const response = await fetch(base + "/__motion/" + route, body === undefined ? undefined : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert(response.ok, await response.clone().text());
+    return response.json();
+  };
+  const references = await motion("link-folder", { folderPath: referenceDir });
+  assert.equal(references.linked.length, 2, JSON.stringify(references.errors));
+  await fs.rename(referenceDir, relocatedDir);
+  const offline = await motion("assets");
+  assert(references.linked.every(({ id }) => offline.assets.some((item) => item.id === id && item.missing)));
+  const restored = await motion("assets/relink-folder", {
+    source: relocatedDir, ids: references.linked.map(({ id }) => id),
+  });
+  assert.equal(restored.linked.length, 2);
+  assert.deepEqual(restored.errors, []);
+  for (const asset of restored.linked) {
+    const old = references.linked.find(({ id }) => id === asset.id);
+    assert(old && old.url === asset.url && old.sha256 === asset.sha256);
+    const media = await fetch(base + asset.url);
+    assert(media.ok);
+    assert.equal(digest(Buffer.from(await media.arrayBuffer())), digest(original));
+  }
+  await motion("timeline", { timeline: {
+    title: "Installed cover fixture", width: 1280, height: 720, fps: 30, durationSec: 2.5,
+    mediaTrack: [{
+      id: "covered", type: "video", src: restored.linked[0].url, start: 0, end: 2.5, sourceStart: .25,
+    }],
+  } });
+  const coverTimeline = await motion("timeline");
+  const { activeProjectId } = await motion("projects");
+  const coverFrames = await motion("cover-frames", {
+    projectId: activeProjectId, timelineTag: coverTimeline.tag,
+    width: 720, height: 1280, fps: 30, fit: "cover",
+  });
+  assert.equal(coverFrames.sampled, 3);
+  assert(coverFrames.frames.length > 0 && coverFrames.frames.every(({ atSec, jpeg }) =>
+    atSec > 0 && atSec < 2.5 && Buffer.from(jpeg, "base64").readUInt16BE(0) === 0xffd8));
+  assert.equal((await motion("timeline")).tag, coverTimeline.tag);
+  const projectHomeFixture = await verifyProjectHomePackage({ base, log }, {
+    sourceProjectId: activeProjectId, sourceTag: coverTimeline.tag,
+    sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
+  });
+  const firstDeliveryFixture = await verifyFirstDeliveryPackage({
+    base, log, directory, ffmpeg, ffprobe: ffprobe.path, call,
+  }, motion);
+  const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
+  const libraryTabsFixture = await verifyLibraryTabsPackage({ base, log }, {
+    id: activeProjectId, title: coverTimeline.timeline.title, tag: coverTimeline.tag,
+  });
+  const directorReceiptFixture = await verifyDirectorReceiptPackage({ base, log, call, source: {
+    id: activeProjectId, tag: coverTimeline.tag, url: restored.linked[0].url, title: coverTimeline.timeline.title,
+  } });
+  const exportDeliveryFixture = await verifyExportDeliveryPackage(
+    { base, log, directory, ffmpeg, ffprobe: ffprobe.path }, { projectId: activeProjectId, timelineTag: coverTimeline.tag },
+  );
+  const mediaFitFixture = await verifyMediaFitPackage({ base, log, ffmpeg }, motion, coverTimeline.timeline.title);
+  const photoStoryFixture = await verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe: ffprobe.path }, motion);
+  const beatCutsFixture = await verifyBeatCutsPackage({ base, log, ffmpeg }, motion);
+  const styleReferenceFixture = await verifyStyleReferencePackage({ base, log }, motion);
+  const beforeIntro = await motion("timeline");
+  const techIntroFixture = await verifyTechIntroPackage({
+    base, log, ffmpeg, ffprobe: ffprobe.path, originalTitle: beforeIntro.timeline.title, originalTag: beforeIntro.tag,
+  }, motion);
   let project = await call("/projects", {
     name: "Installed package · explicit media fixture",
     mode: "edit",
@@ -313,6 +453,9 @@ try {
     projectId: imageFixture.publicationFixture.projectId,
   });
   const result = {
+    captionReviewFixture: await verifyCaptionReviewPackage({ base, log, ffmpeg }),
+    pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg }),
+    retakeReviewFixture: await verifyRetakeReviewPackage({ base, log, directory, ffmpeg, call }, motion),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,
       context: () => ({ base, token }),
@@ -366,6 +509,23 @@ try {
     revision: process.env.GITHUB_SHA ?? null,
     noKey: true,
     realMedia: true,
+    readOnlyFolderRecovery: restored.linked.length,
+    localCoverFrameSamples: coverFrames.sampled,
+    motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
+    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg }),
+    workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
+
+    motionMonitorFixture,
+    projectHomeFixture,
+    firstDeliveryFixture,
+    libraryTabsFixture,
+    directorReceiptFixture,
+    exportDeliveryFixture,
+    mediaFitFixture,
+    photoStoryFixture,
+    beatCutsFixture,
+    styleReferenceFixture,
+    techIntroFixture,
     clips: project.clips.length,
     subtitles: project.cues.length,
     audioFadeRatios: fadeRatios,
@@ -381,6 +541,13 @@ try {
     scope:
       "Installed process/API and macOS resource seal; not native window interaction, Developer ID or Apple notarization",
   };
+  const exportsBeforeRestart = await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path });
+  await stopApplication();
+  launch("application-restart.log");
+  ({ base, token } = await discoverApplication());
+  result.crossProjectExportFixture = await resumeCrossProjectExportPackage({
+    base, log, ffprobe: ffprobe.path, previous: exportsBeforeRestart,
+  });
   await fs.mkdir(".tools", { recursive: true });
   await fs.writeFile(
     ".tools/desktop-verification.json",
@@ -391,16 +558,5 @@ try {
   console.error(await fs.readFile(log, "utf8"));
   throw error;
 } finally {
-  if (child.pid) {
-    if (process.platform === "win32") {
-      try {
-        execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-          stdio: "ignore",
-        });
-      } catch {
-        /* Already exited. */
-      }
-    } else child.kill();
-  }
-  closeSync(fd);
+  await stopApplication();
 }

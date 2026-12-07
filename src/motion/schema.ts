@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { customMotionCodeError, MAX_CUSTOM_MOTION_CODE } from "../shared/customMotionLayer.js";
+import { retimeUnlockedLinkedAudio } from "./linkedAudio.js";
+import { ClipGainPointsSchema } from "./clipGain.js";
+import { MixGainRangesSchema } from "./mixGain.js";
 
 export const MIN_CLIP_DURATION_SEC = 0.25;
 
@@ -9,6 +13,23 @@ export const MotionThemeSchema = z.enum([
   "midnight-cyan",
 ]);
 export type MotionTheme = z.infer<typeof MotionThemeSchema>;
+
+export const MotionFontFamilySchema = z.enum(["sf-pro", "pingfang", "serif", "mono"]);
+export const CaptionStyleSchema = z.object({
+  preset: z.enum(["glass", "outline", "bar", "warm"]).optional(),
+  fontFamily: MotionFontFamilySchema.optional(),
+  fontSize: z.number().finite().min(16).max(80).optional(),
+  fontWeight: z.union([z.literal(400), z.literal(620), z.literal(700), z.literal(800)]).optional(),
+  x: z.number().finite().min(6).max(94).optional(),
+  y: z.number().finite().min(4).max(98).optional(),
+});
+export type CaptionStyle = z.infer<typeof CaptionStyleSchema>;
+export const MotionAnimationSpeedSchema = z.number().finite().min(0.5).max(2.5);
+export const MotionStrokeWidthSchema = z.number().finite().min(1.5).max(6);
+const motionAppearance = {
+  fontFamily: MotionFontFamilySchema.optional(),
+  animationSpeed: MotionAnimationSpeedSchema.optional(),
+};
 
 export const SfxNameSchema = z.enum(["whoosh", "pop", "ding", "tap", "swoosh"]);
 export type SfxName = z.infer<typeof SfxNameSchema>;
@@ -22,6 +43,7 @@ export const SfxAttachmentSchema = z.object({
 export type SfxAttachment = z.infer<typeof SfxAttachmentSchema>;
 
 export const TitleHookPropsSchema = z.object({
+  ...motionAppearance,
   title: z.string().min(1).max(60),
   subtitle: z.string().max(100).default(""),
   highlight: z.string().max(30).default(""),
@@ -30,9 +52,11 @@ export const TitleHookPropsSchema = z.object({
   accentColor: z.string().default("#0a84ff"),
   highlightColor: z.string().default("#ffd60a"),
   shake: z.boolean().default(true),
+  techLines: z.boolean().optional(),
 });
 
 export const KeyPointCardPropsSchema = z.object({
+  ...motionAppearance,
   index: z.string().max(12).default("01"),
   title: z.string().min(1).max(60),
   description: z.string().max(180).default(""),
@@ -51,9 +75,12 @@ export const DataCounterMetricSchema = z.object({
   prefix: z.string().max(8).default(""),
   decimals: z.number().int().min(0).max(3).default(0),
   progress: z.number().finite().min(0).max(100).default(80),
+  groupDigits: z.boolean().optional(),
+  milestoneStamp: z.boolean().optional(),
 });
 
 export const DataCounterPropsSchema = z.object({
+  ...motionAppearance,
   headline: z.string().min(1).max(60),
   caption: z.string().max(100).default(""),
   accentColor: z.string().default("#30d158"),
@@ -64,11 +91,12 @@ export const DataCounterPropsSchema = z.object({
 export const SplitCompareSideSchema = z.object({
   badge: z.string().max(20),
   title: z.string().min(1).max(50),
-  points: z.array(z.string().max(60)).min(1).max(4),
+  points: z.array(z.string().max(60)).max(4),
   accentColor: z.string().optional(),
 });
 
 export const SplitComparePropsSchema = z.object({
+  ...motionAppearance,
   headline: z.string().max(50).default(""),
   direction: z.enum(["horizontal", "vertical"]).default("vertical"),
   before: SplitCompareSideSchema,
@@ -76,18 +104,22 @@ export const SplitComparePropsSchema = z.object({
 });
 
 export const HighlightQuotePropsSchema = z.object({
+  ...motionAppearance,
   quote: z.string().min(1).max(200),
   speaker: z.string().max(40).default(""),
   keywords: z.array(z.string().max(30)).default([]),
   accentColor: z.string().default("#ffd60a"),
   fontSize: z.number().finite().min(20).max(96).default(44),
+  holdUntilEnd: z.boolean().optional(),
 });
 
 export const PipOverlayPropsSchema = z.object({
+  ...motionAppearance,
   title: z.string().min(1).max(60),
   caption: z.string().max(120).default(""),
   mediaSrc: z.string().default(""),
   mediaType: z.enum(["video", "image", "demo"]).default("demo"),
+  mediaInSec: z.number().finite().nonnegative().optional(),
   cornerRadius: z.number().finite().min(0).max(40).default(18),
   zoomFocus: z
     .object({
@@ -123,12 +155,11 @@ export const TechFlowDiagramPropsSchema = z.object({
   lineStyle: z.enum(["circuit", "bezier"]).default("circuit"),
   accentColor: z.string().default("#0a84ff"),
   glowColor: z.string().default("#64d2ff"),
-  fontFamily: z
-    .enum(["sf-pro", "pingfang", "serif", "mono"])
+  fontFamily: MotionFontFamilySchema
     .default("sf-pro")
     .optional(),
-  strokeWidth: z.number().finite().min(1.5).max(6).default(3).optional(),
-  animationSpeed: z.number().finite().min(0.5).max(2.5).default(1).optional(),
+  strokeWidth: MotionStrokeWidthSchema.default(3).optional(),
+  animationSpeed: MotionAnimationSpeedSchema.default(1).optional(),
   showCornerMarks: z.boolean().default(true).optional(),
   showPulses: z.boolean().default(true).optional(),
   showGrid: z.boolean().default(true),
@@ -149,6 +180,8 @@ export type MotionComponentType = z.infer<typeof MotionComponentTypeSchema>;
 export const WordAnchorSchema = z.object({
   phrase: z.string().min(1).max(40),
   offsetSec: z.number().finite().min(-5).max(5).default(0),
+  cueId: z.string().min(1).optional(),
+  status: z.enum(["word", "cue", "missing", "ambiguous", "locked", "overlap"]).optional(),
 });
 export type WordAnchor = z.infer<typeof WordAnchorSchema>;
 
@@ -195,6 +228,7 @@ export type MotionClip = z.infer<typeof MotionClipSchema>;
 
 export const AudioClipSchema = z.object({
   id: z.string().min(1),
+  linkedMediaId: z.string().min(1).optional(),
   src: z.string().min(1),
   label: z.string().max(60).optional(),
   role: z.enum(["voice", "bgm", "sfx"]).default("voice"),
@@ -205,6 +239,7 @@ export const AudioClipSchema = z.object({
   muted: z.boolean().default(false).optional(),
   fadeInSec: z.number().finite().min(0).max(10).default(0).optional(),
   fadeOutSec: z.number().finite().min(0).max(10).default(0).optional(),
+  gainPoints: ClipGainPointsSchema.optional(),
   lufsTarget: z.number().finite().min(-30).max(-6).default(-16),
 });
 export type AudioClip = z.infer<typeof AudioClipSchema>;
@@ -215,17 +250,29 @@ export const WordTimingSchema = z.object({
   end: z.number().finite().positive(),
 });
 
+export const CaptionLanguageSchema = z.enum(["zh-CN", "en-US", "ja-JP", "ko-KR", "es-ES", "ru-RU"]);
+export type CaptionLanguage = z.infer<typeof CaptionLanguageSchema>;
+export const CaptionDisplayLanguageSchema = CaptionLanguageSchema.or(z.literal("legacy"));
+export type CaptionDisplayLanguage = z.infer<typeof CaptionDisplayLanguageSchema>;
+
 export const SubtitleCueSchema = z.object({
   id: z.string().min(1),
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
   text: z.string().min(1),
   translation: z.string().max(300).optional(),
+  translations: z.partialRecord(CaptionLanguageSchema, z.object({
+    text: z.string().min(1).max(300),
+    stale: z.boolean().optional(),
+  })).optional(),
   translationStale: z.boolean().optional(),
   highlightWords: z.array(z.string()).optional(),
   words: z.array(WordTimingSchema).optional(),
 });
 export type SubtitleCue = z.infer<typeof SubtitleCueSchema>;
+
+export const AspectFitModeSchema = z.enum(["cover", "contain", "blur"]);
+export type AspectFitMode = z.infer<typeof AspectFitModeSchema>;
 
 export const MediaClipSchema = z.object({
   id: z.string().min(1),
@@ -236,6 +283,8 @@ export const MediaClipSchema = z.object({
   end: z.number().finite().positive(),
   sourceStart: z.number().finite().nonnegative().default(0).optional(),
   opacity: z.number().finite().min(0).max(1).default(1),
+  aspectFitMode: AspectFitModeSchema.optional(),
+  photoMotion: z.literal("gallery").optional(),
 });
 export type MediaClip = z.infer<typeof MediaClipSchema>;
 
@@ -244,6 +293,7 @@ export const LockedTracksSchema = z.object({
   media: z.boolean().default(false),
   subtitle: z.boolean().default(false),
   audio: z.boolean().default(false),
+  overlay: z.boolean().optional(),
 });
 export type LockedTracks = z.infer<typeof LockedTracksSchema>;
 
@@ -257,18 +307,33 @@ export const CanvasOverlaySchema = z.object({
   y: z.number().finite().min(0).max(100).default(22),
   scale: z.number().finite().min(0.3).max(3).default(1),
   animation: z.enum(["entrance", "hold", "exit", "loop"]).default("entrance"),
+  animationSpeed: MotionAnimationSpeedSchema.optional(),
+  animationPhases: z.object({
+    entrance: z.enum(["none", "pop", "slide-up"]),
+    exit: z.enum(["none", "fade"]),
+    loop: z.enum(["none", "breathe"]),
+  }).optional(),
+  animationInSec: z.number().finite().optional(),
+  animationDurationSec: z.number().finite().positive().optional(),
   text: z.string().max(160).default("自由标题图层"),
   color: z.string().default("#ffffff"),
   bgColor: z.string().default("rgba(10, 132, 255, 0.24)"),
   imageSrc: z.string().optional(),
   widthPx: z.number().finite().min(40).max(1200).optional(),
   /**
-   * F09: Optional pure JS expression/function body for deterministic frame(t, params) motion layers.
-   * Evaluated safely without DOM/network access to return { x, y, scale, opacity, rotateDeg, text? }.
+   * F09: A frame(t, params) expression or function in the supported motion syntax.
    */
-  code: z.string().max(2000).optional(),
+  code: z.string().max(MAX_CUSTOM_MOTION_CODE).optional(),
 });
 export type CanvasOverlay = z.infer<typeof CanvasOverlaySchema>;
+
+export const BeatGridSchema = z.object({
+  audioId: z.string().min(1),
+  src: z.string().min(1),
+  bpm: z.number().int().nonnegative(),
+  beats: z.array(z.number().finite().nonnegative()).max(2500),
+});
+export type BeatGrid = z.infer<typeof BeatGridSchema>;
 
 export const TimelineSchema = z.object({
   version: z.string().default("1.0"),
@@ -278,18 +343,52 @@ export const TimelineSchema = z.object({
   fps: z.number().int().min(15).max(120).default(30),
   durationSec: z.number().finite().positive(),
   theme: MotionThemeSchema.default("apple-pro-dark"),
+  stylePreferences: z.object({
+    accentColor: z.string().regex(/^#[a-f\d]{6}$/i).optional(),
+    fontFamily: MotionFontFamilySchema.optional(),
+    animationSpeed: MotionAnimationSpeedSchema.optional(),
+    strokeWidth: MotionStrokeWidthSchema.optional(),
+    notes: z.string().max(2000).optional(),
+  }).optional(),
   hideMotionLayer: z.boolean().default(false).optional(),
   showBilingualCaptions: z.boolean().default(true).optional(),
+  captionDisplayLanguage: CaptionDisplayLanguageSchema.optional(),
+  captionStyle: CaptionStyleSchema.optional(),
+  followCaptionWords: z.boolean().optional(),
   burnInSubtitles: z.boolean().default(true).optional(),
-  aspectFitMode: z.enum(["cover", "contain"]).default("cover").optional(),
+  audioDucking: z.boolean().optional(),
+  mixGainRanges: MixGainRangesSchema.optional(),
+  beatGrid: BeatGridSchema.optional(),
+  aspectFitMode: AspectFitModeSchema.default("cover").optional(),
   lockedTracks: LockedTracksSchema.optional(),
   ignoredQcGapIds: z.array(z.string()).optional(),
   terminology: z.array(z.string()).optional(),
+  talkingHeadDraft: z.object({
+    motionIds: z.array(z.string().min(1)).max(4),
+    musicId: z.string().min(1).optional(),
+  }).optional(),
   canvasOverlays: z.array(CanvasOverlaySchema).default([]).optional(),
   audioTracks: z.array(AudioClipSchema).default([]),
   subtitleTrack: z.array(SubtitleCueSchema).default([]),
   motionTrack: z.array(MotionClipSchema).default([]),
   mediaTrack: z.array(MediaClipSchema).default([]),
+}).superRefine((timeline, context) => {
+  const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  const attached = new Set<string>();
+  for (const [index, audio] of timeline.audioTracks.entries()) {
+    if (!audio.linkedMediaId) continue;
+    const clip = media.get(audio.linkedMediaId);
+    if (clip?.type !== "video" || audio.role !== "voice" || attached.has(audio.linkedMediaId) ||
+        clip.src !== audio.src || clip.start !== audio.start || clip.end !== audio.end ||
+        (clip.sourceStart ?? 0) !== (audio.sourceStart ?? 0)) {
+      context.addIssue({
+        code: "custom",
+        path: ["audioTracks", index, "linkedMediaId"],
+        message: "原声必须对应同一视频的素材、源入点和时间范围。",
+      });
+    }
+    attached.add(audio.linkedMediaId);
+  }
 });
 export type MotionTimeline = z.infer<typeof TimelineSchema>;
 
@@ -301,9 +400,10 @@ export interface TimelineIssue {
     | "duration_overflow"
     | "track_overlap"
     | "duplicate_id"
-    | "missing_asset";
+    | "missing_asset"
+    | "invalid_motion_code";
   track:
-    "global" | "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks";
+    "global" | "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks" | "canvasOverlays";
   clipId?: string;
   message: string;
   suggestion: string;
@@ -385,7 +485,7 @@ export function defaultPropsFor(
     case "HighlightQuote":
       return {
         quote: "真正高效的剪辑，是让 AI 精确执行结构，让创作者专注表达。",
-        speaker: "镜叙 · AI Motion Studio",
+        speaker: "ClipForge",
         keywords: ["精确执行结构", "专注表达"],
         accentColor: "#ffd60a",
         fontSize: 44,
@@ -455,6 +555,22 @@ export function defaultPropsFor(
   }
 }
 
+export function customMotionLayerIssues(overlays: CanvasOverlay[] = []): TimelineIssue[] {
+  return overlays.flatMap((overlay) => {
+    if (overlay.type !== "customCode" || !overlay.code) return [];
+    const error = customMotionCodeError(overlay.code);
+    if (!error) return [];
+    return [{
+      severity: "error",
+      code: "invalid_motion_code",
+      track: "global",
+      clipId: overlay.id,
+      message: `「${overlay.label || overlay.text || overlay.id}」动效代码无法使用。${error}`,
+      suggestion: "在组件库中修正代码或移除该图层。",
+    }];
+  });
+}
+
 export function validateTimeline(
   input: unknown,
   options?: { existingAssets?: Set<string> },
@@ -474,11 +590,11 @@ export function validateTimeline(
   }
 
   const timeline = parsed.data;
-  const issues: TimelineIssue[] = [];
+  const issues = customMotionLayerIssues(timeline.canvasOverlays);
   const seenIds = new Set<string>();
 
   const checkTrack = <T extends { id: string; start: number; end: number }>(
-    trackName: "motionTrack" | "mediaTrack" | "subtitleTrack" | "audioTracks",
+    trackName: Exclude<TimelineIssue["track"], "global">,
     items: T[],
     checkOverlap: boolean,
   ) => {
@@ -559,6 +675,7 @@ export function validateTimeline(
   checkTrack("mediaTrack", timeline.mediaTrack, true);
   checkTrack("subtitleTrack", timeline.subtitleTrack, false);
   checkTrack("audioTracks", timeline.audioTracks, false);
+  checkTrack("canvasOverlays", timeline.canvasOverlays ?? [], false);
 
   return {
     valid: !issues.some((issue) => issue.severity === "error"),
@@ -583,14 +700,16 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     });
   };
 
-  const motionTrack = alignSequential(timeline.motionTrack);
-  const mediaTrack = alignSequential(timeline.mediaTrack);
+  const motionTrack = timeline.lockedTracks?.motion ? timeline.motionTrack : alignSequential(timeline.motionTrack);
+  const mediaTrack = timeline.lockedTracks?.media ? timeline.mediaTrack : alignSequential(timeline.mediaTrack);
+  const audioTracks = retimeUnlockedLinkedAudio(timeline, mediaTrack);
   const maxEnd = Math.max(
     timeline.durationSec,
+    ...(timeline.canvasOverlays ?? []).map((overlay) => overlay.end),
     ...motionTrack.map((c) => c.end),
     ...mediaTrack.map((c) => c.end),
     ...timeline.subtitleTrack.map((c) => c.end),
-    ...(timeline.audioTracks || []).map((a) => a.end),
+    ...audioTracks.map((a) => a.end),
   );
 
   return {
@@ -598,5 +717,6 @@ export function autoAlignTimeline(timeline: MotionTimeline): MotionTimeline {
     durationSec: Number(maxEnd.toFixed(3)),
     motionTrack,
     mediaTrack,
+    audioTracks,
   };
 }

@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"auto-studio/backend/internal/editor"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -109,8 +110,14 @@ type Control struct {
 	PublishCopy   *PublishCopy `json:"publishCopy,omitempty"`
 }
 type Overview struct {
-	Templates []Definition `json:"templates"`
-	Tasks     []Task       `json:"tasks"`
+	Templates      []Definition    `json:"templates"`
+	Tasks          []Task          `json:"tasks"`
+	CurrentArticle *CurrentArticle `json:"currentArticle,omitempty"`
+}
+
+type CurrentArticle struct {
+	editor.ArticleExportSource
+	ProjectRevision int64 `json:"projectRevision"`
 }
 type Error struct {
 	Code    string
@@ -151,10 +158,18 @@ func validate(d Definition) error {
 	}
 	index := map[string]Node{}
 	for _, n := range d.Nodes {
-		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || (!kinds[n.Kind] && n.Kind != "tool") || n.TimeoutMS < 100 || n.TimeoutMS > 120000 {
+		supported := kinds[n.Kind] || n.Kind == "tool"
+		timeoutLimit := 120000
+		if d.ID == articleProductionID && (d.Version == 2 || d.Version == 3 || d.Version == articleParagraphVersion) {
+			supported = supported || n.Kind == articleAssemblyKind || n.Kind == articleExportKind
+			if n.Kind == articleExportKind {
+				timeoutLimit = articleExportTimeout
+			}
+		}
+		if !identifier.MatchString(n.ID) || n.Label == "" || len(n.Label) > 120 || !supported || n.TimeoutMS < 100 || n.TimeoutMS > timeoutLimit {
 			return problem("workflow_input", "无效节点或未开放的执行能力")
 		}
-		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio" && n.ToolID != "plan_editor_edit") || (n.Kind != "tool" && n.ToolID != "") {
+		if (n.Kind == "tool" && schemas[n.ToolID] == "" && n.ToolID != "generate_voice" && n.ToolID != "generate_image" && n.ToolID != "transcribe_audio" && n.ToolID != "plan_editor_edit" && !(d.ID == articleProductionID && d.Version == 3 && n.ToolID == articleMatchTool)) || (n.Kind != "tool" && n.ToolID != "") {
 			return problem("workflow_input", "工具未登记或节点配置无效")
 		}
 		if _, ok := index[n.ID]; ok {

@@ -1,6 +1,7 @@
 package motion
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -75,13 +76,16 @@ type ProvenanceEntry struct {
 // Store owns authoritative atomic persistence, asset metadata, MEP lock/version validation,
 // and provenance logs for the Motion Studio workspace per PRD Section 4.
 type Store struct {
-	mu           sync.RWMutex
-	baseDir      string
-	projectsDir  string
-	indexPath    string
-	timelinePath string
-	assetsPath   string
-	provPath     string
+	mu            sync.RWMutex
+	baseDir       string
+	projectsDir   string
+	indexPath     string
+	timelinePath  string
+	assetsPath    string
+	provPath      string
+	voiceScans    map[voiceScanKey]voiceScan
+	exportQueueMu sync.Mutex
+	runningExport string
 }
 
 func Open(dataDir string) (*Store, error) {
@@ -90,14 +94,19 @@ func Open(dataDir string) (*Store, error) {
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		return nil, err
 	}
-	return &Store{
+	store := &Store{
 		baseDir:      base,
 		projectsDir:  projDir,
 		indexPath:    filepath.Join(projDir, "index.json"),
 		timelinePath: filepath.Join(base, "timeline.json"),
 		assetsPath:   filepath.Join(base, "assets.json"),
 		provPath:     filepath.Join(base, "provenance.json"),
-	}, nil
+		voiceScans:   make(map[voiceScanKey]voiceScan),
+	}
+	if err := store.recoverPackageImports(); err != nil {
+		return nil, err
+	}
+	return store, nil
 }
 
 func randomHex(n int) string {
@@ -183,11 +192,13 @@ func (s *Store) SaveProjectTimeline(projectID string, rawTimeline json.RawMessag
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	pretty, err := json.MarshalIndent(json.RawMessage(rawTimeline), "", "  ")
-	if err != nil {
+	// Timeline tags hash the persisted bytes, including strings in frame(t) code.
+	var formatted bytes.Buffer
+	if err := json.Indent(&formatted, bytes.TrimSpace(rawTimeline), "", "  "); err != nil {
 		return ProjectMeta{}, err
 	}
-	pretty = append(pretty, '\n')
+	formatted.WriteByte('\n')
+	pretty := formatted.Bytes()
 
 	projFile := filepath.Join(s.projectsDir, filepath.Base(projectID), "timeline.json")
 	if err := writeFileAtomic(projFile, pretty); err != nil {
@@ -266,11 +277,8 @@ func (s *Store) ListAssets() []AssetRecord {
 	}
 	for i := range records {
 		if records[i].LocalPath != "" {
-			if _, statErr := os.Stat(records[i].LocalPath); statErr != nil {
-				records[i].Missing = true
-			} else {
-				records[i].Missing = false
-			}
+			info, err := os.Stat(records[i].LocalPath)
+			records[i].Missing = err != nil || !info.Mode().IsRegular()
 		}
 	}
 	return records
@@ -362,7 +370,15 @@ func ValidateMepBatch(req MepValidateRequest) MepValidateResult {
 			if r := checkLock("subtitle", op.Op); r != nil {
 				return *r
 			}
-		case "setBgm", "setAudioVolume":
+		case "patchOverlay":
+			if r := checkLock("overlay", op.Op); r != nil {
+				return *r
+			}
+		case "cutMeasuredPauses":
+			if r := checkLock("media", op.Op); r != nil {
+				return *r
+			}
+		case "setBgm", "addOpeningMusic", "setAudioVolume", "setAudioDucking", "setMixGain":
 			if r := checkLock("audio", op.Op); r != nil {
 				return *r
 			}

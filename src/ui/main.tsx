@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import "./workspace.css";
 import "./tailwind.css";
+import "./studio-workspace.css";
+import "./workbench-tools.css";
+import "../motion/motion-studio.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getDesktopBridge } from "../motion/desktopBridge";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
@@ -14,7 +16,7 @@ const useMotionStudio =
   params.get("render") === "1" ||
   params.get("headless") === "1" ||
   params.get("motion") === "1" ||
-  (params.get("legacy") !== "1" && Boolean(getDesktopBridge()));
+  params.get("legacy") !== "1";
 document.documentElement.dataset.workbenchTheme =
   path === "/admin" || !useMotionStudio ? "apple" : "motion";
 const Surface = React.lazy(() =>

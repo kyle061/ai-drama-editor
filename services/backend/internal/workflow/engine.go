@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"auto-studio/backend/internal/editor"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -123,6 +124,10 @@ func Open(directory string) (*Engine, error) {
 				if err = validate(t.Workflow); err != nil {
 					return nil, err
 				}
+				article := validArticleProduction(t.Workflow, t.Input.Agent)
+				if (t.Workflow.ID == articleProductionID || t.Input.Agent != nil && t.Input.Agent.Production != nil) && (!article || t.Input.Editor != nil) {
+					return nil, errors.New("文章生产会话格式无效")
+				}
 				if s := t.Input.Agent; s != nil {
 					if !validScriptSource(s) {
 						return nil, errors.New("脚本来源记录与配音正文不一致")
@@ -138,10 +143,10 @@ func Open(directory string) (*Engine, error) {
 					return nil, errors.New("已保存的剪辑任务输入无效")
 				}
 				for i, s := range t.Steps {
-					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !validVoiceSource(t.Input.Agent) && !validEditorTranscription(t.Input.Editor) {
+					if t.Workflow.Nodes[i].ToolID == "transcribe_audio" && !article && !validVoiceSource(t.Input.Agent) && !validEditorTranscription(t.Input.Editor) {
 						return nil, errors.New("转写会话缺少配音来源")
 					}
-					if t.Workflow.Nodes[i].ToolID == "generate_voice" && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
+					if t.Workflow.Nodes[i].ToolID == "generate_voice" && !article && (t.Input.Agent == nil || !validVoiceSession(t.Input.Agent)) {
 						return nil, errors.New("配音会话格式无效")
 					}
 					if t.Workflow.Nodes[i].ToolID == "generate_image" && !validImageSession(t.Input.Agent) {
@@ -231,6 +236,9 @@ func (e *Engine) SaveTemplate(d Definition) (Definition, error) {
 	if err := e.available(); err != nil {
 		return Definition{}, err
 	}
+	if d.ID == articleProductionID {
+		return Definition{}, problem("workflow_input", "内置文章生产流程不支持修改")
+	}
 	if d.ID == "" {
 		d.ID = newID("wf_")
 		d.Version = 1
@@ -268,17 +276,30 @@ func (e *Engine) SaveTemplate(d Definition) (Definition, error) {
 }
 func (e *Engine) Snapshot(projectID string) (Overview, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if err := e.available(); err != nil {
+		e.mu.Unlock()
 		return Overview{}, err
 	}
 	result := Overview{Templates: []Definition{}, Tasks: []Task{}}
+	if articleProductionEnabled() {
+		result.Templates = append(result.Templates, articleMatchingDefinition(), articleDeliveryDefinition(), articleProductionDefinition())
+	}
 	for _, d := range e.templates {
 		result.Templates = append(result.Templates, copyValue(d))
 	}
+	hasArticle := false
 	for _, t := range e.tasks {
 		if projectID == "" || t.ProjectID == projectID {
 			result.Tasks = append(result.Tasks, copyValue(t))
+			hasArticle = hasArticle || t.Workflow.ID == articleProductionID
+		}
+	}
+	e.mu.Unlock()
+	if projectID != "" && hasArticle {
+		if p, _, err := readProject(e.directory, projectID); err == nil {
+			if source, history := editor.CurrentArticleAssembly(p); history != nil {
+				result.CurrentArticle = &CurrentArticle{ArticleExportSource: source, ProjectRevision: p.Revision}
+			}
 		}
 	}
 	sort.Slice(result.Templates, func(i, j int) bool {
@@ -331,7 +352,12 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 			session.ID = t.Input.Agent.ID
 		}
 		a, _ := json.Marshal(session)
-		b, _ := json.Marshal(t.Input.Agent)
+		previous := t.Input.Agent
+		if previous != nil && previous.Production != nil {
+			previous = copyValue(previous)
+			previous.Production.Overrides = nil
+		}
+		b, _ := json.Marshal(previous)
 		if string(a) != string(b) || t.RequestID != req.RequestID || t.ProjectID != req.ProjectID || t.Workflow.ID != req.WorkflowID || t.Workflow.Version != req.Version {
 			return Task{}, problem("workflow_conflict", "同一请求 ID 不能用于不同任务")
 		}
@@ -363,12 +389,20 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 		return Task{}, problem("workflow_stale", "工程已变化，请重新审核脚本后生成配音")
 	}
 	input.Editor = editSession
+	article := validArticleProduction(d, session)
+	if (d.ID == articleProductionID || session != nil && session.Production != nil) && (!article || editSession != nil) {
+		return Task{}, problem("workflow_input", "文章生产会话格式无效")
+	}
+	autoDeliver := article && session.Production.AutoDeliver
+	if autoDeliver && e.articleProjectBusy(req.ProjectID, id) {
+		return Task{}, problem("workflow_conflict", "当前工程已有文章成片任务在运行")
+	}
 	toolCount := 0
 	for _, n := range d.Nodes {
-		if n.ToolID == "transcribe_audio" && !validVoiceSource(session) && !validEditorTranscription(editSession) {
+		if n.ToolID == "transcribe_audio" && !article && !validVoiceSource(session) && !validEditorTranscription(editSession) {
 			return Task{}, problem("workflow_input", "请从已审核并导入的配音创建转写任务")
 		}
-		if n.ToolID == "generate_voice" && (session == nil || !validVoiceSession(session)) {
+		if n.ToolID == "generate_voice" && !article && (session == nil || !validVoiceSession(session)) {
 			return Task{}, problem("workflow_input", "配音需提供不超过3000字正文、有效音色ID和0.25～4倍语速")
 		}
 		if n.ToolID == "generate_image" && !validImageSession(session) {
@@ -398,13 +432,21 @@ func (e *Engine) createConfigured(req CreateRequest, session *AgentSession, expe
 	for _, n := range d.Nodes {
 		t.Steps = append(t.Steps, Step{NodeID: n.ID, State: Pending, Input: map[string]json.RawMessage{}, Attempts: []Attempt{}})
 	}
-	if session == nil {
+	if autoDeliver {
+		t.State = Queued
+		logEvent(&t, "", "文章成片任务已保存并排队")
+	} else if session == nil {
 		logEvent(&t, "", "任务已保存，等待开始；本地检查不调用模型")
 	} else {
 		logEvent(&t, "", "Agent 会话已保存，等待开始；模型请求只通过已授权 Gateway")
 	}
 	if err = e.save(t); err != nil {
 		return Task{}, err
+	}
+	if autoDeliver {
+		if err = e.kick(); err != nil {
+			return Task{}, err
+		}
 	}
 	return copyValue(e.tasks[id]), nil
 }
@@ -435,6 +477,12 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 	invalid := func() (Task, error) {
 		e.mu.Unlock()
 		return Task{}, problem("workflow_state", "当前状态不允许此操作")
+	}
+	if t.Input.Agent != nil && t.Input.Agent.Production != nil && t.Input.Agent.Production.AutoDeliver &&
+		(control.Action == "start" || control.Action == "resume" || control.Action == "retry") &&
+		e.articleProjectBusy(t.ProjectID, id) {
+		e.mu.Unlock()
+		return Task{}, problem("workflow_conflict", "当前工程已有文章成片任务在运行")
 	}
 	active := e.active[id]
 	switch control.Action {
@@ -499,6 +547,21 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 						t.Input.Editor.ProviderModel = control.ProviderModel
 					}
 				}
+			} else if t.Input.Agent.Production != nil {
+				updated := false
+				for i, step := range t.Steps {
+					node := t.Workflow.Nodes[i]
+					if node.Kind == "tool" && (step.State == Failed || step.RequiresRetry) {
+						if t.Input.Agent.Production.Overrides == nil {
+							t.Input.Agent.Production.Overrides = map[string]string{}
+						}
+						t.Input.Agent.Production.Overrides[node.ID] = control.ProviderID
+						updated = true
+					}
+				}
+				if !updated {
+					return invalid()
+				}
 			} else {
 				t.Input.Agent.ProviderID = control.ProviderID
 			}
@@ -542,19 +605,13 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 			if n.ID == control.NodeID && n.Kind == "approval" && t.Steps[i].State == Waiting {
 				found = true
 				if control.Action == "approve" {
-					review, err := e.reviewedPublication(t, i, control.PublishCopy)
-					if err != nil {
+					if err := e.acceptValidatedStep(&t, i, t.OperatorID, control.PublishCopy); err != nil {
 						e.mu.Unlock()
 						return Task{}, err
 					}
-					t.Steps[i].State = Succeeded
-					output := map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": t.Steps[i].Input}
-					for key, value := range review {
-						output[key] = value
-					}
-					t.Steps[i].Output, _ = json.Marshal(output)
 					t.State = Queued
 				} else {
+					t.Approvals = append(t.Approvals, Approval{n.ID, "reject", now(), t.OperatorID})
 					t.Steps[i].State = Cancelled
 					t.State = Cancelled
 					for j := range t.Steps {
@@ -563,7 +620,6 @@ func (e *Engine) Control(id string, control Control) (Task, error) {
 						}
 					}
 				}
-				t.Approvals = append(t.Approvals, Approval{control.NodeID, control.Action, now(), "local-operator"})
 				break
 			}
 		}
@@ -620,6 +676,24 @@ func (e *Engine) kick() error {
 	return nil
 }
 
+const automaticWorkflowOperator = "auto-workflow"
+
+func (e *Engine) acceptValidatedStep(t *Task, index int, operator string, copy *PublishCopy) error {
+	review, err := e.reviewedPublication(*t, index, copy)
+	if err != nil {
+		return err
+	}
+	step := &t.Steps[index]
+	output := map[string]any{"approved": true, "projectSha256": t.Input.ProjectSHA256, "checks": step.Input}
+	for key, value := range review {
+		output[key] = value
+	}
+	step.Output, _ = json.Marshal(output)
+	step.State = Succeeded
+	t.Approvals = append(t.Approvals, Approval{step.NodeID, "approve", now(), operator})
+	return nil
+}
+
 type nodeResult struct {
 	index  int
 	output json.RawMessage
@@ -648,6 +722,7 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			return
 		}
 		ready := []int{}
+		automaticallySettled := false
 		states := map[string]State{}
 		outputs := map[string]json.RawMessage{}
 		for _, s := range t.Steps {
@@ -688,8 +763,27 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 				return
 			}
 			if n.Kind == "approval" {
-				step.State = Waiting
-				logEvent(&t, n.ID, "检查结果已保存，等待人工审核")
+				if t.Input.Agent == nil || t.Input.Agent.Mode != "auto" {
+					step.State = Waiting
+					logEvent(&t, n.ID, "检查结果已保存，等待人工审核")
+					continue
+				}
+				_, err := e.checkInput(t.Input)
+				if err == nil {
+					err = e.acceptValidatedStep(&t, i, automaticWorkflowOperator, nil)
+				}
+				if err != nil {
+					step.State = Failed
+					step.Error = err.Error()
+					t.State, t.Error = Failed, step.Error
+					logEvent(&t, n.ID, step.Error)
+					_ = e.save(t)
+					e.mu.Unlock()
+					return
+				}
+				automaticallySettled = true
+				states[n.ID], outputs[n.ID] = step.State, step.Output
+				logEvent(&t, n.ID, "工作流自动校验通过，已保存结果")
 				continue
 			}
 			if len(ready) < 2 {
@@ -705,6 +799,14 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			}
 			step.Error = ""
 			logEvent(&t, step.NodeID, "开始："+t.Workflow.Nodes[i].Label)
+		}
+		if len(ready) == 0 && automaticallySettled {
+			err := e.save(t)
+			e.mu.Unlock()
+			if err != nil {
+				return
+			}
+			continue
 		}
 		if len(ready) == 0 {
 			t.State = Succeeded
@@ -736,6 +838,9 @@ func (e *Engine) run(ctx context.Context, id string, x *execution) {
 			deps := copyValue(t.Steps[i].Input)
 			go func(i int) {
 				deadline, stop := context.WithTimeout(wave, time.Duration(node.TimeoutMS)*time.Millisecond)
+				if node.Kind == articleAssemblyKind || node.Kind == articleExportKind {
+					deadline = context.WithValue(deadline, articleTaskKey{}, id)
+				}
 				defer stop()
 				if tool := t.Steps[i].Attempts[len(t.Steps[i].Attempts)-1].Tool; tool != nil {
 					deadline = context.WithValue(deadline, mediaCallKey{}, tool.ID)

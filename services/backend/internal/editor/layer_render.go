@@ -96,7 +96,7 @@ func (s *Renderer) previewLayers(ctx context.Context, p Project, doc edl.Edl, re
 	captions := []string{}
 	for _, cue := range p.Cues {
 		start, ok := cueStart(p, cue)
-		if ok && request.AtMS >= start && request.AtMS < start+cue.DurationMS {
+		if ok && request.AtMS >= start && request.AtMS < start+cue.DurationMS && !visualProjectCue(cue) {
 			captions = append(captions, cue.Text)
 		}
 	}

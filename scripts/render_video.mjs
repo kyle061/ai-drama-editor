@@ -134,6 +134,7 @@ export function buildFfmpegArgs({
   const audioInputs = [];
   for (const track of timeline.audioTracks || []) {
     if (track.muted) continue;
+    if (track.gainPoints?.length) throw new Error("此时间线包含音量点，请使用 ClipForge 桌面版导出。");
     const rawSrc = String(track.src || "");
     if (!rawSrc || rawSrc.startsWith("blob:") || rawSrc.startsWith("http")) {
       continue;

@@ -1,8 +1,12 @@
 package editor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
@@ -10,6 +14,26 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestCoverSamplingDecodesStillWithoutSeeking(t *testing.T) {
+	_, _, directory := renderFixture(t)
+	photo := filepath.Join(directory, "静帧 封面.png")
+	var pixels bytes.Buffer
+	if err := png.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, 160, 90))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(photo, pixels.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := SampleCoverFrame(context.Background(), photo, 0, 1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || decoded.Width != 640 || decoded.Height != 360 {
+		t.Fatalf("unexpected decoded still: %+v %v", decoded, err)
+	}
+}
 
 func visualCutFixture(t *testing.T) (*Renderer, Project, string) {
 	t.Helper()

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import type { Project, ProviderConfig } from "../core/types";
@@ -15,7 +15,7 @@ const labels: Record<WorkflowState, string> = {
   queued: "排队中",
   running: "正在生成方案",
   waiting_approval: "等待审核",
-  succeeded: "方案已保存，待预览确认",
+  succeeded: "方案已生成",
   failed: "执行失败",
   cancelled: "已取消",
   paused: "已暂停",
@@ -25,8 +25,8 @@ export function EditorPlanningTasks({
   requestedTaskId,
   busy,
   providers,
-  onPreview,
-  onReady,
+  onExecute,
+  onStarted,
   onWorkingChange,
   onRestore,
 }: {
@@ -34,8 +34,8 @@ export function EditorPlanningTasks({
   requestedTaskId: string;
   busy: boolean;
   providers: ProviderConfig[];
-  onPreview: (taskId: string) => void;
-  onReady: (taskId: string) => void;
+  onExecute: (taskId: string) => void;
+  onStarted: (taskId: string) => void;
   onWorkingChange: (working: boolean) => void;
   onRestore: (input: AssistantInput) => void;
 }) {
@@ -51,7 +51,6 @@ export function EditorPlanningTasks({
   const [pending, setPending] = useState(false),
     [error, setError] = useState("");
   const [retryProvider, setRetryProvider] = useState("");
-  const opened = useRef(new Set<string>());
   const tasks =
     query.data?.tasks.filter(
       (t) => !!t.input.editor && !t.input.editor.conversation,
@@ -71,17 +70,6 @@ export function EditorPlanningTasks({
       void query.refetch();
     }
   }, [requestedTaskId]);
-  useEffect(() => {
-    if (
-      task?.id === requestedTaskId &&
-      task.state === "succeeded" &&
-      !busy &&
-      !opened.current.has(task.id)
-    ) {
-      opened.current.add(task.id);
-      onReady(task.id);
-    }
-  }, [task?.id, task?.state, requestedTaskId, busy, onReady]);
   useEffect(() => {
     setRetryProvider("");
     setError("");
@@ -105,6 +93,7 @@ export function EditorPlanningTasks({
             }
           : {}),
       });
+      if (["start", "resume", "retry"].includes(action)) onStarted(task.id);
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "操作失败，请刷新任务状态",
@@ -278,9 +267,9 @@ export function EditorPlanningTasks({
           <button
             className="button primary"
             disabled={pending || busy || !!applied}
-            onClick={() => onPreview(task.id)}
+            onClick={() => onExecute(task.id)}
           >
-            {applied ? "已有应用记录" : "预览已保存方案"}
+            {applied ? "已有应用记录" : "执行已保存方案"}
           </button>
         )}
         <button

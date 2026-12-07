@@ -206,7 +206,7 @@ export function OperationCanvasReview({
               <>
                 画面顶部 ·{" "}
                 {title ? `${title.durationMs / 1000} 秒` : formatTimecode(0)} ·{" "}
-                {fadeIn ? "淡入" : "静态"}
+                {title?.style?.animation === "tech-line" ? "科技线条" : fadeIn ? "淡入" : "静态"}
               </>
             ) : musicBefore && musicAfter ? (
               <>

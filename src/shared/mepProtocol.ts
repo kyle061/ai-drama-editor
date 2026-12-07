@@ -1,12 +1,19 @@
 import { z } from "zod";
+import { VersionTargetSchema } from "../motion/versions.js";
+import { describeMotionAppearanceChange } from "../motion/stylePreferences.js";
+import { captionWordSpans } from "../motion/captionWords.js";
+import { markCaptionTranslationsStale } from "../motion/captionDisplay.js";
 import {
   MIN_CLIP_DURATION_SEC,
+  BeatGridSchema,
+  CanvasOverlaySchema,
   MotionClipSchema,
   MotionComponentTypeSchema,
   MotionThemeSchema,
   SfxAttachmentSchema,
   SubtitleCueSchema,
   TimelineSchema,
+  WordAnchorSchema,
   autoAlignTimeline,
   defaultPropsFor,
   validateTimeline,
@@ -15,7 +22,10 @@ import {
   type TimelineIssue,
 } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
-import { computeRoughCut } from "./motionRoughCut.js";
+import { MixGainRangeSchema, MixGainRangesSchema, mixGainRangeKey } from "../motion/mixGain.js";
+import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, type HighlightReport } from "./semanticHighlights.js";
+import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
+import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio, retimeUnlockedLinkedAudio } from "../motion/linkedAudio.js";
 import {
   magneticMoveAndJoin,
   packClipsSeamlessly,
@@ -44,6 +54,32 @@ export const DirectorAgentRoleSchema = z.enum([
 ]);
 export type DirectorAgentRole = z.infer<typeof DirectorAgentRoleSchema>;
 
+const WordAnchorEditSchema = WordAnchorSchema.omit({ status: true });
+const PauseCutSchema = z.object({
+  clipId: z.string().min(1),
+  start: z.number().finite().nonnegative(),
+  end: z.number().finite().positive(),
+  retake: z.object({
+    cueId: z.string().min(1).optional(),
+    text: z.string().min(1).max(200),
+    keepCueId: z.string().min(1).optional(),
+    keepText: z.string().min(1).max(200),
+    keepStart: z.number().finite().nonnegative(),
+    keepEnd: z.number().finite().positive(),
+  }).optional(),
+});
+
+export const OpeningMusicPlanSchema = z.object({
+  presetId: z.string().min(1),
+  end: z.number().min(0.8).max(180),
+  sourceDurationSec: z.number().min(2).max(180),
+  volume: z.number().positive().max(1),
+  fadeInSec: z.number().positive().max(0.4),
+  fadeOutSec: z.number().positive().max(0.4),
+}).refine((plan) => plan.sourceDurationSec >= plan.end && plan.fadeInSec + plan.fadeOutSec < plan.end, {
+  message: "片头配乐的素材时长或淡入淡出设置无效",
+});
+
 const subtitlePatchFields = {
   start: z.number().finite().nonnegative().optional(),
   end: z.number().finite().positive().optional(),
@@ -63,6 +99,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
       durationSec: z.number().finite().min(MIN_CLIP_DURATION_SEC).max(60).optional(),
       props: z.record(z.string(), z.unknown()).optional(),
       sfx: SfxAttachmentSchema.optional(),
+      wordAnchor: WordAnchorEditSchema.optional(),
     }),
   }),
   z.object({
@@ -74,6 +111,18 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     end: z.number().finite().positive().optional(),
     props: z.record(z.string(), z.unknown()).optional(),
     sfx: SfxAttachmentSchema.nullable().optional(),
+    wordAnchor: WordAnchorEditSchema.nullable().optional(),
+  }),
+  z.strictObject({
+    op: z.literal("patchOverlay"),
+    id: z.string().min(1),
+    patch: z.strictObject({
+      text: z.string().trim().min(1).max(160).optional(),
+      color: z.string().regex(/^#[a-f\d]{6}$/i).optional(),
+      bgColor: z.string().regex(/^#[a-f\d]{6}(?:[a-f\d]{2})?$/i).optional(),
+      animationSpeed: CanvasOverlaySchema.shape.animationSpeed,
+      animationPhases: CanvasOverlaySchema.shape.animationPhases,
+    }).refine((patch) => Object.keys(patch).length > 0, "图层改动不能为空"),
   }),
   z.object({
     op: z.literal("moveClip"),
@@ -109,11 +158,49 @@ export const MepOpSchema = z.discriminatedUnion("op", [
   z.object({
     op: z.literal("patchSubtitle"),
     id: z.string().min(1),
-    ...subtitlePatchFields,
+    start: z.number().finite().nonnegative().optional(),
+    end: z.number().finite().positive().optional(),
+    text: z.string().min(1).optional(),
+    highlightWords: z.array(z.string()).optional(),
   }),
   z.object({
     op: z.literal("removeSubtitle"),
     id: z.string().min(1),
+  }),
+  z.object({
+    op: z.literal("keepSemanticHighlights"),
+    scope: HighlightSpanSchema,
+    selected: z.array(HighlightSelectionSchema).min(1),
+    provider: z.string().max(200),
+    model: z.string().max(200),
+    coverage: HighlightCoverageSchema.optional(),
+    usage: z.record(z.string(), z.number().int().nonnegative()).optional(),
+    sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    expiresAt: z.number().int().positive(),
+    signature: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.object({
+    op: z.literal("snapBeatCuts"),
+    cuts: z.array(z.object({
+      track: z.enum(["media", "motion"]),
+      leftId: z.string().min(1),
+      rightId: z.string().min(1),
+      fromSec: z.number().finite().nonnegative(),
+      atSec: z.number().finite().positive(),
+      beatSec: z.number().finite().nonnegative(),
+    })).min(1).max(100),
+    grid: BeatGridSchema,
+    sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    expiresAt: z.number().int().positive(),
+    signature: z.string().regex(/^[a-f0-9]{64}$/),
+  }),
+  z.object({
+    op: z.literal("cutMeasuredPauses"),
+    cuts: z.array(PauseCutSchema).min(1).max(100),
+    selected: z.array(z.number().int().min(1).max(100)).min(1).max(100).optional(),
+    sourceHashes: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/)),
+    expiresAt: z.number().int().positive(),
+    signature: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   z.object({
     op: z.literal("roughCut"),
@@ -137,11 +224,17 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     presetId: z.string().min(1),
     volume: z.number().finite().min(0).max(1.5).optional(),
   }),
+  OpeningMusicPlanSchema.safeExtend({ op: z.literal("addOpeningMusic") }),
+  z.object({
+    op: z.literal("setAudioDucking"),
+    enabled: z.boolean(),
+  }),
   z.object({
     op: z.literal("setAudioVolume"),
     id: z.string().min(1),
     volume: z.number().finite().min(0).max(2),
   }),
+  MixGainRangeSchema.safeExtend({ op: z.literal("setMixGain") }),
   z.object({
     op: z.literal("packTracks"),
   }),
@@ -207,10 +300,33 @@ export const MEP_OPERATION_GUIDANCE = [
   "只改一段字幕的后半部分时，先用 patchSubtitle 缩短原字幕并保留其文案，再用 addSubtitle 新增后半段。",
 ].join("\n");
 
+
+export const MeasuredPauseReviewSchema = z.object({
+  target: VersionTargetSchema,
+  batch: MepBatchRequestSchema.nullable(),
+  kept: z.array(PauseCutSchema.extend({ reason: z.string().min(1) })).max(100),
+  retakes: z.boolean().optional(),
+});
+export type MeasuredPauseReview = z.infer<typeof MeasuredPauseReviewSchema>;
+
+export function selectedPauseCuts(op: Extract<MepOperation, { op: "cutMeasuredPauses" }>) {
+  if (!op.selected) return op.cuts;
+  const selected = new Set(op.selected);
+  if (selected.size !== op.selected.length || op.selected.some((entry) => entry > op.cuts.length)) {
+    throw new Error("候选编号无效，请使用当前报告列出的编号。");
+  }
+  return op.cuts.filter((_, index) => selected.has(index + 1));
+}
+
 export interface MepChangeEntry {
   opIndex: number;
   op: MepOperation["op"];
   targetId?: string;
+  atSec?: number;
+  highlights?: HighlightReport & { sourceHashes: Record<string, string> };
+  beatCuts?: Extract<MepOperation, { op: "snapBeatCuts" }>["cuts"];
+  retakes?: Extract<MepOperation, { op: "cutMeasuredPauses" }>["cuts"];
+  createdClipId?: string;
   description: string;
 }
 
@@ -231,6 +347,10 @@ export interface MepPreviewResult {
 
 export interface MepAuditReceipt {
   id: string;
+  projectId?: string;
+  snapshotId?: string;
+  undoTargetTags?: Record<number, string>;
+  undoOf?: { receiptId: string; opIndex: number };
   revision: number;
   baseRevision: number;
   createdAt: string;
@@ -241,6 +361,13 @@ export interface MepAuditReceipt {
   durationAfterSec: number;
   changes: MepChangeEntry[];
   beforeTimeline: MotionTimeline;
+  externalAssistant?: { name: string; timelineTag: string };
+}
+
+export function mepPatchTarget(timeline: MotionTimeline, change: MepChangeEntry) {
+  if (change.op === "patchClip") return timeline.motionTrack.find((clip) => clip.id === change.targetId);
+  if (change.op === "patchSubtitle") return timeline.subtitleTrack.find((cue) => cue.id === change.targetId);
+  if (change.op === "patchOverlay") return timeline.canvasOverlays?.find((overlay) => overlay.id === change.targetId);
 }
 
 function cloneTimeline(tl: MotionTimeline): MotionTimeline {
@@ -297,7 +424,7 @@ export function previewMepBatch(
   };
 
   const assertUnlocked = (
-    track: "motion" | "media" | "subtitle" | "audio",
+    track: "motion" | "media" | "subtitle" | "audio" | "overlay",
     actionLabel: string,
   ) => {
     if (locks[track]) {
@@ -306,6 +433,7 @@ export function previewMepBatch(
         media: "视频素材轨道",
         subtitle: "字幕轨道",
         audio: "音频轨道",
+        overlay: "画布图层轨道",
       };
       throw new Error(
         `轨道锁定冲突：${names[track]}已锁定，无法执行「${actionLabel}」。请先解锁后再应用。`,
@@ -342,6 +470,7 @@ export function previewMepBatch(
             end,
             component: op.clip.component,
             ...(op.clip.sfx ? { sfx: op.clip.sfx } : {}),
+            ...(op.clip.wordAnchor ? { wordAnchor: op.clip.wordAnchor } : {}),
             props: mergedProps,
           };
           const checked = MotionClipSchema.safeParse(candidate);
@@ -360,6 +489,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: checked.data.id,
+            atSec: start,
             description: `新增 ${checked.data.component} 镜头「${checked.data.label || checked.data.id}」(${start}s–${end}s)`,
           });
           break;
@@ -385,6 +515,7 @@ export function previewMepBatch(
               : op.sfx !== undefined
                 ? { sfx: op.sfx }
                 : {}),
+            ...(op.wordAnchor !== undefined ? { wordAnchor: op.wordAnchor ?? undefined } : {}),
             props: op.props ? { ...baseProps, ...op.props } : baseProps,
           };
           const checked = MotionClipSchema.safeParse(candidate);
@@ -397,12 +528,32 @@ export function previewMepBatch(
           }
           draft.motionTrack[idx] = checked.data;
           draft.durationSec = computeTimelineDurationSec(draft, draft.durationSec);
+          const styleChange = describeMotionAppearanceChange(prev, checked.data);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
-            description: `更新镜头「${checked.data.label || op.id}」(${checked.data.component})`,
+            atSec: checked.data.start,
+            description: `更新镜头「${checked.data.label || op.id}」${styleChange ? ` · ${styleChange}` : `(${checked.data.component})`}`,
           });
+          break;
+        }
+        case "patchOverlay": {
+          assertUnlocked("overlay", "修改画布图层");
+          const overlays = draft.canvasOverlays ?? [];
+          const index = overlays.findIndex(({ id }) => id === op.id);
+          const previous = overlays[index];
+          if (!previous || previous.type === "customCode") throw new Error("请选择文字、贴纸或图片图层。");
+          const overlay = { ...previous, ...op.patch };
+          if (JSON.stringify(overlay) === JSON.stringify(previous)) throw new Error("画布图层没有变化。");
+          overlays[index] = overlay;
+          const fields = [
+            overlay.text !== previous.text && "文字",
+            (overlay.color !== previous.color || overlay.bgColor !== previous.bgColor) && "配色",
+            (overlay.animationSpeed !== previous.animationSpeed || overlay.animationPhases !== previous.animationPhases) && "动画",
+          ].filter(Boolean).join("、");
+          changes.push({ opIndex, op: op.op, targetId: op.id, atSec: overlay.start,
+            description: `更新「${overlay.label || previous.text || "画布图层"}」的${fields}` });
           break;
         }
         case "moveClip": {
@@ -428,6 +579,7 @@ export function previewMepBatch(
         }
         case "trimClip": {
           assertUnlocked(op.track, `裁剪片段 ${op.id}`);
+          const before = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           if (op.track === "media") {
             const res = trimMediaClip(draft, op.id, op.start, op.end, op.magnetic);
             if (!res) throw new Error(`裁剪视频片段失败: ${op.id}`);
@@ -437,39 +589,48 @@ export function previewMepBatch(
             if (!res) throw new Error(`裁剪动效镜头失败: ${op.id}`);
             draft = res;
           }
+          const trimmed = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: before?.start === op.start && before.end !== op.end ? trimmed?.end : trimmed?.start,
             description: `裁剪 ${op.id} 至 ${op.start.toFixed(2)}s–${op.end.toFixed(2)}s`,
           });
           break;
         }
         case "splitClip": {
           assertUnlocked(op.track, `分割片段 ${op.id}`);
+          let createdClipId: string | undefined;
           if (op.track === "media") {
             const target = draft.mediaTrack.find((m) => m.id === op.id);
             if (!target) throw new Error(`未找到视频片段: ${op.id}`);
             const res = splitMediaClip(draft, target, op.atSec);
             if (!res) throw new Error(`无法在 ${op.atSec}s 分割视频片段 ${op.id}`);
+            const leftIndex = res.mediaTrack.findIndex((clip) => clip.id === op.id);
+            createdClipId = res.mediaTrack[leftIndex + 1]?.id;
             draft = res;
           } else {
             const target = draft.motionTrack.find((c) => c.id === op.id);
             if (!target) throw new Error(`未找到动效镜头: ${op.id}`);
             const res = splitMotionClip(draft, target, op.atSec);
             if (!res) throw new Error(`无法在 ${op.atSec}s 分割镜头 ${op.id}`);
+            createdClipId = res.rightId;
             draft = res.timeline;
           }
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
+            createdClipId,
+            atSec: op.atSec,
             description: `在 ${op.atSec.toFixed(2)}s 处分割 ${op.id}`,
           });
           break;
         }
         case "removeClip": {
           assertUnlocked(op.track, `删除片段 ${op.id}`);
+          const removed = (op.track === "media" ? draft.mediaTrack : draft.motionTrack).find((clip) => clip.id === op.id);
           if (op.track === "media") {
             if (!draft.mediaTrack.some((m) => m.id === op.id)) {
               throw new Error(`未找到视频片段: ${op.id}`);
@@ -485,6 +646,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: removed?.start,
             description: `删除${op.track === "media" ? "视频" : "动效"}片段 ${op.id}${op.magnetic ? "（磁力补位）" : ""}`,
           });
           break;
@@ -499,6 +661,7 @@ export function previewMepBatch(
             opIndex,
             op: op.op,
             targetId: op.cue.id,
+            atSec: op.cue.start,
             description: `添加字幕「${op.cue.text.slice(0, 18)}」(${op.cue.start}s–${op.cue.end}s)`,
           });
           break;
@@ -507,32 +670,139 @@ export function previewMepBatch(
           assertUnlocked("subtitle", `修改字幕 ${op.id}`);
           const idx = draft.subtitleTrack.findIndex((s) => s.id === op.id);
           if (idx < 0) throw new Error(`未找到字幕: ${op.id}`);
-          draft.subtitleTrack[idx] = {
-            ...draft.subtitleTrack[idx],
-            ...(op.start !== undefined ? { start: op.start } : {}),
-            ...(op.end !== undefined ? { end: op.end } : {}),
+          const cue = draft.subtitleTrack[idx];
+          const start = op.start ?? cue.start;
+          const end = op.end ?? cue.end;
+          const delta = start - cue.start;
+          const words = cue.words && Math.abs(end - cue.end - delta) < .000001 && delta !== 0
+            ? cue.words.map((word) => ({ ...word, start: word.start + delta, end: word.end + delta }))
+            : cue.words;
+          const nextCue = {
+            ...cue,
+            start,
+            end,
+            words,
             ...(op.text !== undefined ? { text: op.text } : {}),
             ...(op.highlightWords !== undefined
               ? { highlightWords: op.highlightWords }
               : {}),
           };
+          if (nextCue.text !== cue.text) {
+            if (!captionWordSpans(nextCue).length) nextCue.words = undefined;
+          }
+          draft.subtitleTrack[idx] = nextCue.text !== cue.text ? markCaptionTranslationsStale(nextCue) : nextCue;
           draft.durationSec = computeTimelineDurationSec(draft, draft.durationSec);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
-            description: `修改字幕 ${op.id}`,
+            atSec: start,
+            description: op.text === undefined ? `修改字幕「${cue.text.slice(0, 28)}」`
+              : `字幕「${cue.text.slice(0, 28)}」→「${op.text.slice(0, 28)}」`,
           });
           break;
         }
         case "removeSubtitle": {
           assertUnlocked("subtitle", `删除字幕 ${op.id}`);
+          const removed = draft.subtitleTrack.find((cue) => cue.id === op.id);
           draft.subtitleTrack = draft.subtitleTrack.filter((s) => s.id !== op.id);
           changes.push({
             opIndex,
             op: op.op,
             targetId: op.id,
+            atSec: removed?.start,
             description: `删除字幕 ${op.id}`,
+          });
+          break;
+        }
+        case "keepSemanticHighlights": {
+          assertUnlocked("media", "保留高光片段");
+          if (op.selected.some((segment) =>
+            op.coverage ? !segment.frames : !!segment.frames || segment.cues.length === 0)) {
+            throw new Error("高光缺少完整的采样或字幕依据。");
+          }
+          const result = computeHighlightCut(draft, op.scope, op.selected);
+          const next = result.nextTimeline;
+          if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            assertUnlocked("motion", "高光波纹剪辑");
+          }
+          if (draft.lockedTracks?.overlay &&
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            throw new Error("画布图层轨已锁定，无法执行波纹剪辑。");
+          }
+          if (JSON.stringify(draft.subtitleTrack) !== JSON.stringify(next.subtitleTrack)) {
+            assertUnlocked("subtitle", "高光波纹剪辑");
+          }
+          assertAudioEditAllowed(draft, next.audioTracks);
+          draft = next;
+          changes.push({
+            opIndex, op: op.op, atSec: op.scope.start,
+            description: `保留 ${op.selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段`,
+            highlights: {
+              selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes,
+              coverage: op.coverage, usage: op.usage,
+            },
+          });
+          break;
+        }
+        case "snapBeatCuts": {
+          const music = draft.audioTracks.find((clip) =>
+            clip.id === op.grid.audioId && clip.src === op.grid.src && clip.role === "bgm" && !clip.muted);
+          if (!music) throw new Error("当前配乐与节拍检测结果不匹配。");
+          const mediaById = new Map(draft.mediaTrack.map((clip) => [clip.id, clip]));
+          const motionById = new Map(draft.motionTrack.map((clip) => [clip.id, clip]));
+          for (const cut of op.cuts) {
+            assertUnlocked(cut.track, "音乐节拍卡点");
+            const clips = cut.track === "media" ? mediaById : motionById;
+            const left = clips.get(cut.leftId);
+            const right = clips.get(cut.rightId);
+            if (!left || !right || left === right ||
+                Math.abs(left.end - cut.fromSec) > .001 || Math.abs(right.start - cut.fromSec) > .001 ||
+                cut.atSec <= left.start || cut.atSec >= right.end ||
+                Math.abs(cut.atSec * draft.fps - Math.round(cut.atSec * draft.fps)) > .000001) {
+              throw new Error("音乐切点已变化或不在工程帧边界。");
+            }
+            if ("type" in right && right.type === "video") {
+              right.sourceStart = Math.max(0, (right.sourceStart ?? 0) + cut.atSec - right.start);
+            }
+            left.end = cut.atSec;
+            right.start = cut.atSec;
+          }
+          // Track objects in the draft are detached by previewMepBatch.
+          draft.audioTracks = retimeUnlockedLinkedAudio(timeline, draft.mediaTrack);
+          draft.beatGrid = op.grid;
+          changes.push({
+            opIndex, op: op.op, atSec: op.cuts[0].atSec, beatCuts: op.cuts,
+            description: `将 ${op.cuts.length} 处切点对齐到配乐节拍`,
+          });
+          break;
+        }
+        case "cutMeasuredPauses": {
+          assertUnlocked("media", "去停顿与波纹衔接");
+          const cuts = selectedPauseCuts(op);
+          const result = computeMeasuredPauseCut(draft, cuts);
+          const next = result.nextTimeline;
+          if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            assertUnlocked("motion", "去停顿与波纹衔接");
+          }
+          if (draft.lockedTracks?.overlay &&
+              JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
+            throw new Error("画布图层轨已锁定，无法执行波纹剪辑。");
+          }
+          if (JSON.stringify(draft.subtitleTrack) !== JSON.stringify(next.subtitleTrack)) {
+            assertUnlocked("subtitle", "去停顿与波纹衔接");
+          }
+          assertAudioEditAllowed(draft, next.audioTracks);
+          draft = next;
+          const retakes = cuts.filter((cut) => cut.retake);
+          changes.push({
+            opIndex,
+            op: op.op,
+            atSec: cuts[0].start,
+            ...(retakes.length ? { retakes } : {}),
+            description: `移除 ${cuts.length} 处${retakes.length ? "口播候选" : "实测停顿"}，缩短 ${result.savedSec.toFixed(2)} 秒`,
           });
           break;
         }
@@ -545,6 +815,7 @@ export function previewMepBatch(
             pauseThresholdSec: op.pauseThresholdSec,
             maxPauseSec: op.maxPauseSec,
           });
+          assertAudioEditAllowed(draft, rc.nextTimeline.audioTracks);
           draft = rc.nextTimeline;
           changes.push({
             opIndex,
@@ -593,6 +864,29 @@ export function previewMepBatch(
           });
           break;
         }
+        case "addOpeningMusic": {
+          assertUnlocked("audio", "添加片头配乐");
+          const preset = BGM_LIBRARY.find((item) => item.id === op.presetId);
+          if (!preset || op.end >= draft.durationSec) throw new Error("片头配乐超出工程时长或预设不可用");
+          const id = `bgm_opening_${currentRevision + 1}_${opIndex}`;
+          if (draft.audioTracks.some((item) => item.id === id)) throw new Error("片头配乐已存在");
+          draft.audioTracks.push({
+            id, src: `/__motion/bgm/${encodeURIComponent(preset.id)}?duration=${op.sourceDurationSec}`,
+            label: `片头配乐 · ${preset.name}`, role: "bgm", start: 0, end: op.end,
+            volume: op.volume, fadeInSec: op.fadeInSec, fadeOutSec: op.fadeOutSec, lufsTarget: -16,
+          });
+          changes.push({
+            opIndex, op: op.op, targetId: id, atSec: 0,
+            description: `0–${op.end} 秒已加入「${preset.name}」片头配乐`,
+          });
+          break;
+        }
+        case "setAudioDucking": {
+          assertUnlocked("audio", "调整人声避让");
+          draft.audioDucking = op.enabled;
+          changes.push({ opIndex, op: op.op, description: op.enabled ? "开启人声避让" : "关闭人声避让" });
+          break;
+        }
         case "setAudioVolume": {
           assertUnlocked("audio", `调整音轨音量 ${op.id}`);
           const idx = draft.audioTracks.findIndex((a) => a.id === op.id);
@@ -606,6 +900,22 @@ export function previewMepBatch(
             op: op.op,
             targetId: op.id,
             description: `调整音轨 ${op.id} 音量为 ${Math.round(op.volume * 100)}%`,
+          });
+          break;
+        }
+        case "setMixGain": {
+          assertUnlocked("audio", "调整区间混音");
+          if (op.decibels < 0 && op.end > draft.durationSec) throw new Error("音量区间超出成片时长");
+          const targetId = mixGainRangeKey(op);
+          const ranges = (draft.mixGainRanges ?? []).filter((span) => mixGainRangeKey(span) !== targetId);
+          if (op.decibels < 0) ranges.push({ start: op.start, end: op.end, decibels: op.decibels });
+          if (ranges.length === (draft.mixGainRanges ?? []).length && op.decibels === 0) {
+            throw new Error("该时间范围没有已保存的混音调整");
+          }
+          draft.mixGainRanges = ranges.length ? MixGainRangesSchema.parse(ranges.sort((a, b) => a.start - b.start)) : undefined;
+          changes.push({
+            opIndex, op: op.op, targetId, atSec: op.start,
+            description: `${op.start}–${op.end} 秒成片音量${op.decibels === 0 ? "恢复" : `降低 ${-op.decibels} dB`}`,
           });
           break;
         }
@@ -738,10 +1048,12 @@ export function applyMepBatch(
 export function buildMepContextForExternalAi(
   timeline: MotionTimeline,
   revision: number,
+  target?: { projectId: string; timelineTag: string },
 ) {
   const safeContext = {
     protocolVersion: "mep/1.0",
     revision,
+    ...target,
     project: {
       title: timeline.title,
       width: timeline.width,
@@ -750,6 +1062,7 @@ export function buildMepContextForExternalAi(
       durationSec: timeline.durationSec,
       theme: timeline.theme,
     },
+    lockedTracks: timeline.lockedTracks,
     motionTrack: timeline.motionTrack.map((c) => ({
       id: c.id,
       label: c.label,
@@ -757,7 +1070,10 @@ export function buildMepContextForExternalAi(
       start: c.start,
       end: c.end,
       sfx: c.sfx?.name || null,
-      props: c.props,
+      wordAnchor: c.wordAnchor || null,
+      props: c.component === "PipOverlay"
+        ? Object.fromEntries(Object.entries(c.props).filter(([key]) => key !== "mediaSrc"))
+        : c.props,
     })),
     mediaTrack: timeline.mediaTrack.map((m) => ({
       id: m.id,
@@ -785,10 +1101,10 @@ export function buildMepContextForExternalAi(
   };
 
   const prompt = [
-    "你是 ClipForge / MEP (Motion Edit Protocol v1.0) 代码式视频剪辑专家。",
+    "你是 ClipForge 的剪辑助手。使用 MEP v1.0 处理时间线，仅使用用户的工程素材与文案。",
     "请仅返回合法 JSON 对象（不要额外解释），严格遵循如下 MEP 批次格式：",
-    `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明","ops":[...]}`,
-    MEP_OPERATION_GUIDANCE,
+    `{"protocolVersion":"mep/1.0","baseRevision":${revision},"agentRole":"external","reason":"本次修改说明",${target ? `"projectId":${JSON.stringify(target.projectId)},"timelineTag":${JSON.stringify(target.timelineTag)},` : ""}"ops":[...]}`,
+    "可用 ops：addClip, patchClip, moveClip, trimClip, splitClip, removeClip, addSubtitle, patchSubtitle, removeSubtitle, roughCut, setTheme, setCanvas, setBgm, setAudioVolume, packTracks, autoAlign。",
     "规则：仅修改目标片段，严禁破坏前后轨道对齐；如需重新衔接请附加 {\"op\":\"packTracks\"}。",
     "",
     "当前工程安全上下文：",
@@ -808,6 +1124,9 @@ export interface SingleUndoResult {
 
 const GLOBAL_STRUCTURAL_OPS = new Set<MepOperation["op"]>([
   "roughCut",
+  "cutMeasuredPauses",
+  "snapBeatCuts",
+  "keepSemanticHighlights",
   "packTracks",
   "autoAlign",
 ]);
@@ -852,7 +1171,7 @@ export function undoSingleMepOp(
           error: `依赖冲突：后续回执 r${newer.revision} 执行了全轨重排（${nc.description}），请先撤回 r${newer.revision} 后再单步撤回。`,
         };
       }
-      if (change.targetId && nc.targetId && nc.targetId === change.targetId) {
+      if (nc.targetId && (nc.targetId === change.targetId || nc.targetId === change.createdClipId)) {
         return {
           ok: false,
           dependencyConflict: true,
@@ -862,7 +1181,9 @@ export function undoSingleMepOp(
       if (
         (change.op === "setTheme" && nc.op === "setTheme") ||
         (change.op === "setCanvas" && nc.op === "setCanvas") ||
-        (change.op === "setBgm" && nc.op === "setBgm")
+        (change.op === "setBgm" && (nc.op === "setBgm" || nc.op === "addOpeningMusic")) ||
+        (change.op === "addOpeningMusic" && nc.op === "setBgm") ||
+        (change.op === "setAudioDucking" && nc.op === "setAudioDucking")
       ) {
         return {
           ok: false,
@@ -873,29 +1194,25 @@ export function undoSingleMepOp(
     }
   }
 
-  // Check track locks before reversing
-  const locks = timeline.lockedTracks;
-  if (
-    ["addClip", "patchClip", "moveClip", "trimClip", "splitClip", "removeClip"].includes(
-      change.op,
-    ) &&
-    locks?.motion
-  ) {
-    return { ok: false, error: "动效轨道已锁定，请先解锁后再单步撤回" };
-  }
-  if (
-    ["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) &&
-    locks?.subtitle
-  ) {
-    return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
-  }
-  if (["setBgm", "setAudioVolume"].includes(change.op) && locks?.audio) {
-    return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
-  }
-
   const before = targetReceipt.beforeTimeline;
   const draft = cloneTimeline(timeline);
   const tid = change.targetId;
+  const origMedia = before.mediaTrack.find((clip) => clip.id === tid);
+  const locks = timeline.lockedTracks;
+  if (["addClip", "patchClip", "moveClip", "trimClip", "splitClip", "removeClip"].includes(change.op)) {
+    if (origMedia ? locks?.media : locks?.motion) {
+      return { ok: false, error: "目标轨道已锁定，请先解锁后再单步撤回。" };
+    }
+  }
+  if (["addSubtitle", "patchSubtitle", "removeSubtitle"].includes(change.op) && locks?.subtitle) {
+    return { ok: false, error: "字幕轨道已锁定，请先解锁后再单步撤回" };
+  }
+  if (change.op === "patchOverlay" && locks?.overlay) {
+    return { ok: false, error: "画布图层轨已锁定，请先解锁后再撤回。" };
+  }
+  if (["setBgm", "addOpeningMusic", "setAudioVolume", "setAudioDucking", "setMixGain"].includes(change.op) && locks?.audio) {
+    return { ok: false, error: "音频轨道已锁定，请先解锁后再单步撤回" };
+  }
 
   switch (change.op) {
     case "addClip":
@@ -907,7 +1224,6 @@ export function undoSingleMepOp(
     case "trimClip": {
       if (!tid) return { ok: false, error: "缺少目标片段 ID" };
       const origMotion = before.motionTrack.find((c) => c.id === tid);
-      const origMedia = before.mediaTrack.find((m) => m.id === tid);
       if (origMotion) {
         draft.motionTrack = draft.motionTrack.map((c) =>
           c.id === tid ? cloneTimeline({ ...draft, motionTrack: [origMotion] }).motionTrack[0] : c,
@@ -924,7 +1240,6 @@ export function undoSingleMepOp(
     case "removeClip": {
       if (!tid) return { ok: false, error: "缺少目标片段 ID" };
       const origMotion = before.motionTrack.find((c) => c.id === tid);
-      const origMedia = before.mediaTrack.find((m) => m.id === tid);
       if (origMotion && !draft.motionTrack.some((c) => c.id === tid)) {
         draft.motionTrack = [...draft.motionTrack, origMotion].sort(
           (a, b) => a.start - b.start,
@@ -942,16 +1257,15 @@ export function undoSingleMepOp(
       if (origMotion) {
         draft.motionTrack = [
           ...draft.motionTrack.filter(
-            (c) => c.id !== tid && !c.id.startsWith(`${tid}_r`),
+            (c) => c.id !== tid && (change.createdClipId ? c.id !== change.createdClipId : !c.id.startsWith(`${tid}_r`)),
           ),
           origMotion,
         ].sort((a, b) => a.start - b.start);
       }
-      const origMedia = before.mediaTrack.find((m) => m.id === tid);
       if (origMedia) {
         draft.mediaTrack = [
           ...draft.mediaTrack.filter(
-            (m) => m.id !== tid && !m.id.startsWith(`${tid}_r`),
+            (m) => m.id !== tid && (change.createdClipId ? m.id !== change.createdClipId : !m.id.startsWith(`${tid}_r`)),
           ),
           origMedia,
         ].sort((a, b) => a.start - b.start);
@@ -969,6 +1283,14 @@ export function undoSingleMepOp(
       draft.subtitleTrack = draft.subtitleTrack.map((s) =>
         s.id === tid ? { ...origSub } : s,
       );
+      break;
+    }
+    case "patchOverlay": {
+      const original = before.canvasOverlays?.find(({ id }) => id === tid);
+      if (!original || !draft.canvasOverlays?.some(({ id }) => id === tid)) {
+        return { ok: false, error: "无法找到待恢复的画布图层。" };
+      }
+      draft.canvasOverlays = draft.canvasOverlays.map((item) => item.id === tid ? original : item);
       break;
     }
     case "removeSubtitle": {
@@ -995,6 +1317,24 @@ export function undoSingleMepOp(
         ...before.audioTracks.filter((a) => a.role === "bgm"),
       ];
       break;
+    case "addOpeningMusic": {
+      if (!tid || !draft.audioTracks.some((item) => item.id === tid)) {
+        return { ok: false, error: "该片头配乐已移除" };
+      }
+      draft.audioTracks = draft.audioTracks.filter((item) => item.id !== tid);
+      break;
+    }
+    case "setAudioDucking":
+      draft.audioDucking = before.audioDucking;
+      break;
+    case "setMixGain": {
+      if (!tid) return { ok: false, error: "缺少成片音量区间" };
+      const restored = before.mixGainRanges?.find((span) => mixGainRangeKey(span) === tid);
+      const ranges = (draft.mixGainRanges ?? []).filter((span) => mixGainRangeKey(span) !== tid);
+      if (restored) ranges.push(restored);
+      draft.mixGainRanges = ranges.length ? ranges.sort((a, b) => a.start - b.start) : undefined;
+      break;
+    }
     case "setAudioVolume": {
       if (!tid) return { ok: false, error: "缺少目标音轨 ID" };
       const origAudio = before.audioTracks.find((a) => a.id === tid);
@@ -1003,6 +1343,34 @@ export function undoSingleMepOp(
         a.id === tid ? { ...a, volume: origAudio.volume } : a,
       );
       break;
+    }
+  }
+
+  if (origMedia && ["moveClip", "trimClip", "removeClip", "splitClip"].includes(change.op)) {
+    const beforeMedia = new Map(before.mediaTrack.map((clip) => [clip.id, clip]));
+    const originalAudio = before.audioTracks.find((track) => originalAudioMediaId(track, beforeMedia) === tid);
+    const currentMedia = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+    const remainingIds = new Set(draft.mediaTrack.map((clip) => clip.id));
+    const parentAudio = timeline.audioTracks.find((track) => originalAudioMediaId(track, currentMedia) === tid);
+    const descendants = timeline.audioTracks.filter((track) => {
+      const mediaId = originalAudioMediaId(track, currentMedia);
+      return mediaId !== undefined && !remainingIds.has(mediaId);
+    });
+    if (change.op === "splitClip" && originalAudio && (!parentAudio || descendants.length !== 1 ||
+        descendants.some((track) => track.volume !== parentAudio.volume || Boolean(track.muted) !== Boolean(parentAudio.muted) || track.lufsTarget !== parentAudio.lufsTarget))) {
+      return { ok: false, dependencyConflict: true, error: "两段原声的设置已不同，无法合并为一段。" };
+    }
+    draft.audioTracks = retimeLinkedAudio(timeline, draft.mediaTrack);
+    if (originalAudio && change.op === "removeClip" && !parentAudio) draft.audioTracks.push(originalAudio);
+    if (originalAudio && change.op === "splitClip" && parentAudio) {
+      draft.audioTracks = draft.audioTracks.map((track) => track.id === parentAudio.id
+        ? { ...track, fadeInSec: parentAudio.fadeInSec, fadeOutSec: descendants[0].fadeOutSec }
+        : track);
+    }
+    try {
+      assertAudioEditAllowed(timeline, draft.audioTracks);
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : "音频轨道已锁定。" };
     }
   }
 
@@ -1029,6 +1397,7 @@ export function undoSingleMepOp(
   const nextRevision = currentRevision + 1;
   const receipt: MepAuditReceipt = {
     id: `rcpt_r${nextRevision}_${Date.now().toString(36)}`,
+    undoOf: { receiptId, opIndex },
     revision: nextRevision,
     baseRevision: currentRevision,
     createdAt: new Date().toISOString(),

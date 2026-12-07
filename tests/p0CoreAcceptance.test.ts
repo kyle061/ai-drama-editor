@@ -88,8 +88,8 @@ describe("P0 核心出片闭环（12 条验收标准：FR-01~05, FR-07~09, FR-28
       path.resolve("src/motion/MotionInspector.tsx"),
       "utf8",
     );
-    expect(studioSource).toContain("已自动保存");
-    expect(studioSource).toContain("版本记录");
+    expect(studioSource).toContain("已保存");
+    expect(studioSource).toContain("保存版本");
     expect(studioSource + inspectorSource).toContain("属性");
     expect(studioSource + inspectorSource).toContain("AI 助手");
     expect(studioSource).toContain("导出");
@@ -148,7 +148,7 @@ describe("P0 核心出片闭环（12 条验收标准：FR-01~05, FR-07~09, FR-28
       path.resolve("src/motion/MotionStudio.tsx"),
       "utf8",
     );
-    expect(studioSource).toContain("已自动保存");
+    expect(studioSource).toContain("已保存");
     expect(studioSource).toContain("requestFullscreen");
   });
 

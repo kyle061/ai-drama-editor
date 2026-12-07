@@ -179,20 +179,10 @@ func (s *Renderer) PrepareRoughCut(ctx context.Context, p Project, options Rough
 			if err != nil {
 				return RoughCutResult{}, err
 			}
-			digest, err := roughCutHash(ctx, file, asset)
+			var digest string
+			measured, digest, err = measureRoughCutPauses(ctx, file, asset, options, false)
 			if err != nil {
 				return RoughCutResult{}, err
-			}
-			measured, err = detectAudioPauses(ctx, file, asset.DurationMS, options)
-			if err != nil {
-				return RoughCutResult{}, err
-			}
-			after, err := roughCutHash(ctx, file, asset)
-			if err != nil {
-				return RoughCutResult{}, err
-			}
-			if digest != after {
-				return RoughCutResult{}, errors.New("检测期间素材发生变化，请重新导入后再试")
 			}
 			pauses[asset.ID] = measured
 			digests[asset.ID] = digest
@@ -432,11 +422,53 @@ func validRoughCutSourceHash(asset Asset, expected string) bool {
 	return len(expected) == 64 && err == nil && asset.Status == "ready" && asset.Kind == "video" && asset.HasAudio && (asset.ContentSHA256 == "" || asset.ContentSHA256 == expected)
 }
 
-func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions) ([]sourceInterval, error) {
+// PauseSpan is a measured interval in source time, expressed in milliseconds.
+type PauseSpan struct {
+	StartMS float64
+	EndMS   float64
+}
+
+// MeasureVideoPauses shares the original-audio detector with the editor rough cut.
+// Callers resolve and validate the video against their own asset registry first.
+func MeasureVideoPauses(ctx context.Context, file string, durationMS float64, expectedHash string, options RoughCutOptions, includeTrailing bool) ([]PauseSpan, error) {
+	spans, _, err := measureRoughCutPauses(ctx, file, Asset{DurationMS: durationMS, ContentSHA256: expectedHash}, options, includeTrailing)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]PauseSpan, 0, len(spans))
+	for _, span := range spans {
+		result = append(result, PauseSpan{StartMS: span.start, EndMS: span.end})
+	}
+	return result, nil
+}
+
+func VerifyVideoPauseSource(ctx context.Context, file string, expectedHash string) error {
+	_, err := roughCutHash(ctx, file, Asset{ContentSHA256: expectedHash})
+	return err
+}
+
+func measureRoughCutPauses(ctx context.Context, file string, asset Asset, options RoughCutOptions, includeTrailing bool) ([]sourceInterval, string, error) {
+	before, err := roughCutHash(ctx, file, asset)
+	if err != nil {
+		return nil, "", err
+	}
+	spans, err := detectAudioPauses(ctx, file, asset.DurationMS, options, includeTrailing)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := VerifyVideoPauseSource(ctx, file, before); err != nil {
+		return nil, "", err
+	}
+	return spans, before, nil
+}
+
+func detectAudioPauses(ctx context.Context, file string, durationMS float64, options RoughCutOptions, includeTrailing bool) ([]sourceInterval, error) {
 	filter := fmt.Sprintf("silencedetect=noise=%ddB:d=%s,ametadata=mode=print:file=-", options.ThresholdDB, f(float64(options.MinSilenceMS)/1000))
-	// Use the same first audio stream as the renderer. Output metadata is sparse
-	// and separate from all codec diagnostics. No network/playlist inputs.
 	cmd := exec.CommandContext(ctx, binary("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-protocol_whitelist", "file", "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi", "-t", f((durationMS+1000)/1000), "-i", file, "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", filter, "-f", "null", "-")
+	return scanQuietIntervals(ctx, cmd, durationMS, includeTrailing)
+}
+
+func scanQuietIntervals(ctx context.Context, cmd *exec.Cmd, durationMS float64, includeTrailing bool) ([]sourceInterval, error) {
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, errors.New("无法读取静音检测结果")
@@ -444,7 +476,7 @@ func detectAudioPauses(ctx context.Context, file string, durationMS float64, opt
 	if err := cmd.Start(); err != nil {
 		return nil, errors.New("无法启动本地静音检测")
 	}
-	spans, scanErr := parseAudioPauses(pipe, durationMS)
+	spans, scanErr := parseQuietIntervals(pipe, durationMS, includeTrailing)
 	if scanErr != nil {
 		_ = cmd.Process.Kill()
 	}
@@ -462,6 +494,10 @@ func detectAudioPauses(ctx context.Context, file string, durationMS float64, opt
 }
 
 func parseAudioPauses(source io.Reader, durationMS float64) ([]sourceInterval, error) {
+	return parseQuietIntervals(source, durationMS, false)
+}
+
+func parseQuietIntervals(source io.Reader, durationMS float64, includeTrailing bool) ([]sourceInterval, error) {
 	spans := []sourceInterval{}
 	scanner := bufio.NewScanner(source)
 	scanner.Buffer(make([]byte, 1024), 8<<10)
@@ -491,6 +527,8 @@ func parseAudioPauses(source io.Reader, durationMS float64) ([]sourceInterval, e
 	if err := scanner.Err(); err != nil {
 		return nil, errors.New("无法完整读取静音检测结果")
 	}
-	// A pending start at EOF is the trailing quiet region. It is preserved.
+	if includeTrailing && start >= 0 && start < durationMS {
+		spans = append(spans, sourceInterval{start, durationMS})
+	}
 	return spans, nil
 }

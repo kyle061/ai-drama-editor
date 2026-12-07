@@ -47,6 +47,10 @@ func (e *Engine) reviewedReceipt(task Task, nodeID, toolID string) (json.RawMess
 	if task.State != Succeeded {
 		return nil, problem("workflow_state", "请先完成来源任务的人工审核与报告")
 	}
+	return e.validatedReceipt(task, nodeID, toolID)
+}
+
+func (e *Engine) validatedReceipt(task Task, nodeID, toolID string) (json.RawMessage, error) {
 	var raw json.RawMessage
 	for i, node := range task.Workflow.Nodes {
 		if node.ID == nodeID && node.ToolID == toolID && task.Steps[i].State == Succeeded {
@@ -78,12 +82,13 @@ func (e *Engine) reviewedReceipt(task Task, nodeID, toolID string) (json.RawMess
 			continue
 		}
 		for _, record := range task.Approvals {
-			if record.NodeID == node.ID && record.Decision == "approve" && record.OperatorID == task.OperatorID {
+			fromAuto := task.Input.Agent != nil && task.Input.Agent.Mode == "auto" && record.OperatorID == automaticWorkflowOperator
+			if record.NodeID == node.ID && record.Decision == "approve" && (record.OperatorID == task.OperatorID || fromAuto) {
 				return raw, nil
 			}
 		}
 	}
-	return nil, problem("workflow_state", "来源结果没有与原回执匹配的人工审批")
+	return nil, problem("workflow_state", "来源结果缺少与原回执匹配的校验记录")
 }
 
 func transcriptionDefinition() Definition {
@@ -104,8 +109,8 @@ type transcriptReceipt struct {
 }
 
 func transcriptionTool() (Tool, error) {
-	input := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["projectId","assetId","mediaPath","sourceHash","language"],"properties":{"projectId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,100}$"},"assetId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,100}$"},"mediaPath":{"type":"string","minLength":1,"maxLength":10000},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"language":{"type":"string","maxLength":12,"pattern":"^(?:[a-z]{2,3}(?:-[a-z]{2,8})?)?$"},"editor":{"type":"boolean"},"expectedModel":{"type":"string","minLength":1,"maxLength":200}}}`)
-	output := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["result","providerId","model","usage","costUSD"],"properties":{"result":{"type":"object","additionalProperties":false,"required":["assetId","sourceHash","segments","languages","chunks","cachedChunks","model"],"properties":{"assetId":{"type":"string"},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"model":{"type":"string","minLength":1},"chunks":{"type":"integer","minimum":1,"maximum":60},"cachedChunks":{"type":"integer","minimum":0,"maximum":60},"languages":{"type":"array","minItems":1,"maxItems":60,"items":{"type":"string","minLength":2,"maxLength":12}},"segments":{"type":"array","minItems":1,"maxItems":5000,"items":{"type":"object","additionalProperties":false,"required":["startMs","endMs","text","language"],"properties":{"startMs":{"type":"integer","minimum":0,"maximum":18000000},"endMs":{"type":"integer","minimum":1,"maximum":18000000},"text":{"type":"string","minLength":1,"maxLength":2000},"language":{"type":"string","minLength":2,"maxLength":12}}}}}},"providerId":{"type":"string"},"model":{"type":"string","minLength":1},"usage":{"type":"null"},"costUSD":{"type":"null"}}}`)
+	input := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["projectId","assetId","mediaPath","sourceHash","language"],"properties":{"projectId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,100}$"},"assetId":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,100}$"},"mediaPath":{"type":"string","minLength":1,"maxLength":10000},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"language":{"type":"string","maxLength":12,"pattern":"^(?:[a-z]{2,3}(?:-[a-z]{2,8})?)?$"},"editor":{"type":"boolean"},"expectedModel":{"type":"string","minLength":1,"maxLength":200},"wordTimings":{"type":"boolean"}}}`)
+	output := json.RawMessage(`{"type":"object","additionalProperties":false,"required":["result","providerId","model","usage","costUSD"],"properties":{"result":{"type":"object","additionalProperties":false,"required":["assetId","sourceHash","segments","languages","chunks","cachedChunks","model"],"properties":{"assetId":{"type":"string"},"sourceHash":{"type":"string","pattern":"^[a-f0-9]{64}$"},"model":{"type":"string","minLength":1},"chunks":{"type":"integer","minimum":1,"maximum":60},"cachedChunks":{"type":"integer","minimum":0,"maximum":60},"languages":{"type":"array","minItems":1,"maxItems":60,"items":{"type":"string","minLength":2,"maxLength":12}},"segments":{"type":"array","minItems":1,"maxItems":5000,"items":{"type":"object","additionalProperties":false,"required":["startMs","endMs","text","language"],"properties":{"startMs":{"type":"integer","minimum":0,"maximum":18000000},"endMs":{"type":"integer","minimum":1,"maximum":18000000},"text":{"type":"string","minLength":1,"maxLength":2000},"language":{"type":"string","minLength":2,"maxLength":12},"words":{"type":"array","minItems":1,"maxItems":200,"items":{"type":"object","additionalProperties":false,"required":["startMs","endMs","text"],"properties":{"startMs":{"type":"integer","minimum":0,"maximum":18000000},"endMs":{"type":"integer","minimum":1,"maximum":18000000},"text":{"type":"string","minLength":1,"maxLength":100}}}}}}}}},"providerId":{"type":"string"},"model":{"type":"string","minLength":1},"usage":{"type":"null"},"costUSD":{"type":"null"}}}`)
 	in, err := compileSchema("transcribe-input.json", input)
 	if err != nil {
 		return Tool{}, err
@@ -178,7 +183,11 @@ func (e *Engine) CreateTranscription(ctx context.Context, sourceID string, req T
 	}
 	file.Close()
 	v := &VoiceSource{source.ID, source.Revision, req.NodeID, digest(raw), voice.Result.SHA256, req.AssetID, req.Language}
-	session := &AgentSession{Mode: "copilot", Goal: "识别已审核配音的真实时间戳字幕，核对后预览加入字幕轨", Article: "转写已审核配音", ProviderID: req.ProviderID, TargetSeconds: 10, VoiceSource: v}
+	mode := "copilot"
+	if source.Input.Agent != nil && source.Input.Agent.Mode == "auto" {
+		mode = "auto"
+	}
+	session := &AgentSession{Mode: mode, Goal: "识别配音的真实时间戳字幕", Article: "转写配音", ProviderID: req.ProviderID, TargetSeconds: 10, VoiceSource: v}
 	if !validVoiceSource(session) || !identifier.MatchString(req.ProviderID) {
 		return Task{}, problem("workflow_input", "无效的转写来源、语言或服务")
 	}

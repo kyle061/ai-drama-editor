@@ -66,7 +66,7 @@ func mutable(c Clip, override bool) error {
 func shift(p *Project, track string, layer int, at, delta float64, except string) error {
 	for i := range p.Clips {
 		c := &p.Clips[i]
-		if c.ID != except && c.Track == track && c.VideoLayer == layer && c.TimelineInMS >= at-0.5 {
+		if c.ID != except && c.Track == track && c.layer() == layer && c.TimelineInMS >= at-0.5 {
 			if c.Locked && delta != 0 {
 				return errors.New("后续片段已锁定，不能进行波纹编辑")
 			}
@@ -164,13 +164,13 @@ func apply(p *Project, cmd Command) error {
 		if c.TimelineInMS < 0 {
 			c.TimelineInMS = 0
 			for _, other := range p.Clips {
-				if other.Track == c.Track && other.VideoLayer == c.VideoLayer {
+				if other.Track == c.Track && other.layer() == c.layer() {
 					c.TimelineInMS = math.Max(c.TimelineInMS, other.TimelineInMS+other.Duration())
 				}
 			}
 		}
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err := shift(p, c.Track, c.VideoLayer, c.TimelineInMS, c.Duration(), ""); err != nil {
+			if err := shift(p, c.Track, c.layer(), c.TimelineInMS, c.Duration(), ""); err != nil {
 				return err
 			}
 		}
@@ -351,7 +351,7 @@ func apply(p *Project, cmd Command) error {
 		p.Clips[i].SourceInMS = start
 		p.Clips[i].SourceOutMS = end
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
+			if err = shift(p, c.Track, c.layer(), c.TimelineInMS+c.Duration(), end-start-c.Duration(), c.ID); err != nil {
 				return err
 			}
 		}
@@ -368,7 +368,7 @@ func apply(p *Project, cmd Command) error {
 		}
 		p.Cues = kept
 		if cmd.Ripple == nil || *cmd.Ripple {
-			if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), -c.Duration(), c.ID); err != nil {
+			if err = shift(p, c.Track, c.layer(), c.TimelineInMS+c.Duration(), -c.Duration(), c.ID); err != nil {
 				return err
 			}
 		}
@@ -390,16 +390,16 @@ func apply(p *Project, cmd Command) error {
 			return errors.New("缺少移动位置")
 		}
 		p.Clips = append(p.Clips[:i], p.Clips[i+1:]...)
-		if err = shift(p, c.Track, c.VideoLayer, c.TimelineInMS+c.Duration(), -c.Duration(), ""); err != nil {
+		if err = shift(p, c.Track, c.layer(), c.TimelineInMS+c.Duration(), -c.Duration(), ""); err != nil {
 			return err
 		}
 		target := math.Max(0, *cmd.TimelineInMS)
 		for _, other := range p.Clips {
-			if other.Track == c.Track && other.VideoLayer == c.VideoLayer && target > other.TimelineInMS && target < other.TimelineInMS+other.Duration() {
+			if other.Track == c.Track && other.layer() == c.layer() && target > other.TimelineInMS && target < other.TimelineInMS+other.Duration() {
 				return errors.New("请移动到片段边界或空白处")
 			}
 		}
-		if err = shift(p, c.Track, c.VideoLayer, target, c.Duration(), ""); err != nil {
+		if err = shift(p, c.Track, c.layer(), target, c.Duration(), ""); err != nil {
 			return err
 		}
 		c.TimelineInMS = target

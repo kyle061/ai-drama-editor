@@ -8,7 +8,7 @@ import { nid } from "../core/ids.js";
 import { AppError } from "../core/errors.js";
 import { toProtocolEdl, restoreEdlContent } from "../core/protocol.js";
 import type { EdlRenderer } from "./renderEdl.js";
-import type { AssemblyInput } from "../core/workflow.js";
+import type { ArticleExportSource, AssemblyInput } from "../core/workflow.js";
 import type {
   AssistantInput,
   AssistantTranscript,
@@ -24,7 +24,7 @@ import {
   buildGeneratePlan,
   planFromAiOperations,
 } from "../core/planner.js";
-import { ensureTranslations, timelineDurationMs } from "../core/subtitles.js";
+import { ensureTranslations, isVisualCue, timelineDurationMs } from "../core/subtitles.js";
 import type {
   Command,
   Project,
@@ -47,7 +47,9 @@ export const newClip = (p: Project, a: MediaAsset): Clip => ({
   assetId: a.id,
   track: a.kind === "audio" ? "audio" : "video",
   timelineInMs: timelineDurationMs(
-    p.clips.filter((c) => c.track === (a.kind === "audio" ? "audio" : "video")),
+    p.clips.filter((c) =>
+      c.track === (a.kind === "audio" ? "audio" : "video") && !c.audioLayer,
+    ),
   ),
   sourceInMs: 0,
   sourceOutMs: a.durationMs,
@@ -79,6 +81,7 @@ export type ImportExecutor = (
 export class Engine {
   private running = new Map<string, AbortController>();
   private busy = new Set<string>();
+  verifyArticleAssembly?: () => Promise<unknown>;
   constructor(
     public store: Store,
     public ai: ModelGateway,
@@ -107,7 +110,7 @@ export class Engine {
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public productionAssembler?: (
       p: Project,
-      input: AssemblyInput,
+      input: AssemblyInput & { voiceCopyId?: string; verifyOnly?: boolean; automatic?: boolean },
     ) => Promise<{ project: Project; operations: AtomicOperationRecord[] }>,
     public assistant?: AssistantExecutor,
     public batchExecutor?: (
@@ -509,12 +512,39 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
-  async productionAssembly(p: Project, input: AssemblyInput) {
+  async productionAssembly(
+    p: Project,
+    input: AssemblyInput,
+    voiceCopyId?: string,
+    automatic?: boolean,
+  ) {
     this.assertIdle(p);
     if (!this.productionAssembler)
       throw new AppError("backend", "缺少分镜组合执行服务");
-    const mapped = await this.productionAssembler(p, input);
+    const prepare = this.productionAssembler;
+    const request = { ...input, voiceCopyId, automatic };
+    const mapped = await prepare(p, request);
+    const registrations = mapped.operations.filter(
+      ({ operationType }) => operationType === "registerAsset",
+    );
+    const audioFiles = new Set(
+      voiceCopyId ? [voiceCopyId + ".wav", voiceCopyId + ".music.wav"] : [],
+    );
+    const audioAssets: MediaAsset[] = [];
+    for (const { targetId } of registrations) {
+      const asset = mapped.project.assets.find(({ id }) => id === targetId);
+      const file = asset && path.basename(asset.path);
+      if (!asset || asset.kind !== "audio" || !file || !audioFiles.delete(file) ||
+        asset.path !== await fs.realpath(path.join(p.directory, "imports", file))) {
+        throw new AppError("backend", "音频素材登记与已验证的工程副本不一致");
+      }
+      audioAssets.push(asset);
+    }
+    if (audioAssets.length) {
+      this.verifyArticleAssembly = () => prepare(p, { ...request, verifyOnly: true });
+    }
     this.snapshot(p);
+    p.assets.push(...audioAssets);
     p.clips = mapped.project.clips;
     p.cues = mapped.project.cues;
     this.invalidate(p);
@@ -522,7 +552,9 @@ export class Engine {
       id: nid("history"),
       at: new Date().toISOString(),
       label: "组合分镜画面、配音和字幕",
-      impact: "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
+      impact: audioAssets.length
+        ? "一次保存画面、独立音频与时间戳字幕"
+        : "按确认时长重排图片画面；保留配音及已有配音字幕，不重发模型",
       operations: mapped.operations,
     });
     await this.store.save(p);
@@ -760,7 +792,7 @@ export class Engine {
     const job = this.job(p, "translate", "翻译字幕");
     try {
       const sources = p.cues.filter(
-        (c) => c.role === "source" && c.language !== language,
+        (c) => c.role === "source" && !isVisualCue(c) && c.language !== language,
       );
       const translations = new Map<string, string>();
       for (const [i, cue] of sources.entries()) {
@@ -1122,15 +1154,34 @@ export class Engine {
       "等待超时。远程任务保留，继续执行时查询原任务",
     );
   }
-  async export(p: Project, subtitleMode: "sidecar" | "burn-in" = "sidecar") {
+  async export(
+    p: Project,
+    subtitleMode: "sidecar" | "burn-in" = "sidecar",
+    article?: ArticleExportSource,
+  ) {
+    if (article && p.jobs.some((job) =>
+      job.articleExport?.taskId === article.taskId &&
+      job.articleExport.operationId === article.operationId &&
+      (job.state === "running" || job.state === "completed"),
+    )) return p;
     this.assertIdle(p);
     if (!this.renderer) throw new AppError("renderer", "缺少 Go 导出服务");
     const edl = toProtocolEdl(p);
-    edl.render.subtitleMode = subtitleMode;
+    edl.render.subtitleMode = article ? "burn-in" : subtitleMode;
     const control = new AbortController();
     this.running.set(p.id, control);
     const job = this.job(p, "export", "准备导出");
+    job.articleExport = article;
     const snapshot = structuredClone(p);
+    if (article) {
+      try {
+        await this.store.save(p);
+      } catch (error) {
+        this.running.delete(p.id);
+        p.jobs.pop();
+        throw error;
+      }
+    }
     void this.renderer(
       job.id,
       edl,
@@ -1140,15 +1191,19 @@ export class Engine {
         job.progress = n;
         job.phase = phase;
       },
+      article,
     )
-      .then(async (file) => {
+      .then((receipt) => {
         job.state = "completed";
-        job.outputPath = file;
+        job.phase = receipt.phase;
+        job.outputPath = receipt.outputPath;
+        job.quality = receipt.quality;
+        job.qualityError = receipt.qualityError;
         job.progress = 100;
         p.deliverables.push({
           id: nid("out"),
           kind: "mp4",
-          path: file,
+          path: receipt.outputPath,
           createdAt: new Date().toISOString(),
           complete: true,
         });
@@ -1162,8 +1217,14 @@ export class Engine {
         job.error = this.ai.safeError(e);
       })
       .finally(async () => {
-        this.running.delete(p.id);
-        await this.store.save(p);
+        job.updatedAt = new Date().toISOString();
+        try {
+          await this.store.save(p);
+        } catch {
+          // Store.save exposes the actual disk failure on the live project.
+        } finally {
+          this.running.delete(p.id);
+        }
       });
     return p;
   }

@@ -1,6 +1,8 @@
+import { createVideoOriginalAudio } from "../motion/linkedAudio.js";
 import {
   MIN_CLIP_DURATION_SEC,
   defaultPropsFor,
+  type AudioClip,
   type MediaClip,
   type MotionClip,
   type MotionTimeline,
@@ -15,7 +17,7 @@ export interface VideoAnalysisSummary {
   height: number;
   sceneCuts: number[];
   silentRanges: Array<{ start: number; end: number; label: string }>;
-  highlightRanges: Array<{ start: number; end: number; label: string }>;
+  hasAudio: boolean;
 }
 
 export type AiEditStepKind =
@@ -44,8 +46,7 @@ export interface AiEditPlan {
 }
 
 /**
- * Analyze a video's duration/dimensions (plus optional audio RMS silence detections)
- * into structured scene cuts, silent gaps, and highlight beats.
+ * Normalize measured source intervals. File metadata alone never authorizes a cut.
  */
 export function buildVideoAnalysisFromMeta({
   name,
@@ -53,7 +54,9 @@ export function buildVideoAnalysisFromMeta({
   durationSec,
   width = 1080,
   height = 1920,
-  detectedSilences,
+  detectedSilences = [],
+  detectedSceneCuts = [],
+  hasAudio = false,
 }: {
   name: string;
   src: string;
@@ -61,52 +64,20 @@ export function buildVideoAnalysisFromMeta({
   width?: number;
   height?: number;
   detectedSilences?: Array<{ start: number; end: number }>;
+  detectedSceneCuts?: number[];
+  hasAudio?: boolean;
 }): VideoAnalysisSummary {
-  const safeDur = Math.max(2, Number(durationSec.toFixed(2)));
-
-  // Use real detected silences if provided; otherwise infer natural head/mid/tail breath pauses
-  const silentRanges =
-    detectedSilences && detectedSilences.length > 0
-      ? detectedSilences.map((r, i) => ({
-          start: Number(r.start.toFixed(2)),
-          end: Number(r.end.toFixed(2)),
-          label: `静音停顿 #${i + 1}`,
-        }))
-      : safeDur >= 8
-        ? [
-            { start: 0, end: 0.6, label: "片头空白" },
-            {
-              start: Number((safeDur * 0.45).toFixed(2)),
-              end: Number((safeDur * 0.45 + 0.7).toFixed(2)),
-              label: "口播长停顿",
-            },
-            {
-              start: Number(Math.max(safeDur - 0.5, safeDur * 0.92).toFixed(2)),
-              end: safeDur,
-              label: "片尾拖尾",
-            },
-          ]
-        : [{ start: 0, end: Math.min(0.4, safeDur * 0.1), label: "片头空白" }];
-
-  // Compute 3.5–4.5s visual rhythm scene cuts
-  const beatLen = safeDur > 16 ? 4.5 : 3.5;
-  const sceneCuts: number[] = [];
-  for (let t = beatLen; t < safeDur - 1.5; t += beatLen) {
-    sceneCuts.push(Number(t.toFixed(2)));
-  }
-
-  const highlightRanges = [
-    { start: 0, end: Math.min(3.5, safeDur), label: "黄金前 3 秒钩子" },
-    ...(safeDur >= 7
-      ? [
-          {
-            start: Number((safeDur * 0.3).toFixed(2)),
-            end: Number(Math.min(safeDur, safeDur * 0.3 + 4.5).toFixed(2)),
-            label: "核心流程 / 科技线条拆解段",
-          },
-        ]
-      : []),
-  ];
+  const safeDur = Math.max(MIN_CLIP_DURATION_SEC, Number(durationSec.toFixed(3)));
+  const silentRanges = detectedSilences
+    .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end <= safeDur + 0.03 && end - start >= 0.6)
+    .map(({ start, end }, index) => ({
+      start: Number((start + 0.12).toFixed(3)),
+      end: Number((Math.min(end, safeDur) - 0.12).toFixed(3)),
+      label: `静音停顿 ${index + 1}`,
+    }));
+  const sceneCuts = [...new Set(detectedSceneCuts)]
+    .filter((time) => Number.isFinite(time) && time > 0 && time < safeDur)
+    .sort((a, b) => a - b);
 
   return {
     name,
@@ -116,12 +87,12 @@ export function buildVideoAnalysisFromMeta({
     height,
     sceneCuts,
     silentRanges,
-    highlightRanges,
+    hasAudio,
   };
 }
 
 /**
- * Generate a reviewable AI editing proposal BEFORE mutating the timeline.
+ * Build a timeline plan from measured input and the selected motion style.
  */
 export function buildAiVideoPlan(
   analysis: VideoAnalysisSummary,
@@ -142,17 +113,17 @@ export function buildAiVideoPlan(
       detail: `切除 ${analysis.silentRanges.map((r) => `${r.start}s–${r.end}s`).join("、")}，预计精简 ${silenceSaved}s`,
       targetSelector: '[data-ai-target="timeline-blade"]',
       color: "#ff9f0a",
-      enabled: true,
+      enabled: silenceSaved > 0 && silenceSaved < analysis.durationSec - MIN_CLIP_DURATION_SEC,
       savedSec: silenceSaved,
     },
     {
       id: "step_split_scenes",
       kind: "split-scenes",
-      title: `按视觉节奏自动切分为 ${clipCount} 段可拖拽视频短片`,
+      title: `按实测切点分为 ${clipCount} 段`,
       detail: `切分点：${analysis.sceneCuts.length ? analysis.sceneCuts.map((c) => `${c}s`).join(" / ") : "单段完整保留"}，支持后续单独裁剪与调序`,
       targetSelector: '[data-ai-target="timeline-media-lane"]',
       color: "#0a84ff",
-      enabled: true,
+      enabled: analysis.sceneCuts.length > 0,
       savedSec: 0,
     },
     {
@@ -162,7 +133,7 @@ export function buildAiVideoPlan(
       detail: "前 3.5 秒叠加 TitleHook 冲击标题，中段注入 TechFlowDiagram 电路连线动效",
       targetSelector: '[data-ai-target="timeline-lane"]',
       color: "#bf5af2",
-      enabled: true,
+      enabled: analysis.durationSec >= 1.5,
       savedSec: 0,
     },
     {
@@ -191,7 +162,7 @@ export function buildAiVideoPlan(
 }
 
 /**
- * Execute the user-approved AI editing plan on the timeline atomically.
+ * Build the editable media, voice and motion tracks before the project is saved.
  */
 export function applyAiVideoPlan(
   timeline: MotionTimeline,
@@ -249,7 +220,7 @@ export function applyAiVideoPlan(
     }
   }
 
-  if (intervals.length === 0) {
+  if (intervals.length === 0 || intervals.reduce((sum, seg) => sum + seg.end - seg.start, 0) < MIN_CLIP_DURATION_SEC) {
     intervals = [{ start: 0, end: analysis.durationSec }];
   }
 
@@ -285,12 +256,16 @@ export function applyAiVideoPlan(
   );
   const totalVideoDur = Number(
     Math.max(
-      2,
+      MIN_CLIP_DURATION_SEC,
       ...(hasRealMediaSrc
         ? nextMediaTrack.map((m) => m.end)
         : [keptIntervalsDur]),
     ).toFixed(3),
   );
+
+  const nextAudio: AudioClip[] = analysis.hasAudio && hasRealMediaSrc
+    ? [...timeline.audioTracks, ...nextMediaTrack.map(createVideoOriginalAudio)]
+    : timeline.audioTracks;
 
   // 4. Build or align motionTrack overlays
   let nextMotionTrack: MotionClip[] = timeline.motionTrack;
@@ -338,8 +313,8 @@ export function applyAiVideoPlan(
         sfx: { name: "tap", offsetMs: 30, volume: 0.75 },
         props: {
           ...defaultPropsFor("HighlightQuote"),
-          quote: `已按「${safeGoal}」完成自动剪辑与磁力衔接`.slice(0, 200),
-          keywords: ["自动剪辑", "磁力衔接"],
+          quote: safeGoal,
+          keywords: [],
         },
       } as MotionClip);
     }
@@ -356,8 +331,8 @@ export function applyAiVideoPlan(
       ...nextMediaTrack.map((m) => m.end),
       ...nextMotionTrack.map((c) => c.end),
       ...(timeline.subtitleTrack || []).map((s) => s.end),
-      ...(timeline.audioTracks || []).map((a) => a.end),
-      2,
+      ...nextAudio.map((a) => a.end),
+      MIN_CLIP_DURATION_SEC,
     ).toFixed(3),
   );
 
@@ -367,6 +342,7 @@ export function applyAiVideoPlan(
     height: analysis.width >= analysis.height ? 1080 : 1920,
     durationSec: finalDuration,
     mediaTrack: nextMediaTrack,
+    audioTracks: nextAudio,
     motionTrack: nextMotionTrack,
   };
 }

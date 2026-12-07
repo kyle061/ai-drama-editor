@@ -35,11 +35,12 @@ import type {
   AtomicOperationRecord,
 } from "../core/types";
 import { operationTarget, operationNames } from "./OperationTrace";
-import { formatTimecode } from "../core/time";
-import { CUE_FADE_IN_MS, cueRange } from "../core/subtitles";
+import { clipDurationMs, formatTimecode, frameSize } from "../core/time";
+import { TechFlowOverlay } from "./TechFlowOverlay";
+import { TechTitleOverlay } from "./TechTitleOverlay";
+import { CUE_FADE_IN_MS, cueRange, isVisualCue } from "../core/subtitles";
 import { mediaUrl } from "./api";
 import { pictureStyle, layerOf } from "./videoLayout";
-import { clipDurationMs } from "../core/time";
 import { defaultCaptionStyle } from "./CaptionStyleEditor";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
@@ -97,11 +98,12 @@ export function Player(p: Props) {
         Math.max(0, (p.playhead - p.clip!.timelineInMs) / fadeDuration),
       )
     : 1;
+  const { width, height } = frameSize(p.project.aspect, "1080");
   const visible = p.project.cues.flatMap((cue) => {
     const range = cueRange(cue, p.project.clips);
     if (!range || range.inMs > p.playhead || range.outMs <= p.playhead)
       return [];
-    return [{ cue, elapsedMs: p.playhead - range.inMs }];
+    return [{ cue, elapsedMs: p.playhead - range.inMs, durationMs: range.outMs - range.inMs }];
   });
   return (
     <div className="preview-player" id="preview-surface">
@@ -226,6 +228,29 @@ export function Player(p: Props) {
               <i />
             </div>
           )}
+          {visible.map(({ cue, elapsedMs, durationMs }) =>
+            cue.style?.animation === "tech-line" ? (
+              <TechTitleOverlay
+                key={cue.id}
+                text={cue.text}
+                style={cue.style}
+                elapsedMs={elapsedMs}
+                durationMs={durationMs}
+                width={width}
+                height={height}
+              />
+            ) : cue.style?.animation === "tech-flow" ? (
+              <TechFlowOverlay
+                key={cue.id}
+                text={cue.text}
+                style={cue.style}
+                elapsedMs={elapsedMs}
+                durationMs={durationMs}
+                width={width}
+                height={height}
+              />
+            ) : null,
+          )}
           {subtitles &&
             (["top", "center", "bottom"] as const).map((position) => (
               <div
@@ -248,11 +273,12 @@ export function Player(p: Props) {
               >
                 {visible
                   .filter(
-                    ({ cue }) => (cue.style?.position || "bottom") === position,
+                    ({ cue }) =>
+                      !isVisualCue(cue) &&
+                      (cue.style?.position || "bottom") === position,
                   )
                   .map(({ cue, elapsedMs }) => {
                     const style = cue.style || defaultCaptionStyle;
-                    const width = p.project.aspect === "16:9" ? 1920 : 1080;
                     return (
                       <div
                         key={cue.id}

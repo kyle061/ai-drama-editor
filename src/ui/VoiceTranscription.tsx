@@ -223,7 +223,7 @@ export function TranscriptionResult({
 }: {
   output: unknown;
   canImport: boolean;
-  onImport: () => Promise<void>;
+  onImport?: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -247,7 +247,9 @@ export function TranscriptionResult({
         {receipt.result?.cachedChunks || 0} 段缓存 · 费用及 Token 未提供
       </p>
       <p className="text-xs leading-5 text-[var(--muted)]">
-        以下为配音源时间；入轨时按当前片段裁切、分割位置映射。审核后可在字幕页继续校对。
+        {onImport
+          ? "以下为配音源时间；入轨时按当前片段裁切、分割位置映射。审核后可在字幕页继续校对。"
+          : "以下为配音源时间。讲解字幕按段落位置自动编排。"}
       </p>
       <ol
         className="max-h-72 overflow-auto divide-y divide-[var(--line)]"
@@ -263,23 +265,25 @@ export function TranscriptionResult({
           </li>
         ))}
       </ol>
-      <button
-        className="button primary"
-        disabled={!canImport || busy || !segments.length}
-        onClick={() => {
-          setBusy(true);
-          setError("");
-          void onImport()
-            .catch((e: unknown) =>
-              setError(e instanceof Error ? e.message : "无法准备字幕预览"),
-            )
-            .finally(() => setBusy(false));
-        }}
-      >
-        {busy ? <Loader2 size={15} className="spin" /> : <Captions size={15} />}
-        预览加入字幕轨
-      </button>
-      {!canImport && (
+      {onImport && (
+        <button
+          className="button primary"
+          disabled={!canImport || busy || !segments.length}
+          onClick={() => {
+            setBusy(true);
+            setError("");
+            void onImport()
+              .catch((e: unknown) =>
+                setError(e instanceof Error ? e.message : "无法准备字幕预览"),
+              )
+              .finally(() => setBusy(false));
+          }}
+        >
+          {busy ? <Loader2 size={15} className="spin" /> : <Captions size={15} />}
+          预览加入字幕轨
+        </button>
+      )}
+      {onImport && !canImport && (
         <p className="text-xs text-[var(--muted)]">
           完成此任务的人工审核后，可预览加入当前工程。
         </p>

@@ -10,6 +10,7 @@ import {
 } from "../src/shared/mepProtocol";
 import {
   DIRECTOR_AGENTS,
+  directorBatchScopeError,
   locateTimelineTargets,
   planDirectorPrompt,
 } from "../src/shared/directorAgents";
@@ -25,16 +26,14 @@ import {
 import { buildQcAutoFixMepBatch, runTimelineQc } from "../src/shared/motionQc";
 import { MotionWorkspaceService } from "../src/server/motionWorkspace";
 import { closeGapInTimeline } from "../src/motion/timelineActions";
-import { remapWordAnchors } from "../src/shared/wordAnchors";
+import { mepFollowSteps } from "../src/motion/mepFollow";
 // @ts-expect-error untyped ESM script
 import { buildAudioFilterGraph } from "../scripts/render_video.mjs";
-// @ts-expect-error untyped ESM script
-import { createMcpHandler } from "../scripts/mcp_motion_server.mjs";
 
 function baseTimeline(): MotionTimeline {
   return {
     version: "1.0",
-    title: "ClipForge 功能验证工程",
+    title: "ADu Director 功能验证工程",
     width: 1080,
     height: 1920,
     fps: 30,
@@ -88,7 +87,7 @@ function baseTimeline(): MotionTimeline {
         component: "HighlightQuote",
         props: {
           quote: "让 AI 管执行，你只管表达",
-          speaker: "ClipForge Studio",
+          speaker: "ADu Studio",
           keywords: ["表达"],
           accentColor: "#ffd60a",
           fontSize: 44,
@@ -98,7 +97,63 @@ function baseTimeline(): MotionTimeline {
   };
 }
 
-describe("ClipForge parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
+describe("ADu Director parity: MEP protocol, multi-agent director, templates, and QC gate", () => {
+  it("closes one picture gap while preserving downstream source times and protecting occupied ranges", () => {
+    const timeline = TimelineSchema.parse({
+      ...baseTimeline(), durationSec: 5, motionTrack: [],
+      mediaTrack: [
+        { id: "head", type: "video", src: "/__motion/media/head.mp4", start: 0, end: 2 },
+        { id: "tail", type: "video", src: "/__motion/media/tail.mp4", start: 2.4, end: 5, sourceStart: 1.25 },
+      ],
+      audioTracks: [
+        { id: "tail-voice", linkedMediaId: "tail", src: "/__motion/media/tail.mp4", start: 2.4, end: 5, sourceStart: 1.25 },
+        { id: "bed", role: "bgm", src: "/__motion/media/bed.wav", start: 0, end: 5, fadeOutSec: .4 },
+      ],
+      subtitleTrack: [{ id: "caption", text: "开场", start: 2.5, end: 2.9, words: [{ text: "开场", start: 2.5, end: 2.9 }] }],
+      mixGainRanges: [{ start: 2.6, end: 2.8, decibels: -4 }],
+    });
+    const result = closeGapInTimeline(timeline, 2, 2.4, "media");
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error(result.error);
+    expect(result.timeline.durationSec).toBe(4.6);
+    expect(result.timeline.mediaTrack[1]).toMatchObject({ id: "tail", start: 2, end: 4.6, sourceStart: 1.25 });
+    expect(result.timeline.audioTracks[0]).toMatchObject({ linkedMediaId: "tail", start: 2, end: 4.6, sourceStart: 1.25 });
+    expect(result.timeline.audioTracks[1]).toMatchObject({ start: 0, end: 4.6, fadeOutSec: .4 });
+    expect(result.timeline.subtitleTrack[0].words).toEqual([{ text: "开场", start: 2.1, end: 2.5 }]);
+    expect(result.timeline.mixGainRanges).toEqual([{ start: 2.2, end: 2.4, decibels: -4 }]);
+    expect(TimelineSchema.safeParse(result.timeline).success).toBe(true);
+    expect(closeGapInTimeline(timeline, 2.1, 2.4, "media").ok).toBe(false);
+    expect(closeGapInTimeline(TimelineSchema.parse({ ...timeline, lockedTracks: { audio: true } }), 2, 2.4, "media").ok).toBe(false);
+    expect(closeGapInTimeline({ ...timeline, subtitleTrack: [{ id: "overlap", text: "保留此句", start: 1.8, end: 2.2 }] }, 2, 2.4, "media").ok).toBe(false);
+  });
+
+  it("locates a saved split by its actual right-hand clip and marks a removed cue at its old time", () => {
+    const timeline = TimelineSchema.parse({
+      ...baseTimeline(),
+      mediaTrack: [{ id: "video", type: "video", src: "/__motion/media/fixture.mp4", start: 3, end: 11, sourceStart: 1 }],
+      audioTracks: [{ id: "score", role: "bgm", src: "/__motion/bgm/warm-story?duration=10", start: 2, end: 10 }],
+    });
+    const ops = [
+      { op: "patchClip", id: "shot_01", props: { title: "开场新标题" } },
+      { op: "trimClip", track: "media", id: "video", start: 3, end: 9, magnetic: false },
+      { op: "splitClip", track: "media", id: "video", atSec: 6 },
+      { op: "removeSubtitle", id: "sub_2" },
+      { op: "setAudioVolume", id: "score", volume: 0.25 },
+    ] as const;
+    const { preview, receipt } = applyMepBatch(timeline, 3, {
+      baseRevision: 3, reason: "验证已保存改动的轨道位置", ops,
+    });
+    if (!receipt || !preview.nextTimeline) throw new Error(preview.error);
+    const steps = mepFollowSteps(receipt, preview.nextTimeline, [...ops]);
+    expect(steps.map(({ track, targetId, atSec }) => [track, targetId, atSec])).toEqual([
+      ["motion", "shot_01", 0],
+      ["media", undefined, 9],
+      ["media", preview.nextTimeline.mediaTrack[1].id, 6],
+      ["subtitle", undefined, 2.6],
+      ["audio", "score", 2],
+    ]);
+    expect(new Set(steps.map(({ color }) => color)).size).toBe(4);
+  });
   it("MEP protocol enforces optimistic baseRevision, validates edits, and produces audit receipts", () => {
     const tl = baseTimeline();
 
@@ -182,6 +237,90 @@ describe("ClipForge parity: MEP protocol, multi-agent director, templates, and Q
     ).toBe(true);
   });
 
+  it("targets the selected media clip without changing overlapping motion or adjacent footage", () => {
+    const timeline = baseTimeline();
+    timeline.mediaTrack = [
+      { id: "media_demo", type: "video", label: "演示实拍", src: "/demo.mp4", start: 4, end: 8, sourceStart: 3, opacity: 1 },
+      { id: "media_end", type: "video", src: "/end.mp4", start: 8, end: 12, sourceStart: 0, opacity: 1 },
+    ];
+    const runSelected = (prompt: string, selectedClipId = "media_demo") =>
+      planDirectorPrompt({ timeline, revision: 1, agentRole: "editor", prompt, scope: "clip", selectedClipId });
+
+    expect(locateTimelineTargets(timeline, "00:05").map((hit) => hit.id)).toContain("media_demo");
+    const split = runSelected("在 5.5 秒处分割选中片段");
+    expect(split.batch?.ops).toEqual([{ op: "splitClip", track: "media", id: "media_demo", atSec: 5.5 }]);
+    expect(split.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+    expect(split.preview?.nextTimeline?.mediaTrack[1]).toMatchObject({ start: 5.5, end: 8, sourceStart: 4.5 });
+    expect(split.preview?.nextTimeline?.mediaTrack[2]).toMatchObject({ id: "media_end", start: 8 });
+    expect(runSelected("在 2 秒处分割选中片段").batch).toBeNull();
+    expect(runSelected("删除选中片段", "missing").batch).toBeNull();
+
+    const trim = runSelected("把选中片段裁剪为 5–7 秒");
+    expect(trim.preview?.nextTimeline?.mediaTrack[0]).toMatchObject({ start: 5, end: 7, sourceStart: 4 });
+    expect(trim.preview?.nextTimeline?.mediaTrack[1]).toMatchObject({ id: "media_end", start: 8 });
+
+    const caption = runSelected("把选中片段内字幕改为「修正字幕」");
+    expect(caption.batch?.ops).toEqual([{ op: "patchSubtitle", id: "sub_3", text: "修正字幕" }]);
+    expect(caption.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+    expect(caption.preview?.nextTimeline?.mediaTrack).toEqual(timeline.mediaTrack);
+  });
+
+  it("rejects provider operations that escape the selected clip or explicit time range", async () => {
+    const timeline = baseTimeline();
+    const selection = { scope: "clip" as const, selectedClipId: "shot_02" };
+    const batch = {
+      protocolVersion: "mep/1.0",
+      baseRevision: 1,
+      agentRole: "editor",
+      reason: "验证选段边界",
+    };
+    const check = (op: object) => directorBatchScopeError(timeline, selection, { ...batch, ops: [op] });
+    expect(check({ op: "setTheme", theme: "midnight-cyan" })).toContain("作用范围");
+    expect(check({ op: "patchClip", id: "shot_01", end: 2 })).toContain("作用范围");
+    expect(check({ op: "trimClip", id: "shot_02", start: 4, end: 7 })).toContain("作用范围");
+    expect(check({ op: "trimClip", id: "shot_02", start: 4, end: 7, magnetic: false })).toBeUndefined();
+    expect(check({ op: "patchSubtitle", id: "sub_3", end: 8.5 })).toContain("作用范围");
+
+    const scoped = planDirectorPrompt({
+      timeline,
+      revision: 1,
+      agentRole: "script",
+      prompt: "把第 2–5 秒的字幕改为「范围内修改」",
+      scope: "range",
+      rangeStartSec: 2,
+      rangeEndSec: 5,
+    });
+    expect(scoped.batch?.ops).toEqual([{ op: "patchSubtitle", id: "sub_2", text: "范围内修改" }]);
+    expect(scoped.preview?.nextTimeline?.motionTrack).toEqual(timeline.motionTrack);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "director-scoped-"));
+    try {
+      const seed = path.join(tmp, "seed.json");
+      fs.writeFileSync(seed, JSON.stringify(timeline));
+      const service = new MotionWorkspaceService(tmp, seed, {
+        aiGateway: {
+          textTaskStatus: () => ({ ready: true }),
+          speechTaskStatus: () => ({ ready: false }),
+          transcribe: async () => ({ segments: [] }),
+          chat: async () => JSON.stringify({
+            summary: "切换全局主题",
+            batch: { ...batch, ops: [{ op: "setTheme", theme: "midnight-cyan" }] },
+          }),
+        },
+      });
+      const proposal = await service.handleDirectorChat({
+        prompt: "只调整当前镜头",
+        scope: "clip",
+        targetClipId: "shot_02",
+      });
+      expect(proposal).toMatchObject({ ok: false, batch: null, preview: null });
+      expect(proposal.summary).toContain("作用范围");
+      expect((await service.readTimeline()).timeline.theme).toBe(timeline.theme);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("Reusable .motion templates instantiate schema-valid timelines and round-trip .motion bundles", () => {
     const tl = baseTimeline();
     expect(MOTION_TEMPLATES.length).toBeGreaterThanOrEqual(5);
@@ -247,8 +386,8 @@ describe("ClipForge parity: MEP protocol, multi-agent director, templates, and Q
     expect(afterReport.findings.some((f) => f.category === "audio_level")).toBe(false);
   });
 
-  it("MotionWorkspaceService persists MEP audit receipts, enforces conflict checks, rolls back cleanly, and runs MCP QC", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "clipforge-srv-"));
+  it("MotionWorkspaceService persists MEP audit receipts, enforces conflict checks, rolls back cleanly, and runs QC", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "adu-director-srv-"));
     const seed = path.join(tmp, "seed.json");
     fs.writeFileSync(seed, JSON.stringify(baseTimeline(), null, 2));
 
@@ -256,13 +395,25 @@ describe("ClipForge parity: MEP protocol, multi-agent director, templates, and Q
     const ctx = await svc.getMepContext();
     expect(ctx.revision).toBe(1);
 
+    const reviewed = await svc.readTimeline();
+    await svc.writeTimeline({ ...reviewed.timeline, title: "审阅后手工改标题" });
+    const changed = await svc.readTimeline();
+    const rejected = await svc.applyMep({
+      baseRevision: 1,
+      reason: "在旧时间线上审阅的风格改动",
+      ops: [{ op: "setTheme", theme: "editorial-light" }],
+    }, reviewed.tag);
+    expect(rejected.preview?.conflict).toBe(true);
+    expect(await svc.readTimeline()).toEqual(changed);
+    expect((await svc.listAuditReceipts()).revision).toBe(1);
+
     const applied = await svc.applyMep({
       protocolVersion: "mep/1.0",
       baseRevision: 1,
       agentRole: "art",
       reason: "切换极简浅色风格",
       ops: [{ op: "setTheme", theme: "editorial-light" }],
-    });
+    }, changed.tag);
     expect(applied.ok).toBe(true);
     expect(applied.revision).toBe(2);
 
@@ -286,21 +437,6 @@ describe("ClipForge parity: MEP protocol, multi-agent director, templates, and Q
     // Server QC check
     const qc = await svc.runQc();
     expect(qc.canExportSafely).toBe(true);
-
-    // MCP run_qc tool
-    const mcp = createMcpHandler({
-      timelinePath: svc.timelinePath,
-      historyDir: svc.historyDir,
-      cacheDir: path.join(tmp, "cache"),
-    });
-    const mcpQc = await mcp({
-      jsonrpc: "2.0",
-      id: 99,
-      method: "tools/call",
-      params: { name: "run_qc" },
-    });
-    const parsedMcpQc = JSON.parse(mcpQc.result.content[0].text);
-    expect(parsedMcpQc.canExportSafely).toBe(true);
   });
 
   it("PRD P0 acceptance: track lock rejects conflicting batch (F03), scoped 2–5s caption edit (F04), save-as-template strips footage (F08), SRT/EDL export & intentional black frame (F10)", () => {
@@ -412,32 +548,24 @@ describe("ClipForge parity: MEP protocol, multi-agent director, templates, and Q
     );
     expect(lockedSub.ok).toBe(false);
 
-    // F09: Bind wireframe effect to spoken phrase "破万", insert 4s intro -> anchor shifts from 3s to 7s
+    // F09: A subtitle shift carries the original time of each spoken word.
     const anchoredTl = baseTimeline();
-    anchoredTl.subtitleTrack = [
-      { id: "s_intro", start: 0, end: 4, text: "片头 4 秒导入" },
-      {
-        id: "s_main",
-        start: 6.0,
-        end: 9.0,
-        text: "今天播放量正式破万啦",
-        words: [
-          { text: "今天播放量正式", start: 6.0, end: 7.0 },
-          { text: "破万", start: 7.0, end: 7.6 },
-        ],
-      },
-    ];
-    anchoredTl.motionTrack[1] = {
-      ...anchoredTl.motionTrack[1],
-      start: 3.0,
-      end: 6.0,
-      wordAnchor: { phrase: "破万", offsetSec: 0 },
-    };
-    const remapped = remapWordAnchors(anchoredTl);
-    expect(remapped.reports).toHaveLength(1);
-    expect(remapped.reports[0].resolved).toBe(true);
-    expect(remapped.timeline.motionTrack[1].start).toBe(7.0);
-    expect(remapped.timeline.motionTrack[1].end).toBe(10.0);
+    anchoredTl.subtitleTrack = [{
+      id: "s_main",
+      start: 2,
+      end: 5,
+      text: "今天播放量正式破万啦",
+      words: [
+        { text: "今天播放量正式", start: 2, end: 3 },
+        { text: "破万", start: 3, end: 3.6 },
+      ],
+    }];
+    const moved = previewMepBatch(anchoredTl, 1, {
+      baseRevision: 1,
+      reason: "字幕后移四秒",
+      ops: [{ op: "patchSubtitle", id: "s_main", start: 6, end: 9 }],
+    });
+    expect(moved.nextTimeline?.subtitleTrack[0]?.words?.[1]?.start).toBe(7);
 
     // F06: Audio fadeInSec and fadeOutSec emit FFmpeg afade filters
     const fadeGraph = buildAudioFilterGraph([

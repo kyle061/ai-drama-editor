@@ -5,6 +5,7 @@ import (
 	"auto-studio/backend/internal/editor"
 	"auto-studio/backend/internal/httpapi"
 	"auto-studio/backend/internal/motion"
+	"auto-studio/backend/internal/motionmcp"
 	"auto-studio/backend/internal/settings"
 	"auto-studio/backend/internal/trends"
 	"auto-studio/backend/internal/workflow"
@@ -22,6 +23,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--motion-mcp" {
+		if err := motionmcp.Run(os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			slog.Error("ClipForge MCP stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	addr := os.Getenv("AUTO_STUDIO_BACKEND_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:3792"

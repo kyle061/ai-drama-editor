@@ -1,7 +1,7 @@
 """The sole supplier adapter. No project state or editing authority lives here."""
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from urllib.parse import quote, urlsplit
 
 import os
@@ -9,7 +9,7 @@ import asyncio
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse, Response
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StringConstraints
 
 
 class GatewayError(Exception):
@@ -96,6 +96,9 @@ class GatewayRequest(BaseModel):
     projectId: str = Field(default="", max_length=128)
     assetId: str = Field(default="", max_length=128)
     language: str = Field(default="", max_length=12, pattern=r"^[a-z-]*$")
+    wordTimings: bool = False
+    motionTerminology: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]] = Field(default_factory=list, max_length=100)
+    motionSourceHash: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     remoteId: str = Field(default="", max_length=1000)
     idempotencyKey: str = Field(default="", max_length=200)
     images: list[GatewayImage] = Field(default_factory=list, max_length=8)
@@ -121,7 +124,7 @@ class ModelGateway:
                     check["operation"] = "analyze-video"
                 elif request.action == "production":
                     check["operation"] = {"generate_voice":"generate-voice", "generate_image":"generate-image", "transcribe_audio":"transcribe-audio"}.get(request.toolId,"production-planning")
-                elif request.toolId == "editor-assist":
+                elif request.toolId in {"editor-assist", "motion-transcribe"}:
                     check["operation"] = "transcribe-audio" if kind == "audio" else "production-planning"
                 response = await client.post(base + "/api/v1/permissions/check",headers={"Authorization":"Bearer "+token},json=check)
                 if response.status_code != 200:
@@ -147,9 +150,11 @@ class ModelGateway:
 
     async def speech_chunk(self, request: GatewayRequest, audio: bytes) -> dict:
         base, headers = self.connection(request)
-        fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":"segment"}
+        fields = {"model":request.provider.model,"response_format":"verbose_json","timestamp_granularities[]":["segment","word"] if request.wordTimings else "segment"}
         if request.language:
             fields["language"] = request.language
+        if request.toolId == "motion-transcribe" and request.motionTerminology:
+            fields["prompt"] = "、".join(request.motionTerminology)
         try:
             async with httpx.AsyncClient(transport=self.transport,timeout=request.provider.timeoutMs/1000,follow_redirects=False,trust_env=False) as client:
                 response = await client.post(base+"audio/transcriptions",headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})
@@ -215,8 +220,8 @@ class ModelGateway:
         if request.action == "text" and request.toolId == "editor-assist":
             await self.authorize_live(request, "text")
         if request.images:
-            if request.action != "text" or request.toolId != "editor-assist":
-                raise GatewayError("image_input", "图片输入仅用于已授权的编辑器画面分析")
+            if request.action != "text" or request.toolId not in {"editor-assist", "match_article_images"}:
+                raise GatewayError("image_input", "图片输入仅用于已授权的编辑器画面分析和文章选图")
             await self.authorize_live(request, "text")
             await self.authorize_live(request, "frames")
             import base64

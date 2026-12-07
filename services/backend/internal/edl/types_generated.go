@@ -69,14 +69,22 @@ type EdlTrack struct {
 	Locked bool      `json:"locked"`
 	Clips  []EdlClip `json:"clips"`
 }
+type EdlTechFlow struct {
+	Nodes       []string `json:"nodes"`
+	FirstStep   int64    `json:"firstStep"`
+	AccentColor string   `json:"accentColor"`
+	StrokeWidth float64  `json:"strokeWidth"`
+	Speed       float64  `json:"speed"`
+}
 type EdlCueStyle struct {
-	FontFamily string  `json:"fontFamily"`
-	FontSize   float64 `json:"fontSize"`
-	Color      string  `json:"color"`
-	Background string  `json:"background"`
-	Position   string  `json:"position"`
-	MaxLines   int64   `json:"maxLines"`
-	Animation  *string `json:"animation,omitempty"`
+	FontFamily string       `json:"fontFamily"`
+	FontSize   float64      `json:"fontSize"`
+	Color      string       `json:"color"`
+	Background string       `json:"background"`
+	Position   string       `json:"position"`
+	MaxLines   int64        `json:"maxLines"`
+	Animation  *string      `json:"animation,omitempty"`
+	TechFlow   *EdlTechFlow `json:"techFlow,omitempty"`
 }
 type EdlSubtitle struct {
 	Id            string       `json:"id"`
