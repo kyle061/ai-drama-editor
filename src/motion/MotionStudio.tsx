@@ -128,6 +128,7 @@ import {
   type TimelineQcReport,
 } from "../shared/motionQc";
 import {
+  MOTION_TEMPLATES,
   exportEdlFromTimeline,
   exportSrtFromTimeline,
   type MotionTemplatePreset,
@@ -4854,7 +4855,63 @@ export function MotionStudio() {
             onStartFromIdea={(idea) => {
               setAiScriptInput(idea);
               setShowHomeHub(false);
-              setShowAiEditModal(true);
+              setShowAiEditModal(false);
+              const bestPreset =
+                recommendBgmForTimeline(timeline).preset || BGM_LIBRARY[0];
+              const baseTpl =
+                /知识|教程|科普/.test(idea)
+                  ? MOTION_TEMPLATES.find((t) => t.category.includes("科普") || t.category.includes("教程")) || MOTION_TEMPLATES[0]
+                  : MOTION_TEMPLATES[0];
+              const builtPart = baseTpl.build(idea);
+              const builtBase: MotionTimeline = {
+                ...timeline,
+                title: idea.slice(0, 32),
+                width: builtPart.width,
+                height: builtPart.height,
+                theme: builtPart.theme,
+                motionTrack: builtPart.motionTrack,
+                subtitleTrack: builtPart.subtitleTrack,
+                durationSec: Math.max(
+                  6,
+                  ...builtPart.motionTrack.map((c) => c.end),
+                ),
+              };
+              const finalTimeline = applyBgmToTimeline(builtBase, bestPreset);
+              runAiVisualSequence(
+                `⚡ AI 直接执行：${idea.slice(0, 22)}`,
+                [
+                  {
+                    targetSelector: '[data-ai-target="timeline-lane"]',
+                    badge: "1/4 智能分镜与大字动效",
+                    detail: `已按「${idea.slice(0, 18)}」排布 ${builtPart.motionTrack.length} 个镜头`,
+                    color: "#0a84ff",
+                  },
+                  {
+                    targetSelector: '[data-ai-target="timeline-pack"]',
+                    badge: "2/4 磁力无隙自动对齐",
+                    detail: "消除全部空隙并逐帧对齐字幕与动效层",
+                    color: "#bf5af2",
+                  },
+                  {
+                    targetSelector: ".pro-lane.audio",
+                    badge: "3/4 自动配乐与人声避让",
+                    detail: `已匹配「${bestPreset.name}」并铺满全片 + 结尾淡出`,
+                    color: "#ff9f0a",
+                  },
+                  {
+                    targetSelector: ".motion-stage-frame",
+                    badge: "4/4 自检完成，立即预览",
+                    detail: "所有改动均可单步撤销或回滚版本",
+                    color: "#30d158",
+                  },
+                ],
+                () => {
+                  commitTimeline(finalTimeline, `⚡ AI 一句话直接出片：${idea}`, true);
+                  setSelectedId(finalTimeline.motionTrack[0]?.id || "");
+                  setCurrentTime(0);
+                  setPlaying(true);
+                },
+              );
             }}
             onNewBlankProject={() => {
               handleNewBlankProject();

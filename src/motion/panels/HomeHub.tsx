@@ -268,12 +268,7 @@ export function HomeHub({
                     key={tpl.id}
                     type="button"
                     className="adudir-tpl-card"
-                    onClick={() =>
-                      setConfirmTemplate({
-                        preset: tpl,
-                        card: buildTemplateConfirmCard(tpl),
-                      })
-                    }
+                    onClick={() => onApplyTemplate(tpl)}
                   >
                     <div className="row between">
                       <span className="badge">{tpl.category}</span>
@@ -415,7 +410,7 @@ export function HomeHub({
                   onChange={(e) => setIdeaInput(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && ideaInput.trim()) {
-                      setPendingIdea(ideaInput.trim());
+                      onStartFromIdea(ideaInput.trim());
                       setIdeaInput("");
                     }
                   }}
@@ -441,11 +436,11 @@ export function HomeHub({
                   disabled={!ideaInput.trim()}
                   onClick={() => {
                     if (!ideaInput.trim()) return;
-                    setPendingIdea(ideaInput.trim());
+                    onStartFromIdea(ideaInput.trim());
                     setIdeaInput("");
                   }}
                 >
-                  <Send size={14} /> 开始创作
+                  <Send size={14} /> ⚡ 直接执行
                 </button>
               </div>
               <span className="muted small">

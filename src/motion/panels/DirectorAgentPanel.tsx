@@ -72,8 +72,8 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
 }) {
   const [activeAgent, setActiveAgent] =
     useState<AgentPersona["role"]>("director");
-  // FR-11: Plan-first confirmation by default (users can reply "好" or click 确认应用, or toggle ⚡直出)
-  const [autoExecute, setAutoExecute] = useState(false);
+  // Direct zero-confirm execution by default (like the demo video: submit task -> execute immediately with beams & cursors; toggle to 👁 方案先行 anytime)
+  const [autoExecute, setAutoExecute] = useState(true);
   // FR-05 / FR-34: Four-level edit gear (小改 / 一段 / 整级 / 自动, default 自动)
   const [gear, setGear] = useState<ChatEditGear>("auto");
   const [diffMsgId, setDiffMsgId] = useState<string | null>(null);
