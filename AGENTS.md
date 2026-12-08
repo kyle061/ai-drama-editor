@@ -28,6 +28,8 @@
 
 - 当前 AI 默认执行路径以发送指令、执行任务或导入已生成素材的操作触发。服务端继续走原暂存与原子提交，成功后展示回执和撤销。旧逐项审阅用于恢复已经开始的审阅或原有手动工具。生产中心 Auto 由 Go 记录自动校验结果，人工审核只用于仍处于手动模式或已挂起的旧任务。
 
+- Motion Studio 高光剪辑先展示原片、保留顺序、候选依据和拟删时间段，操作者在监看区确认后应用。实拍视频分析先建立含完整原片的新工程，复用 Go 抽帧、Model Gateway 及签名 MEP。允许按内容重排时，只处理整条原视频及其联动原声。带字幕、独立音轨和动效的工程可选择保持源顺序。确认须重新校验原工程版本及素材摘要，撤销使用原批次历史。
+
 - 主编辑器连续对话复用原`input.editor`/`plan_editor_edit`/Go持久任务，使用可选conversation/inspectFrames/parentTaskId，不新增节点kind、队列、可编辑Store或EDL字段。Go读取当前工程和最多12轮本工程历史；完整回复严格解析message/proposal，问答proposal=null只读，剪辑建议仍经原PrepareAssistant/OperationPreview/confirm。模型失败暂停，由操作者显式重试/换服务，查看/重开/确认不重发。Python仅从Go传入且摘要匹配的本工程常规媒体抽取最多8张960px JPEG，经唯一Gateway的OpenAI/Anthropic/Gemini图片输入适配；每次发送复核文字与frames授权、analyze-video预算，保存源定位时间/图片SHA和真实回执。抽样不代表完整视频检查，不发送音频、不假称ASR/语义高光或模板成片已完成。旧同步ai-edit保留为高级工具，仍只依赖文字/字幕。详细合同见AI_WORKFLOW.md。
 
 - Motion Studio 外部助手由随桌面包发布的 Go 可执行文件提供 stdio MCP。Go 保存当前工程的命名授权和仅含名称的备份。本机私有连接文件存储每会话令牌，客户端配置只包含文件路径和工程授权 ID。项目切换、撤销和恢复均经过同一编辑队列。外部提交复用 MEP、轨道锁、保存、回执和撤销，依据授权记录写入来源。

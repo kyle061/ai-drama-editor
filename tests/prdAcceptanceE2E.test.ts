@@ -930,10 +930,15 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
           sent.push({ candidateId, sha256: createHash("sha256").update(jpeg).digest("hex") });
         }
         expect(bright).toBe("H002");
+        const reordering = String(body.messages[0].content).includes("成片叙事顺序");
+        if (reordering) expect(JSON.parse(blocks[0].text).preference).toContain("亮画面放在开头");
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({
           choices: [{ message: { content: JSON.stringify({
-            choices: [{ id: bright, score: 94, reason: "两处采样都显示完整白色画面" }],
+            choices: [
+              { id: bright, score: 94, reason: "两处采样都显示完整白色画面" },
+              ...(reordering ? [{ id: "H001", score: 99, reason: "暗场作为收尾" }] : []),
+            ],
           }) }, finish_reason: "stop" }],
           usage: { prompt_tokens: 200, completion_tokens: 21, total_tokens: 221 },
         }));
@@ -1012,6 +1017,27 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(receipt.timeline?.subtitleTrack[0]).toMatchObject({ id: "proof", start: 0.25 });
       expect(receipt.receipt?.changes[0].highlights?.usage?.total_tokens).toBe(221);
       expect(calls).toBe(2);
+
+      const { createVideoOriginalAudio } = await import("../src/motion/linkedAudio");
+      const originalAudio = createVideoOriginalAudio(timeline.mediaTrack[0]);
+      await service.writeTimeline({ ...timeline, subtitleTrack: [], audioTracks: [originalAudio] });
+      const beforeReorder = await service.readTimeline();
+      const reordered = await service.handleDirectorChat({
+        prompt: "按画面提取 4 秒内的高光并按内容重排，亮画面放在开头",
+      });
+      expect(reordered.ok, reordered.summary).toBe(true);
+      expect((await service.readTimeline()).tag).toBe(beforeReorder.tag);
+      expect((await service.listAuditReceipts()).receipts).toHaveLength(1);
+      const reorderedBatch = MepBatchRequestSchema.parse(reordered.batch);
+      expect(reorderedBatch.ops[0]).toMatchObject({ reorder: true, selected: [{ id: "H002" }, { id: "H001" }] });
+      const reorderedReceipt = await service.applyMep(reorderedBatch, beforeReorder.tag);
+      expect(reorderedReceipt.ok, reorderedReceipt.preview?.error).toBe(true);
+      expect(reorderedReceipt.timeline?.mediaTrack.map((clip) => clip.sourceStart)).toEqual([2, 0.25]);
+      expect(reorderedReceipt.timeline?.audioTracks.map((clip) => [clip.linkedMediaId, clip.start, clip.sourceStart])).toEqual([
+        ["highlight_H002", 0, 2],
+        ["highlight_H001", 2, 0.25],
+      ]);
+      expect(calls).toBe(3);
     } finally {
       app?.engine.shutdown();
       if (app) await new Promise<void>((resolve) => app!.server.close(() => resolve()));

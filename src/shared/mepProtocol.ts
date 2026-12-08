@@ -171,6 +171,7 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     op: z.literal("keepSemanticHighlights"),
     scope: HighlightSpanSchema,
     selected: z.array(HighlightSelectionSchema).min(1),
+    reorder: z.literal(true).optional(),
     provider: z.string().max(200),
     model: z.string().max(200),
     coverage: HighlightCoverageSchema.optional(),
@@ -721,7 +722,7 @@ export function previewMepBatch(
             op.coverage ? !segment.frames : !!segment.frames || segment.cues.length === 0)) {
             throw new Error("高光缺少完整的采样或字幕依据。");
           }
-          const result = computeHighlightCut(draft, op.scope, op.selected);
+          const result = computeHighlightCut(draft, op.scope, op.selected, op.reorder);
           const next = result.nextTimeline;
           if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
               JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
@@ -738,7 +739,7 @@ export function previewMepBatch(
           draft = next;
           changes.push({
             opIndex, op: op.op, atSec: op.scope.start,
-            description: `保留 ${op.selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段`,
+            description: `保留 ${op.selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段${op.reorder ? "并按内容重排" : ""}`,
             highlights: {
               selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes,
               coverage: op.coverage, usage: op.usage,

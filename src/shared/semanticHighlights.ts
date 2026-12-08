@@ -71,18 +71,19 @@ export interface HighlightInput {
 
 export function semanticHighlightIntent(prompt: string) {
   const text = prompt.trim().replace(/^请\s*/, "").replace(/[。！!]+$/, "");
-  const edit = text.match(/^(?:按(字幕|画面|视觉)\s*)?(?:提取|剪出|保留|剪成)\s*(约\s*)?(\d+(?:\.\d+)?)\s*(?:秒|s)\s*(内|以内)?\s*的?\s*(字幕|画面|视觉)?高光(?:集锦|片段)?(?:[，,]\s*(.+))?$/i);
+  const edit = text.match(/^(?:按(字幕|画面|视觉)\s*)?(?:提取|剪出|保留|剪成)\s*(约\s*)?(\d+(?:\.\d+)?)\s*(?:秒|s)\s*(内|以内)?\s*的?\s*(字幕|画面|视觉)?高光(?:集锦|片段)?(并按内容重排)?(?:[，,]\s*(.+))?$/i);
   if (edit) {
     return {
       visual: /画面|视觉/.test(edit[1] ?? edit[5] ?? ""),
       targetSec: Number(edit[3]),
       exact: !edit[2] && !edit[4],
       readonly: false,
-      preference: edit[6] ?? "",
+      reorder: Boolean(edit[6]),
+      preference: edit[7] ?? "",
     };
   }
   const report = text.match(/^(?:分析|找出|列出)\s*(字幕|画面|视觉)?高光(?:候选|片段)?(?:[，,]\s*(.+))?$/);
   return report ? {
-    visual: /画面|视觉/.test(report[1] ?? ""), targetSec: 0, exact: false, readonly: true, preference: report[2] ?? "",
+    visual: /画面|视觉/.test(report[1] ?? ""), targetSec: 0, exact: false, readonly: true, reorder: false, preference: report[2] ?? "",
   } : undefined;
 }

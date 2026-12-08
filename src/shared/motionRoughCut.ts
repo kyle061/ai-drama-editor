@@ -218,6 +218,7 @@ export function computeHighlightCut(
   timeline: MotionTimeline,
   scope: HighlightSpan,
   selected: HighlightSelection[],
+  reorder = false,
 ): RoughCutResult {
   if (scope.start >= scope.end || scope.end > timeline.durationSec) {
     throw new Error("高光选择超出当前工程范围。");
@@ -226,7 +227,8 @@ export function computeHighlightCut(
   const subtitles = new Map(timeline.subtitleTrack.map((cue) => [cue.id, cue]));
   const cuts: RoughCutResult["cutRanges"] = [];
   let cursor = scope.start;
-  for (const segment of selected) {
+  const sourceOrder = reorder ? [...selected].sort((a, b) => a.start - b.start) : selected;
+  for (const segment of sourceOrder) {
     const clip = media.get(segment.clipId);
     if (clip?.type !== "video" || segment.start < cursor || segment.start < clip.start ||
         segment.end > scope.end || segment.end > clip.end || segment.end <= segment.start ||
@@ -251,7 +253,46 @@ export function computeHighlightCut(
     if (cue.start < cut.start || cue.end > cut.end) throw new Error("高光裁切会切断完整字幕。");
     removed.add(cue.id);
   }
+  if (reorder && selected.some((segment, index) => segment !== sourceOrder[index])) {
+    assertHighlightReorderable(timeline, scope);
+    const parts = new Map<string, MediaClip[]>();
+    let start = 0;
+    const mediaTrack = selected.map((segment) => {
+      const clip = media.get(segment.clipId)!;
+      const end = Number((start + (segment.end - segment.start)).toFixed(9));
+      const part = { ...clip, id: `highlight_${segment.id}`, start, end, sourceStart: segment.sourceStart };
+      const linked = parts.get(clip.id) ?? [];
+      linked.push(part);
+      parts.set(clip.id, linked);
+      start = end;
+      return part;
+    });
+    return {
+      nextTimeline: {
+        ...timeline,
+        mediaTrack,
+        audioTracks: retimeLinkedAudio(timeline, mediaTrack, parts).sort((a, b) => a.start - b.start),
+        durationSec: start,
+      },
+      removedCount: 0,
+      savedSec: timeline.durationSec - start,
+      originalDurationSec: timeline.durationSec,
+      newDurationSec: start,
+      cutRanges: cuts,
+    };
+  }
   return rippleCutTimeline(timeline, cuts, removed, removed.size, true, true);
+}
+
+export function assertHighlightReorderable(timeline: MotionTimeline, scope: HighlightSpan) {
+  const media = new Map(timeline.mediaTrack.map((clip) => [clip.id, clip]));
+  if (scope.start !== 0 || scope.end !== timeline.durationSec ||
+      timeline.mediaTrack.some((clip) => clip.type !== "video") ||
+      timeline.subtitleTrack.length ||
+      timeline.audioTracks.some((audio) => !media.has(originalAudioMediaId(audio, media) ?? "")) ||
+      timeline.motionTrack.length || timeline.canvasOverlays?.length || timeline.mixGainRanges?.length) {
+    throw new Error("按内容重排适用于只有原视频的全片。请先重排，再添加字幕、独立音轨或动效。");
+  }
 }
 
 function rippleCutTimeline(

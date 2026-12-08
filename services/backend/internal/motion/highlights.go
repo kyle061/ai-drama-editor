@@ -60,6 +60,7 @@ type HighlightRankRequest struct {
 	Candidates []HighlightCandidate `json:"candidates"`
 	Reply      string               `json:"reply"`
 	TargetSec  float64              `json:"targetSec"`
+	KeepOrder  bool                 `json:"keepOrder,omitempty"`
 }
 
 func (s *Store) HighlightCandidates(ctx context.Context, input HighlightInput) (HighlightContext, error) {
@@ -208,7 +209,7 @@ func (s *Store) VerifyHighlightSources(ctx context.Context, hashes map[string]st
 }
 
 // SelectHighlights validates the model's choices against local candidate IDs.
-// Ranks prioritize meaning; source order is restored for the actual edit.
+// Use source order unless the operator requested the model's narrative order.
 func SelectHighlights(req HighlightRankRequest) ([]HighlightSelection, error) {
 	if req.TargetSec < 0 || math.IsNaN(req.TargetSec) || math.IsInf(req.TargetSec, 0) {
 		return nil, errors.New("高光目标时长无效")
@@ -243,12 +244,20 @@ func SelectHighlights(req HighlightRankRequest) ([]HighlightSelection, error) {
 		delete(candidates, choice.ID)
 		ordered = append(ordered, HighlightSelection{HighlightCandidate: candidate, Score: *choice.Score, Reason: reason})
 	}
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Score > ordered[j].Score })
 	if req.TargetSec == 0 {
+		sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Score > ordered[j].Score })
 		return ordered, nil
 	}
-	if len(ordered) > 0 && ordered[0].End-ordered[0].Start > req.TargetSec+0.000001 {
-		return nil, fmt.Errorf("最高分完整句段位于 %.2f–%.2f 秒，超过 %.2f 秒目标。请增大高光目标时长", ordered[0].Start, ordered[0].End, req.TargetSec)
+	if len(ordered) > 0 {
+		best := ordered[0]
+		for _, selection := range ordered[1:] {
+			if selection.Score > best.Score {
+				best = selection
+			}
+		}
+		if best.End-best.Start > req.TargetSec+0.000001 {
+			return nil, fmt.Errorf("最高分完整句段位于 %.2f–%.2f 秒，超过 %.2f 秒目标。请增大高光目标时长", best.Start, best.End, req.TargetSec)
+		}
 	}
 	var duration float64
 	for _, candidate := range ordered {
@@ -257,6 +266,13 @@ func SelectHighlights(req HighlightRankRequest) ([]HighlightSelection, error) {
 	if duration > req.TargetSec+0.000001 {
 		return nil, fmt.Errorf("模型选出的完整高光合计 %.2f 秒，超过 %.2f 秒目标。请调整目标时长或选择更小的范围", duration, req.TargetSec)
 	}
-	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].Start < ordered[j].Start })
+	if !req.KeepOrder {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].Start == ordered[j].Start {
+				return ordered[i].Score > ordered[j].Score
+			}
+			return ordered[i].Start < ordered[j].Start
+		})
+	}
 	return ordered, nil
 }

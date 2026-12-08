@@ -3043,3 +3043,37 @@
   border-radius: 8px;
   object-fit: contain;
 }
+
+.motion-highlight-review {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.motion-highlight-ranges {
+  display: grid;
+  gap: 0.375rem;
+}
+
+.motion-highlight-ranges ol {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+  max-height: 6rem;
+  overflow: auto;
+}
+
+.motion-highlight-ranges li {
+  padding-block: 0.125rem;
+}
+
+.motion-highlight-ranges li .button {
+  margin-inline-end: 0.5rem;
+}
+
+.motion-highlight-removals {
+  gap: 0.25rem;
+  max-height: 3rem;
+  overflow: auto;
+}

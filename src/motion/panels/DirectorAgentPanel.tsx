@@ -89,6 +89,7 @@ function audioRepairOp(finding: InspectionFinding, duration: number): MepOperati
 export interface DirectorStartCommand {
   projectId: string;
   text: string;
+  whole?: boolean;
 }
 
 export interface DirectorEditResult {
@@ -109,6 +110,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onReviewHighlights,
   onMeasuredBeatGrid,
   receipts,
   onCompareSnapshot,
@@ -133,6 +135,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
   onSelectClip: (clipId: string) => void;
   onSeek: (sec: number) => void;
   onApplyMepBatch: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  onReviewHighlights?: (batch: MepBatchRequest, preview: MepPreviewResult, source: MotionTimeline, projectId: string) => void;
   onMeasuredBeatGrid: (grid: BeatGrid, sourceTimeline: MotionTimeline) => void;
   receipts: readonly MepAuditReceipt[];
   onCompareSnapshot: (id: string, at?: number) => void;
@@ -163,7 +166,7 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
       id: "welcome",
       sender: "agent",
       agentRole: "director",
-      text: "选择整条视频、选中片段或时间区间，然后下达指令。校验通过后直接执行，已保存的改动可以定位和撤销。",
+      text: "选择整条视频、选中片段或时间区间，然后下达指令。高光剪辑方案在监看区审阅，已保存的改动可以定位和撤销。",
     },
   ]);
   const [showExternalMep, setShowExternalMep] = useState(false);
@@ -522,6 +525,18 @@ export const DirectorAgentPanel = React.memo(function DirectorAgentPanel({
         }
         const scopeError = directorBatchScopeError(timeline, selection, data.batch);
         if (scopeError) throw new Error(scopeError);
+
+        if (data.batch.ops.some((op: MepOperation) => op.op === "keepSemanticHighlights")) {
+          if (!onReviewHighlights) throw new Error("请在剪辑工作台打开高光预览。");
+          onReviewHighlights(MepBatchRequestSchema.parse(data.batch), data.preview, timeline, projectId);
+          setPromptInput("");
+          setMessages((prev) => [...prev.slice(-14), userMsg, {
+            id: crypto.randomUUID(), sender: "agent", agentRole: activeAgent,
+            text: data.summary + " 请在监看区审阅后应用。",
+            source: "在线模型",
+          }]);
+          return;
+        }
 
         setStage("saving");
         const saved = await onApplyMepBatch(data.batch, data.preview, timeline);

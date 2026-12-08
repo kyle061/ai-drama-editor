@@ -100,6 +100,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip,
   onSeek,
   onApplyMepBatch,
+  onReviewHighlights,
   onMeasuredBeatGrid,
   onInsertIntro,
   onCreateTalkingHead,
@@ -148,6 +149,7 @@ export const MotionInspector = React.memo(function MotionInspector({
   onSelectClip?: (clipId: string) => void;
   onSeek?: (sec: number) => void;
   onApplyMepBatch?: (batch: MepBatchRequest, preview: MepPreviewResult, sourceTimeline: MotionTimeline, expected?: VersionTarget) => Promise<DirectorEditResult>;
+  onReviewHighlights?: (batch: MepBatchRequest, preview: MepPreviewResult, source: MotionTimeline, projectId: string) => void;
   onMeasuredBeatGrid: (grid: BeatGrid, sourceTimeline: MotionTimeline) => void;
   onInsertIntro?: (durationSec?: number) => Promise<number>;
   onCreateTalkingHead?: (assetId?: string) => Promise<TalkingHeadSummary>;
@@ -357,10 +359,11 @@ export const MotionInspector = React.memo(function MotionInspector({
             mediaAssets={mediaAssets}
             revision={revision}
             selectedClipId={selectedClipId ?? selectedClip?.id ?? ""}
-            prefill={directorPrefill}
+            prefill={startupCommand?.whole ? undefined : directorPrefill}
             onSelectClip={onSelectClip}
             onSeek={onSeek}
             onApplyMepBatch={onApplyMepBatch}
+            onReviewHighlights={onReviewHighlights}
             onMeasuredBeatGrid={onMeasuredBeatGrid}
             receipts={mepReceipts}
             onCompareSnapshot={onCompareSnapshot}

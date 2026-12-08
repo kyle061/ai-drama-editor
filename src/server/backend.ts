@@ -447,8 +447,9 @@ export async function startBackend(directory: string) {
         candidates: import("../shared/semanticHighlights.js").HighlightCandidate[],
         reply: string,
         targetSec: number,
+        keepOrder = false,
       ) => request<{ selected: import("../shared/semanticHighlights.js").HighlightSelection[] }>(
-        "/motion/highlights/select", { candidates, reply, targetSec },
+        "/motion/highlights/select", { candidates, reply, targetSec, keepOrder },
       ),
       verifyHighlightSources: (sourceHashes: Record<string, string>) =>
         request<{ ok: true }>("/motion/highlights/verify", { sourceHashes }, 105000),

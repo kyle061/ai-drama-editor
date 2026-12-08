@@ -68,7 +68,7 @@ import {
   type MediaSignalQcScan,
 } from "./motionMediaProbe.js";
 
-import type { MeasuredPauseCut } from "../shared/motionRoughCut.js";
+import { assertHighlightReorderable, type MeasuredPauseCut } from "../shared/motionRoughCut.js";
 import { originalAudioMediaId } from "../motion/linkedAudio.js";
 import { preferredMotionProps } from "../motion/stylePreferences.js";
 import type { MotionPackageMedia, MotionPackagePreview, MotionPackageVersionTarget } from "../shared/motionProjectPackage.js";
@@ -699,7 +699,7 @@ export interface MotionGoBackendAdapter {
   verifyBeatSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   prepareHighlights?(input: HighlightInput): Promise<HighlightContext>;
   prepareVisualHighlights?(input: HighlightInput): Promise<VisualHighlightContext>;
-  selectHighlights?(candidates: HighlightCandidate[], reply: string, targetSec: number): Promise<{ selected: HighlightSelection[] }>;
+  selectHighlights?(candidates: HighlightCandidate[], reply: string, targetSec: number, keepOrder?: boolean): Promise<{ selected: HighlightSelection[] }>;
   verifyHighlightSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
   prepareDucking?(voices: DuckingVoice[], signal?: AbortSignal): Promise<DuckingPlan>;
   measureTrackPeaks?(tracks: MotionTrackPeakInput[]): Promise<Record<string, MotionTrackPeak>>;
@@ -2763,6 +2763,7 @@ export class MotionWorkspaceService {
     if (!intent.readonly && timeline.lockedTracks?.media) return fail("视频轨道已锁定。");
     try {
       const bounds = { start: scope.start, end: scope.end };
+      if (intent.reorder) assertHighlightReorderable(timeline, bounds);
       const request: HighlightInput = {
         scope: bounds,
         clips: timeline.mediaTrack.filter((clip) => clip.type === "video" &&
@@ -2784,6 +2785,7 @@ export class MotionWorkspaceService {
         ]),
         '只返回 JSON，格式为 {"choices":[{"id":"H001","score":92,"reason":"保留原因"}]}。只能使用候选 ID，分数为 0 到 100 的整数，可返回空数组。',
         "尽量用最少的片段组成连贯、独立的内容。相互依赖的片段一起选。目标内放不下一个完整的高光时，仍返回该高光供校验。不要编造时间点。",
+        ...(intent.reorder ? ["按成片叙事顺序排列 choices，并在理由里解释片段与剪辑目标的关系。"] : []),
       ].join("\n");
       const input = JSON.stringify({
         targetSec: intent.targetSec || null,
@@ -2815,7 +2817,7 @@ export class MotionWorkspaceService {
         reply = await this.aiGateway.chat("plan", system, input, true);
         evidence = { provider: selectedService.providerId || "", model: selectedService.model || "" };
       }
-      const { selected } = await this.goBackend.selectHighlights(candidates, reply, intent.targetSec);
+      const { selected } = await this.goBackend.selectHighlights(candidates, reply, intent.targetSec, intent.reorder);
       const report: HighlightReport = { selected, ...evidence };
       const retainedSec = selected.reduce((sum, item) => sum + item.end - item.start, 0);
       const analysis = { ok: true, noOp: true, source, agentRole, batch: null, preview: null, highlights: report };
@@ -2834,12 +2836,14 @@ export class MotionWorkspaceService {
           summary: `完整高光片段合计 ${retainedSec.toFixed(2)} 秒，指定目标为 ${intent.targetSec} 秒。可调整目标，或发送「提取 ${intent.targetSec} 秒内的高光」。`,
         };
       }
-      if (retainedSec >= bounds.end - bounds.start - 0.001) {
+      const reordered = intent.reorder && selected.some((segment, index) => index > 0 && segment.start < selected[index - 1].start);
+      if (!reordered && retainedSec >= bounds.end - bounds.start - 0.001) {
         return { ...analysis, summary: "高光片段已经覆盖所选范围，当前工程无需裁切。" };
       }
       const plan: SourcePlanOperation = {
         op: "keepSemanticHighlights", scope: bounds, ...report, sourceHashes,
-        expiresAt: Date.now() + 120_000, signature: "0".repeat(64),
+        ...(reordered ? { reorder: true as const } : {}),
+        expiresAt: Date.now() + 10 * 60_000, signature: "0".repeat(64),
       };
       const batch: MepBatchRequest = {
         protocolVersion: "mep/1.0", baseRevision: revision, agentRole, reason: visual ? "根据抽样画面保留高光片段" : "按字幕语义保留完整高光片段", ops: [],
@@ -2851,7 +2855,7 @@ export class MotionWorkspaceService {
       if (!preview.ok) return fail(preview.error || "高光剪辑未通过校验。");
       return {
         ok: true, source, agentRole, batch, preview, highlights: report,
-        summary: `按${basis}保留 ${selected.length} 个完整高光片段，共 ${retainedSec.toFixed(2)} 秒，按原顺序衔接。`,
+        summary: `按${basis}保留 ${selected.length} 个高光片段，共 ${retainedSec.toFixed(2)} 秒，${reordered ? "按内容重排" : "按原顺序衔接"}。`,
       };
     } catch (error) {
       return fail(this.aiGateway.safeError?.(error) || (error instanceof Error ? error.message : "高光分析失败。"));
