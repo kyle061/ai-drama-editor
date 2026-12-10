@@ -59,9 +59,22 @@ type Gateway struct {
 	anonymous  bool
 	username   string
 	credential credential
+	totpSecret []byte
+	totpGuard  *totpReplayGuard
 	signingKey []byte
 	proxy      *httputil.ReverseProxy
 	limiter    *attemptLimiter
+}
+
+// SetTOTPSecret enables RFC 6238 6-digit TOTP 2FA on the gateway login endpoint.
+func (g *Gateway) SetTOTPSecret(base32Secret string) error {
+	secret, err := parseTOTPSecret(base32Secret)
+	if err != nil {
+		return err
+	}
+	g.totpSecret = secret
+	g.totpGuard = &totpReplayGuard{}
+	return nil
 }
 
 // New requires an HTTPS public origin and an HTTP loopback-only upstream. The
@@ -407,12 +420,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		userOK := hmac.Equal([]byte(r.PostForm.Get("username")), []byte(g.username))
 		passOK := g.credential.verify(r.PostForm.Get("password"))
-		if !userOK || !passOK {
+		totpOK := true
+		if len(g.totpSecret) > 0 {
+			totpOK = g.totpGuard != nil && g.totpGuard.verifyAndConsume(g.totpSecret, r.PostForm.Get("totp"), time.Now())
+		}
+		if !userOK || !passOK || !totpOK {
 			g.limiter.fail(client)
 			log.Printf("access_gateway event=login_failed client=%s", client)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
-			g.loginPage(w, "账号或密码不正确")
+			g.loginPage(w, "账号、密码或动态验证码不正确")
 			return
 		}
 		g.limiter.clear(client)
@@ -451,12 +468,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 var loginTemplate = template.Must(template.New("login").Parse(`<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · AI Auto Studio</title>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登录 · ClipForge</title>
 <style>body{margin:0;background:#101115;color:#eee;font:15px system-ui,sans-serif;display:grid;min-height:100svh;place-items:center}main{width:min(360px,calc(100vw - 72px));padding:32px;background:#191b21;border:1px solid #30333b;border-radius:18px}h1{font-size:25px;margin:0 0 10px}p{line-height:1.7;color:#acb0bd}label{display:block;margin-top:22px}input,button{box-sizing:border-box;width:100%;padding:13px;margin-top:9px;border-radius:8px;font:inherit}input{background:#101115;border:1px solid #505461;color:#fff}button{margin-top:28px;background:#baff67;border:0;color:#142006;font-weight:650;cursor:pointer}input:focus-visible,button:focus-visible{outline:2px solid #baff67;outline-offset:3px}.error{color:#ffb5a5}</style></head>
-<body><main><h1>AI Auto Studio</h1><p>登录视频剪辑工作台，继续你的创作。</p><form method="post" action="/_access/login"><label for="username">账号</label><input id="username" name="username" autocomplete="username" required maxlength="100"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512">{{if .}}<p class="error" role="alert">{{.}}</p>{{end}}<button type="submit">进入工作台</button></form></main></body></html>`))
+<body><main><h1>ClipForge</h1><p>登录视频剪辑工作台，继续你的创作。</p><form method="post" action="/_access/login"><label for="username">账号</label><input id="username" name="username" autocomplete="username" required maxlength="100"><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="512">{{if .RequireTOTP}}<label for="totp">动态验证码（6 位 TOTP）</label><input id="totp" name="totp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required maxlength="6">{{end}}{{if .Message}}<p class="error" role="alert">{{.Message}}</p>{{end}}<button type="submit">进入工作台</button></form></main></body></html>`))
 
 func (g *Gateway) loginPage(w http.ResponseWriter, message string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-	_ = loginTemplate.Execute(w, message)
+	_ = loginTemplate.Execute(w, struct {
+		Message     string
+		RequireTOTP bool
+	}{
+		Message:     message,
+		RequireTOTP: len(g.totpSecret) > 0,
+	})
 }

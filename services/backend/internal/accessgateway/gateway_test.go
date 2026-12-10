@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newTestGateway(t *testing.T, handler http.Handler) *Gateway {
@@ -402,5 +403,47 @@ func TestPBKDF2MatchesPythonInstaller(t *testing.T) {
 	const want = "HqR_SCnGr7PHWFMZGLd5YKrhLTrtkIQ8tU6FlM_6J6Y"
 	if got != want {
 		t.Fatalf("pbkdf2 mismatch: got %s want %s", got, want)
+	}
+}
+
+func TestTOTPAuthRejectsMissingWrongAndReplay(t *testing.T) {
+	g := newTestGateway(t, http.NotFoundHandler())
+	// 20-byte RFC 4648 Base32 test secret ("12345678901234567890")
+	const secretB32 = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if err := g.SetTOTPSecret(secretB32); err != nil {
+		t.Fatal(err)
+	}
+	// Missing TOTP code -> 401
+	if code := loginAttemptCode(g, "203.0.113.8", "operator", "test-only-password"); code != 401 {
+		t.Fatalf("expected 401 without totp, got %d", code)
+	}
+	// Compute current valid 6-digit code
+	secret, _ := parseTOTPSecret(secretB32)
+	validCode := totpCodeAt(secret, time.Now().Unix()/totpPeriodSec)
+
+	postWithTOTP := func(totp string) int {
+		form := url.Values{
+			"username": {"operator"},
+			"password": {"test-only-password"},
+			"totp":     {totp},
+		}.Encode()
+		r := browserRequest("POST", "/_access/login", form)
+		r.RemoteAddr = "203.0.113.8:41234"
+		r.Header.Set("Origin", "https://studio.example")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w.Code
+	}
+
+	if code := postWithTOTP("000000"); code == 303 && validCode != "000000" {
+		t.Fatalf("wrong totp accepted")
+	}
+	if code := postWithTOTP(validCode); code != 303 {
+		t.Fatalf("valid totp rejected: %d", code)
+	}
+	// Replay of the exact same code in the same 30s window must be rejected
+	if code := postWithTOTP(validCode); code != 401 {
+		t.Fatalf("replayed totp was not rejected: %d", code)
 	}
 }

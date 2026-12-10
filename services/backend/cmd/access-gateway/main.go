@@ -25,6 +25,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if totpSecret := os.Getenv("AUTO_STUDIO_ACCESS_TOTP_SECRET"); totpSecret != "" {
+		if err := gateway.SetTOTPSecret(totpSecret); err != nil {
+			log.Fatalf("invalid AUTO_STUDIO_ACCESS_TOTP_SECRET: %v", err)
+		}
+		log.Print("access gateway: TOTP 2FA enabled")
+	}
 	server := &http.Server{
 		Addr:              ":443",
 		Handler:           gateway,
