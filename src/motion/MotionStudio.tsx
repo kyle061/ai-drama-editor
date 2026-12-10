@@ -41,6 +41,7 @@ import {
   History,
   ChevronDown,
 } from "lucide-react";
+import { api } from "../ui/api";
 import { SFX_LIBRARY, sfxSource } from "../shared/sfxLibrary";
 import { WorkbenchRecording } from "./panels/WorkbenchRecording";
 import { useMotionDucking, useMotionPreviewAudio } from "./useMotionPreviewAudio";
@@ -56,6 +57,7 @@ import {
 } from "./desktopBridge";
 import { containedAreaFraction, prepareMotionExport, type ExportFormat } from "./exportSettings";
 import type { CoverStyle } from "./coverDesign";
+import { HighlightNarration, type NarrationInput } from "./panels/HighlightNarration";
 import { CoverDesigner } from "./panels/CoverDesigner";
 import { CANVAS_LIBRARY, CanvasLibraryPanel, type CanvasLibraryItem } from "./panels/CanvasLibraryPanel";
 import {
@@ -160,10 +162,13 @@ import type { PhotoStoryInput } from "../shared/photoStory";
 import type { BatchQueueJob } from "./exportQueue";
 import {
   applyMepBatch,
+  MepBatchRequestSchema,
+  previewMepBatch,
   type MepAuditReceipt,
   type MepBatchRequest,
   type MepPreviewResult,
 } from "../shared/mepProtocol";
+import type { VideoEditBrief } from "../shared/semanticHighlights";
 import {
   buildQcAutoFixMepBatch,
   runTimelineQc,
@@ -260,12 +265,19 @@ const formatClock = (sec: number) => {
 };
 
 function HighlightReviewPanel({
-  review, frame, error, saving, onOriginal, onResult, onDismiss, onConfirm,
+  review, frame, error, saving, countdown, onSelect, onOriginal, onResult, onDismiss, onConfirm, onRevise,
+  narrationBusy, onNarrationOpen, onNarrationPrepare,
 }: {
   review: { batch: MepBatchRequest; preview: MepPreviewResult };
   frame?: number;
   error: string;
   saving: boolean;
+  countdown?: number;
+  narrationBusy: boolean;
+  onNarrationOpen: () => void;
+  onNarrationPrepare: (input: NarrationInput) => void;
+  onSelect: (id: string, keep: boolean) => void;
+  onRevise: () => void;
   onOriginal: (time: number) => void;
   onResult: (time: number) => void;
   onDismiss: () => void;
@@ -273,37 +285,57 @@ function HighlightReviewPanel({
 }) {
   const operation = review.batch.ops.find((entry) => entry.op === "keepSemanticHighlights");
   if (!operation) return null;
+  const selected = operation.selected.filter(({ id }) => !operation.selectedIds || operation.selectedIds.includes(id));
   let sourcePosition = operation.scope.start;
   const removed: Array<[number, number]> = [];
-  for (const segment of [...operation.selected].sort((a, b) => a.start - b.start)) {
+  for (const segment of [...selected].sort((a, b) => a.start - b.start)) {
     if (segment.start - sourcePosition > 0.001) removed.push([sourcePosition, segment.start]);
     sourcePosition = segment.end;
   }
   if (operation.scope.end - sourcePosition > 0.001) removed.push([sourcePosition, operation.scope.end]);
   let resultPosition = operation.scope.start;
   const retained = operation.selected.map((segment) => {
-    const item = { ...segment, resultPosition };
-    resultPosition += segment.end - segment.start;
-    return item;
+    const keep = selected.includes(segment);
+    const position = keep ? resultPosition : undefined;
+    if (keep) resultPosition += segment.end - segment.start;
+    return { ...segment, position, keep };
   });
 
   return (
     <section className="motion-highlight-review" aria-label="剪辑方案审阅">
       <div className="row between wrap">
-        <strong>剪辑方案</strong>
+        <strong>{operation.brief?.template === "talking-head" ? "口播精剪" : "精彩剪辑"} · 剪辑方案</strong>
         <span aria-live="polite">{frame === undefined ? "原片预览" : "方案画面预览"}</span>
         <span className="mono">{formatClock(review.preview.durationBeforeSec)} → {formatClock(review.preview.durationAfterSec)}</span>
       </div>
       {operation.coverage && (
         <div>已抽样 {operation.coverage.sampledCandidates} / {operation.coverage.totalCandidates} 个候选，每段 2 帧</div>
       )}
+      {operation.brief && (
+        <div className="motion-review-instruction">
+          {operation.brief.transition === "fade" ? "片段入场淡入" : "硬切"}
+          {operation.brief.prompt && <span> · {operation.brief.prompt}</span>}
+        </div>
+      )}
+      <div className="motion-cut-map" aria-label="原片保留和拟删区间">
+        {selected.map((segment) => (
+          <button key={segment.id} type="button" className="motion-cut-map-keep"
+            style={{ left: (100 * segment.start / review.preview.durationBeforeSec) + "%", width: (100 * (segment.end - segment.start) / review.preview.durationBeforeSec) + "%" }}
+            title={"保留 " + formatClock(segment.start) + "–" + formatClock(segment.end)}
+            onClick={() => onOriginal(segment.start)} />
+        ))}
+      </div>
       <div className="motion-highlight-ranges">
         <ol aria-label="成片片段顺序">
           {retained.map((segment) => (
             <li key={segment.id}>
+              {operation.brief && <input type="checkbox" checked={segment.keep}
+                aria-label={"保留片段 " + formatClock(segment.sourceStart)}
+                disabled={saving || narrationBusy || (segment.keep && selected.length === 1)}
+                onChange={(event) => onSelect(segment.id, event.target.checked)} />}
               <button type="button" className="button subtle small"
-                onClick={() => onResult(segment.resultPosition)}
-                aria-pressed={frame === segment.resultPosition}>
+                onClick={() => segment.position === undefined ? onOriginal(segment.start) : onResult(segment.position)}
+                aria-pressed={segment.position !== undefined && frame === segment.position}>
                 {formatClock(segment.sourceStart)}–{formatClock(segment.sourceEnd)}
               </button>
               <span>{segment.reason}</span>
@@ -321,14 +353,19 @@ function HighlightReviewPanel({
           </div>
         )}
       </div>
+      {operation.brief && <HighlightNarration plan={operation} busy={narrationBusy}
+        disabled={saving} onOpen={onNarrationOpen} onPrepare={onNarrationPrepare} />}
       {error && <p role="alert">{error}</p>}
       <div className="row wrap">
         {frame !== undefined && (
           <button type="button" className="button subtle small" onClick={() => onOriginal(operation.scope.start)}>查看原片</button>
         )}
-        <button type="button" className="button small" disabled={saving} onClick={onDismiss}>放弃方案</button>
-        <button type="button" className="button primary small" disabled={saving} onClick={onConfirm}>
-          {saving ? "正在应用…" : "确认应用"}
+        <button type="button" className="button subtle small" disabled={saving || narrationBusy} onClick={onRevise}>
+          {countdown === undefined ? "修改指令" : "否决并修改"}
+        </button>
+        <button type="button" className="button small" disabled={saving || narrationBusy} onClick={onDismiss}>放弃方案</button>
+        <button type="button" className="button primary small" disabled={saving || narrationBusy} onClick={onConfirm}>
+          {saving ? "正在应用…" : countdown === undefined ? "确认应用" : "确认应用（" + countdown + " 秒）"}
         </button>
       </div>
     </section>
@@ -423,7 +460,6 @@ export function MotionStudio() {
   >([]);
   const [downloadingTrackId, setDownloadingTrackId] = useState("");
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
-  const copiedCmdTimerRef = useRef<number | null>(null);
   const [excludedCueIds, setExcludedCueIds] = useState<string[]>([]);
   const [trimLongPauses, setTrimLongPauses] = useState(true);
   const [showAiEditModal, setShowAiEditModal] = useState(false);
@@ -436,6 +472,17 @@ export function MotionStudio() {
   const [videoGoal, setVideoGoal] = useState("");
   const [videoTarget, setVideoTarget] = useState(60);
   const [videoReorder, setVideoReorder] = useState(true);
+  const [videoTemplate, setVideoTemplate] = useState<VideoEditBrief["template"]>("highlights");
+  const [videoTransition, setVideoTransition] = useState<VideoEditBrief["transition"]>("cut");
+  const [smartEditOpen, setSmartEditOpen] = useState(false);
+  const [compactPanel, setCompactPanel] = useState<"media" | "assistant" | "timeline">("assistant");
+  const [autoApprove, setAutoApprove] = useState(false);
+  const [approveDelay, setApproveDelay] = useState(5);
+  const approvalDeadlineRef = useRef<number>();
+  const [approvalDeadline, setApprovalDeadline] = useState<number>();
+  const [approvalSeconds, setApprovalSeconds] = useState<number>();
+  const [videoScopeStart, setVideoScopeStart] = useState("");
+  const [videoScopeEnd, setVideoScopeEnd] = useState("");
   const [highlightReview, setHighlightReview] = useState<{
     projectId: string;
     source: MotionTimeline;
@@ -443,9 +490,13 @@ export function MotionStudio() {
     preview: MepPreviewResult;
   }>();
   const [highlightFrame, setHighlightFrame] = useState<number>();
+  const [narrationBusy, setNarrationBusy] = useState(false);
+  const narrationRequest = useRef<AbortController>();
   const [highlightError, setHighlightError] = useState("");
   const autoVideoBusyRef = useRef(false);
   const [analyzingVideo, setAnalyzingVideo] = useState(false);
+  const browserExportAbort = useRef<AbortController>();
+  const [browserDownload, setBrowserDownload] = useState("");
   const [exportResolution, setExportResolution] = useState<ExportResolution>("original");
   const [exportFormat, setExportFormat] = useState<ExportFormat | "project">("mp4");
   const [exportLufsTarget, setExportLufsTarget] = useState<number>(-16);
@@ -486,9 +537,6 @@ export function MotionStudio() {
     () => () => {
       aiTimersRef.current.forEach((t) => window.clearTimeout(t));
       stopAudioPreview();
-      if (copiedCmdTimerRef.current !== null) {
-        window.clearTimeout(copiedCmdTimerRef.current);
-      }
     },
     [stopAudioPreview],
   );
@@ -754,7 +802,6 @@ export function MotionStudio() {
     "synced" | "saving" | "local-only"
   >("synced");
   const [showRenderModal, setShowRenderModal] = useState(false);
-  const [copiedCmd, setCopiedCmd] = useState(false);
   const [rendering, setRendering] = useState(false);
   const autoExportPending = useRef(false);
   const [renderProgress, setRenderProgress] =
@@ -1657,7 +1704,8 @@ export function MotionStudio() {
   );
 
   const handleAutoEditVideo = async (file?: File) => {
-    if (autoVideoBusyRef.current || applyingProposalRef.current || (!file && !desktop)) return;
+    const reusable = !file && timelineRef.current?.mediaTrack.some((clip) => clip.type === "video");
+    if (autoVideoBusyRef.current || applyingProposalRef.current || (!file && !desktop && !reusable)) return;
     if (!Number.isInteger(videoTarget) || videoTarget < 1 || videoTarget > 3600) {
       setAiFeedback("请输入 1–3600 秒的整数成片时长。");
       return;
@@ -1674,80 +1722,107 @@ export function MotionStudio() {
       const data = response.headers.get("content-type")?.includes("application/json")
         ? await response.json()
         : null;
-      if (!response.ok || !data) throw new Error(data?.error || `工作区服务返回 ${response.status}`);
+      if (!response.ok || !data) throw new Error(data?.error || data?.summary || `工作区服务返回 ${response.status}`);
       return data;
     };
     try {
       let imported;
-      if (file) {
-        if (file.size > 48 * 1024 * 1024) throw new Error("浏览器可直接处理 48 MB 内的视频，大文件请在桌面应用中选择。");
-        setAiFeedback("正在保存素材副本…");
-        imported = await post("upload-media", { name: file.name, dataBase64: await fileToBase64(file) });
+      let projectId = activeDiskProjectId;
+      let sourceTimeline = timelineRef.current;
+      if (reusable) {
+        const target = await getSavedTimelineTarget();
+        projectId = target.projectId;
+        sourceTimeline = savedTimelineRef.current;
       } else {
-        const picked = await desktop!.openMediaFile();
-        if (picked.canceled || !picked.filePath) return;
-        setAiFeedback("正在保存素材副本…");
-        imported = await post("import-media", { filePath: picked.filePath });
-      }
-      if (imported.asset) mergeMediaAssets([workspaceMediaAsset(imported.asset)]);
-      const probe = imported.probe;
-      if (!probe?.hasVideo || imported.asset?.kind !== "video" || probe.durationSec < MIN_CLIP_DURATION_SEC || !imported.url) {
-        throw new Error("请选择包含有效画面和时长的视频。");
-      }
-      const title = String(imported.name).replace(/\.[^.]+$/, "").slice(0, 106) + " · 视频剪辑";
-      const clip: MediaClip = {
-        id: "source", type: "video", src: imported.url, label: imported.name.slice(0, 60),
-        start: 0, end: probe.durationSec, opacity: 1,
-      };
-      const source = TimelineSchema.parse({
-        version: "1.0",
-        title,
-        width: probe.width > probe.height ? 1920 : 1080,
-        height: probe.height > probe.width ? 1920 : 1080,
-        aspectFitMode: "contain",
-        durationSec: probe.durationSec,
-        theme: "midnight-cyan",
-        mediaTrack: [clip],
-        audioTracks: probe.hasAudio ? [createVideoOriginalAudio(clip)] : [],
-      });
-      if (applyingProposalRef.current) throw new Error("当前工程正在执行剪辑，请稍后再试。");
-      applyingProposalRef.current = true;
-      try {
-        const queued = pendingSaveRef.current;
-        if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
-        else await saveDrainRef.current;
-        if (timelineRef.current && savedTimelineRef.current !== timelineRef.current) {
-          const response = await fetch("/__motion/timeline");
-          const payload = response.ok ? await response.json() : null;
-          const saved = TimelineSchema.safeParse(payload?.timeline);
-          if (!saved.success || JSON.stringify(saved.data) !== JSON.stringify(TimelineSchema.parse(timelineRef.current))) {
-            throw new Error("当前工程尚未保存，请先保存再导入视频。");
-          }
+        if (file) {
+          if (file.size > 48 * 1024 * 1024) throw new Error("浏览器可直接处理 48 MB 内的视频，大文件请在桌面应用中选择。");
+          setAiFeedback("正在保存素材副本…");
+          imported = await post("upload-media", { name: file.name, dataBase64: await fileToBase64(file) });
+        } else {
+          const picked = await desktop!.openMediaFile();
+          if (picked.canceled || !picked.filePath) return;
+          setAiFeedback("正在保存素材副本…");
+          imported = await post("import-media", { filePath: picked.filePath });
         }
-        setAiFeedback("正在建立原片工程…");
-        const created = await post("projects", { title, timeline: source });
-        const next = TimelineSchema.parse(created.timeline);
-        timelineRef.current = next;
-        savedTimelineRef.current = next;
-        setTimeline(next);
-        setHistory([]);
-        setFuture([]);
-        setPlaying(false);
-        setSelectedId(next.mediaTrack[0]?.id || "");
-        setCurrentTime(0);
-        setActiveDiskProjectId(created.project.id);
-        setDiskProjects(created.index.projects);
-        setSyncStatus("synced");
-        const goal = videoGoal.trim().replace(/\s+/g, " ");
-        const text = "按画面提取 " + videoTarget + " 秒内的高光" +
-          (videoReorder ? "并按内容重排" : "") + (goal ? "，" + goal : "");
-        const command = { projectId: created.project.id, text, whole: true };
-        unsentHomeCommand.current = command;
-        setHomeCommand(command);
-        setShowAiEditModal(false);
-      } finally {
-        applyingProposalRef.current = false;
+        if (imported.asset) mergeMediaAssets([workspaceMediaAsset(imported.asset)]);
+        const probe = imported.probe;
+        if (!probe?.hasVideo || imported.asset?.kind !== "video" || probe.durationSec < MIN_CLIP_DURATION_SEC || !imported.url) {
+          throw new Error("请选择包含有效画面和时长的视频。");
+        }
+        const title = String(imported.name).replace(/\.[^.]+$/, "").slice(0, 106) + " · 视频剪辑";
+        const clip: MediaClip = {
+          id: "source", type: "video", src: imported.url, label: imported.name.slice(0, 60),
+          start: 0, end: probe.durationSec, opacity: 1,
+        };
+        const source = TimelineSchema.parse({
+          version: "1.0",
+          title,
+          width: probe.width > probe.height ? 1920 : 1080,
+          height: probe.height > probe.width ? 1920 : 1080,
+          aspectFitMode: "contain",
+          durationSec: probe.durationSec,
+          theme: "midnight-cyan",
+          mediaTrack: [clip],
+          audioTracks: probe.hasAudio ? [createVideoOriginalAudio(clip)] : [],
+        });
+        if (applyingProposalRef.current) throw new Error("当前工程正在执行剪辑，请稍后再试。");
+        applyingProposalRef.current = true;
+        try {
+          const queued = pendingSaveRef.current;
+          if (queued) await flushPersistTimeline(queued.timeline, queued.reason);
+          else await saveDrainRef.current;
+          if (timelineRef.current && savedTimelineRef.current !== timelineRef.current) {
+            const response = await fetch("/__motion/timeline");
+            const payload = response.ok ? await response.json() : null;
+            const saved = TimelineSchema.safeParse(payload?.timeline);
+            if (!saved.success || JSON.stringify(saved.data) !== JSON.stringify(TimelineSchema.parse(timelineRef.current))) {
+              throw new Error("当前工程尚未保存，请先保存再导入视频。");
+            }
+          }
+          setAiFeedback("正在建立原片工程…");
+          const created = await post("projects", { title, timeline: source });
+          const next = TimelineSchema.parse(created.timeline);
+          timelineRef.current = next;
+          savedTimelineRef.current = next;
+          setTimeline(next);
+          setHistory([]);
+          setFuture([]);
+          setPlaying(false);
+          setSelectedId(next.mediaTrack[0]?.id || "");
+          setCurrentTime(0);
+          setActiveDiskProjectId(created.project.id);
+          setDiskProjects(created.index.projects);
+          setSyncStatus("synced");
+          projectId = created.project.id;
+          sourceTimeline = next;
+        } finally {
+          applyingProposalRef.current = false;
+        }
       }
+      if (!sourceTimeline || sourceTimeline !== timelineRef.current) throw new Error("当前工程已切换。请重新分析。");
+      const rangeStart = videoScopeStart === "" ? 0 : Number(videoScopeStart);
+      const rangeEnd = videoScopeEnd === "" ? sourceTimeline.durationSec : Number(videoScopeEnd);
+      if (rangeStart < 0 || rangeEnd <= rangeStart || rangeEnd > sourceTimeline.durationSec) {
+        throw new Error("分析范围必须位于原片时长以内，结束时间须大于起点。");
+      }
+      const whole = rangeStart === 0 && rangeEnd === sourceTimeline.durationSec;
+      setAiFeedback(videoTemplate === "talking-head" ? "正在分析完整口播…" : "正在分析候选画面…");
+      const data = await post("director-chat", {
+        prompt: videoGoal.trim() || "按模板生成剪辑方案",
+        timeline: sourceTimeline,
+        scope: whole ? "whole" : "range", rangeStart, rangeEnd,
+        smartEdit: {
+          template: videoTemplate, prompt: videoGoal, targetSec: videoTarget,
+          reorder: whole && videoReorder, transition: videoTransition,
+        },
+      });
+      if (sourceTimeline !== timelineRef.current) throw new Error("工程在分析期间有变化，请重新生成方案。");
+      if (!data.batch || !data.preview?.ok || !data.preview.nextTimeline) {
+        throw new Error(data.summary || "这段素材暂无可执行的方案。");
+      }
+      openHighlightReview(MepBatchRequestSchema.parse(data.batch), data.preview, sourceTimeline, projectId);
+      setAiFeedback("");
+      setSmartEditOpen(false);
     } catch (error) {
       setAiFeedback(error instanceof Error ? error.message : "粗剪失败，请检查素材和工作区。");
     } finally {
@@ -1845,6 +1920,30 @@ export function MotionStudio() {
       void refreshSnapshots();
     }
   }, [desktop]);
+
+  const handleBrowserExport = async () => {
+    if (browserExportAbort.current || rendering) return;
+    const controller = new AbortController();
+    browserExportAbort.current = controller;
+    setRendering(true);
+    setRenderError("");
+    setRenderQuality(null);
+    setBrowserDownload("");
+    try {
+      const target = await getSavedTimelineTarget();
+      const result = await api<{ download: string; quality: RenderQualityReport }>("/motion-exports", {
+        target, aspect: exportAspect, fit: exportFit, includeAudio: exportIncludeAudio,
+        burnInSubtitles: exportBurnIn ?? timelineRef.current?.burnInSubtitles ?? true,
+      }, undefined, controller.signal);
+      setBrowserDownload(result.download);
+      setRenderQuality(result.quality);
+    } catch (err) {
+      setRenderError(controller.signal.aborted ? "已取消导出。" : err instanceof Error ? err.message : "网页导出失败。");
+    } finally {
+      browserExportAbort.current = undefined;
+      setRendering(false);
+    }
+  };
 
   const handleNativeExportMp4 = async () => {
     const current = timelineRef.current;
@@ -2117,7 +2216,12 @@ export function MotionStudio() {
     setHighlightFrame(undefined);
     setHighlightError("");
     setHighlightReview({ batch, preview, source, projectId });
-  }, [stopEditFollow]);
+    const deadline = autoApprove && document.visibilityState === "visible" && document.hasFocus()
+      ? Date.now() + approveDelay * 1000 : undefined;
+    approvalDeadlineRef.current = deadline;
+    setApprovalDeadline(deadline);
+    setApprovalSeconds(deadline === undefined ? undefined : approveDelay);
+  }, [stopEditFollow, autoApprove, approveDelay]);
 
   const activeHighlightReview = highlightReview?.projectId === activeDiskProjectId &&
     highlightReview.source === timeline ? highlightReview : undefined;
@@ -2127,11 +2231,48 @@ export function MotionStudio() {
     setHighlightReview(undefined);
     setHighlightFrame(undefined);
     setHighlightError("");
+    approvalDeadlineRef.current = undefined;
+    setApprovalDeadline(undefined);
+    setApprovalSeconds(undefined);
   };
 
+  const pauseHighlightApproval = () => {
+    approvalDeadlineRef.current = undefined;
+    setApprovalDeadline(undefined);
+    setApprovalSeconds(undefined);
+  };
+
+  const handleHighlightNarration = async (input: NarrationInput) => {
+    if (!activeHighlightReview || narrationRequest.current || applyingProposalRef.current) return;
+    const review = activeHighlightReview;
+    const controller = new AbortController();
+    narrationRequest.current = controller;
+    pauseHighlightApproval();
+    setNarrationBusy(true);
+    setHighlightError("");
+    try {
+      const target = await getSavedTimelineTarget();
+      const result = await api<{ batch: MepBatchRequest; preview: MepPreviewResult }>("/motion-narration",
+        { ...input, target, batch: review.batch }, undefined, controller.signal);
+      if (timelineRef.current === review.source) {
+        setHighlightReview({ ...review, batch: MepBatchRequestSchema.parse(result.batch), preview: result.preview });
+      }
+    } catch (error) {
+      if (timelineRef.current === review.source && !controller.signal.aborted)
+        setHighlightError(error instanceof Error ? error.message : "生成片段配音失败。");
+    } finally {
+      narrationRequest.current = undefined;
+      setNarrationBusy(false);
+    }
+  };
+  useEffect(() => () => narrationRequest.current?.abort(), [activeDiskProjectId]);
+
   const applyHighlightReview = async () => {
-    if (!activeHighlightReview || applyingProposalRef.current) return;
+    if (!activeHighlightReview || narrationRequest.current || applyingProposalRef.current) return;
     const { batch, preview, source } = activeHighlightReview;
+    approvalDeadlineRef.current = undefined;
+    setApprovalDeadline(undefined);
+    setApprovalSeconds(undefined);
     try {
       setHighlightError("");
       await handleApplyMepBatch(batch, preview, source);
@@ -2140,6 +2281,45 @@ export function MotionStudio() {
       setHighlightError(error instanceof Error ? error.message : "无法保存剪辑方案。");
     }
   };
+
+  useEffect(() => {
+    if (!activeHighlightReview || approvalDeadline === undefined) return;
+    const pause = pauseHighlightApproval;
+    const tick = () => {
+      if (approvalDeadlineRef.current !== approvalDeadline) return;
+      if (!document.hasFocus() || document.visibilityState !== "visible") { pause(); return; }
+      const remaining = Math.ceil((approvalDeadline - Date.now()) / 1000);
+      if (remaining <= 0) void applyHighlightReview();
+      else setApprovalSeconds(remaining);
+    };
+    tick();
+    const timer = window.setInterval(tick, 100);
+    window.addEventListener("blur", pause);
+    document.addEventListener("visibilitychange", pause);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("blur", pause);
+      document.removeEventListener("visibilitychange", pause);
+    };
+  }, [activeHighlightReview, approvalDeadline]);
+
+  function selectHighlight(id: string, keep: boolean) {
+    if (!activeHighlightReview) return;
+    const operation = activeHighlightReview.batch.ops[0];
+    if (operation?.op !== "keepSemanticHighlights") return;
+    const ids = new Set(operation.selectedIds ?? operation.selected.map((item) => item.id));
+    if (keep) ids.add(id);
+    else ids.delete(id);
+    const batch: MepBatchRequest = { ...activeHighlightReview.batch, ops: [{ ...operation, selectedIds: [...ids] }] };
+    const preview = previewMepBatch(activeHighlightReview.source, batch.baseRevision, batch);
+    if (!preview.ok) { setHighlightError(preview.error || "当前选择无法应用。"); return; }
+    setHighlightFrame(undefined);
+    setHighlightError("");
+    approvalDeadlineRef.current = undefined;
+    setApprovalDeadline(undefined);
+    setApprovalSeconds(undefined);
+    setHighlightReview({ ...activeHighlightReview, batch, preview });
+  }
 
   const handleRollbackReceipt = async (id: string) => {
     try {
@@ -3496,7 +3676,6 @@ export function MotionStudio() {
     );
   };
 
-  const renderCommand = `node scripts/render_frames.mjs --fps ${timeline.fps} && node scripts/render_video.mjs`;
 
   const { timeline: exportPreview, width: exportWidth, height: exportHeight } = prepareMotionExport(
     timeline, { ...exportPresentation, format: exportFormat === "project" ? undefined : exportFormat },
@@ -3669,7 +3848,8 @@ export function MotionStudio() {
             className="button motion-ai-primary-btn"
             onClick={() => {
               setAiFeedback("");
-              setShowAiEditModal(true);
+              setSmartEditOpen(true);
+              setCompactPanel("assistant");
             }}
           >
             <Sparkles size={14} />
@@ -3701,7 +3881,13 @@ export function MotionStudio() {
       </header>
 
       <div className="shell">
-        <main className="main editor-main motion-editor-main">
+        <main className="main editor-main motion-editor-main" data-compact-panel={compactPanel}>
+          <nav className="motion-compact-navigation" aria-label="剪辑工作区">
+            {([["media", "素材"], ["assistant", "方案"], ["timeline", "时间线"]] as const).map(([id, label]) => (
+              <button key={id} type="button" className="button subtle"
+                aria-pressed={compactPanel === id} onClick={() => setCompactPanel(id)}>{label}</button>
+            ))}
+          </nav>
           <div className="editor-grid">
             {/* Left Sidebar: 6 Motion Components + Transcript Rough Cut + Global Config */}
             <aside className="library motion-library" aria-label="素材与工具">
@@ -4535,12 +4721,73 @@ export function MotionStudio() {
                   </div>}
                 </div>
 
+                {smartEditOpen && (
+                  <section className="motion-smart-edit" aria-label="AI 智能剪辑设置">
+                    <div className="row between"><strong>AI 智能剪辑</strong>
+                      <button className="button subtle small" type="button" disabled={analyzingVideo}
+                        onClick={() => setSmartEditOpen(false)}>关闭</button>
+                    </div>
+                    <div className="motion-smart-options">
+                      <label>模板<select value={videoTemplate} disabled={analyzingVideo}
+                        onChange={(event) => setVideoTemplate(event.target.value === "talking-head" ? "talking-head" : "highlights")}>
+                        <option value="highlights">精彩剪辑</option><option value="talking-head">口播精剪</option>
+                      </select></label>
+                      <label>最长成片（秒）<input type="number" min={1} max={3600} value={videoTarget || ""}
+                        onChange={(event) => setVideoTarget(event.target.valueAsNumber)} disabled={analyzingVideo} /></label>
+                      <label>转场<select value={videoTransition} disabled={analyzingVideo}
+                        onChange={(event) => setVideoTransition(event.target.value === "fade" ? "fade" : "cut")}>
+                        <option value="cut">硬切</option><option value="fade">短淡入</option>
+                      </select></label>
+                    </div>
+                    <label>剪辑指令<textarea rows={2} maxLength={1000} value={videoGoal} disabled={analyzingVideo}
+                      placeholder="例如：保留 3–5 秒，把结果放在开头，删除无关开场"
+                      onChange={(event) => setVideoGoal(event.target.value)} /></label>
+                    <details>
+                      <summary>分析范围与审批</summary>
+                      <div className="row wrap">
+                        <label>起点（秒）<input type="number" min={0} step={0.1} value={videoScopeStart}
+                          onChange={(event) => setVideoScopeStart(event.target.value)} placeholder="0" /></label>
+                        <label>终点（秒）<input type="number" min={0.1} step={0.1} value={videoScopeEnd}
+                          onChange={(event) => setVideoScopeEnd(event.target.value)} placeholder="片尾" /></label>
+                      </div>
+                      {videoTemplate === "highlights" && <label className="row">
+                        <input type="checkbox" checked={videoReorder} onChange={(event) => setVideoReorder(event.target.checked)} /> 允许重排整条视频
+                      </label>}
+                      <label className="row"><input type="checkbox" checked={autoApprove}
+                        onChange={(event) => setAutoApprove(event.target.checked)} /> 开启自动审批</label>
+                      {autoApprove && <label>否决时间（秒）<input type="number" min={1} max={60} value={approveDelay}
+                        onChange={(event) => setApproveDelay(Math.max(1, Math.min(60, Number(event.target.value))))} /></label>}
+                    </details>
+                    {aiFeedback && <p role="status">{aiFeedback}</p>}
+                    {timeline.mediaTrack.some((clip) => clip.type === "video") || desktop ? (
+                      <button type="button" className="button primary" disabled={analyzingVideo}
+                        onClick={() => void handleAutoEditVideo()}>
+                        {analyzingVideo ? "分析中…" : timeline.mediaTrack.some((clip) => clip.type === "video") ? "分析当前视频" : "导入视频并分析"}
+                      </button>
+                    ) : (
+                      <label className="button primary motion-smart-upload">导入视频并分析
+                        <input aria-label="导入视频并分析" type="file" accept="video/*,.mkv,.avi,.m4v" disabled={analyzingVideo}
+                          onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            if (file) void handleAutoEditVideo(file);
+                          }} />
+                      </label>
+                    )}
+                  </section>
+                )}
                 {activeHighlightReview && (
                   <HighlightReviewPanel
                     review={activeHighlightReview}
                     frame={highlightFrame}
                     error={highlightError}
                     saving={directorSaving}
+                    countdown={approvalSeconds}
+                    narrationBusy={narrationBusy}
+                    onNarrationOpen={pauseHighlightApproval}
+                    onNarrationPrepare={(input) => void handleHighlightNarration(input)}
+                    onSelect={selectHighlight}
+                    onRevise={() => { closeHighlightReview(); setSmartEditOpen(true); }}
                     onOriginal={(time) => {
                       setPlaying(false);
                       setHighlightFrame(undefined);
@@ -4774,6 +5021,7 @@ export function MotionStudio() {
               <button className="button subtle small" type="button" onClick={() => setTimelineEditError("")}>关闭</button>
             </div>
           )}
+          <div className="motion-timeline-slot">
           <MotionTimelineBar
             timeline={timeline}
             currentTimeSec={currentTime}
@@ -4828,11 +5076,13 @@ export function MotionStudio() {
             onToggleTrackLock={handleToggleTrackLock}
             onOpenAiEdit={() => {
               setAiFeedback("");
-              setShowAiEditModal(true);
+              setSmartEditOpen(true);
+              setCompactPanel("assistant");
             }}
             onUndo={handleUndo}
             onRedo={handleRedo}
           />
+          </div>
         </main>
       </div>
 
@@ -4854,47 +5104,6 @@ export function MotionStudio() {
         >
           <div className="motion-ai-modal-body">
             {aiFeedback && <div className="motion-ai-feedback" role="status">{aiFeedback}</div>}
-
-            <div className="motion-ai-section motion-auto-video">
-              <h3>实拍视频分析</h3>
-              <p className="muted small">导入到新工程，通过真实抽帧生成剪辑方案，在监看区确认后应用。</p>
-              <label>
-                剪辑目标
-                <input type="text" placeholder="例如：保留产品演示和结果，删掉无关开场"
-                  maxLength={300} value={videoGoal} disabled={analyzingVideo}
-                  onChange={(event) => setVideoGoal(event.target.value)} />
-              </label>
-              <label>
-                最长成片（秒）
-                <input type="number" min={1} max={3600} step={1} value={videoTarget || ""}
-                  disabled={analyzingVideo} onChange={(event) => setVideoTarget(event.target.valueAsNumber)} />
-              </label>
-              <label className="row">
-                <input type="checkbox" checked={videoReorder} disabled={analyzingVideo}
-                  onChange={(event) => setVideoReorder(event.target.checked)} />
-                允许按内容重排
-              </label>
-              {desktop ? (
-                <button type="button" className="button primary" disabled={analyzingVideo} onClick={() => void handleAutoEditVideo()}>
-                  <Upload size={14} /> 选择视频并分析
-                </button>
-              ) : (
-                <label className="button primary">
-                  <Upload size={14} /> 选择视频并分析
-                  <input
-                    type="file"
-                    accept="video/*,.mkv,.avi,.m4v"
-                    disabled={analyzingVideo}
-                    hidden
-                    onChange={(e) => {
-                      const file = e.currentTarget.files?.[0];
-                      e.currentTarget.value = "";
-                      if (file) void handleAutoEditVideo(file);
-                    }}
-                  />
-                </label>
-              )}
-            </div>
 
             <div className="motion-ai-section">
               <div className="row between">
@@ -5149,7 +5358,7 @@ export function MotionStudio() {
           <div className="motion-export-options">
             <label>
               <input type="checkbox" checked={exportFormat === "wav" || (exportFormat === "mp4" && exportIncludeAudio)}
-                disabled={rendering || !desktop || exportFormat !== "mp4"}
+                disabled={rendering || exportFormat !== "mp4"}
                 onChange={(event) => setExportIncludeAudio(event.target.checked)}
               />
               包含声音
@@ -5302,7 +5511,7 @@ export function MotionStudio() {
                   type="button"
                   className="button primary"
                   style={{ flex: 1 }}
-                  disabled={rendering || !qcReport.canExportSafely}
+                  disabled={rendering || directorSaving || timelineEditSaving || !qcReport.canExportSafely}
                   onClick={() => void handleNativeExportMp4()}
                 >
                   <Download size={14} />
@@ -5327,27 +5536,23 @@ export function MotionStudio() {
             </div>
           ) : (
             <div className="motion-render-box">
-              <p className="muted small">画幅、帧率和成片格式可在桌面应用中调整。浏览器可导出工程资料或复制本地渲染命令。</p>
-              <pre className="mono">{renderCommand}</pre>
-              <button
-                type="button"
-                className="button primary"
-                onClick={async () => {
-                  const ok = await copyText(renderCommand);
-                  if (ok) {
-                    setCopiedCmd(true);
-                    if (copiedCmdTimerRef.current !== null) {
-                      window.clearTimeout(copiedCmdTimerRef.current);
-                    }
-                    copiedCmdTimerRef.current = window.setTimeout(() => {
-                      copiedCmdTimerRef.current = null;
-                      setCopiedCmd(false);
-                    }, 1800);
-                  }
-                }}
-              >
-                {copiedCmd ? "已复制命令 ✓" : "复制 CLI 渲染命令"}
-              </button>
+              <p className="muted small">网页 MP4 最长 60 秒，最长边 1280 像素。下载链接保留 10 分钟。</p>
+              {renderError && <p className="warning" role="alert">{renderError}</p>}
+              {rendering && <progress aria-label="正在渲染 MP4" />}
+              {renderQuality && browserDownload && (
+                <p role="status">成片已检查 · {renderQuality.width}×{renderQuality.height} · 质检提示 {renderQuality.findings.length} 项</p>
+              )}
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                {browserDownload && <a className="button primary" href={browserDownload} download><Download size={14} /> 下载 MP4</a>}
+                <button type="button" className={browserDownload ? "button subtle" : "button primary"}
+                  disabled={rendering || directorSaving || timelineEditSaving || !qcReport.canExportSafely}
+                  onClick={() => void handleBrowserExport()}>
+                  {rendering ? "正在渲染 MP4…" : directorSaving || timelineEditSaving ? "正在保存工程…" : browserDownload ? "重新导出" : "导出 MP4"}
+                </button>
+                {rendering && <button type="button" className="button subtle"
+                  onClick={() => browserExportAbort.current?.abort()}>取消导出</button>}
+              </div>
+              {!qcReport.canExportSafely && <p className="warning">请先修复阻断质检项。</p>}
             </div>
           )}
           </>)}

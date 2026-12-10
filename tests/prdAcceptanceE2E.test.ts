@@ -18,7 +18,7 @@ import {
 } from "../src/motion/timelineActions";
 import { duckingGain, duckingVoices } from "../src/motion/audioDucking";
 import { createVideoOriginalAudio } from "../src/motion/linkedAudio";
-import { MepBatchRequestSchema } from "../src/shared/mepProtocol";
+import { MepBatchRequestSchema, previewMepBatch } from "../src/shared/mepProtocol";
 import { startBackend } from "../src/server/backend";
 import { startServer } from "../src/server/main";
 import { withProviderPermissions } from "../src/core/permissions";
@@ -863,6 +863,25 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(exact).toMatchObject({ ok: true, noOp: true, batch: null });
       expect(exact.summary).toContain("2.55 秒");
 
+      const talking = await service.handleDirectorChat({
+        ...scope, prompt: "按模板精剪", smartEdit: {
+          template: "talking-head", prompt: "保留 7–8 秒，删除 6–6.9 秒", targetSec: 3,
+          reorder: false, transition: "fade",
+        },
+      });
+      expect(talking.ok, talking.summary).toBe(true);
+      const talkingBatch = MepBatchRequestSchema.parse(talking.batch);
+      const [talkingOp] = talkingBatch.ops;
+      if (talkingOp.op !== "keepSemanticHighlights") throw new Error("Missing talking-head edit");
+      expect(talkingOp.brief?.keepRanges).toEqual([{ start: 7, end: 8 }]);
+      expect(talking.preview?.nextTimeline?.captionStyle?.preset).toBe("outline");
+      expect(talking.preview?.nextTimeline?.mediaTrack.map((clip) => clip.fadeInSec)).toEqual([undefined, undefined, 0.18, undefined]);
+      const withoutRequired = { ...talkingBatch, ops: [{ ...talkingOp, selectedIds: [talkingOp.selected[0].id] }] };
+      expect(previewMepBatch(timeline, talkingBatch.baseRevision, withoutRequired)).toMatchObject({
+        ok: false, error: expect.stringContaining("必留"),
+      });
+      expect((await service.readTimeline()).tag).toBe(baseline.tag);
+
       const result = await service.handleDirectorChat({ ...scope, prompt: "按字幕提取 3 秒内的高光" });
       const batch = MepBatchRequestSchema.parse(JSON.parse(JSON.stringify(result.batch)));
       const op = batch.ops[0];
@@ -891,7 +910,7 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       expect(await service.rollbackAuditReceipt(applied.receipt.id)).toMatchObject({ ok: true });
       expect(TimelineSchema.parse((await service.readTimeline()).timeline)).toEqual(timeline);
       expect(await fsp.readFile(imported.asset.localPath)).toEqual(bytes);
-      expect(calls).toBe(4);
+      expect(calls).toBe(5);
     } finally {
       backend.stop();
       await fsp.rm(directory, { recursive: true, force: true });
@@ -902,10 +921,18 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
     const directory = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-visual-"));
     const ffmpeg = resolveFfmpegPath();
     const fixture = path.join(directory, "silent-scenes.mp4");
+    const voiceFixture = path.join(directory, "voice-fixture.wav");
     let calls = 0;
+    let voiceCalls = 0;
     const sent: Array<{ candidateId: string; sha256: string }> = [];
     const supplier = http.createServer(async (req, res) => {
       try {
+        if (req.url === "/v1/audio/speech") {
+          voiceCalls++;
+          res.setHeader("Content-Type", "audio/wav");
+          res.end(await fsp.readFile(voiceFixture));
+          return;
+        }
         calls++;
         expect(req.url).toBe("/v1/chat/completions");
         const chunks: Buffer[] = [];
@@ -958,6 +985,8 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
         "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]", "-map", "[v]",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", fixture,
       ]);
+      await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+        "sine=frequency=530:sample_rate=48000:duration=0.6", "-c:a", "pcm_s16le", voiceFixture]);
       app = await startServer({ port: 0, directory });
       const service = app.motionWorkspace;
       const imported = await service.importLocalMedia(fixture);
@@ -974,6 +1003,7 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       const config = structuredClone(app.store.settings);
       const provider = config.providers.find((entry) => entry.id === "compatible")!;
       provider.enabled = true;
+      provider.supportsSpeech = true;
       provider.model = "visual-fixture";
       provider.baseUrl = "http://127.0.0.1:" + (supplier.address() as { port: number }).port + "/v1";
       config.assignments.plan = provider.id;
@@ -1023,17 +1053,34 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       await service.writeTimeline({ ...timeline, subtitleTrack: [], audioTracks: [originalAudio] });
       const beforeReorder = await service.readTimeline();
       const reordered = await service.handleDirectorChat({
-        prompt: "按画面提取 4 秒内的高光并按内容重排，亮画面放在开头",
+        prompt: "按模板剪辑", smartEdit: {
+          template: "highlights", prompt: "亮画面放在开头，按内容重排，使用淡入",
+          targetSec: 4, reorder: false, transition: "cut",
+        },
       });
       expect(reordered.ok, reordered.summary).toBe(true);
       expect((await service.readTimeline()).tag).toBe(beforeReorder.tag);
       expect((await service.listAuditReceipts()).receipts).toHaveLength(1);
       const reorderedBatch = MepBatchRequestSchema.parse(reordered.batch);
       expect(reorderedBatch.ops[0]).toMatchObject({ reorder: true, selected: [{ id: "H002" }, { id: "H001" }] });
-      const reorderedReceipt = await service.applyMep(reorderedBatch, beforeReorder.tag);
+      const target = { projectId: (await service.listAuditReceipts()).receipts[0].projectId!, timelineTag: beforeReorder.tag };
+      const narrationResponse = await fetch(baseUrl + "/api/motion-narration", {
+        method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target, batch: reorderedBatch, segmentId: "H001", text: "测试配音", providerId: provider.id,
+          voice: "alloy", speed: 1,
+        }),
+      });
+      const generated = await narrationResponse.json();
+      expect(narrationResponse.ok, JSON.stringify(generated)).toBe(true);
+      expect(voiceCalls).toBe(1);
+      expect(generated.preview.nextTimeline.audioTracks.at(-1)).toMatchObject({ start: 2, end: 2.6, label: "片段配音" });
+      expect((await service.readTimeline()).tag).toBe(beforeReorder.tag);
+      const reorderedReceipt = await service.applyMep(generated.batch, beforeReorder.tag);
       expect(reorderedReceipt.ok, reorderedReceipt.preview?.error).toBe(true);
       expect(reorderedReceipt.timeline?.mediaTrack.map((clip) => clip.sourceStart)).toEqual([2, 0.25]);
-      expect(reorderedReceipt.timeline?.audioTracks.map((clip) => [clip.linkedMediaId, clip.start, clip.sourceStart])).toEqual([
+      expect(reorderedReceipt.timeline?.mediaTrack[1].fadeInSec).toBe(0.18);
+      expect(reorderedReceipt.timeline?.audioTracks.filter((clip) => clip.linkedMediaId).map((clip) => [clip.linkedMediaId, clip.start, clip.sourceStart])).toEqual([
         ["highlight_H002", 0, 2],
         ["highlight_H001", 2, 0.25],
       ]);

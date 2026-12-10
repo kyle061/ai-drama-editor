@@ -285,6 +285,7 @@ export const MediaClipSchema = z.object({
   opacity: z.number().finite().min(0).max(1).default(1),
   aspectFitMode: AspectFitModeSchema.optional(),
   photoMotion: z.literal("gallery").optional(),
+  fadeInSec: z.number().finite().positive().max(0.5).optional(),
 });
 export type MediaClip = z.infer<typeof MediaClipSchema>;
 

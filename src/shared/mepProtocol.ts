@@ -23,7 +23,7 @@ import {
 } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 import { MixGainRangeSchema, MixGainRangesSchema, mixGainRangeKey } from "../motion/mixGain.js";
-import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, type HighlightReport } from "./semanticHighlights.js";
+import { HighlightCoverageSchema, HighlightSpanSchema, HighlightSelectionSchema, VideoEditBriefSchema, type HighlightReport } from "./semanticHighlights.js";
 import { computeHighlightCut, computeMeasuredPauseCut, computeRoughCut } from "./motionRoughCut.js";
 import { assertAudioEditAllowed, originalAudioMediaId, retimeLinkedAudio, retimeUnlockedLinkedAudio } from "../motion/linkedAudio.js";
 import {
@@ -172,6 +172,18 @@ export const MepOpSchema = z.discriminatedUnion("op", [
     scope: HighlightSpanSchema,
     selected: z.array(HighlightSelectionSchema).min(1),
     reorder: z.literal(true).optional(),
+    brief: VideoEditBriefSchema.extend({ version: z.literal(1) }).optional(),
+    transcript: z.array(SubtitleCueSchema).max(5000).optional(),
+    selectedIds: z.array(z.string().min(1)).min(1).max(500).optional(),
+    narration: z.array(z.object({
+      segmentId: z.string().min(1),
+      assetId: z.string().min(1),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      src: z.string().regex(/^\/__motion\/media\/[^/\\?#]+\.wav$/i),
+      durationSec: z.number().positive(),
+      provider: z.string().min(1).max(200),
+      model: z.string().min(1).max(200),
+    })).max(20).optional(),
     provider: z.string().max(200),
     model: z.string().max(200),
     coverage: HighlightCoverageSchema.optional(),
@@ -722,8 +734,55 @@ export function previewMepBatch(
             op.coverage ? !segment.frames : !!segment.frames || segment.cues.length === 0)) {
             throw new Error("高光缺少完整的采样或字幕依据。");
           }
-          const result = computeHighlightCut(draft, op.scope, op.selected, op.reorder);
+          const ids = op.selectedIds && new Set(op.selectedIds);
+          const selected = ids ? op.selected.filter(({ id }) => ids.has(id)) : op.selected;
+          if (ids && (ids.size !== op.selectedIds!.length || ids.size !== selected.length)) {
+            throw new Error("方案含未登记或重复的片段。");
+          }
+          for (const range of op.brief?.keepRanges ?? []) {
+            let coveredUntil = range.start;
+            for (const segment of [...selected].sort((a, b) => a.start - b.start)) {
+              if (segment.start <= coveredUntil + 0.001) coveredUntil = Math.max(coveredUntil, segment.end);
+            }
+            if (coveredUntil < range.end - 0.001) throw new Error("方案缺少必留范围，请调整片段或指令。");
+          }
+          const supplied = op.transcript?.length ? { ...draft, subtitleTrack: op.transcript } : draft;
+          const result = computeHighlightCut(supplied, op.scope, selected, op.reorder);
           const next = result.nextTimeline;
+          if (op.brief?.template === "talking-head") {
+            assertUnlocked("subtitle", "应用口播精剪字幕样式");
+            next.captionStyle = { ...next.captionStyle, preset: "outline", fontWeight: 700 };
+          }
+          if (op.brief) {
+            const editedEnd = op.scope.end - result.savedSec;
+            const adjacentCuts = new Set(next.mediaTrack.map((clip) => clip.end.toFixed(6)));
+            next.mediaTrack = next.mediaTrack.map((clip) => {
+              if (clip.start <= op.scope.start + 0.000001 || clip.start >= editedEnd - 0.000001 ||
+                  !adjacentCuts.has(clip.start.toFixed(6))) return clip;
+              return { ...clip, fadeInSec: op.brief?.transition === "fade"
+                ? Math.min(0.18, (clip.end - clip.start) / 2)
+                : undefined };
+            });
+          }
+          if (op.narration?.length) {
+            assertUnlocked("audio", "加入片段配音");
+            const narration = new Map(op.narration.map((item) => [item.segmentId, item]));
+            if (narration.size !== op.narration.length) throw new Error("片段配音重复。");
+            let start = op.scope.start;
+            for (const segment of selected) {
+              const voice = narration.get(segment.id);
+              const length = segment.end - segment.start;
+              if (voice) {
+                if (voice.durationSec > length + 0.000001) throw new Error("配音超出对应片段。");
+                next.audioTracks.push({
+                  id: `smart_voice_${currentRevision}_${segment.id}`, role: "voice", src: voice.src,
+                  label: "片段配音", start, end: start + voice.durationSec, volume: 1, lufsTarget: -16,
+                });
+                changes.push({ opIndex, op: op.op, atSec: start, description: "加入该片段的配音" });
+              }
+              start += length;
+            }
+          }
           if (JSON.stringify(draft.motionTrack) !== JSON.stringify(next.motionTrack) ||
               JSON.stringify(draft.canvasOverlays) !== JSON.stringify(next.canvasOverlays)) {
             assertUnlocked("motion", "高光波纹剪辑");
@@ -739,9 +798,9 @@ export function previewMepBatch(
           draft = next;
           changes.push({
             opIndex, op: op.op, atSec: op.scope.start,
-            description: `保留 ${op.selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段${op.reorder ? "并按内容重排" : ""}`,
+            description: `保留 ${selected.length} 个${op.coverage ? "画面" : "字幕"}高光片段${op.reorder ? "并按内容重排" : ""}`,
             highlights: {
-              selected: op.selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes,
+              selected, provider: op.provider, model: op.model, sourceHashes: op.sourceHashes, brief: op.brief,
               coverage: op.coverage, usage: op.usage,
             },
           });

@@ -450,7 +450,9 @@ export const MotionStage = React.memo(function MotionStage({
           style={{
             position: "absolute",
             inset: 0,
-            opacity: activeMedia.opacity ?? 1,
+            opacity: (activeMedia.opacity ?? 1) * (activeMedia.fadeInSec
+              ? Math.max(0, Math.min(1, (currentTimeSec - activeMedia.start) / activeMedia.fadeInSec))
+              : 1),
             background: "#000000",
           }}
         >

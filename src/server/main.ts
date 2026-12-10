@@ -2,6 +2,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
@@ -25,6 +26,8 @@ import { MotionWorkspaceService } from "./motionWorkspace.js";
 import { assistantCallInput, assistantConfigInput, assistantTools } from "./motionAssistant.js";
 import { prepareMotionExport } from "../motion/exportSettings.js";
 import type { Project } from "../core/types.js";
+import { VersionTargetSchema } from "../motion/versions.js";
+import { AspectFitModeSchema } from "../motion/schema.js";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -120,6 +123,15 @@ export async function startServer(
     undefined,
     { aiGateway: ai, goBackend: backend.motion },
   );
+  const browserExports = new Map<string, { directory: string; expires: ReturnType<typeof setTimeout> }>();
+  let renderingBrowserExport = false;
+  const removeBrowserExport = async (id: string) => {
+    const entry = browserExports.get(id);
+    if (!entry) return;
+    clearTimeout(entry.expires);
+    browserExports.delete(id);
+    await fsp.rm(entry.directory, { recursive: true, force: true });
+  };
   const exportPlayback = new Map<string, { file: string; size: number; ino: number; mtimeMs: number }>();
   const registerMotionExportPlayback = async (file: string) => {
     if (!options.localMotionAssistant || path.extname(file) !== ".mp4") return;
@@ -325,6 +337,76 @@ export async function startServer(
               ));
           if (!mediaRequest || cookie !== token)
             throw new AppError("auth", "本地会话已失效，请刷新页面");
+        }
+        if (url.pathname === "/api/motion-narration" && req.method === "POST") {
+          const abort = new AbortController();
+          res.once("close", () => abort.abort());
+          const input = await jsonBody(req, 2 * 1024 * 1024);
+          return apiJson(res, await motionWorkspace.prepareHighlightNarration(input, abort.signal));
+        }
+        if (url.pathname === "/api/motion-exports" && req.method === "POST") {
+          if (renderingBrowserExport) return apiJson(res, { error: "已有一个网页视频正在导出。" }, 409);
+          const body = z.object({
+            target: VersionTargetSchema,
+            aspect: z.enum(["original", "9:16", "16:9", "1:1", "4:5"]),
+            fit: AspectFitModeSchema.optional(),
+            includeAudio: z.boolean(),
+            burnInSubtitles: z.boolean(),
+          }).strict().parse(await jsonBody(req, 8192));
+          if (renderingBrowserExport) return apiJson(res, { error: "已有一个网页视频正在导出。" }, 409);
+          renderingBrowserExport = true;
+          const abort = new AbortController();
+          res.once("close", () => abort.abort());
+          let temporary: string | undefined;
+          try {
+            const saved = await motionWorkspace.readVisualRenderTimeline(body.target, "visual", true);
+            if (saved.durationSec > 60) throw new AppError("render_limit", "网页支持 60 秒内的成片。请缩短时间线，或使用桌面版导出。");
+            const fps = Math.min(30, saved.fps);
+            const settings = prepareMotionExport(saved, { ...body, fps, resolution: "720p" });
+            const { timeline } = settings;
+            const scale = Math.min(1, 1280 / Math.max(settings.width, settings.height));
+            const width = Math.max(2, 2 * Math.floor(settings.width * scale / 2));
+            const height = Math.max(2, 2 * Math.floor(settings.height * scale / 2));
+            const assets = await motionWorkspace.prepareBrowserExportMedia(timeline, settings.includeAudio);
+            const ducking = settings.includeAudio
+              ? await motionWorkspace.prepareTimelineDucking(timeline, abort.signal)
+              : undefined;
+            abort.signal.throwIfAborted();
+            temporary = await fsp.mkdtemp(path.join(tmpdir(), "clipforge-mp4-"));
+            const quality = await backend.motion.renderBrowserExport({
+              ...assets, snapshot: timeline, uiDir: path.resolve(uiDir), outputDir: temporary, width, height,
+              fps, duration: timeline.durationSec, mixRanges: timeline.mixGainRanges, ducking: ducking?.filter,
+              targetLufs: -16,
+            }, abort.signal);
+            abort.signal.throwIfAborted();
+            if (browserExports.size >= 8) {
+              const oldest = browserExports.keys().next().value;
+              if (oldest) await removeBrowserExport(oldest);
+            }
+            const id = randomBytes(24).toString("hex");
+            const expires = setTimeout(() => void removeBrowserExport(id).catch(console.error), 10 * 60 * 1000);
+            expires.unref();
+            browserExports.set(id, { directory: temporary, expires });
+            temporary = undefined;
+            res.setHeader("Cache-Control", "no-store");
+            return apiJson(res, { download: "/api/motion-exports/" + id + "/download", quality });
+          } finally {
+            renderingBrowserExport = false;
+            if (temporary) await fsp.rm(temporary, { recursive: true, force: true });
+          }
+        }
+        const browserDownload = req.method === "GET" && url.pathname.match(/^\/api\/motion-exports\/([a-f0-9]{48})\/download$/);
+        if (browserDownload) {
+          const entry = browserExports.get(browserDownload[1]);
+          const file = entry && path.join(entry.directory, "video.mp4");
+          const opened = file && await fsp.open(file, "r").catch(() => undefined);
+          if (!file || !opened) return apiJson(res, { error: "下载链接已失效，请重新导出。" }, 404);
+          try {
+            res.setHeader("Cache-Control", "private, no-store");
+            return await sendFile(req, res, file, true, opened);
+          } finally {
+            await opened.close();
+          }
         }
         if (url.pathname === "/api/motion-assistant") {
           if (!assistantEndpointFile)
@@ -972,6 +1054,7 @@ export async function startServer(
     }
   });
   server.on("close", () => {
+    for (const id of browserExports.keys()) void removeBrowserExport(id).catch(console.error);
     backend.stop();
     ai.shutdown();
     void operations.dispose();

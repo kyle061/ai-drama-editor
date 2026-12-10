@@ -49,6 +49,9 @@ import {
 } from "../shared/directorAgents.js";
 import {
   semanticHighlightIntent,
+  briefTimeRanges,
+  VideoEditBriefSchema,
+  type VideoEditBrief,
   type HighlightCandidate,
   type HighlightContext,
   type HighlightInput,
@@ -514,6 +517,7 @@ function distillHeadline(text: string, maxChars = 10): string {
 }
 
 export interface MotionAiGatewayAdapter {
+  production?(providerId: string, toolId: string, input: Record<string, unknown>, signal: AbortSignal): Promise<Response>;
   textTaskStatus(task: "plan" | "script" | "translate"): {
     ready: boolean;
     providerId?: string;
@@ -697,6 +701,7 @@ export interface MotionGoBackendAdapter {
   detectBeats?(sourceKey: string): Promise<BeatAnalysisResult>;
   prepareBeatCuts?(input: MotionBeatInput): Promise<MotionBeatPlan>;
   verifyBeatSources?(hashes: Record<string, string>): Promise<{ ok: true }>;
+  inspectNarration?(file: string, signal: AbortSignal): Promise<{ durationMs: number }>;
   prepareHighlights?(input: HighlightInput): Promise<HighlightContext>;
   prepareVisualHighlights?(input: HighlightInput): Promise<VisualHighlightContext>;
   selectHighlights?(candidates: HighlightCandidate[], reply: string, targetSec: number, keepOrder?: boolean): Promise<{ selected: HighlightSelection[] }>;
@@ -921,6 +926,7 @@ export class MotionWorkspaceService {
       ...batch,
       // The parent report signs every candidate. Selection can only narrow that list.
       ops: [{ ...plan, ...(plan.op === "cutMeasuredPauses" ? { selected: undefined } : {}),
+        ...(plan.op === "keepSemanticHighlights" ? { selectedIds: undefined } : {}),
         sourceHashes, signature: "0".repeat(64) }],
     });
     return crypto.createHmac("sha256", this.sourcePlanKey).update(JSON.stringify([projectId, tag, canonical])).digest();
@@ -1043,6 +1049,16 @@ export class MotionWorkspaceService {
             throw new Error("素材分析方案已失效，请在导演对话中重新分析。");
           }
           await verify(sourcePlan.sourceHashes);
+          if (sourcePlan.op === "keepSemanticHighlights" && sourcePlan.narration?.length) {
+            const assets = new Map((await this.readAssetsIndex()).map((asset) => [asset.id, asset]));
+            for (const voice of sourcePlan.narration) {
+              const asset = assets.get(voice.assetId);
+              if (!asset || asset.url !== voice.src || asset.sha256 !== voice.sha256 ||
+                  await computeFileSha256(asset.localPath) !== voice.sha256) {
+                throw new Error("片段配音素材已变化，请重新生成预览。");
+              }
+            }
+          }
         } catch (error) {
           return {
             ok: false,
@@ -2253,6 +2269,7 @@ export class MotionWorkspaceService {
     rangeEnd?: number;
     agentRole?: DirectorAgentRole;
     timeline?: unknown;
+    smartEdit?: unknown;
   }) {
     await this.ensureInitialized();
     const textPrompt = String(payload?.prompt || "").trim();
@@ -2415,6 +2432,21 @@ export class MotionWorkspaceService {
       return { ...base, ok: true, noOp: true, summary, qcFindings: findings };
     }
 
+    if (payload.smartEdit !== undefined) {
+      const brief = VideoEditBriefSchema.parse(payload.smartEdit);
+      const keepRanges = [...brief.keepRanges, ...briefTimeRanges(brief.prompt, "保留")];
+      const removeRanges = [...brief.removeRanges, ...briefTimeRanges(brief.prompt, "删除")];
+      const revised = VideoEditBriefSchema.parse({ ...brief, keepRanges, removeRanges });
+      const preserveOrder = /按原顺序|保留原顺序|不要重排|不重排|按时间顺序/u.test(brief.prompt);
+      const reorder = !preserveOrder && brief.template === "highlights" &&
+        (brief.reorder || /(?:结果|结论).{0,8}(?:放|移|提到).{0,4}(?:开头|最前)|重排/u.test(brief.prompt));
+      const transition = /(?:不要|不用|取消)(?:加)?转场|硬切/u.test(brief.prompt) ? "cut"
+        : /淡入/u.test(brief.prompt) ? "fade" : brief.transition;
+      return this.planSemanticHighlights(timeline, audit.revision, selection, agentRole, {
+        visual: brief.template === "highlights", targetSec: brief.targetSec, exact: false,
+        readonly: false, reorder, preference: brief.prompt,
+      }, { ...revised, reorder, transition });
+    }
     const highlight = semanticHighlightIntent(textPrompt);
     if (highlight) return this.planSemanticHighlights(timeline, audit.revision, selection, agentRole, highlight);
 
@@ -2731,6 +2763,7 @@ export class MotionWorkspaceService {
     selection: Parameters<typeof directorSelectionError>[1],
     agentRole: DirectorAgentRole,
     intent: NonNullable<ReturnType<typeof semanticHighlightIntent>>,
+    brief?: VideoEditBrief,
   ) {
     const source = "model-gateway" as const;
     const fail = (summary: string) => ({ ok: false, source, summary, agentRole, batch: null, preview: null });
@@ -2764,17 +2797,50 @@ export class MotionWorkspaceService {
     try {
       const bounds = { start: scope.start, end: scope.end };
       if (intent.reorder) assertHighlightReorderable(timeline, bounds);
+      const ranges = [...(brief?.keepRanges ?? []), ...(brief?.removeRanges ?? [])];
+      const overlaps = (a: { start: number; end: number }, b: { start: number; end: number }) =>
+        a.start < b.end && a.end > b.start;
+      if (ranges.some(({ start, end }) => start < bounds.start || end > bounds.end || start >= end) ||
+          brief?.keepRanges.some((keep) => brief.removeRanges.some((remove) => overlaps(keep, remove)))) {
+        return fail("必留和排除范围存在冲突或超出分析范围。");
+      }
+      let transcript: SubtitleCue[] | undefined;
+      if (brief?.template === "talking-head" && !timeline.subtitleTrack.length) {
+        if (timeline.lockedTracks?.subtitle) return fail("请先解锁字幕轨或导入现有字幕。");
+        const assets = new Map((await this.readAssetsIndex()).map((asset) => [asset.url, asset]));
+        transcript = [];
+        const sources = timeline.mediaTrack.filter((clip) =>
+          clip.type === "video" && assets.get(clip.src)?.probe.hasAudio && overlaps(clip, bounds));
+        if (!sources.length) return fail("没有可识别的原声。可导入字幕，或选择「精彩剪辑」。");
+        for (const clip of sources) {
+          const offset = clip.sourceStart ?? 0;
+          const speech = await this.transcribeMedia({
+            mediaSrc: clip.src, language: "auto", startSec: offset, endSec: offset + clip.end - clip.start,
+            clipStartOnTimeline: clip.start, wordTimings: true,
+          }, projectId);
+          if (speech.source !== "model-gateway-asr") return fail("语音识别尚未连接，请配置识别服务或导入字幕。");
+          transcript.push(...speech.segments.map((cue, index) => ({ ...cue, id: `smart_speech_${clip.id}_${index}` })));
+        }
+        if (!transcript.length || transcript.length > 5000) return fail("没有可用的完整口播，或字幕数量超过工作台上限。");
+      }
       const request: HighlightInput = {
         scope: bounds,
         clips: timeline.mediaTrack.filter((clip) => clip.type === "video" &&
           (selection.scope !== "clip" || clip.id === selection.selectedClipId))
           .map(({ id, src, start, end, sourceStart }) => ({ id, src, start, end, sourceStart: sourceStart ?? 0 })),
-        cues: timeline.subtitleTrack.map(({ id, text, start, end }) => ({ id, text, start, end })),
+        cues: (transcript ?? timeline.subtitleTrack).map(({ id, text, start, end }) => ({ id, text, start, end })),
       };
       const visual = intent.visual && this.goBackend.prepareVisualHighlights
         ? await this.goBackend.prepareVisualHighlights(request)
         : undefined;
-      const { candidates, sourceHashes } = visual ?? await this.goBackend.prepareHighlights(request);
+      const scan = visual ?? await this.goBackend.prepareHighlights(request);
+      if (brief && visual && (visual.sceneScanCapped || visual.candidates.length < visual.totalCandidates)) {
+        return fail(`检测到 ${visual.totalCandidates} 个候选，仅抽样 ${visual.candidates.length} 个。请缩小分析范围后再生成，或保留原片继续手动剪辑。`);
+      }
+      const { sourceHashes } = scan;
+      const candidates = scan.candidates.filter((candidate) =>
+        !brief?.removeRanges.some((span) => overlaps(candidate, span)));
+      if (!candidates.length) return fail("没有符合排除条件的完整候选。请缩小排除范围。");
       const system = [
         ...(visual ? [
           "你是视频剪辑师。每个候选仅有两张真实抽样画面，按用户目标寻找有可见变化、结果或关键动作的候选。",
@@ -2785,11 +2851,16 @@ export class MotionWorkspaceService {
         ]),
         '只返回 JSON，格式为 {"choices":[{"id":"H001","score":92,"reason":"保留原因"}]}。只能使用候选 ID，分数为 0 到 100 的整数，可返回空数组。',
         "尽量用最少的片段组成连贯、独立的内容。相互依赖的片段一起选。目标内放不下一个完整的高光时，仍返回该高光供校验。不要编造时间点。",
+        ...(brief ? [
+          "模板提供默认剪辑规则。优先满足用户的明确指令和必留范围，遇到无法实现的要求返回空列表。",
+          brief.template === "talking-head" ? "保留完整句，先交代主题，再保留论点与结论。" : "优先保留能交代过程、动作或结果的画面。",
+        ] : []),
         ...(intent.reorder ? ["按成片叙事顺序排列 choices，并在理由里解释片段与剪辑目标的关系。"] : []),
       ].join("\n");
       const input = JSON.stringify({
         targetSec: intent.targetSec || null,
         preference: intent.preference,
+        ...(brief ? { template: brief.template, keepRanges: brief.keepRanges, removeRanges: brief.removeRanges } : {}),
         candidates: candidates.map(({ id, start, end, cues }) => ({
           id, start, end, durationSec: Number((end - start).toFixed(3)),
           ...(visual ? {} : { text: cues.map((cue) => cue.text).join("\n") }),
@@ -2804,9 +2875,9 @@ export class MotionWorkspaceService {
         evidence = {
           provider: receipt.provider, model: receipt.model, usage: receipt.usage,
           coverage: {
-            totalCandidates: visual.totalCandidates, sampledCandidates: candidates.length,
+            totalCandidates: visual.totalCandidates, sampledCandidates: visual.candidates.length,
             sceneScanCapped: visual.sceneScanCapped,
-            samples: candidates.map((item) => ({
+            samples: visual.candidates.map((item) => ({
               candidateId: item.id, assetId: item.assetId, frames: item.frames ?? [],
             })),
           },
@@ -2837,12 +2908,18 @@ export class MotionWorkspaceService {
         };
       }
       const reordered = intent.reorder && selected.some((segment, index) => index > 0 && segment.start < selected[index - 1].start);
-      if (!reordered && retainedSec >= bounds.end - bounds.start - 0.001) {
+      if (!brief && !reordered && retainedSec >= bounds.end - bounds.start - 0.001) {
         return { ...analysis, summary: "高光片段已经覆盖所选范围，当前工程无需裁切。" };
+      }
+      if ((await this.readTimeline()).tag !== baseline.tag ||
+          (await this.readProjectsIndex()).activeProjectId !== projectId) {
+        return fail("工程在分析期间已更新，请重新生成方案。");
       }
       const plan: SourcePlanOperation = {
         op: "keepSemanticHighlights", scope: bounds, ...report, sourceHashes,
         ...(reordered ? { reorder: true as const } : {}),
+        ...(brief ? { brief: { ...brief, version: 1 as const } } : {}),
+        ...(transcript ? { transcript } : {}),
         expiresAt: Date.now() + 10 * 60_000, signature: "0".repeat(64),
       };
       const batch: MepBatchRequest = {
@@ -2859,6 +2936,74 @@ export class MotionWorkspaceService {
       };
     } catch (error) {
       return fail(this.aiGateway.safeError?.(error) || (error instanceof Error ? error.message : "高光分析失败。"));
+    }
+  }
+
+  async prepareHighlightNarration(raw: unknown, signal: AbortSignal) {
+    const { target, batch, segmentId, text, voice, speed, providerId } = z.object({
+      target: VersionTargetSchema,
+      batch: MepBatchRequestSchema,
+      segmentId: z.string().min(1),
+      text: z.string().trim().min(1).max(3000),
+      providerId: z.string().min(1).max(120),
+      voice: z.string().regex(/^[a-zA-Z0-9_.:-]{1,100}$/),
+      speed: z.number().min(0.25).max(4),
+    }).strict().parse(raw);
+    const [plan] = batch.ops;
+    if (batch.ops.length !== 1 || plan?.op !== "keepSemanticHighlights" || !plan.brief ||
+        plan.expiresAt <= Date.now() || !crypto.timingSafeEqual(
+          Buffer.from(plan.signature, "hex"), this.sourcePlanSignature(target.projectId, target.timelineTag, batch, plan),
+        )) throw new AppError("preview_conflict", "请从当前剪辑预览重新选择片段。");
+    const saved = await this.readVisualRenderTimeline(target);
+    const audit = await this.readAuditState();
+    const preview = previewMepBatch(saved, audit.revision, batch);
+    if (!preview.ok || saved.lockedTracks?.audio)
+      throw new AppError("preview_conflict", preview.error || "请先解锁音频轨。");
+    const segment = plan.selected.find(({ id }) => id === segmentId && (!plan.selectedIds || plan.selectedIds.includes(id)));
+    if (!segment) throw new AppError("narration_selection", "请为保留的片段生成配音。");
+    if (!plan.narration?.some((item) => item.segmentId === segmentId) && (plan.narration?.length ?? 0) >= 20)
+      throw new AppError("narration_limit", "单个剪辑方案最多包括 20 段配音。");
+    if (!this.aiGateway?.production || !this.goBackend?.inspectNarration || !this.goBackend.verifyHighlightSources)
+      throw new AppError("narration_service", "本机配音服务未就绪。");
+    await this.goBackend.verifyHighlightSources(plan.sourceHashes);
+    signal.throwIfAborted();
+    const response = await this.aiGateway.production(providerId, "generate_voice", { text, voice, speed }, signal);
+    const model = decodeURIComponent(response.headers.get("x-auto-studio-model") || "");
+    if (!model || model.length > 200 || response.headers.get("x-auto-studio-provider") !== providerId ||
+        !response.headers.get("content-type")?.startsWith("audio/wav")) {
+      await response.body?.cancel();
+      throw new AppError("narration_format", "配音服务未返回可校验的 WAV 回执。");
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.length < 44 || bytes.length > 16 * 1024 * 1024) throw new AppError("narration_size", "配音 WAV 超出可处理范围。");
+    const temporary = await fsp.mkdtemp(path.join(this.baseDir, ".voice-preview-"));
+    try {
+      const file = path.join(temporary, "voice.wav");
+      await fsp.writeFile(file, bytes, { mode: 0o600 });
+      const { durationMs } = await this.goBackend.inspectNarration(file, signal);
+      const durationSec = durationMs / 1000;
+      const available = segment.end - segment.start;
+      if (durationSec > available + 0.000001)
+        throw new AppError("narration_duration", `配音长 ${durationSec.toFixed(2)} 秒，片段仅 ${available.toFixed(2)} 秒。请缩短文案或调整语速后再生成。`);
+      signal.throwIfAborted();
+      await this.readVisualRenderTimeline(target);
+      const imported = await this.uploadMediaBase64({
+        name: "片段配音_" + crypto.randomBytes(4).toString("hex") + ".wav",
+        dataBase64: bytes.toString("base64"),
+      });
+      await this.readVisualRenderTimeline(target);
+      const narration = [
+        ...(plan.narration ?? []).filter((entry) => entry.segmentId !== segmentId),
+        { segmentId, assetId: imported.asset.id, sha256: imported.sha256, src: imported.url, durationSec, provider: providerId, model },
+      ];
+      const revised = { ...plan, narration };
+      revised.signature = this.sourcePlanSignature(target.projectId, target.timelineTag, batch, revised).toString("hex");
+      const signed = { ...batch, ops: [revised] };
+      const review = previewMepBatch(saved, audit.revision, signed);
+      if (!review.ok) throw new AppError("narration_preview", review.error || "配音预览失败。");
+      return { batch: signed, preview: review };
+    } finally {
+      await fsp.rm(temporary, { recursive: true, force: true });
     }
   }
 
@@ -3377,6 +3522,46 @@ export class MotionWorkspaceService {
       return parsed;
     };
     return target ? this.enqueueWrite(read) : read();
+  }
+
+  async prepareBrowserExportMedia(timeline: MotionTimeline, includeAudio: boolean) {
+    const registered = new Map((await this.readAssetsIndex()).map((asset) => [asset.url, asset]));
+    const pathFor = async (src: string, builtin = false) => {
+      const asset = registered.get(src);
+      const local = asset || (builtin && /^\/__motion\/(?:bgm|sfx)\//.test(src))
+        ? await this.resolveLocalAssetFile(src)
+        : null;
+      if (!local || !(await fsp.lstat(local).catch(() => null))?.isFile()) {
+        throw new AppError("render_media", "素材缺失或未登记，请重新关联后导出。");
+      }
+      return local;
+    };
+    const visuals = new Set(timeline.mediaTrack.map((clip) => clip.src));
+    if (!timeline.hideMotionLayer) {
+      for (const layer of timeline.canvasOverlays ?? []) {
+        if (layer.type === "image" && layer.imageSrc) visuals.add(layer.imageSrc);
+      }
+      for (const clip of timeline.motionTrack) {
+        if (clip.component === "PipOverlay" && clip.props.mediaSrc) visuals.add(clip.props.mediaSrc);
+      }
+    }
+    const media = Object.fromEntries(await Promise.all([...visuals].map(async (src) =>
+      [new URL(src, "http://127.0.0.1").pathname, await pathFor(src)])));
+    const audio = includeAudio ? await Promise.all(timeline.audioTracks.filter((track) => !track.muted)
+      .map(async ({ src, role, start, end, volume, sourceStart, fadeInSec, fadeOutSec, gainPoints }) =>
+        ({ file: await pathFor(src, true), role, start, end, volume, sourceStart, fadeInSec, fadeOutSec, gainPoints }))) : [];
+    if (includeAudio) {
+      for (const clip of timeline.motionTrack) {
+        if (!clip.sfx?.name) continue;
+        const file = clip.sfx.src ? await pathFor(clip.sfx.src, true) : await this.ensureSfx(clip.sfx.name);
+        const start = Math.max(0, clip.start + (clip.sfx.offsetMs ?? 0) / 1000);
+        if (start < timeline.durationSec) audio.push({
+          file, role: "sfx", start, end: timeline.durationSec, volume: clip.sfx.volume ?? 0.85,
+          sourceStart: 0, fadeInSec: 0, fadeOutSec: 0, gainPoints: undefined,
+        });
+      }
+    }
+    return { media, audio };
   }
 
   async saveSnapshot(

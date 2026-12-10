@@ -1,6 +1,6 @@
-# 服务器部署历史
+# 服务器部署
 
-2026-12-07 起，ClipForge 使用 [GitHub Releases](https://github.com/kyle061/ai-drama-editor/releases) 分发桌面版，GitHub Actions 已移除服务器部署步骤。以下记录留作旧部署环境的运维参考。
+ClipForge 网页版通过 GitHub Actions 发布，macOS 和 Windows 安装包通过 [GitHub Releases](https://github.com/kyle061/ai-drama-editor/releases) 分发。
 
 本部署提供现有编辑器的单操作者浏览器入口，复用原 Project、OperationPreview、Go 执行器和 Python Model Gateway。它不是多租户平台，也不替代 Electron 的 macOS / Windows 安装包。未使用未接入业务的 Compose、PostgreSQL 或 Redis 脚手架。
 
@@ -11,6 +11,7 @@
 - 网关没有工程 Store、不处理编辑或供应商协议、不保存 AI Token。桌面始终关闭实验性 Go Store。
 - 服务以专用非登录账号 `auto-studio` 运行，由 systemd 自动启动；程序只读，数据独立保存到 `/var/lib/ai-auto-studio`，权限 0700。
 - Linux 使用系统 FFmpeg / FFprobe 和 Noto CJK 字体。通过 `AUTO_STUDIO_FFMPEG` / `AUTO_STUDIO_FFPROBE` 选择二进制；不设置时桌面仍使用原有随包版本。
+- Motion 网页 MP4 需要服务器安装支持 H.264 解码的 Chromium。可在 `editor.env` 通过 `AUTO_STUDIO_CHROMIUM` 指定系统可执行文件。使用非 root 账号和浏览器沙箱，自动发布沿用既有接收器且不会安装系统包。上线验收须实际导入并下载测试成片。
 - 浏览器运行不提供 Electron 系统钥匙串。配置 `AUTO_STUDIO_CREDENTIAL_KEY` 后，Go 凭据库将 API Key 以 AES-256-GCM 加密保存于数据目录 `secrets/providers.enc.json`（0600），服务重启可以恢复。主密钥独立于数据与发布包保存；保存失败不会更新进程中的有效凭据。旧版仅内存中的 Key 无法从重启后的进程恢复，首次升级需要在页面重新保存。未绑定 AI 仍可本地导入、编辑与导出。
 
 ## 构建与安装
@@ -55,9 +56,9 @@ IP 入口默认生成带 IP SAN 的自签名证书，有效期 365 天。浏览�
 
 ## 验收与运维
 
-### 原 GitHub 自动发布流程
+### GitHub 自动发布流程
 
-原 `.github/workflows/verify.yml` 在 `main` 的每次 push（包括纯文档）、PR 及手动运行时检查协议漂移、TypeScript / Go / Python 和部署策略，再构建 Linux amd64 归档。网页发布由 `main` 的 push 或手动运行触发。PR 和其他分支的手动运行只做验证。桌面安装包继续使用独立工作流。
+`.github/workflows/verify.yml` 在 `main` 的每次 push（包括纯文档）、PR 及手动运行时检查协议漂移、TypeScript / Go / Python 和部署策略，再构建 Linux amd64 归档。网页发布由 `main` 的 push 或手动运行触发。PR 和其他分支的手动运行只做验证。桌面安装包继续使用独立工作流。
 
 生产部署排队执行。从同一 run 恢复 artifact（保留 7 天）或包含提交、run 和 attempt 的精确 cache 键，与验证 job 的 SHA-256 比对。发送前重新读取 GitHub 当前 `main` 的 SHA。过期运行在 Actions 摘要标明原因并跳过切换。同一提交仍在 `main` 顶端时，可重跑失败的生产作业。成功后通过 HTTPS 校验实际运行的 `release.json` 与本次提交一致。
 

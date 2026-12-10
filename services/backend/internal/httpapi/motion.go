@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -16,6 +18,53 @@ func registerMotion(mux *http.ServeMux, store *motion.Store, protect func(http.H
 	}
 
 	registerMotionAssistant(mux, store, protect)
+
+	mux.HandleFunc("POST /api/v1/motion/check-narration", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			File string `json:"file"`
+		}
+		if err := decode(w, r, &input); err != nil || !filepath.IsAbs(input.File) ||
+			filepath.Base(input.File) != "voice.wav" || !strings.HasPrefix(filepath.Base(filepath.Dir(input.File)), ".voice-preview-") {
+			write(w, 422, map[string]string{"code": "motion_voice_input", "error": "配音检查请求无效"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		duration, err := editor.InspectVoice(ctx, input.File)
+		if err != nil {
+			write(w, 422, map[string]string{"code": "motion_voice_file", "error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]float64{"durationMs": duration})
+	}))
+
+	browserRenderer := make(chan struct{}, 1)
+	mux.HandleFunc("POST /api/v1/motion/browser-export", protect(func(w http.ResponseWriter, r *http.Request) {
+		var input editor.BrowserMotionExport
+		if err := decode(w, r, &input); err != nil {
+			write(w, 422, map[string]string{"code": "motion_browser_input", "error": "网页导出请求无效"})
+			return
+		}
+		select {
+		case browserRenderer <- struct{}{}:
+			defer func() { <-browserRenderer }()
+		default:
+			write(w, 409, map[string]string{"code": "motion_browser_busy", "error": "已有一个网页视频正在导出，请稍后再试"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 165*time.Second)
+		defer cancel()
+		report, err := editor.RenderBrowserMotion(ctx, input)
+		if err != nil {
+			message := err.Error()
+			if ctx.Err() != nil {
+				message = "网页渲染已停止或超时，请缩短成片或使用桌面导出"
+			}
+			write(w, 422, map[string]string{"code": "motion_browser_export", "error": message})
+			return
+		}
+		write(w, 200, report)
+	}))
 
 	mux.HandleFunc("POST /api/v1/motion/packages/{action}", protect(func(w http.ResponseWriter, r *http.Request) {
 		var input struct {

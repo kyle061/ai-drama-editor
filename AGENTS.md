@@ -7,7 +7,7 @@
 - 最终桌面方案使用 Electron，现有 React 界面继续保留；产品需求以 PRODUCT_SPEC_V1.md 为全量验收基准，页面按钮必须接真实业务。Electron 的内置 Node 仅用于桌面生命周期、系统集成、安全凭据与迁移期传输适配；禁止继续增加 Node 业务规则或供应商适配。目标业务后端为 Go，AI 工作流/模型适配为 Python/FastAPI，FFmpeg 实际处理媒体。当前存量 TypeScript 编辑协调尚未迁完，不能声称已经完全移除 Node 后端。
 - React / TypeScript strict / Vite 界面在 `src/ui`，Electron 壳在 `electron`，本机 HTTP 服务在 `src/server/main.ts`，FFmpeg 负责真实探测、波形和渲染。新增 UI 使用 Tailwind，局部编辑状态由 Zustand 管理，预览请求使用 TanStack Query。
 - npm workspace：`apps/desktop` 委托既有桌面构建；`packages/edl` 是独立共享协议包，`packages/editing-engine`、`shared`、`ui` 目前为现有实现的兼容导出，禁止重复实现。
-- ClipForge 通过 GitHub Releases 分发桌面安装包。verify 工作流运行协议、测试及构建校验。桌面打包与发布走独立工作流。旧服务器部署说明仅用于历史运维。
+- ClipForge 通过 GitHub Releases 分发桌面安装包。verify 工作流运行协议、测试及构建校验。通过同一验证运行的归档发布 main 网页。桌面打包与发布走独立工作流。
 - 桌面安装包优先经同一 Actions run 的 artifact 交接。上传失败时可用独立 Actions cache 传输同一验证产物。发布 job 按生产 job 给出的精确键和 SHA-256 验证后使用，拒绝前缀恢复。缓存内容限安装包和验收报告。
 - `Project`（formatVersion 1）仍是保存权威。`src/core/protocol.ts` 适配 EDL 2.0：整数 ticks、分数帧率、稳定 asset:// 引用；`src/core/edl.ts` 保留 @1 兼容视图。恢复通过同一确认边界，渲染从校验后的 2.0 EDL 与本地素材登记构造输入。
 - `packages/edl/schema/edl.schema.json` 是唯一 Schema；修改后运行 `npm run protocol:generate` 生成 TS/Go/Python 类型及 Go 内嵌 Schema，不手改生成文件。三种语言复用 `packages/edl/fixtures/cases.json`。新增能力须同时更新协议、执行适配、预览、渲染和测试；未支持能力明确拒绝。
@@ -29,6 +29,9 @@
 - 当前 AI 默认执行路径以发送指令、执行任务或导入已生成素材的操作触发。服务端继续走原暂存与原子提交，成功后展示回执和撤销。旧逐项审阅用于恢复已经开始的审阅或原有手动工具。生产中心 Auto 由 Go 记录自动校验结果，人工审核只用于仍处于手动模式或已挂起的旧任务。
 
 - Motion Studio 高光剪辑先展示原片、保留顺序、候选依据和拟删时间段，操作者在监看区确认后应用。实拍视频分析先建立含完整原片的新工程，复用 Go 抽帧、Model Gateway 及签名 MEP。允许按内容重排时，只处理整条原视频及其联动原声。带字幕、独立音轨和动效的工程可选择保持源顺序。确认须重新校验原工程版本及素材摘要，撤销使用原批次历史。
+
+- Motion 智能剪辑的模板、抽样、字幕与配音记录随签名 MEP 绑定当前工程和素材。可选子集仅从签名候选中扣除，必留范围仍须覆盖。配音经 Model Gateway 和 Go 完整解码，超长拒绝，确认时核验素材摘要并按保留段落时间入轨。自动审批明确开启后使用 1～60 秒倒计时，默认 5 秒。否决、编辑候选、打开配音、失焦或隐藏页面时立即停止计时。
+- 网页 Motion MP4 从已保存版本构造只读渲染快照。Go 在隔离 Chromium 舞台读取已登记画面，按帧捕获并通过 FFmpeg 混音、校准、编码和检查，浏览器仅凭原有会话下载暂存结果。单服务同一时间只渲染一条，网页限制 60 秒、最长边 1280 像素及最高 30 fps。Chromium 沙箱必须启用。桌面复用既有 Electron 成片渲染。
 
 - 主编辑器连续对话复用原`input.editor`/`plan_editor_edit`/Go持久任务，使用可选conversation/inspectFrames/parentTaskId，不新增节点kind、队列、可编辑Store或EDL字段。Go读取当前工程和最多12轮本工程历史；完整回复严格解析message/proposal，问答proposal=null只读，剪辑建议仍经原PrepareAssistant/OperationPreview/confirm。模型失败暂停，由操作者显式重试/换服务，查看/重开/确认不重发。Python仅从Go传入且摘要匹配的本工程常规媒体抽取最多8张960px JPEG，经唯一Gateway的OpenAI/Anthropic/Gemini图片输入适配；每次发送复核文字与frames授权、analyze-video预算，保存源定位时间/图片SHA和真实回执。抽样不代表完整视频检查，不发送音频、不假称ASR/语义高光或模板成片已完成。旧同步ai-edit保留为高级工具，仍只依赖文字/字幕。详细合同见AI_WORKFLOW.md。
 

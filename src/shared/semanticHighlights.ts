@@ -1,5 +1,22 @@
 import { z } from "zod";
 
+export const VideoEditBriefSchema = z.object({
+  template: z.enum(["talking-head", "highlights"]),
+  prompt: z.string().trim().max(1000),
+  targetSec: z.number().int().min(1).max(3600),
+  reorder: z.boolean(),
+  transition: z.enum(["cut", "fade"]),
+  keepRanges: z.array(z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() })).max(20).default([]),
+  removeRanges: z.array(z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive() })).max(20).default([]),
+});
+export type VideoEditBrief = z.infer<typeof VideoEditBriefSchema>;
+
+export function briefTimeRanges(prompt: string, action: "保留" | "删除") {
+  const verb = action === "保留" ? "(?:必留|保留)" : "(?:排除|删除|去掉|删掉)";
+  const pattern = new RegExp(verb + String.raw`\s*(?:第\s*)?(\d+(?:\.\d+)?)\s*(?:秒)?\s*[-–—至到]\s*(\d+(?:\.\d+)?)\s*秒`, "gu");
+  return [...prompt.matchAll(pattern)].map(([, start, end]) => ({ start: Number(start), end: Number(end) }));
+}
+
 export const HighlightSpanSchema = z.object({
   start: z.number().finite().nonnegative(),
   end: z.number().finite().positive(),
@@ -60,6 +77,7 @@ export interface HighlightReport {
   provider: string;
   model: string;
   coverage?: HighlightCoverage;
+  brief?: VideoEditBrief & { version: 1 };
   usage?: Record<string, number>;
 }
 

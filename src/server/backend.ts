@@ -465,6 +465,23 @@ export async function startBackend(directory: string) {
         request<unknown>("/motion/audio/balance", { tracks, builtins }, 130000),
       masterExport: (path: string, targetLufs: number, signal: AbortSignal) =>
         request<{ ok: true }>("/motion/master-export", { path, targetLufs }, 145000, signal),
+      inspectNarration: (file: string, signal: AbortSignal) =>
+        request<{ durationMs: number }>("/motion/check-narration", { file }, 25000, signal),
+      renderBrowserExport: (input: {
+        snapshot: import("../motion/schema.js").MotionTimeline;
+        uiDir: string;
+        outputDir: string;
+        width: number;
+        height: number;
+        fps: number;
+        duration: number;
+        targetLufs: number;
+        media: Record<string, string>;
+        audio: Awaited<ReturnType<import("./motionWorkspace.js").MotionWorkspaceService["prepareBrowserExportMedia"]>>["audio"];
+        mixRanges?: import("../motion/schema.js").MotionTimeline["mixGainRanges"];
+        ducking?: string;
+      }, signal: AbortSignal) =>
+        request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/browser-export", input, 172000, signal),
       inspectExport: (path: string, spec: import("../motion/desktopBridge.js").RenderQualitySpec, signal?: AbortSignal) =>
         request<import("../motion/desktopBridge.js").RenderQualityReport>("/motion/export-quality", { path, spec }, 145000, signal),
       measurePauses: (payload: import("./motionWorkspace.js").MotionPauseRequest) =>

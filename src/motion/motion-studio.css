@@ -3077,3 +3077,109 @@
   max-height: 3rem;
   overflow: auto;
 }
+
+.motion-compact-navigation { display: none; }
+.motion-timeline-slot { display: contents; }
+.motion-smart-edit {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.motion-smart-edit label { display: grid; gap: 4px; min-width: 0; }
+.motion-smart-edit label.row { display: flex; align-items: center; }
+.motion-smart-edit :is(textarea, select, input:not([type="checkbox"])) {
+  width: 100%;
+  min-width: 0;
+}
+.motion-smart-edit textarea { resize: vertical; }
+.motion-smart-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.motion-smart-upload { position: relative; }
+.motion-smart-upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.motion-smart-upload:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.motion-review-instruction { overflow-wrap: anywhere; }
+.motion-cut-map { position: relative; min-height: 14px; background: #6b452c; border-radius: 3px; }
+.motion-cut-map-keep { position: absolute; inset-block: 0; background: var(--accent); border: 0; padding: 0; }
+.motion-highlight-ranges input { margin-inline-end: 6px; accent-color: var(--accent); }
+.motion-studio-app .preview-player:has(.motion-smart-edit) { overflow: auto; }
+.motion-studio-app .preview-player:has(.motion-smart-edit) .player-stage { min-height: 160px; }
+
+@media (width < 1200px) {
+  .motion-compact-navigation {
+    display: flex;
+    gap: 4px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .motion-compact-navigation [aria-pressed="true"] { background: var(--surface); color: var(--accent); }
+  .motion-studio-app .motion-editor-main .editor-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 31%);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .motion-studio-app .motion-editor-main .editor-grid > .preview-column {
+    order: -1;
+    grid-column: 1;
+    min-width: 0;
+  }
+  .motion-studio-app [data-compact-panel="media"] .motion-inspector,
+  .motion-studio-app :is([data-compact-panel="assistant"], [data-compact-panel="timeline"]) .motion-library {
+    display: none;
+  }
+  .motion-studio-app .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
+    grid-column: 2;
+    min-width: 0;
+  }
+}
+
+@media (width < 900px) {
+  .studio-workspace.motion-studio-app,
+  .motion-studio-app :is(.shell, .motion-editor-main) {
+    min-height: 0;
+    height: auto;
+    overflow: visible;
+  }
+  .motion-studio-app .motion-editor-main .editor-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    overflow: visible;
+  }
+  .motion-studio-app .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
+    grid-column: 1;
+    max-height: min(45dvh, 340px);
+    overflow: auto;
+  }
+  .motion-studio-app [data-compact-panel="timeline"] .motion-inspector { display: none; }
+  .motion-studio-app [data-compact-panel]:not([data-compact-panel="timeline"]) .motion-timeline-slot { display: none; }
+  .motion-studio-app .preview-player { height: auto; min-height: 0; }
+  .motion-studio-app .preview-player .player-stage { height: clamp(145px, 43dvh, 440px); }
+  .motion-smart-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .motion-highlight-review .button, .motion-smart-edit .button, .motion-compact-navigation .button { min-height: 44px; }
+  .motion-smart-edit :is(input, select, textarea) { font-size: 16px; }
+}
+
+.motion-review-narration form,
+.motion-review-narration fieldset {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.motion-review-narration fieldset {
+  padding: 0;
+  margin: 8px 0 0;
+  border: 0;
+}
+
+.motion-review-narration label,
+.motion-review-narration audio {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+}
