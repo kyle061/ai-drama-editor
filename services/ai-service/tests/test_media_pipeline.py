@@ -4,9 +4,11 @@ import wave
 
 from app.media_pipeline import (
     align_subtitles_whisperx,
+    detect_optional_engines,
     make_silence_wav,
     plan_voiceover_sentences,
     stitch_wav_with_pauses,
+    synthesize_voiceover_bundle,
 )
 
 
@@ -65,6 +67,18 @@ class MediaPipelineTests(unittest.TestCase):
             self.assertEqual(wf.getframerate(), 24000)
             total_ms = round((wf.getnframes() / wf.getframerate()) * 1000)
             self.assertEqual(total_ms, 2900)
+
+    def test_synthesize_voiceover_bundle_and_engine_probe(self):
+        engines = detect_optional_engines()
+        self.assertIn("edge_tts", engines)
+        self.assertIn("faster_whisper", engines)
+        bundle = synthesize_voiceover_bundle(
+            "欢迎使用智能剪辑。支持自动配音与逐字字幕对齐。",
+            voice="zh-CN-YunxiNeural",
+        )
+        self.assertGreater(bundle["wavBytes"], 44)
+        self.assertEqual(len(bundle["cues"]), 2)
+        self.assertIn("WEBVTT", bundle["vtt"])
 
 
 if __name__ == "__main__":

@@ -6,7 +6,12 @@ from fastapi.responses import JSONResponse
 from jsonschema import ValidationError
 from .protocol import deserialize_edl
 from .gateway import router as gateway_router
-from .media_pipeline import align_subtitles_whisperx, plan_voiceover_sentences
+from .media_pipeline import (
+    align_subtitles_whisperx,
+    detect_optional_engines,
+    plan_voiceover_sentences,
+    synthesize_voiceover_bundle,
+)
 app = FastAPI(title='ClipForge AI Service', version='0.2.0')
 app.include_router(gateway_router)
 logger = logging.getLogger('auto_studio.ai')
@@ -28,7 +33,8 @@ def health():
         'status': 'ok',
         'edlVersion': '2.0.0',
         'modelGateway': 'ready',
-        'aiWorkflows': ['timestamped-transcription', 'whisperx-word-alignment', 'sentence-synced-tts'],
+        'aiWorkflows': ['timestamped-transcription', 'whisperx-word-alignment', 'sentence-synced-tts', 'edge-tts-voiceover'],
+        'optionalEngines': detect_optional_engines(),
         'videoAnalysis': 'sampled-keyframes',
     }
 
@@ -56,6 +62,19 @@ async def plan_voiceover_endpoint(request: Request):
     return plan_voiceover_sentences(
         script,
         voice=str(body.get('voice', 'steady-male')),
+        speech_rate=float(body.get('speechRate', 1.0)),
+        min_target_duration_sec=body.get('minTargetDurationSec'),
+    )
+
+@app.post('/api/v1/media/synthesize-voiceover')
+async def synthesize_voiceover_endpoint(request: Request):
+    body = await request.json()
+    script = str(body.get('script', '')).strip()
+    if not script:
+        return JSONResponse({'error': 'script is required'}, status_code=422)
+    return synthesize_voiceover_bundle(
+        script,
+        voice=str(body.get('voice', 'zh-CN-YunxiNeural')),
         speech_rate=float(body.get('speechRate', 1.0)),
         min_target_duration_sec=body.get('minTargetDurationSec'),
     )

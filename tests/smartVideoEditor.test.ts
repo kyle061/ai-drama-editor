@@ -6,6 +6,14 @@ import {
   executeDirectNaturalCommand,
   removeSilencesFromTimeline,
 } from "../src/shared/smartVideoEditor.js";
+import {
+  computeSmartReframeTrack,
+  detectWebCodecsSupport,
+} from "../src/shared/smartReframe.js";
+import {
+  buildFfmpegXfadeFilterGraph,
+  parseFfmpegSceneCutStderr,
+} from "../src/server/motionMediaProbe.js";
 
 describe("Smart Video Editor: 真实波形静音检测、不挡人精剪与自然语言直出指令", () => {
   it("analyzePcmWaveform detects true silence spans and strong speech peaks", () => {
@@ -91,5 +99,58 @@ describe("Smart Video Editor: 真实波形静音检测、不挡人精剪与自�
 
     const muted = executeDirectNaturalCommand(bgm.timeline, "把背景音乐去掉");
     expect(muted.timeline.audioTracks.some((a) => a.role === "bgm")).toBe(false);
+
+    const reframe = executeDirectNaturalCommand(base, "改成 9:16 人脸居中竖屏构图");
+    expect(reframe.summary).toContain("智能人脸居中构图");
+    expect(reframe.timeline.width).toBe(1080);
+
+    const xfade = executeDirectNaturalCommand(base, "给所有镜头加上丝滑转场");
+    expect(xfade.summary).toContain("xfade");
+  });
+
+  it("FFmpeg scene-cut parser & xfade + sidechain + loudnorm filtergraph builder", () => {
+    const fakeStderr = [
+      "[Parsed_showinfo_1 @ 0x1] n:   0 pts:  3200 pts_time:3.200000 pos:123",
+      "[Parsed_showinfo_1 @ 0x1] n:   1 pts:  3300 pts_time:3.300000 pos:124", // deduped (<0.4s)
+      "[Parsed_showinfo_1 @ 0x1] n:   2 pts:  7850 pts_time:7.850000 pos:456",
+    ].join("\n");
+    const cuts = parseFfmpegSceneCutStderr(fakeStderr);
+    expect(cuts).toEqual([3.2, 7.85]);
+
+    const fg = buildFfmpegXfadeFilterGraph({
+      segmentDurationsSec: [4.0, 5.0, 3.0],
+      transition: "smoothleft",
+      transitionDurationSec: 0.3,
+      hasBgmInput: true,
+      bgmInputIndex: 3,
+      targetLufs: -14,
+      truePeakDb: -1.0,
+    });
+    expect(fg.filterComplex).toContain("xfade=transition=smoothleft");
+    expect(fg.filterComplex).toContain("acrossfade");
+    expect(fg.filterComplex).toContain("sidechaincompress");
+    expect(fg.filterComplex).toContain("loudnorm=I=-14:TP=-1");
+    expect(fg.totalOutputSec).toBeCloseTo(11.4, 2);
+  });
+
+  it("SmartReframe EMA face centering (1920x1080 -> 9:16) & WebCodecs capability probe", () => {
+    const track = computeSmartReframeTrack({
+      sourceWidth: 1920,
+      sourceHeight: 1080,
+      targetAspectRatio: 9 / 16,
+      faceSamples: [
+        { atSec: 0, centerX: 0.2, centerY: 0.4 },
+        { atSec: 1, centerX: 0.8, centerY: 0.4 },
+      ],
+      smoothingAlpha: 0.5,
+    });
+    expect(track).toHaveLength(2);
+    expect(track[0].cropWidth).toBe(608); // even width for Math.round(1080 * 9/16) = 608
+    expect(track[0].cropHeight).toBe(1080);
+    // EMA smooths 0.2 -> 0.8 at alpha=0.5 to 0.5
+    expect(track[1].normalizedCenterX).toBeCloseTo(0.5, 2);
+
+    const cap = detectWebCodecsSupport();
+    expect(["webcodecs-hardware", "ffmpeg-sidecar"]).toContain(cap.recommendedPipeline);
   });
 });

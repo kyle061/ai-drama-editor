@@ -422,3 +422,155 @@ export async function detectAudioBeatsFromFile(
   }
   return detectBeatsFromMonoPcm(samples, sampleRate);
 }
+
+export interface VideoSceneCutResult {
+  ok: boolean;
+  threshold: number;
+  sceneCutsSec: number[];
+  error?: string;
+}
+
+/**
+ * Pure parser for FFmpeg `select='gt(scene,T)',showinfo` stderr output.
+ */
+export function parseFfmpegSceneCutStderr(stderr: string): number[] {
+  const cuts: number[] = [];
+  for (const line of stderr.split(/\r?\n/)) {
+    const m = line.match(/pts_time:\s*(\d+(?:\.\d+)?)/);
+    if (m) {
+      const t = Number(Number(m[1]).toFixed(3));
+      if (Number.isFinite(t) && t > 0.1) {
+        if (cuts.length === 0 || t - cuts[cuts.length - 1] >= 0.4) {
+          cuts.push(t);
+        }
+      }
+    }
+  }
+  return cuts;
+}
+
+/**
+ * Detect real visual scene changes using bundled `ffmpeg-static` (0 extra dependencies).
+ */
+export async function detectVideoSceneCuts(
+  filePath: string,
+  threshold = 0.35,
+): Promise<VideoSceneCutResult> {
+  const clamped = Math.max(0.1, Math.min(0.9, threshold));
+  try {
+    const { stderr } = await execFileAsync(
+      resolveFfmpegPath(),
+      [
+        "-hide_banner",
+        "-i",
+        filePath,
+        "-vf",
+        `select='gt(scene,${clamped})',showinfo`,
+        "-f",
+        "null",
+        "-",
+      ],
+      {
+        timeout: 30000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    );
+    return {
+      ok: true,
+      threshold: clamped,
+      sceneCutsSec: parseFfmpegSceneCutStderr(stderr || ""),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      threshold: clamped,
+      sceneCutsSec: [],
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type FfmpegXfadeTransition = "fade" | "wipeleft" | "smoothleft" | "zoomin" | "dissolve";
+
+export interface XfadeFilterGraphResult {
+  filterComplex: string;
+  videoOutLabel: string;
+  audioOutLabel: string;
+  totalOutputSec: number;
+}
+
+/**
+ * Build a complete FFmpeg filter_complex graph with smooth `xfade` video transitions,
+ * `acrossfade` audio joins, optional BGM `sidechaincompress` ducking, and platform `loudnorm`.
+ */
+export function buildFfmpegXfadeFilterGraph(params: {
+  segmentDurationsSec: number[];
+  transition?: FfmpegXfadeTransition;
+  transitionDurationSec?: number;
+  hasBgmInput?: boolean;
+  bgmInputIndex?: number;
+  targetLufs?: number;
+  truePeakDb?: number;
+}): XfadeFilterGraphResult {
+  const durs = params.segmentDurationsSec.filter((d) => d > 0.1);
+  const transition = params.transition ?? "fade";
+  const td = Math.max(0.1, Math.min(0.8, params.transitionDurationSec ?? 0.3));
+  const targetLufs = params.targetLufs ?? -14;
+  const truePeak = params.truePeakDb ?? -1.0;
+
+  if (durs.length <= 1) {
+    const baseDur = durs[0] ?? 0;
+    const filters: string[] = [];
+    let aOut = "[0:a]";
+    if (params.hasBgmInput && typeof params.bgmInputIndex === "number") {
+      filters.push(
+        `[${params.bgmInputIndex}:a]volume=0.25[bgm_lvl];[bgm_lvl][0:a]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=250[bgm_duck];[0:a][bgm_duck]amix=inputs=2:duration=first[amixed]`,
+      );
+      aOut = "[amixed]";
+    }
+    filters.push(`${aOut}loudnorm=I=${targetLufs}:TP=${truePeak}:LRA=11[aout]`);
+    return {
+      filterComplex: filters.join(";"),
+      videoOutLabel: "[0:v]",
+      audioOutLabel: "[aout]",
+      totalOutputSec: Number(baseDur.toFixed(3)),
+    };
+  }
+
+  const filters: string[] = [];
+  let prevV = "[0:v]";
+  let prevA = "[0:a]";
+  let timelineLen = durs[0];
+
+  for (let i = 1; i < durs.length; i++) {
+    const safeTd = Math.min(td, durs[i - 1] * 0.4, durs[i] * 0.4);
+    const offset = Number(Math.max(0, timelineLen - safeTd).toFixed(3));
+    const nextV = i === durs.length - 1 ? "[vout]" : `[vx${i}]`;
+    const nextA = i === durs.length - 1 ? "[ajoin]" : `[ax${i}]`;
+    filters.push(
+      `${prevV}[${i}:v]xfade=transition=${transition}:duration=${safeTd.toFixed(3)}:offset=${offset}${nextV}`,
+    );
+    filters.push(
+      `${prevA}[${i}:a]acrossfade=d=${safeTd.toFixed(3)}:c1=tri:c2=tri${nextA}`,
+    );
+    prevV = nextV;
+    prevA = nextA;
+    timelineLen = timelineLen + durs[i] - safeTd;
+  }
+
+  let finalAudioSrc = prevA;
+  if (params.hasBgmInput && typeof params.bgmInputIndex === "number") {
+    filters.push(
+      `[${params.bgmInputIndex}:a]volume=0.25[bgm_lvl];[bgm_lvl]${prevA}sidechaincompress=threshold=0.03:ratio=6:attack=20:release=250[bgm_duck];${prevA}[bgm_duck]amix=inputs=2:duration=first[amixed]`,
+    );
+    finalAudioSrc = "[amixed]";
+  }
+  filters.push(`${finalAudioSrc}loudnorm=I=${targetLufs}:TP=${truePeak}:LRA=11[aout]`);
+
+  return {
+    filterComplex: filters.join(";"),
+    videoOutLabel: prevV,
+    audioOutLabel: "[aout]",
+    totalOutputSec: Number(timelineLen.toFixed(3)),
+  };
+}

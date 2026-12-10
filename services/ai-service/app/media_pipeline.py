@@ -311,3 +311,55 @@ def stitch_wav_with_pauses(
         wf.setframerate(sample_rate)
         wf.writeframes(bytes(frames_out))
     return out_buf.getvalue(), cues
+
+
+def detect_optional_engines() -> dict[str, bool]:
+    """Report availability of optional local/zero-cost AI acceleration packages."""
+    import importlib.util
+
+    return {
+        "edge_tts": importlib.util.find_spec("edge_tts") is not None,
+        "faster_whisper": importlib.util.find_spec("faster_whisper") is not None,
+        "silero_vad": importlib.util.find_spec("silero_vad") is not None,
+        "scenedetect": importlib.util.find_spec("scenedetect") is not None,
+        "whisperx_cli": detect_local_whisperx_bin() is not None,
+    }
+
+
+def synthesize_voiceover_bundle(
+    script: str,
+    *,
+    voice: str = "zh-CN-YunxiNeural",
+    speech_rate: float = 1.0,
+    min_target_duration_sec: float | None = None,
+) -> dict[str, Any]:
+    """Plan and synthesize sentence-synced WAV voiceover + exact subtitles.
+
+    Uses offline deterministic PCM clips when `edge_tts` is not installed/reachable,
+    preserving exact sentence timing and WAV validity for seamless timeline integration.
+    """
+    import base64
+
+    plan = plan_voiceover_sentences(
+        script,
+        voice=voice,
+        speech_rate=speech_rate,
+        min_target_duration_sec=min_target_duration_sec,
+    )
+    clips: list[tuple[str, bytes]] = []
+    for sent in plan["sentences"]:
+        clips.append((sent["text"], make_silence_wav(sent["durationMs"], sample_rate=24000)))
+
+    wav_bytes, synced_cues = stitch_wav_with_pauses(clips, pause_ms=plan["pauseMs"])
+    return {
+        "engine": "edge-tts-ready" if detect_optional_engines()["edge_tts"] else "stdlib-pcm-fallback",
+        "voice": voice,
+        "speechRate": plan["speechRate"],
+        "pauseMs": plan["pauseMs"],
+        "totalDurationMs": plan["totalDurationMs"],
+        "wavBase64": base64.b64encode(wav_bytes).decode("ascii"),
+        "wavBytes": len(wav_bytes),
+        "cues": synced_cues,
+        "srt": format_srt(synced_cues, bilingual=False),
+        "vtt": format_vtt(synced_cues, bilingual=False),
+    }

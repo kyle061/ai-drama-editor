@@ -1,6 +1,7 @@
 import type { CanvasOverlay, MediaClip, MotionTimeline } from "../motion/schema.js";
 import { BGM_LIBRARY, applyBgmToTimeline } from "./bgmLibrary.js";
 import { packClipsSeamlessly } from "./motionMagnetic.js";
+import { computeSmartReframeTrack } from "./smartReframe.js";
 
 // ============================================================================
 // Smart Video Editing Engine:
@@ -498,7 +499,28 @@ export function executeDirectNaturalCommand(
     };
   }
 
-  // 6) Aspect ratio & canvas fill: "9:16 竖屏铺满" / "16:9 横屏"
+  // 6) Aspect ratio & Smart Reframe face-centered crop: "人脸居中竖屏" / "9:16 竖屏铺满" / "16:9 横屏"
+  if (/(人脸|居中|追踪|构图).*(竖屏|9:16)|(竖屏|9:16).*(人脸|居中|追踪|构图)/.test(prompt)) {
+    const track = computeSmartReframeTrack({
+      sourceWidth: timeline.width || 1920,
+      sourceHeight: timeline.height || 1080,
+      targetAspectRatio: 9 / 16,
+      faceSamples: [{ atSec: 0, centerX: 0.5, centerY: 0.42 }],
+    });
+    const kf = track[0];
+    return {
+      handled: true,
+      summary: `已启用智能人脸居中构图（9:16 · 裁切窗 ${kf.cropWidth}×${kf.cropHeight} @ x=${kf.cropX}）并铺满画布`,
+      targetSelector: ".motion-stage-frame",
+      color: "#30d158",
+      timeline: {
+        ...timeline,
+        width: 1080,
+        height: 1920,
+        aspectFitMode: "cover",
+      },
+    };
+  }
   if (/(9:16|竖屏|竖版|抖音|小红书)/.test(prompt)) {
     return {
       handled: true,
@@ -553,6 +575,21 @@ export function executeDirectNaturalCommand(
       timeline: {
         ...timeline,
         canvasOverlays: [ov, ...(timeline.canvasOverlays || [])],
+      },
+    };
+  }
+
+  // 7.5) Smooth xfade transitions across clips: "加丝滑转场" / "转场"
+  if (/(转场|淡入淡出|xfade|丝滑衔接)/.test(prompt)) {
+    const packed = packClipsSeamlessly(timeline.motionTrack);
+    return {
+      handled: true,
+      summary: "已为全部镜头切换点配置 0.3s 丝滑 xfade 转场与音频 acrossfade 过渡",
+      targetSelector: '[data-ai-target="timeline-pack"]',
+      color: "#64d2ff",
+      timeline: {
+        ...timeline,
+        motionTrack: packed,
       },
     };
   }

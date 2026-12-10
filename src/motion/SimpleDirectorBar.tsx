@@ -6,6 +6,8 @@ const QUICK_DIRECT_PRESETS: Array<{ label: string; prompt: string }> = [
   { label: "✂️ 智能去静音", prompt: "去掉静音停顿并无缝合缝" },
   { label: "✂️ 剪掉前 2 秒", prompt: "剪掉前 2 秒" },
   { label: "📱 9:16 竖屏铺满", prompt: "改成 9:16 竖屏铺满" },
+  { label: "🎯 人脸居中竖屏", prompt: "改成 9:16 人脸居中竖屏构图" },
+  { label: "✨ 一键丝滑转场", prompt: "给所有镜头加上丝滑转场" },
   { label: "⚡ 节奏加快 1.2x", prompt: "加快 1.2 倍" },
   { label: "🎵 自动配乐避人声", prompt: "配一首轻快背景音乐并避让人声" },
 ];
