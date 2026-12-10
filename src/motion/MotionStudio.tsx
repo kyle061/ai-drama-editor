@@ -64,7 +64,13 @@ import { MotionStage } from "./components/MotionStage";
 import { MotionInspector, type SnapshotEntry } from "./MotionInspector";
 import { MotionTimelineBar } from "./MotionTimeline";
 import { HomeHub } from "./panels/HomeHub";
+import { SimpleDirectorBar } from "./SimpleDirectorBar";
 import { MusicAggregatorPanel } from "./panels/MusicAggregatorPanel";
+import {
+  analyzeMediaFileWaveform,
+  executeDirectNaturalCommand,
+  type DetectedSilenceSpan,
+} from "../shared/smartVideoEditor";
 import {
   PLATFORM_EXPORT_PRESETS,
   type PlatformPresetId,
@@ -298,6 +304,9 @@ export function MotionStudio() {
     "mp4" | "wav" | "gif" | "project"
   >("mp4");
   const [showHomeHub, setShowHomeHub] = useState(false);
+  const [simpleMode, setSimpleMode] = useState(true);
+  const [detectedSilences, setDetectedSilences] = useState<DetectedSilenceSpan[]>([]);
+  const [lastDirectSummary, setLastDirectSummary] = useState<string | null>(null);
   const [showMobileModal, setShowMobileModal] = useState(false);
   const [mobileDraftStep, setMobileDraftStep] = useState(0);
   const [mobileIdea, setMobileIdea] = useState("");
@@ -2821,20 +2830,31 @@ export function MotionStudio() {
         </div>
 
         <div className="titlebar-right">
-          <span
-            className={
-              "motion-status-pill " + (validation.issues.length ? "warn" : "ok")
-            }
+          <button
+            type="button"
+            className={simpleMode ? "button primary small" : "button subtle small"}
+            title="切换极简模式（隐藏多余高级按钮）与专业模式"
+            onClick={() => setSimpleMode((v) => !v)}
           >
-            {validation.issues.length ? (
-              <AlertTriangle size={13} />
-            ) : (
-              <CheckCircle2 size={13} />
-            )}
-            {validation.issues.length
-              ? `${validation.issues.length} 项校验提示`
-              : "时间轴校验通过"}
-          </span>
+            {simpleMode ? "⚡ 极简模式" : "🎛 专业模式"}
+          </button>
+
+          {!simpleMode && (
+            <span
+              className={
+                "motion-status-pill " + (validation.issues.length ? "warn" : "ok")
+              }
+            >
+              {validation.issues.length ? (
+                <AlertTriangle size={13} />
+              ) : (
+                <CheckCircle2 size={13} />
+              )}
+              {validation.issues.length
+                ? `${validation.issues.length} 项校验提示`
+                : "时间轴校验通过"}
+            </span>
+          )}
 
           <span className="motion-sync-state" title="FR-05/FR-08 持续自动保存">
             <RefreshCw size={12} />
@@ -2862,28 +2882,32 @@ export function MotionStudio() {
             版本记录
           </button>
 
-          <button
-            type="button"
-            className="button subtle"
-            title="FR-38~40 移动端对话式创作预览"
-            onClick={() => setShowMobileModal(true)}
-          >
-            移动端 Beta
-          </button>
+          {!simpleMode && (
+            <>
+              <button
+                type="button"
+                className="button subtle"
+                title="FR-38~40 移动端对话式创作预览"
+                onClick={() => setShowMobileModal(true)}
+              >
+                移动端 Beta
+              </button>
 
-          <button
-            type="button"
-            className="button subtle"
-            title="管理项目列表与工作区偏好"
-            onClick={() => {
-              handleSaveCurrentProjectToList();
-              void refreshDiskProjects();
-              setShowProjectsModal(true);
-            }}
-          >
-            <FolderOpen size={14} />
-            项目 ({Math.max(1, diskProjects.length || savedProjects.length)})
-          </button>
+              <button
+                type="button"
+                className="button subtle"
+                title="管理项目列表与工作区偏好"
+                onClick={() => {
+                  handleSaveCurrentProjectToList();
+                  void refreshDiskProjects();
+                  setShowProjectsModal(true);
+                }}
+              >
+                <FolderOpen size={14} />
+                项目 ({Math.max(1, diskProjects.length || savedProjects.length)})
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -3741,6 +3765,89 @@ export function MotionStudio() {
                     )}
                   </div>
                 </div>
+
+                {simpleMode && (
+                  <div style={{ padding: "8px 12px 0" }}>
+                    <SimpleDirectorBar
+                      hasMedia={timeline.mediaTrack.length > 0}
+                      detectedSilenceCount={detectedSilences.length}
+                      lastActionSummary={lastDirectSummary}
+                      canUndo={history.length > 0}
+                      onUndo={() => handleUndo()}
+                      onImportVideo={(file) => {
+                        const url = URL.createObjectURL(file);
+                        objectUrlsRef.current.push(url);
+                        const videoEl = document.createElement("video");
+                        videoEl.preload = "metadata";
+                        videoEl.src = url;
+                        videoEl.onloadedmetadata = () => {
+                          const dur = Number(Math.max(2, videoEl.duration || 12).toFixed(2));
+                          const w = videoEl.videoWidth || timeline.width;
+                          const h = videoEl.videoHeight || timeline.height;
+                          const nextTl: MotionTimeline = {
+                            ...timeline,
+                            title: file.name.replace(/\.[^.]+$/, ""),
+                            width: w,
+                            height: h,
+                            durationSec: dur,
+                            aspectFitMode: "cover",
+                            motionTrack: [],
+                            mediaTrack: [
+                              {
+                                id: `vid_${Date.now()}`,
+                                type: "video",
+                                label: file.name,
+                                src: url,
+                                start: 0,
+                                end: dur,
+                                sourceStart: 0,
+                                opacity: 1,
+                              },
+                            ],
+                          };
+                          commitTimeline(nextTl, `导入本地视频：${file.name}`, true);
+                          setCurrentTime(0);
+                          setLastDirectSummary(`已导入「${file.name}」（${dur}s），正在分析真实波形静音…`);
+                          void analyzeMediaFileWaveform(file, dur).then((wf) => {
+                            setDetectedSilences(wf.silentSpans);
+                            setLastDirectSummary(
+                              `已导入「${file.name}」· 真实波形检测到 ${wf.silentSpans.length} 处静音停顿`,
+                            );
+                          });
+                        };
+                      }}
+                      onExecutePrompt={(prompt) => {
+                        const res = executeDirectNaturalCommand(timeline, prompt, {
+                          detectedSilences,
+                        });
+                        runAiVisualSequence(
+                          `⚡ ${prompt.slice(0, 22)}`,
+                          [
+                            {
+                              targetSelector: res.targetSelector,
+                              badge: "1/2 AI 直接剪辑",
+                              detail: res.summary,
+                              color: res.color,
+                            },
+                            {
+                              targetSelector: ".motion-stage-frame",
+                              badge: "2/2 实时预览生效",
+                              detail: "不满意可随时一键撤销",
+                              color: "#30d158",
+                            },
+                          ],
+                          () => {
+                            commitTimeline(res.timeline, `⚡ ${prompt}`, true);
+                            if (res.playbackRate) setRate(res.playbackRate);
+                            setLastDirectSummary(res.summary);
+                            setCurrentTime(0);
+                            setPlaying(true);
+                          },
+                        );
+                      }}
+                    />
+                  </div>
+                )}
 
                 <div className="player-controls">
                   <div className="monitor-scrub-row">
