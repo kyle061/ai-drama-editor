@@ -31,7 +31,7 @@ PYTHONDONTWRITEBYTECODE=1
 AUTO_STUDIO_CREDENTIAL_KEY=/etc/ai-auto-studio/credentials.key
 EOF
 python3 - <<'PY'
-import hashlib, os, pathlib, secrets
+import base64, hashlib, os, pathlib, secrets
 ip = os.environ['AUTO_STUDIO_DEPLOY_IP']
 assert all(c in '0123456789.' for c in ip)
 root = pathlib.Path('/etc/ai-auto-studio')
@@ -45,9 +45,14 @@ if env.exists():
     assert 'AUTO_STUDIO_PUBLIC_ORIGIN=https://' + ip + '\n' in env.read_text(), 'Existing origin differs; migrate explicitly'
 else:
     password = secrets.token_urlsafe(24)
+    salt = secrets.token_bytes(16)
+    iterations = 600000
+    derived = hashlib.pbkdf2_hmac('sha256', password.encode(), salt, iterations)
+    encode = lambda raw: base64.urlsafe_b64encode(raw).decode().rstrip('=')
+    verifier = 'pbkdf2-sha256$%d$%s$%s' % (iterations, encode(salt), encode(derived))
     env.write_text('AUTO_STUDIO_PUBLIC_ORIGIN=https://' + ip + '\n'
                    'AUTO_STUDIO_ACCESS_USER=studio\n'
-                   'AUTO_STUDIO_ACCESS_PASSWORD_SHA256=' + hashlib.sha256(password.encode()).hexdigest() + '\n'
+                   'AUTO_STUDIO_ACCESS_PASSWORD_PBKDF2=' + verifier + '\n'
                    'AUTO_STUDIO_TLS_CERT=/etc/ai-auto-studio/tls.crt\n'
                    'AUTO_STUDIO_TLS_KEY=/etc/ai-auto-studio/tls.key\n')
     access = root / 'access.txt'
@@ -55,12 +60,20 @@ else:
     access.chmod(0o600)
 PY
 if [ ! -f /etc/ai-auto-studio/tls.key ]; then
-  openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 \
+  openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 397 \
     -keyout /etc/ai-auto-studio/tls.key -out /etc/ai-auto-studio/tls.crt \
-    -subj "/CN=$AUTO_STUDIO_DEPLOY_IP" -addext "subjectAltName=IP:$AUTO_STUDIO_DEPLOY_IP" 2>/dev/null
+    -subj "/CN=$AUTO_STUDIO_DEPLOY_IP" \
+    -addext "subjectAltName=IP:$AUTO_STUDIO_DEPLOY_IP" \
+    -addext "basicConstraints=critical,CA:FALSE" \
+    -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+    -addext "extendedKeyUsage=serverAuth" 2>/dev/null
 fi
-chown root:auto-studio /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
-chmod 0640 /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
+# Environment files are read by systemd as root before privileges drop, so the
+# application user never needs access to them.
+chown root:root /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env
+chmod 0600 /etc/ai-auto-studio/editor.env /etc/ai-auto-studio/access.env
+chown root:auto-studio /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
+chmod 0640 /etc/ai-auto-studio/tls.key /etc/ai-auto-studio/tls.crt /etc/ai-auto-studio/credentials.key
 install -m 0644 infra/server/ai-auto-studio.service infra/server/ai-auto-studio-access.service /etc/systemd/system/
 previous=$(readlink /opt/ai-auto-studio/current || true)
 select_release() {

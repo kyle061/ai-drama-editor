@@ -1,7 +1,9 @@
 package accessgateway
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -270,5 +272,135 @@ func TestRejectsUnsafeConfiguration(t *testing.T) {
 	}
 	if _, err := New("https://studio.example", "http://127.0.0.1:3789", "", ""); err == nil {
 		t.Fatal("missing credentials selected anonymous mode")
+	}
+}
+
+// loginAttemptCode runs a login POST from a specific client address so the
+// per-client throttling can be exercised.
+func loginAttemptCode(g *Gateway, client, user, pass string) int {
+	r := browserRequest("POST", "/_access/login", url.Values{"username": {user}, "password": {pass}}.Encode())
+	r.RemoteAddr = client + ":41234"
+	r.Header.Set("Origin", "https://studio.example")
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	return w.Code
+}
+
+func TestThrottlesFailuresPerClient(t *testing.T) {
+	g := newTestGateway(t, http.NotFoundHandler())
+	for i := 0; i < loginPerClient; i++ {
+		if code := loginAttemptCode(g, "203.0.113.7", "operator", "wrong"); code != 401 {
+			t.Fatalf("attempt %d: got %d", i+1, code)
+		}
+	}
+	if code := loginAttemptCode(g, "203.0.113.7", "operator", "wrong"); code != 429 {
+		t.Fatalf("expected throttling, got %d", code)
+	}
+	// A different client must not inherit the lockout.
+	if code := loginAttemptCode(g, "198.51.100.9", "operator", "wrong"); code != 401 {
+		t.Fatalf("throttle leaked across clients: %d", code)
+	}
+}
+
+func TestThrottleReturnsRetryAfter(t *testing.T) {
+	g := newTestGateway(t, http.NotFoundHandler())
+	for i := 0; i < loginPerClient; i++ {
+		loginAttemptCode(g, "203.0.113.7", "operator", "wrong")
+	}
+	r := browserRequest("POST", "/_access/login", "username=operator&password=wrong")
+	r.RemoteAddr = "203.0.113.7:41234"
+	r.Header.Set("Origin", "https://studio.example")
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, r)
+	if w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("missing Retry-After on %d", w.Code)
+	}
+}
+
+func TestSuccessfulLoginClearsClientFailures(t *testing.T) {
+	g := newTestGateway(t, http.NotFoundHandler())
+	for i := 0; i < loginPerClient-1; i++ {
+		loginAttemptCode(g, "203.0.113.7", "operator", "wrong")
+	}
+	if code := loginAttemptCode(g, "203.0.113.7", "operator", "test-only-password"); code != 303 {
+		t.Fatalf("valid login rejected: %d", code)
+	}
+	if code := loginAttemptCode(g, "203.0.113.7", "operator", "wrong"); code != 401 {
+		t.Fatalf("failures were not cleared after success: %d", code)
+	}
+}
+
+func pbkdf2Verifier(password string) string {
+	salt := bytes.Repeat([]byte{0x5a}, 16)
+	derived := pbkdf2SHA256([]byte(password), salt, 100000, sha256.Size)
+	return pbkdf2Prefix + "100000$" + base64.RawURLEncoding.EncodeToString(salt) + "$" + base64.RawURLEncoding.EncodeToString(derived)
+}
+
+func TestPBKDF2CredentialAuthenticates(t *testing.T) {
+	upstream := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(upstream.Close)
+	g, err := NewWithCredential("https://studio.example", upstream.URL, "operator", pbkdf2Verifier("rotated-password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := loginAttemptCode(g, "203.0.113.7", "operator", "rotated-password"); code != 303 {
+		t.Fatalf("pbkdf2 login failed: %d", code)
+	}
+	other, err := NewWithCredential("https://studio.example", upstream.URL, "operator", pbkdf2Verifier("rotated-password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := loginAttemptCode(other, "203.0.113.7", "operator", "rotated-passworD"); code != 401 {
+		t.Fatalf("pbkdf2 accepted a wrong password: %d", code)
+	}
+}
+
+func TestRejectsMalformedCredential(t *testing.T) {
+	salt := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 16))
+	digest := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for _, encoded := range []string{
+		"",
+		"pbkdf2-sha256$10$" + salt + "$" + digest,
+		"pbkdf2-sha256$600000$abc$def",
+		"pbkdf2-sha256$999999999$" + salt + "$" + digest,
+		"not-a-digest",
+	} {
+		if _, err := NewWithCredential("https://studio.example", "http://127.0.0.1:3789", "operator", encoded); err == nil {
+			t.Fatalf("accepted malformed credential %q", encoded)
+		}
+	}
+}
+
+func TestSecurityHeadersOnLoginAndProxy(t *testing.T) {
+	g := newTestGateway(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "editor")
+	}))
+	w := request(g, "GET", "/_access/login", "", nil)
+	if w.Header().Get("Strict-Transport-Security") == "" || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("login response is missing transport or framing headers")
+	}
+	c := login(t, g)
+	p := request(g, "GET", "/", "", c)
+	if p.Code != 200 {
+		t.Fatalf("proxy status: %d", p.Code)
+	}
+	if p.Header().Get("Strict-Transport-Security") == "" || p.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("proxied response is missing transport or framing headers")
+	}
+	if csp := p.Header().Get("Content-Security-Policy"); csp != "frame-ancestors 'none'" {
+		t.Fatalf("expected framing CSP fallback, got %q", csp)
+	}
+}
+
+// TestPBKDF2MatchesPythonInstaller guards the contract with install.sh, which
+// derives the same verifier with hashlib.pbkdf2_hmac.
+func TestPBKDF2MatchesPythonInstaller(t *testing.T) {
+	salt := bytes.Repeat([]byte{0x5a}, 16)
+	got := base64.RawURLEncoding.EncodeToString(pbkdf2SHA256([]byte("interop-password"), salt, 100000, sha256.Size))
+	const want = "HqR_SCnGr7PHWFMZGLd5YKrhLTrtkIQ8tU6FlM_6J6Y"
+	if got != want {
+		t.Fatalf("pbkdf2 mismatch: got %s want %s", got, want)
 	}
 }

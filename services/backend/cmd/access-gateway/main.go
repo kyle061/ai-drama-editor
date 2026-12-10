@@ -16,7 +16,7 @@ func main() {
 	var err error
 	switch os.Getenv("AUTO_STUDIO_ACCESS_MODE") {
 	case "", "password":
-		gateway, err = accessgateway.New(origin, upstream, os.Getenv("AUTO_STUDIO_ACCESS_USER"), os.Getenv("AUTO_STUDIO_ACCESS_PASSWORD_SHA256"))
+		gateway, err = accessgateway.NewWithCredential(origin, upstream, os.Getenv("AUTO_STUDIO_ACCESS_USER"), passwordVerifier())
 	case "anonymous":
 		gateway, err = accessgateway.NewAnonymous(origin, upstream)
 	default:
@@ -25,6 +25,30 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	server := &http.Server{Addr: ":443", Handler: gateway, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: 32768, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	server := &http.Server{
+		Addr:              ":443",
+		Handler:           gateway,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		// WriteTimeout is intentionally unset: proxied render and transcription
+		// requests stream for longer than any safe fixed deadline.
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 32768,
+		TLSConfig:      &tls.Config{MinVersion: tls.VersionTLS12},
+	}
 	log.Fatal(server.ListenAndServeTLS(os.Getenv("AUTO_STUDIO_TLS_CERT"), os.Getenv("AUTO_STUDIO_TLS_KEY")))
+}
+
+// passwordVerifier prefers the PBKDF2 verifier and falls back to the legacy
+// unsalted SHA-256 digest so existing deployments keep logging in until the
+// password is rotated.
+func passwordVerifier() string {
+	if encoded := os.Getenv("AUTO_STUDIO_ACCESS_PASSWORD_PBKDF2"); encoded != "" {
+		return encoded
+	}
+	if encoded := os.Getenv("AUTO_STUDIO_ACCESS_PASSWORD_SHA256"); encoded != "" {
+		log.Print("access gateway: AUTO_STUDIO_ACCESS_PASSWORD_SHA256 is deprecated and stored without a salt; rotate to AUTO_STUDIO_ACCESS_PASSWORD_PBKDF2")
+		return encoded
+	}
+	return ""
 }

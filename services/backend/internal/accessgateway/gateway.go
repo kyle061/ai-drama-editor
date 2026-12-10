@@ -10,6 +10,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -22,36 +24,65 @@ import (
 const cookieName = "__Host-auto-studio-access"
 const sessionLifetime = 12 * time.Hour
 
-type Gateway struct {
-	external     *url.URL
-	anonymous    bool
-	username     string
-	passwordHash []byte
-	signingKey   []byte
-	proxy        *httputil.ReverseProxy
-	mu           sync.Mutex
-	window       time.Time
-	attempts     int
+// Login throttling is per client address with a global flood guard. The
+// counters live in memory only: restarting the service clears them, which is
+// also the documented emergency way to regain access.
+const (
+	loginWindow     = 5 * time.Minute
+	loginPerClient  = 10
+	loginGlobal     = 60
+	loginMaxClients = 4096
+)
+
+// credentialKind distinguishes the stored password representation.
+type credentialKind int
+
+const (
+	credentialSHA256 credentialKind = iota // legacy: unsalted SHA-256 hex digest
+	credentialPBKDF2                       // pbkdf2-sha256$iterations$salt$digest
+)
+
+// pbkdf2Prefix identifies a PBKDF2-HMAC-SHA256 credential in configuration.
+const pbkdf2Prefix = "pbkdf2-sha256$"
+
+// credential is a parsed password verifier. The legacy SHA-256 form is kept so
+// existing deployments keep working until the operator rotates the password.
+type credential struct {
+	kind   credentialKind
+	salt   []byte
+	iter   int
+	digest []byte
 }
 
-// New requires an HTTPS public origin and an HTTP loopback-only upstream.
+type Gateway struct {
+	external   *url.URL
+	anonymous  bool
+	username   string
+	credential credential
+	signingKey []byte
+	proxy      *httputil.ReverseProxy
+	limiter    *attemptLimiter
+}
+
+// New requires an HTTPS public origin and an HTTP loopback-only upstream. The
+// password argument is the legacy unsalted SHA-256 hex digest; prefer
+// NewWithCredential with a PBKDF2 verifier.
 func New(origin, upstream, username, passwordSHA256 string) (*Gateway, error) {
-	g, err := newGateway(origin, upstream)
-	if err != nil {
-		return nil, err
-	}
-	digest, err := hex.DecodeString(passwordSHA256)
-	if err != nil || len(digest) != sha256.Size || strings.TrimSpace(username) == "" {
+	cred, err := parseCredential(passwordSHA256)
+	if err != nil || cred.kind != credentialSHA256 {
 		return nil, fmt.Errorf("a username and SHA-256 password digest are required")
 	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
+	return newPasswordGateway(origin, upstream, username, cred)
+}
+
+// NewWithCredential accepts either the legacy SHA-256 hex digest or a
+// pbkdf2-sha256$<iterations>$<salt>$<digest> verifier.
+func NewWithCredential(origin, upstream, username, encoded string) (*Gateway, error) {
+	cred, err := parseCredential(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("a username and password verifier are required")
 	}
-	g.username = username
-	g.passwordHash = digest
-	g.signingKey = key
-	return g, nil
+	return newPasswordGateway(origin, upstream, username, cred)
 }
 
 // NewAnonymous exposes the upstream without a gateway login. Anyone who can
@@ -62,6 +93,26 @@ func NewAnonymous(origin, upstream string) (*Gateway, error) {
 		return nil, err
 	}
 	g.anonymous = true
+	g.limiter = newAttemptLimiter(loginWindow, loginPerClient, loginGlobal, loginMaxClients)
+	return g, nil
+}
+
+func newPasswordGateway(origin, upstream, username string, cred credential) (*Gateway, error) {
+	if strings.TrimSpace(username) == "" {
+		return nil, fmt.Errorf("a username and password verifier are required")
+	}
+	g, err := newGateway(origin, upstream)
+	if err != nil {
+		return nil, err
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	g.username = username
+	g.credential = cred
+	g.signingKey = key
+	g.limiter = newAttemptLimiter(loginWindow, loginPerClient, loginGlobal, loginMaxClients)
 	return g, nil
 }
 
@@ -91,11 +142,194 @@ func newGateway(origin, upstream string) (*Gateway, error) {
 				}
 			}
 		},
+		// The application sets its own CSP for media responses. Only fill in
+		// the framing directive when the upstream omits one entirely, so the
+		// two policies never silently intersect.
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.Header.Get("Content-Security-Policy") == "" {
+				resp.Header.Set("Content-Security-Policy", "frame-ancestors 'none'")
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			http.Error(w, "编辑服务暂时不可用，请稍后刷新", http.StatusBadGateway)
 		},
 	}
 	return g, nil
+}
+
+// parseCredential accepts both stored password formats.
+func parseCredential(encoded string) (credential, error) {
+	encoded = strings.TrimSpace(encoded)
+	if encoded == "" {
+		return credential{}, fmt.Errorf("empty password verifier")
+	}
+	if strings.HasPrefix(encoded, pbkdf2Prefix) {
+		fields := strings.Split(encoded, "$")
+		if len(fields) != 4 {
+			return credential{}, fmt.Errorf("malformed pbkdf2 verifier")
+		}
+		iter, err := strconv.Atoi(fields[1])
+		if err != nil || iter < 100000 || iter > 4000000 {
+			return credential{}, fmt.Errorf("pbkdf2 iterations out of range")
+		}
+		salt, err := base64.RawURLEncoding.DecodeString(fields[2])
+		if err != nil || len(salt) < 16 || len(salt) > 64 {
+			return credential{}, fmt.Errorf("malformed pbkdf2 salt")
+		}
+		digest, err := base64.RawURLEncoding.DecodeString(fields[3])
+		if err != nil || len(digest) < 32 || len(digest) > 64 {
+			return credential{}, fmt.Errorf("malformed pbkdf2 digest")
+		}
+		return credential{kind: credentialPBKDF2, salt: salt, iter: iter, digest: digest}, nil
+	}
+	digest, err := hex.DecodeString(encoded)
+	if err != nil || len(digest) != sha256.Size {
+		return credential{}, fmt.Errorf("malformed password digest")
+	}
+	return credential{kind: credentialSHA256, digest: digest}, nil
+}
+
+// verify compares the derived digest in constant time.
+func (c credential) verify(password string) bool {
+	switch c.kind {
+	case credentialPBKDF2:
+		return hmac.Equal(pbkdf2SHA256([]byte(password), c.salt, c.iter, len(c.digest)), c.digest)
+	case credentialSHA256:
+		sum := sha256.Sum256([]byte(password))
+		return hmac.Equal(sum[:], c.digest)
+	default:
+		return false
+	}
+}
+
+// pbkdf2SHA256 derives keyLen bytes of PBKDF2-HMAC-SHA256 output.
+func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
+	mac := hmac.New(sha256.New, password)
+	size := mac.Size()
+	blocks := (keyLen + size - 1) / size
+	out := make([]byte, 0, blocks*size)
+	u := make([]byte, size)
+	t := make([]byte, size)
+	for block := 1; block <= blocks; block++ {
+		mac.Reset()
+		mac.Write(salt)
+		mac.Write([]byte{byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)})
+		out = mac.Sum(out)
+		copy(u, out[len(out)-size:])
+		copy(t, u)
+		for n := 1; n < iter; n++ {
+			mac.Reset()
+			mac.Write(u)
+			u = mac.Sum(u[:0])
+			for x := range t {
+				t[x] ^= u[x]
+			}
+		}
+		copy(out[len(out)-size:], t)
+	}
+	return out[:keyLen]
+}
+
+// attemptLimiter is a sliding-window failure counter keyed by client address,
+// with a global counter as a flood guard.
+type attemptLimiter struct {
+	mu      sync.Mutex
+	window  time.Duration
+	perKey  int
+	global  int
+	maxKeys int
+	now     func() time.Time
+	byKey   map[string][]time.Time
+	all     []time.Time
+}
+
+func newAttemptLimiter(window time.Duration, perKey, global, maxKeys int) *attemptLimiter {
+	return &attemptLimiter{
+		window:  window,
+		perKey:  perKey,
+		global:  global,
+		maxKeys: maxKeys,
+		now:     time.Now,
+		byKey:   make(map[string][]time.Time),
+	}
+}
+
+func (l *attemptLimiter) pruneLocked(now time.Time) {
+	cutoff := now.Add(-l.window)
+	kept := l.all[:0]
+	for _, at := range l.all {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	l.all = kept
+	for key, stamps := range l.byKey {
+		alive := stamps[:0]
+		for _, at := range stamps {
+			if at.After(cutoff) {
+				alive = append(alive, at)
+			}
+		}
+		if len(alive) == 0 {
+			delete(l.byKey, key)
+			continue
+		}
+		l.byKey[key] = alive
+	}
+}
+
+func (l *attemptLimiter) wait(now, oldest time.Time) time.Duration {
+	d := oldest.Add(l.window).Sub(now)
+	if d < time.Second {
+		return time.Second
+	}
+	return d
+}
+
+// blocked reports whether an attempt from key may proceed, and how long the
+// caller should wait when it may not.
+func (l *attemptLimiter) blocked(key string) (bool, time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.pruneLocked(now)
+	if _, known := l.byKey[key]; !known && len(l.byKey) >= l.maxKeys {
+		// Fail closed rather than grow without bound under address rotation.
+		return true, l.window
+	}
+	if len(l.all) >= l.global {
+		return true, l.wait(now, l.all[0])
+	}
+	if stamps := l.byKey[key]; len(stamps) >= l.perKey {
+		return true, l.wait(now, stamps[0])
+	}
+	return false, 0
+}
+
+func (l *attemptLimiter) fail(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.all = append(l.all, now)
+	l.byKey[key] = append(l.byKey[key], now)
+}
+
+func (l *attemptLimiter) clear(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.byKey, key)
+}
+
+// clientAddress returns the peer address only. Forwarded headers are not
+// trusted because the gateway terminates TLS itself; add explicit proxy
+// handling before placing a load balancer in front of it.
+func clientAddress(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 func (g *Gateway) signature(payload string) string {
@@ -117,21 +351,14 @@ func (g *Gateway) authenticated(r *http.Request) bool {
 	return err == nil && time.Now().Unix() < expires
 }
 
-func (g *Gateway) allowLogin() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if time.Since(g.window) >= time.Minute {
-		g.window = time.Now()
-		g.attempts = 0
-	}
-	g.attempts++
-	return g.attempts <= 20
-}
-
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
+	w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+	// Clickjacking protection for proxied responses; a CSP frame-ancestors
+	// directive is added only when the upstream does not send one.
+	w.Header().Set("X-Frame-Options", "DENY")
 	if r.Host != g.external.Host || r.URL.IsAbs() || r.Header.Get("Sec-Fetch-Site") == "cross-site" || (r.Header.Get("Origin") != "" && r.Header.Get("Origin") != g.external.String()) {
 		http.Error(w, "请求来源无效", http.StatusForbidden)
 		return
@@ -162,9 +389,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "请求方式不支持", 405)
 			return
 		}
-		if !g.allowLogin() {
-			w.Header().Set("Retry-After", "60")
-			http.Error(w, "登录尝试过多，请一分钟后重试", 429)
+		client := clientAddress(r)
+		if limited, wait := g.limiter.blocked(client); limited {
+			seconds := int(wait / time.Second)
+			if seconds < 1 {
+				seconds = 1
+			}
+			w.Header().Set("Retry-After", strconv.Itoa(seconds))
+			log.Printf("access_gateway event=login_throttled client=%s retry_after=%ds", client, seconds)
+			http.Error(w, "登录尝试过多，请稍后重试", http.StatusTooManyRequests)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -172,13 +405,18 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "登录信息无效", 400)
 			return
 		}
-		digest := sha256.Sum256([]byte(r.PostForm.Get("password")))
-		if !hmac.Equal(digest[:], g.passwordHash) || !hmac.Equal([]byte(r.PostForm.Get("username")), []byte(g.username)) {
+		userOK := hmac.Equal([]byte(r.PostForm.Get("username")), []byte(g.username))
+		passOK := g.credential.verify(r.PostForm.Get("password"))
+		if !userOK || !passOK {
+			g.limiter.fail(client)
+			log.Printf("access_gateway event=login_failed client=%s", client)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
 			g.loginPage(w, "账号或密码不正确")
 			return
 		}
+		g.limiter.clear(client)
+		log.Printf("access_gateway event=login_ok client=%s", client)
 		nonce := make([]byte, 24)
 		if _, err := rand.Read(nonce); err != nil {
 			http.Error(w, "无法建立会话", 500)
