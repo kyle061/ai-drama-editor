@@ -3111,54 +3111,54 @@
 .motion-studio-app .preview-player:has(.motion-smart-edit) .player-stage { min-height: 160px; }
 
 @media (width < 1200px) {
-  .motion-compact-navigation {
+  .motion-studio-web .motion-compact-navigation {
     display: flex;
     gap: 4px;
     padding: 4px 8px;
     border-bottom: 1px solid var(--line);
   }
   .motion-compact-navigation [aria-pressed="true"] { background: var(--surface); color: var(--accent); }
-  .motion-studio-app .motion-editor-main .editor-grid {
+  .motion-studio-web .motion-editor-main .editor-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(230px, 31%);
     grid-template-rows: minmax(0, 1fr);
   }
-  .motion-studio-app .motion-editor-main .editor-grid > .preview-column {
+  .motion-studio-web .motion-editor-main .editor-grid > .preview-column {
     order: -1;
     grid-column: 1;
     min-width: 0;
   }
-  .motion-studio-app [data-compact-panel="media"] .motion-inspector,
-  .motion-studio-app :is([data-compact-panel="assistant"], [data-compact-panel="timeline"]) .motion-library {
+  .motion-studio-web [data-compact-panel="media"] .motion-inspector,
+  .motion-studio-web :is([data-compact-panel="assistant"], [data-compact-panel="timeline"]) .motion-library {
     display: none;
   }
-  .motion-studio-app .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
+  .motion-studio-web .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
     grid-column: 2;
     min-width: 0;
   }
 }
 
 @media (width < 900px) {
-  .studio-workspace.motion-studio-app,
-  .motion-studio-app :is(.shell, .motion-editor-main) {
+  .studio-workspace.motion-studio-web,
+  .motion-studio-web :is(.shell, .motion-editor-main) {
     min-height: 0;
     height: auto;
     overflow: visible;
   }
-  .motion-studio-app .motion-editor-main .editor-grid {
+  .motion-studio-web .motion-editor-main .editor-grid {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
     overflow: visible;
   }
-  .motion-studio-app .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
+  .motion-studio-web .motion-editor-main .editor-grid > :is(.motion-library, .motion-inspector) {
     grid-column: 1;
     max-height: min(45dvh, 340px);
     overflow: auto;
   }
-  .motion-studio-app [data-compact-panel="timeline"] .motion-inspector { display: none; }
-  .motion-studio-app [data-compact-panel]:not([data-compact-panel="timeline"]) .motion-timeline-slot { display: none; }
-  .motion-studio-app .preview-player { height: auto; min-height: 0; }
-  .motion-studio-app .preview-player .player-stage { height: clamp(145px, 43dvh, 440px); }
+  .motion-studio-web [data-compact-panel="timeline"] .motion-inspector { display: none; }
+  .motion-studio-web [data-compact-panel]:not([data-compact-panel="timeline"]) .motion-timeline-slot { display: none; }
+  .motion-studio-web .preview-player { height: auto; min-height: 0; }
+  .motion-studio-web .preview-player .player-stage { height: clamp(145px, 43dvh, 440px); }
   .motion-smart-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .motion-highlight-review .button, .motion-smart-edit .button, .motion-compact-navigation .button { min-height: 44px; }
   .motion-smart-edit :is(input, select, textarea) { font-size: 16px; }

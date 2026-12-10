@@ -3691,7 +3691,7 @@ export function MotionStudio() {
 
   return (
     <div
-      className="app studio-workspace motion-studio-app"
+      className={`app studio-workspace motion-studio-app${desktop ? "" : " motion-studio-web"}`}
       data-desktop-platform={desktop?.platform}
     >
       <header className="titlebar">
