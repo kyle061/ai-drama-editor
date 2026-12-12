@@ -23,6 +23,7 @@ import { runTimelineQc, type QcFinding, type TimelineQcReport } from "../shared/
 import {
   computeFileSha256,
   detectAudioBeatsFromFile,
+  detectSceneChanges,
   measureAudioLoudness,
   probeMediaFile,
   scanMediaBlackAndSilence,
@@ -1767,6 +1768,156 @@ export class MotionWorkspaceService {
     };
   }
 
+  /**
+   * Template-free AI auto-analysis pipeline:
+   * Scans real FFmpeg silence pauses, black frames, visual scene cuts, loudness,
+   * and (when configured) live ModelGateway semantic recommendations to propose
+   * a checkable cut-by-cut editing plan before modifying the timeline.
+   */
+  async analyzeVideoForAutoEdit(payload: { mediaSrc: string; goal?: string }) {
+    const started = Date.now();
+    await this.ensureInitialized();
+    const localFile = await this.resolveLocalAssetFile(String(payload?.mediaSrc || ""));
+    if (!localFile) {
+      throw new Error("未找到本地视频素材，请先导入后再执行无模板 AI 自动分析");
+    }
+    const goal = String(payload?.goal || "自动去停顿与黑屏，提炼高光精剪成片").trim();
+    const probe = await probeMediaFile(localFile);
+    if (!probe.ok) {
+      throw new Error(probe.error || "视频解析失败");
+    }
+    const [signal, sceneCuts] = await Promise.all([
+      scanMediaBlackAndSilence(localFile, {
+        blackMinDurSec: 0.25,
+        silenceNoiseDb: -36,
+        silenceMinDurSec: 0.55,
+      }),
+      detectSceneChanges(localFile, 0.3),
+    ]);
+
+    const recommendations: Array<{
+      id: string;
+      action: "cut" | "split" | "highlight" | "audio";
+      tag: string;
+      title: string;
+      start: number;
+      end: number;
+      savedSec: number;
+      reason: string;
+      checked: boolean;
+    }> = [];
+
+    signal.silenceIntervals.forEach((sil, idx) => {
+      recommendations.push({
+        id: `auto_sil_${idx + 1}`,
+        action: "cut",
+        tag: "删停顿",
+        title: `裁剪静音停顿 #${idx + 1} (${sil.duration.toFixed(2)}s)`,
+        start: sil.start,
+        end: sil.end,
+        savedSec: Number(Math.max(0, sil.duration - 0.15).toFixed(2)),
+        reason: `FFmpeg silencedetect 实测音量低于 -36dB，持续 ${sil.duration.toFixed(2)}s，剪掉后前后镜头磁力衔接。`,
+        checked: true,
+      });
+    });
+
+    signal.blackIntervals.forEach((blk, idx) => {
+      recommendations.push({
+        id: `auto_blk_${idx + 1}`,
+        action: "cut",
+        tag: "删黑屏",
+        title: `移除黑场闪帧 #${idx + 1} (${blk.duration.toFixed(2)}s)`,
+        start: blk.start,
+        end: blk.end,
+        savedSec: Number(blk.duration.toFixed(2)),
+        reason: `FFmpeg blackdetect 实测全黑画面区间 [${blk.start}s–${blk.end}s]，避免成片闪黑。`,
+        checked: true,
+      });
+    });
+
+    if (sceneCuts.length > 0) {
+      recommendations.push({
+        id: "auto_scenes",
+        action: "split",
+        tag: "场景切分",
+        title: `按实测画面转场切分 ${sceneCuts.length + 1} 段镜头`,
+        start: sceneCuts[0],
+        end: sceneCuts[sceneCuts.length - 1],
+        savedSec: 0,
+        reason: `FFmpeg 视觉变化检测识别出 ${sceneCuts.length} 处真实切点 (${sceneCuts.slice(0, 5).map((s) => `${s}s`).join(", ")})。`,
+        checked: true,
+      });
+    }
+
+    if (signal.loudness.ok) {
+      recommendations.push({
+        id: "auto_loudnorm",
+        action: "audio",
+        tag: "响度规范",
+        title: `音频归一化至 -16 LUFS（当前 ${signal.loudness.integratedLufs?.toFixed(1) ?? "N/A"} LUFS）`,
+        start: 0,
+        end: probe.durationSec,
+        savedSec: 0,
+        reason: signal.loudness.withinTolerance
+          ? "当前响度接近目标，导出时保持标准限幅与真峰值保护。"
+          : "实测响度偏离 -16 LUFS 目标区间，自动应用响度归一化与人声清晰度优化。",
+        checked: true,
+      });
+    }
+
+    // Optional live semantic pass via ModelGateway when a text LLM is configured
+    let semanticSummary = "";
+    let source: "ffmpeg-local" | "ffmpeg+model-gateway" = "ffmpeg-local";
+    if (this.aiGateway && this.aiGateway.textTaskStatus("plan").ready) {
+      try {
+        const reply = await this.aiGateway.chat(
+          "plan",
+          "你是视频剪辑分析助手。根据提供的真实视频时长、静音区间、黑屏区间、画面切点和用户目标，用 2 句中文总结剪辑策略。",
+          JSON.stringify({
+            goal,
+            durationSec: probe.durationSec,
+            silences: signal.silenceIntervals,
+            blacks: signal.blackIntervals,
+            sceneCuts,
+          }),
+          true,
+        );
+        if (reply.trim()) {
+          semanticSummary = reply.trim().slice(0, 260);
+          source = "ffmpeg+model-gateway";
+        }
+      } catch {
+        // Preserve FFmpeg real signal analysis cleanly on model error
+      }
+    }
+
+    const totalSavedSec = Number(
+      recommendations.reduce((acc, r) => acc + r.savedSec, 0).toFixed(2),
+    );
+    await this.appendProvenance(
+      "edit",
+      `无模板 AI 分析完成（${recommendations.length} 项建议，预计精简 ${totalSavedSec}s）`,
+      Date.now() - started,
+    );
+
+    return {
+      ok: true,
+      source,
+      goal,
+      summary:
+        semanticSummary ||
+        `已基于真实 FFmpeg 信号扫描完成：识别 ${signal.silenceIntervals.length} 处停顿、${signal.blackIntervals.length} 处黑屏、${sceneCuts.length} 处画面切点，预计精简 ${totalSavedSec}s。`,
+      probe,
+      sceneCuts,
+      silenceIntervals: signal.silenceIntervals,
+      blackIntervals: signal.blackIntervals,
+      loudness: signal.loudness,
+      totalSavedSec,
+      estimatedDurationSec: Number(Math.max(1, probe.durationSec - totalSavedSec).toFixed(2)),
+      recommendations,
+    };
+  }
+
   async appendProvenance(
     stage: ProvenanceLogEntry["stage"],
     summary: string,
@@ -2708,6 +2859,12 @@ export class MotionWorkspaceService {
     if (url.pathname === "/__motion/transcribe" && req.method === "POST") {
       const body = await readBody(req);
       json(await this.transcribeMedia(body));
+      return true;
+    }
+
+    if (url.pathname === "/__motion/auto-analyze" && req.method === "POST") {
+      const body = await readBody(req);
+      json(await this.analyzeVideoForAutoEdit(body));
       return true;
     }
 

@@ -490,6 +490,19 @@ export async function detectVideoSceneCuts(
   }
 }
 
+/**
+ * Convenience helper returning detected visual scene cut timestamps (in seconds).
+ */
+export async function detectSceneChanges(
+  filePath: string,
+  threshold = 0.3,
+): Promise<number[]> {
+  const probe = await probeMediaFile(filePath);
+  if (!probe.ok || !probe.hasVideo) return [];
+  const res = await detectVideoSceneCuts(filePath, threshold);
+  return res.ok ? res.sceneCutsSec : [];
+}
+
 export type FfmpegXfadeTransition = "fade" | "wipeleft" | "smoothleft" | "zoomin" | "dissolve";
 
 export interface XfadeFilterGraphResult {

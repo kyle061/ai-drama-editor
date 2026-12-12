@@ -957,4 +957,20 @@ describe("PRD F01-F12 Real FFmpeg/FFprobe End-to-End Acceptance", () => {
       await fsp.rm(scenarioDir, { recursive: true, force: true });
     }
   }, 90000);
+
+  test("Template-free AI auto-analyze detects real FFmpeg silences, black frames, and checkable cut plan", async () => {
+    const imported = await svc.importLocalMedia(fixturePath);
+    const analysis = await svc.analyzeVideoForAutoEdit({
+      mediaSrc: imported.url,
+      goal: "无模板自动去停顿与黑屏，输出快节奏精剪成片",
+    });
+
+    expect(analysis.ok).toBe(true);
+    expect(analysis.probe.ok).toBe(true);
+    expect(analysis.silenceIntervals.length).toBeGreaterThanOrEqual(1);
+    expect(analysis.blackIntervals.length).toBeGreaterThanOrEqual(1);
+    expect(analysis.recommendations.length).toBeGreaterThanOrEqual(2);
+    expect(analysis.totalSavedSec).toBeGreaterThan(0);
+    expect(analysis.summary).toContain("FFmpeg");
+  }, 30000);
 });

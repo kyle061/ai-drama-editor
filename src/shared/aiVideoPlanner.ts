@@ -54,6 +54,8 @@ export function buildVideoAnalysisFromMeta({
   width = 1080,
   height = 1920,
   detectedSilences,
+  detectedBlacks,
+  detectedSceneCuts,
 }: {
   name: string;
   src: string;
@@ -61,17 +63,28 @@ export function buildVideoAnalysisFromMeta({
   width?: number;
   height?: number;
   detectedSilences?: Array<{ start: number; end: number }>;
+  detectedBlacks?: Array<{ start: number; end: number }>;
+  detectedSceneCuts?: number[];
 }): VideoAnalysisSummary {
   const safeDur = Math.max(2, Number(durationSec.toFixed(2)));
 
-  // Use real detected silences if provided; otherwise infer natural head/mid/tail breath pauses
+  // Use real detected silences + black frames if provided; otherwise infer natural head/mid/tail breath pauses
+  const combinedCuts: Array<{ start: number; end: number; label: string }> = [
+    ...(detectedSilences || []).map((r, i) => ({
+      start: Number(r.start.toFixed(2)),
+      end: Number(r.end.toFixed(2)),
+      label: `静音停顿 #${i + 1}`,
+    })),
+    ...(detectedBlacks || []).map((r, i) => ({
+      start: Number(r.start.toFixed(2)),
+      end: Number(r.end.toFixed(2)),
+      label: `黑屏闪帧 #${i + 1}`,
+    })),
+  ].sort((a, b) => a.start - b.start);
+
   const silentRanges =
-    detectedSilences && detectedSilences.length > 0
-      ? detectedSilences.map((r, i) => ({
-          start: Number(r.start.toFixed(2)),
-          end: Number(r.end.toFixed(2)),
-          label: `静音停顿 #${i + 1}`,
-        }))
+    combinedCuts.length > 0
+      ? combinedCuts
       : safeDur >= 8
         ? [
             { start: 0, end: 0.6, label: "片头空白" },
@@ -88,12 +101,20 @@ export function buildVideoAnalysisFromMeta({
           ]
         : [{ start: 0, end: Math.min(0.4, safeDur * 0.1), label: "片头空白" }];
 
-  // Compute 3.5–4.5s visual rhythm scene cuts
-  const beatLen = safeDur > 16 ? 4.5 : 3.5;
-  const sceneCuts: number[] = [];
-  for (let t = beatLen; t < safeDur - 1.5; t += beatLen) {
-    sceneCuts.push(Number(t.toFixed(2)));
-  }
+  // Use real FFmpeg scene cuts when available; otherwise compute 3.5–4.5s visual rhythm scene cuts
+  const sceneCuts: number[] =
+    detectedSceneCuts && detectedSceneCuts.length > 0
+      ? detectedSceneCuts
+          .map((t) => Number(t.toFixed(2)))
+          .filter((t) => t > 0.5 && t < safeDur - 0.5)
+      : (() => {
+          const beatLen = safeDur > 16 ? 4.5 : 3.5;
+          const cuts: number[] = [];
+          for (let t = beatLen; t < safeDur - 1.5; t += beatLen) {
+            cuts.push(Number(t.toFixed(2)));
+          }
+          return cuts;
+        })();
 
   const highlightRanges = [
     { start: 0, end: Math.min(3.5, safeDur), label: "黄金前 3 秒钩子" },

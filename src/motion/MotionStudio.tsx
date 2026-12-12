@@ -1236,6 +1236,75 @@ export function MotionStudio() {
     }
   };
 
+  const handleAnalyzeServerMedia = async (mediaSrc: string, labelName: string) => {
+    setAnalyzingVideo(true);
+    setAiFeedback("");
+    try {
+      const res = await fetch("/__motion/auto-analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mediaSrc, goal: videoGoal }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || "无模板 AI 分析失败");
+      }
+      const analysis = buildVideoAnalysisFromMeta({
+        name: labelName,
+        src: mediaSrc,
+        durationSec: data.probe?.durationSec || 12,
+        width: data.probe?.width || 1080,
+        height: data.probe?.height || 1920,
+        detectedSilences: data.silenceIntervals || [],
+        detectedBlacks: data.blackIntervals || [],
+        detectedSceneCuts: data.sceneCuts || [],
+      });
+      const plan = buildAiVideoPlan(analysis, videoGoal);
+      if (typeof data.summary === "string" && data.summary.trim()) {
+        plan.summary = data.summary.trim();
+      }
+      setVideoAnalysis(analysis);
+      setVideoPlan(plan);
+      setAiFeedback(
+        `已完成无模板分析（${data.source === "ffmpeg+model-gateway" ? "FFmpeg 信号 + AI 语义" : "本地 FFmpeg 实测信号"}）：检测到 ${data.silenceIntervals?.length ?? 0} 处停顿、${data.blackIntervals?.length ?? 0} 处黑屏、${data.sceneCuts?.length ?? 0} 处转场切点。`,
+      );
+    } catch (err) {
+      setAiFeedback(err instanceof Error ? err.message : "无模板分析失败");
+    } finally {
+      setAnalyzingVideo(false);
+    }
+  };
+
+  const handleAnalyzeImportedVideo = async () => {
+    const firstDiskVideo = timelineRef.current?.mediaTrack.find(
+      (m) => m.type === "video" && (m.src.startsWith("/__motion/media/") || m.src.startsWith("/__motion/linked/")),
+    );
+    if (firstDiskVideo) {
+      await handleAnalyzeServerMedia(firstDiskVideo.src, firstDiskVideo.label || "当前工程视频");
+      return;
+    }
+    if (desktop) {
+      const picked = await desktop.openMediaFile();
+      if (picked.canceled || !picked.filePath) return;
+      setAnalyzingVideo(true);
+      try {
+        const res = await fetch("/__motion/import-media", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filePath: picked.filePath }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.url) throw new Error(data.error || "素材导入失败");
+        await handleAnalyzeServerMedia(data.url, data.name || "本地素材");
+      } catch (err) {
+        setAiFeedback(err instanceof Error ? err.message : "素材导入分析失败");
+        setAnalyzingVideo(false);
+      }
+      return;
+    }
+    setAiFeedback("请先通过「导入素材」把本地视频加入工程，或点击右侧「导入本地视频分析」。");
+  };
+
   const handleAnalyzeDemoVideo = () => {
     const analysis = buildVideoAnalysisFromMeta({
       name: "AI_14条视频工作流实拍样片.mp4",
@@ -4077,11 +4146,20 @@ export function MotionStudio() {
             {/* Core 3-Step Workflow: Analyze Video -> Review Editing Plan -> Execute */}
             <div className="motion-ai-section motion-ai-plan-section">
               <div className="row between wrap" style={{ gap: 8 }}>
-                <strong>1. AI 先分析视频 → 生成剪辑方案 → 确认执行</strong>
-                <div className="row" style={{ gap: 6 }}>
+                <strong>1. 无模板 AI 自动分析 → 勾选方案 → 确认执行</strong>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={analyzingVideo}
+                    onClick={() => void handleAnalyzeImportedVideo()}
+                  >
+                    <Sparkles size={13} />
+                    {analyzingVideo ? "FFmpeg 正在扫描…" : "分析工程/本地视频（FFmpeg实测）"}
+                  </button>
                   <label className="button subtle" style={{ cursor: "pointer" }}>
                     <Upload size={13} />
-                    {analyzingVideo ? "正在分析视频…" : "导入本地视频分析"}
+                    {analyzingVideo ? "正在分析…" : "选择视频文件"}
                     <input
                       type="file"
                       accept="video/*"
