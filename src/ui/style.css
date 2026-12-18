@@ -1,25 +1,57 @@
 :root {
   color-scheme: dark;
   font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Microsoft YaHei", sans-serif;
-  color: #e5e9e8;
-  background: #141817;
+    "SF Pro Text",
+    "SF Pro Display",
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    sans-serif;
+  color: #f5f5f7;
+  background: #141416;
   font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-size: 13px;
-  --bg: #141817;
-  --panel: #1b201f;
-  --line: #303735;
-  --muted: #9da9a4;
-  --mint: #a3e6c7;
-  --accent: #71cda6;
+  --bg: #141416;
+  --panel: #1c1c1e;
+  --line: rgba(255, 255, 255, 0.085);
+  --muted: #98989d;
+  --mint: #64d2ff;
+  --accent: #0a84ff;
+}
+::selection {
+  background: rgba(10, 132, 255, 0.34);
+  color: #ffffff;
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 9999px;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+  background-clip: padding-box;
 }
 body {
   margin: 0;
   min-width: 360px;
+  caret-color: var(--accent);
 }
 button,
 input,
@@ -130,7 +162,7 @@ strong {
   color: var(--muted);
 }
 .small {
-  font-size: 11px;
+  font-size: 12px;
 }
 .mono {
   font-family: "SF Mono", Consolas, monospace;
@@ -161,7 +193,7 @@ strong {
 }
 .hint {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.65;
   margin-top: 10px;
 }
@@ -223,13 +255,13 @@ strong {
   border: 0;
   color: var(--mint);
   padding: 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 .outlined-tag {
   border: 1px solid #3a4941;
   border-radius: 4px;
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: #acc7b8;
   white-space: nowrap;
 }
@@ -294,11 +326,11 @@ strong {
 }
 .title-caption {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .local-badge {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   color: #a9b7af;
   display: flex;
   align-items: center;
@@ -332,7 +364,7 @@ strong {
   justify-content: center;
   flex-direction: column;
   gap: 7px;
-  font-size: 10px;
+  font-size: 12px;
   background: none;
   color: var(--muted);
 }
@@ -367,7 +399,7 @@ strong {
   border-top: 1px solid var(--line);
   color: #879a8e;
   padding: 0 13px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .status-spacer {
   flex: 1;
@@ -462,7 +494,7 @@ strong {
 }
 .mode-choices span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .inline-label {
   display: flex;
@@ -499,13 +531,13 @@ strong {
 }
 .project-row p {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 6px;
 }
 .project-row time {
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .project-row > svg {
   color: var(--muted);
@@ -569,7 +601,7 @@ strong {
   border-radius: 3px;
   padding: 5px 8px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .segments button.active {
   background: #3a4e40;
@@ -577,7 +609,7 @@ strong {
 }
 .projectbar select {
   padding: 8px 10px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .editor-grid {
   display: grid;
@@ -596,7 +628,7 @@ strong {
 }
 .library-subhead {
   color: #8c9d91;
-  font-size: 10px;
+  font-size: 12px;
   margin-bottom: 20px;
 }
 .media-list {
@@ -649,14 +681,14 @@ strong {
   gap: 7px;
 }
 .media-meta strong {
-  font-size: 11px;
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 135px;
 }
 .media-meta span {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--muted);
 }
 .library-help {
@@ -665,7 +697,7 @@ strong {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  font-size: 10px;
+  font-size: 12px;
   margin-top: 13px;
   line-height: 1.6;
 }
@@ -682,7 +714,7 @@ strong {
 .preview-meta {
   display: flex;
   justify-content: space-between;
-  font-size: 10px;
+  font-size: 12px;
   color: #92a396;
 }
 .monitor {
@@ -742,12 +774,12 @@ strong {
   font-size: 13px;
 }
 .monitor-empty > span {
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.8;
   color: #7e9687;
 }
 .monitor-empty .button {
-  font-size: 10px;
+  font-size: 12px;
   padding: 7px 10px;
   min-height: 30px;
 }
@@ -766,7 +798,7 @@ strong {
   pointer-events: none;
 }
 .subtitle-overlay .translation {
-  font-size: 10px;
+  font-size: 12px;
   color: #e7e9d3;
 }
 .transport {
@@ -775,7 +807,7 @@ strong {
   justify-content: space-between;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
-  font-size: 10px;
+  font-size: 12px;
   gap: 8px;
 }
 .play-button {
@@ -794,7 +826,7 @@ strong {
 }
 .clip-inspector {
   padding: 15px 0;
-  font-size: 11px;
+  font-size: 12px;
 }
 .clip-inspector .row:first-child {
   margin-bottom: 14px;
@@ -804,7 +836,7 @@ strong {
   padding: 7px;
 }
 .clip-inspector .button {
-  font-size: 10px;
+  font-size: 12px;
   min-height: 30px;
   padding: 6px 9px;
   align-self: flex-end;
@@ -841,7 +873,7 @@ strong {
 }
 .status-text {
   color: #91ad99;
-  font-size: 10px;
+  font-size: 12px;
 }
 .goal-input {
   width: 100%;
@@ -860,7 +892,7 @@ strong {
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  font-size: 11px;
+  font-size: 12px;
 }
 .goal-options input[type="number"] {
   width: 63px;
@@ -880,13 +912,13 @@ strong {
   line-height: 1.65;
 }
 .goal-options .check-label {
-  font-size: 11px;
+  font-size: 12px;
 }
 .plan-summary {
   border-left: 2px solid #608d70;
   padding: 0 0 0 10px;
   margin: 18px 0;
-  font-size: 11px;
+  font-size: 12px;
   color: #bbd0c1;
 }
 .next-heading {
@@ -919,7 +951,7 @@ strong {
   display: grid;
   place-items: center;
   font-family: monospace;
-  font-size: 10px;
+  font-size: 12px;
 }
 .steps strong {
   display: block;
@@ -928,7 +960,7 @@ strong {
 }
 .steps p {
   color: #94ad9b;
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 7px;
 }
 .steps .current {
@@ -957,7 +989,7 @@ strong {
   gap: 11px;
   margin: 20px 0 35px;
   color: #7f9887;
-  font-size: 11px;
+  font-size: 12px;
 }
 .plan-empty p {
   max-width: 200px;
@@ -970,7 +1002,7 @@ strong {
   text-align: center;
 }
 .history {
-  font-size: 11px;
+  font-size: 12px;
   color: #9eb3a4;
   margin-top: 18px;
 }
@@ -1002,7 +1034,7 @@ strong {
   font-size: 12px;
 }
 .timeline-toolbar .button {
-  font-size: 10px;
+  font-size: 12px;
   min-height: 28px;
   padding: 5px 8px;
 }
@@ -1027,7 +1059,7 @@ strong {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 10px;
+  font-size: 12px;
   color: #91a798;
 }
 .track-title svg {
@@ -1039,7 +1071,7 @@ strong {
   justify-content: space-between;
   flex: 1;
   color: #799083;
-  font-size: 9px;
+  font-size: 12px;
   border-bottom: 1px solid var(--line);
   padding-bottom: 7px;
   font-family: monospace;
@@ -1078,7 +1110,7 @@ strong {
   border: 1px solid #5f8b6b;
   border-radius: 3px;
   color: #d1e6d5;
-  font-size: 10px;
+  font-size: 12px;
   text-align: left;
   overflow: hidden;
   white-space: nowrap;
@@ -1120,7 +1152,7 @@ strong {
   top: 10px;
   left: 15px;
   color: #5e7968;
-  font-size: 10px;
+  font-size: 12px;
 }
 .scrubber {
   padding-left: 77px;
@@ -1149,7 +1181,7 @@ strong {
   padding-top: 15px;
 }
 .workspace-switch .button {
-  font-size: 11px;
+  font-size: 12px;
 }
 .shot-item {
   display: flex;
@@ -1166,18 +1198,18 @@ strong {
 }
 .shot-order {
   font-family: monospace;
-  font-size: 10px;
+  font-size: 12px;
   color: #8fba9c;
   padding-top: 2px;
 }
 .shot-item strong {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
   display: block;
 }
 .shot-item div > span {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   display: block;
   margin-top: 5px;
 }
@@ -1197,7 +1229,7 @@ strong {
   border-bottom: 1px solid var(--line);
 }
 .character p {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin-top: 5px;
 }
@@ -1230,7 +1262,7 @@ strong {
   border-bottom: 1px solid var(--line);
 }
 .caption-header {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   padding: 12px 0;
 }
@@ -1245,7 +1277,7 @@ strong {
   line-height: 2;
 }
 .proof-label {
-  font-size: 10px;
+  font-size: 12px;
   color: #83998b;
   display: inline-block;
   margin-top: 7px;
@@ -1358,7 +1390,7 @@ strong {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 12px;
   margin-top: 12px;
 }
 .trend-row .small {
@@ -1566,7 +1598,7 @@ strong {
     max-width: 580px;
   }
   .title-caption {
-    font-size: 10px;
+    font-size: 12px;
   }
 }
 @media (max-width: 600px) {
@@ -1584,7 +1616,7 @@ strong {
   }
   .rail button {
     width: 46px;
-    font-size: 9px;
+    font-size: 12px;
   }
   .rail button svg {
     width: 17px;
@@ -1616,7 +1648,7 @@ strong {
     font-size: 12px;
   }
   .mode-choices span {
-    font-size: 10px;
+    font-size: 12px;
   }
   .project-row {
     gap: 10px;
@@ -1638,7 +1670,7 @@ strong {
     order: 0;
   }
   .projectbar > .row > .button {
-    font-size: 11px;
+    font-size: 12px;
   }
   .project-name {
     width: 230px;
@@ -1714,13 +1746,13 @@ strong {
   .track-title {
     width: 49px;
     gap: 4px;
-    font-size: 9px;
+    font-size: 12px;
   }
   .scrubber {
     padding-left: 49px;
   }
   .ruler-values {
-    font-size: 8px;
+    font-size: 12px;
   }
   .ruler-values span:nth-child(even) {
     display: none;
@@ -1786,7 +1818,7 @@ strong {
     min-width: 120px;
   }
   .statusbar {
-    font-size: 9px;
+    font-size: 12px;
     gap: 5px;
   }
   .statusbar > span:last-child {
@@ -1816,14 +1848,14 @@ strong {
 }
 
 .brand > .muted {
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0;
   font-weight: 400;
   margin-left: 9px;
 }
 .build-label {
   color: #8a9e90;
-  font-size: 10px;
+  font-size: 12px;
   border: 1px solid #374b3d;
   border-radius: 4px;
   padding: 3px 7px;
@@ -1835,7 +1867,7 @@ strong {
   align-items: center;
   gap: 7px;
   color: #8ba491;
-  font-size: 10px;
+  font-size: 12px;
 }
 .save-dot {
   width: 5px;

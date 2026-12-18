@@ -1,0 +1,14 @@
+{
+  "results": [
+    {
+      "trackId": 551234,
+      "trackName": "iTunes Lofi Sketch",
+      "artistName": "Apple Sample Artist",
+      "trackTimeMillis": 194000,
+      "primaryGenreName": "Electronic",
+      "artworkUrl100": "https://is1-ssl.mzstatic.example/art/551234.jpg",
+      "previewUrl": "https://audio-ssl.itunes.example/preview/551234.m4a",
+      "trackViewUrl": "https://music.apple.com/track/551234"
+    }
+  ]
+}

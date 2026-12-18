@@ -1,0 +1,1340 @@
+/* Shared design tokens for the desktop workspace and the administrative tools. */
+:root[data-workbench-theme="apple"] {
+  color-scheme: light;
+  --bg: #f5f5f7;
+  --panel: #ffffff;
+  --surface: #ededf0;
+  --line: #e0e0e0;
+  --text: #1d1d1f;
+  --muted: #555960;
+  --accent: #0066cc;
+  --accent-soft: #e7f0fc;
+  --mint: var(--accent);
+  --studio-success: #267049;
+  --studio-stage: #000000;
+  --studio-radius: 8px;
+  --studio-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+:where(:root[data-workbench-theme="apple"]) body {
+  min-width: 0;
+  color: var(--text);
+  background: var(--bg);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.shell, .main) {
+  background: var(--bg);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .shell,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .main {
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) :is(button, input, select, textarea) {
+  color: var(--text);
+  border-color: var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace)
+  :is(input:not([type="range"], [type="checkbox"]), select, textarea) {
+  background: var(--panel);
+  border-radius: var(--studio-radius);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) :is(input, textarea)::placeholder, :where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) :is(label, .hint) {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace)
+  :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #0071e3;
+  outline-offset: 2px;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) :is(input, textarea, select):focus {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) a {
+  color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .button {
+  min-height: 36px;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--studio-radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .button:hover:enabled {
+  background: var(--surface);
+  border-color: #b9bdc5;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .button.subtle {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .button.primary:hover:enabled {
+  background: #0057af;
+  border-color: #0057af;
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .icon-button {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace) .icon-button:hover:enabled {
+  color: var(--text);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) :is(.studio-workspace, .admin-workspace)
+  :is(.button, .icon-button, .editor-navigation)
+  svg {
+  inline-size: 16px;
+  block-size: 16px;
+  stroke-width: 1.6;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .titlebar {
+  position: relative;
+  z-index: 14;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  height: auto;
+  min-height: 48px;
+  gap: 16px;
+  padding-inline: 24px;
+  overflow: visible;
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .brand {
+  gap: 8px;
+  color: var(--text);
+  font-size: 15px;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .brand-mark {
+  width: 24px;
+  height: 24px;
+  background: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .brand .brand-mark svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.6;
+  color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .titlebar-right {
+  grid-column: 3;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .titlebar-right .save-dot {
+  width: 6px;
+  height: 6px;
+  margin: 0;
+  background: var(--studio-success);
+  box-shadow: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .titlebar-right .staged-dot,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .titlebar-right .error-dot {
+  background: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .projectbar {
+  display: flex;
+  flex-flow: row nowrap;
+  align-items: center;
+  min-height: 62px;
+  height: auto;
+  gap: 16px;
+  padding: 8px 32px;
+  background: var(--panel);
+  border: 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-inline-start: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .project-save .save-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--studio-success);
+  box-shadow: none;
+}
+:where(:root[data-workbench-theme="apple"]) .project-save :is(.staged-dot, .error-dot) {
+  background: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .toolbar-layout {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 6px;
+  border-inline-start: 1px solid var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .toolbar-layout .icon-button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-heading > div {
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-heading > .icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace input.project-name {
+  width: clamp(150px, 19vw, 300px);
+  padding: 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  font-size: 18px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-heading .small {
+  padding-inline-start: 4px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions {
+  flex-shrink: 0;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .project-actions > .button.primary {
+  min-height: 38px;
+  padding-inline: 18px;
+  border-radius: 999px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions select {
+  min-height: 36px;
+  padding: 4px 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .button.toolbar-tool {
+  border-color: transparent;
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .button.toolbar-tool:hover:enabled {
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.project-options > div, .modal, .operation-preview) {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--line);
+  border-radius: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.segments, .pill) {
+  color: var(--muted);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .segments button {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .segments button.active {
+  color: var(--text);
+  background: var(--panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "tools monitor";
+  flex: 1 1 0;
+  gap: 0 24px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 16px 32px 12px 12px;
+  overflow: visible;
+  background: var(--panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid.context-open {
+  grid-template-columns: 72px minmax(0, 1fr) clamp(300px, 27vw, 396px);
+  grid-template-areas: "tools monitor context";
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .workbench-switch {
+  display: flex;
+  align-items: flex-start;
+  grid-area: tools;
+  min-width: 0;
+  position: relative;
+  z-index: 8;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-context {
+  display: flex;
+  flex-direction: column;
+  grid-area: context;
+  gap: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: #fafafc;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-context-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px 8px 16px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-context-header h2 {
+  font-size: 17px;
+  line-height: 1.25;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace
+  .editor-context
+  > :is(.workspace-tool-panel, .library, .inspector-panel) {
+  position: static;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  width: auto;
+  height: auto;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-context > :is(.workspace-tool-panel, .library) {
+  overflow: auto;
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace :is(.editor-context, .editor-context > *)[hidden] {
+  display: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .editor-main .library {
+  padding: 12px 16px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .library > .section-heading,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-search,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-filterbar {
+  margin-block-end: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .library > .section-heading h2 {
+  color: var(--text);
+  font-size: 14px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .library-count,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-meta span,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .library-help {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-search {
+  min-height: 32px;
+  padding-inline: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: var(--studio-radius);
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-search input {
+  padding: 4px;
+  border: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-search:focus-within {
+  outline: 2px solid #0071e3;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-search input:focus-visible {
+  outline: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-filterbar {
+  gap: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-filters {
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .editor-main .media-filters button {
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .editor-main .media-filters button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-list {
+  gap: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card {
+  min-width: 0;
+  padding: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--studio-radius);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card:is(:hover, :focus-within) {
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card.selected {
+  border-color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card-main,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card.selected .media-card-main {
+  color: var(--text);
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-thumb {
+  border-radius: 4px;
+  color: var(--muted);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card-actions:not(:empty) {
+  padding: 0 4px 4px;
+  gap: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .media-card-actions button {
+  min-height: 28px;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  :is(.media-empty, .library .import-dropzone, .library .shot-mini) {
+  color: var(--muted);
+  background: transparent;
+  border-color: var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.media-empty strong, .library .import-dropzone strong) {
+  color: var(--text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .upload-glyph {
+  color: var(--muted);
+  background: var(--surface);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  :is(.workspace-tool-heading, .panel-tabs, .review-panel-heading) {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .panel-tabs {
+  gap: 4px;
+  padding-inline: 12px;
+  min-height: 40px;
+  height: 40px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .panel-tabs button {
+  padding-inline: 8px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .panel-tabs button[aria-pressed="true"] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .review-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-block-end: 1px solid var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .review-panel-heading h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .review-panel-heading span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .ai-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  color: var(--text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .manual-edit-help {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid > .preview-column {
+  grid-area: monitor;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--studio-stage);
+  border: 0;
+  border-radius: 18px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-column .preview-player {
+  color-scheme: dark;
+  --panel: #252527;
+  --bg: #1c1d22;
+  --surface: #303239;
+  --line: #3b3e46;
+  --text: #f1f2f5;
+  --muted: #b1b6c2;
+  --accent: #2997ff;
+  --accent-soft: #303d51;
+  --mint: var(--accent);
+  --studio-success: #85d4a9;
+  container: preview-monitor / inline-size;
+  min-height: 0;
+  color: var(--text);
+  background: var(--studio-stage);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-meta {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  gap: 8px;
+  background: var(--panel);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  border: 0;
+  flex-wrap: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.preview-heading, .preview-tools, .preview-format) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.preview-heading strong, .preview-tools) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-heading strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-tools .icon-button {
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-tools .icon-button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-format {
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-format span + span {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-column .player-stage {
+  min-height: 84px;
+  margin: 0;
+  padding: 8px;
+  background: var(--studio-stage);
+  border-radius: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-player:fullscreen .player-stage {
+  margin: 0;
+  border-radius: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .video-frame,
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-stage[data-empty="true"] .video-frame {
+  background: #0b0c0f;
+  border: 0;
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-gap {
+  color: #c3c6d0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .canvas-context-slot .canvas-operation-hint {
+  color: var(--text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .canvas-context-slot .canvas-operation-hint p {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  :is(.canvas-operation-hint.applied .canvas-hint-icon, .canvas-saved-result) {
+  color: var(--studio-success);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .canvas-saved-result {
+  background: var(--panel);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls {
+  background: var(--panel);
+  border: 0;
+  padding: 4px 12px 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-scrub-row {
+  --monitor-rail-height: 26px;
+  --monitor-thumb-size: 12px;
+  --monitor-thumb-radius: calc(var(--monitor-thumb-size) / 2);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.monitor-current, .monitor-duration) {
+  display: flex;
+  align-items: center;
+  height: var(--monitor-rail-height);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-current {
+  color: var(--mint);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress {
+  position: relative;
+  height: var(--monitor-rail-height);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress[data-marker="true"] {
+  height: calc(var(--monitor-rail-height) + 20px);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress-scale {
+  position: absolute;
+  inset-inline: var(--monitor-thumb-radius);
+  bottom: 0;
+  height: var(--monitor-rail-height);
+  pointer-events: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress-track {
+  position: absolute;
+  top: 50%;
+  inset-inline: 0;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--line) 72%, var(--muted));
+  transform: translateY(-50%);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress-track::before {
+  content: "";
+  display: block;
+  width: var(--monitor-played);
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  .monitor-progress:has(.player-scrub:is(:hover, :focus-visible, :active))
+  .monitor-progress-track {
+  height: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub {
+  position: absolute;
+  z-index: 1;
+  bottom: 0;
+  inset-inline-start: 0;
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: var(--monitor-rail-height);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub:disabled {
+  cursor: default;
+  opacity: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--monitor-thumb-size);
+  height: var(--monitor-thumb-size);
+  margin-top: -4px;
+  border: 1px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub::-moz-range-track {
+  height: 4px;
+  background: transparent;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-scrub::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--monitor-thumb-size);
+  height: var(--monitor-thumb-size);
+  border: 1px solid var(--panel);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-seek-time {
+  --monitor-time-half: min(48px, 50%);
+  position: absolute;
+  z-index: 4;
+  bottom: calc(100% - 1px);
+  left: clamp(
+    var(--monitor-time-half),
+    var(--monitor-hover),
+    calc(100% - var(--monitor-time-half))
+  );
+  width: min(96px, 100%);
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-progress[data-marker="true"] .monitor-seek-time {
+  bottom: calc(100% + 22px);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .transport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 32px;
+  padding: 2px 0 0;
+  gap: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .playback-buttons {
+  grid-column: 2;
+  gap: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .play-button {
+  width: 40px;
+  height: 32px;
+  border-radius: var(--studio-radius);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .play-button:hover:enabled {
+  background: var(--surface);
+  color: var(--mint);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-loop[aria-pressed="true"],
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-menu[open] > summary {
+  background: var(--surface);
+  color: var(--mint);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .monitor-controls {
+  grid-column: 3;
+  gap: 4px;
+  justify-self: end;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-audio {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-inline: 4px;
+  border-inline: 1px solid var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-controls .preview-mute {
+  display: inline-flex;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-menu {
+  position: relative;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-menu > summary {
+  display: grid;
+  width: 20px;
+  padding: 4px;
+  place-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-menu[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-panel {
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  bottom: calc(100% + 12px);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  width: 152px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--studio-radius);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-panel output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-volume-panel input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-operation-target {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  color: var(--mint);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-operation-target::before {
+  position: absolute;
+  top: calc(50% - 6px);
+  left: -1px;
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: currentColor;
+  content: "";
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-operation-label {
+  position: absolute;
+  bottom: calc(50% + 8px);
+  left: 0;
+  max-width: min(132px, calc(50cqw - 24px));
+  padding: 2px 6px;
+  overflow: hidden;
+  border-color: var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  color: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-operation-label:hover:enabled {
+  border-color: currentColor;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  .player-operation-target[data-align="end"]
+  .monitor-operation-label {
+  transform: translateX(-100%);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .player-operation-target[data-applied="true"] {
+  color: var(--studio-success);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-empty {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  inset: 0;
+  padding: 8px;
+  text-align: center;
+  color: #c3c6d0;
+  pointer-events: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-empty .button {
+  pointer-events: auto;
+  background: var(--surface);
+  color: var(--text);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-empty strong {
+  font-size: 14px;
+  color: #f1f2f5;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-gap {
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  height: 100%;
+  padding: 6px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .statusbar {
+  min-height: 24px;
+  padding-inline: 24px;
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace
+  :is(
+    .toast,
+    .file-drop-overlay,
+    .tool-load-error,
+    .operation-recovery-notice
+  ) {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .error-toast {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .toast {
+  box-shadow: 0 8px 24px #161b171a;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .file-drop-overlay {
+  border: 2px dashed var(--accent);
+  z-index: 13;
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-controls :is(.icon-button, summary) {
+  color: var(--muted);
+}
+
+:where(:root[data-workbench-theme="apple"]) .studio-workspace .canvas-details-host {
+  padding: 12px 16px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity header,
+:where(:root[data-workbench-theme="apple"]) .edit-activity li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity header {
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity header span,
+:where(:root[data-workbench-theme="apple"]) .edit-activity p,
+:where(:root[data-workbench-theme="apple"]) .edit-activity time {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity-entry p {
+  margin: 3px 0 0;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity-locate {
+  flex: none;
+  min-height: 30px;
+  padding: 4px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity-empty {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 15px;
+}
+
+:where(:root[data-workbench-theme="apple"]) .edit-activity-more {
+  margin-top: 10px;
+}
+
+@media (min-width: 860px) {
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace[data-page="editor"] {
+    height: 100dvh;
+    min-height: 560px;
+    overflow: hidden;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace[data-page="editor"] .shell {
+    min-height: 0;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main > .pro-timeline {
+    flex: none;
+    height: clamp(208px, 29vh, 304px);
+    min-height: 208px;
+    margin: 0 32px 8px 108px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace
+    .editor-main:has(.canvas-review, .canvas-execution)
+    > .pro-timeline {
+    height: clamp(164px, 24vh, 248px);
+    min-height: 164px;
+  }
+}
+
+@media (max-width: 1090px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-save {
+    margin-inline-start: 0;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-save > [aria-live] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (min-width: 860px) and (max-width: 1020px) {
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid {
+    gap: 0 12px;
+    padding-inline: 8px 16px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main > .pro-timeline {
+    margin-inline: 92px 16px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .projectbar {
+    gap: 8px;
+    padding-inline: 10px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions,
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions .button {
+    gap: 4px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions .button {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 859px) {
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace[data-page="editor"] {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace[data-page="editor"] :is(.shell, .editor-main) {
+    overflow: visible;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .projectbar {
+    flex-wrap: wrap;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions {
+    flex-shrink: 1;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid,
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid.context-open {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas: "tools" "monitor";
+    gap: 12px;
+    padding: 8px 12px 12px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .editor-grid.context-open {
+    grid-template-rows: auto auto auto;
+    grid-template-areas: "tools" "monitor" "context";
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main .preview-column .preview-player {
+    height: clamp(270px, 62vw, 420px);
+    flex: none;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main.action-review .preview-column .preview-player,
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace
+    .editor-main
+    .preview-column
+    .preview-player:has(.aspect-9-16) {
+    height: clamp(380px, 90vw, 540px);
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-context {
+    min-height: 184px;
+    max-height: 480px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .apple-workspace .editor-main > .pro-timeline {
+    margin: 0 12px 8px;
+  }
+}
+
+@media (max-width: 640px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.titlebar, .projectbar, .statusbar) {
+    padding-inline: 12px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .projectbar {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-heading {
+    width: 100%;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace input.project-name {
+    width: min(75vw, 400px);
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions {
+    justify-content: flex-start;
+    width: 100%;
+    gap: 4px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .project-actions .button {
+    min-height: 32px;
+    padding-inline: 8px;
+  }
+}
+
+@container preview-monitor (width < 400px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .transport {
+    grid-template-columns: 1fr auto;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .playback-buttons {
+    grid-column: 1;
+    justify-self: start;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .player-controls .monitor-controls {
+    grid-column: 2;
+  }
+}
+
+@container preview-monitor (width < 340px) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-scrub-row {
+    gap: 4px;
+  }
+
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .preview-format span + span {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace .monitor-scrub-row {
+    --monitor-rail-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(:root[data-workbench-theme="apple"]) .studio-workspace :is(.button, .icon-button, .play-button) {
+    transition:
+      background-color 140ms var(--studio-ease),
+      color 140ms var(--studio-ease),
+      border-color 140ms var(--studio-ease);
+  }
+}

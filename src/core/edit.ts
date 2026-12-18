@@ -1,12 +1,19 @@
 import { AppError } from "./errors.js";
 import { nid } from "./ids.js";
-import { clipDurationMs, clipSpeed } from "./time.js";
-import type { Clip, Command, Cue, Impact, Project } from "./types.js";
+import { clipDurationMs } from "./time.js";
+import type {
+  Clip,
+  Command,
+  Cue,
+  Impact,
+  Project,
+  AtomicOperationRecord,
+} from "./types.js";
 
 export function applyCommands(
   project: Project,
   commands: Command[],
-): { project: Project; impact: Impact } {
+): { project: Project; impact: Impact; operations: AtomicOperationRecord[] } {
   const next = structuredClone(project);
   const impact: Impact = {
     notes: [],
@@ -14,20 +21,57 @@ export function applyCommands(
     manualCueIds: [],
     createdIds: [],
   };
+  const operations: AtomicOperationRecord[] = [];
   for (const command of commands) {
     for (const value of Object.values(command)) {
       if (typeof value === "number" && !Number.isFinite(value))
         throw new AppError("bad_number", "时间和数值必须有效");
     }
+    const before = {
+      clips: structuredClone(next.clips),
+      cues: structuredClone(next.cues),
+    };
     applyOne(next, command, impact);
+    const affected = <T extends { id: string }>(old: T[], current: T[]) => {
+      const a = new Map(old.map((v) => [v.id, v])),
+        b = new Map(current.map((v) => [v.id, v]));
+      const ids = [...new Set([...a.keys(), ...b.keys()])].filter(
+        (id) => JSON.stringify(a.get(id)) !== JSON.stringify(b.get(id)),
+      );
+      return {
+        before: ids.flatMap((id) => (a.has(id) ? [a.get(id)!] : [])),
+        after: ids.flatMap((id) =>
+          b.has(id) ? [structuredClone(b.get(id)!)] : [],
+        ),
+      };
+    };
+    const clips = affected(before.clips, next.clips),
+      cues = affected(before.cues, next.cues);
+    operations.push({
+      operationId: nid("operation"),
+      operationType: command.type,
+      projectId: project.id,
+      baseRevision: project.mutationGeneration,
+      targetId:
+        "clipId" in command
+          ? command.clipId
+          : "cueId" in command
+            ? command.cueId
+            : command.type === "addClip"
+              ? command.clip.id
+              : command.cue.id,
+      parameters: structuredClone(command),
+      before: { clips: clips.before, cues: cues.before },
+      after: { clips: clips.after, cues: cues.after },
+    });
   }
-  return { project: next, impact };
+  return { project: next, impact, operations };
 }
 
 function applyOne(project: Project, command: Command, impact: Impact): void {
   switch (command.type) {
     case "addClip":
-      return addClip(project, command.clip, impact);
+      return addClip(project, command.clip, impact, command.ripple);
     case "split":
       return splitClip(project, command, impact);
     case "trim":
@@ -38,6 +82,22 @@ function applyOne(project: Project, command: Command, impact: Impact): void {
       return deleteClip(project, command, impact);
     case "setVolume":
       return setVolume(project, command);
+    case "setAudioFades": {
+      const clip = clipById(project, command.clipId);
+      assertMutable(clip, "调整声音", command.overrideLock ?? false);
+      if (
+        command.fadeInMs < 0 ||
+        command.fadeOutMs < 0 ||
+        command.fadeInMs + command.fadeOutMs > clipDurationMs(clip)
+      )
+        throw new AppError(
+          "audio_fade_range",
+          "声音淡入与淡出时长之和不能超过片段时长",
+        );
+      clip.audioFadeInMs = command.fadeInMs;
+      clip.audioFadeOutMs = command.fadeOutMs;
+      return;
+    }
     case "setTransition":
       return setTransition(project, command);
     case "setTransitionOut":
@@ -52,6 +112,8 @@ function applyOne(project: Project, command: Command, impact: Impact): void {
       return replaceTrackClips(project, command, impact);
     case "setLock":
       return setLock(project, command);
+    case "setVideoLayout":
+      throw new AppError("go_required", "画面布局仅由 Go 原子执行器处理");
     case "setCrop":
       return setCrop(project, command);
     case "attachImportedAudio":
@@ -110,16 +172,20 @@ function removeCue(project: Project, cue: Cue, impact: Impact): void {
   }
 }
 
+function sameLane(a: Clip, b: Clip): boolean {
+  return a.track === b.track && (a.audioLayer ?? 0) === (b.audioLayer ?? 0);
+}
+
 function shiftFollowers(
   project: Project,
-  track: Clip["track"],
+  clip: Clip,
   atMs: number,
   deltaMs: number,
   exceptId?: string,
 ): void {
   if (deltaMs === 0) return;
   for (const other of project.clips) {
-    if (other.id === exceptId || other.track !== track) continue;
+    if (other.id === exceptId || !sameLane(other, clip)) continue;
     if (other.timelineInMs >= atMs - 0.5) {
       if (other.locked)
         throw new AppError(
@@ -131,7 +197,12 @@ function shiftFollowers(
   }
 }
 
-function addClip(project: Project, clip: Clip, impact: Impact): void {
+function addClip(
+  project: Project,
+  clip: Clip,
+  impact: Impact,
+  ripple = true,
+): void {
   if (project.clips.some((item) => item.id === clip.id)) return;
   if (!project.assets.some((asset) => asset.id === clip.assetId)) {
     throw new AppError(
@@ -158,13 +229,13 @@ function addClip(project: Project, clip: Clip, impact: Impact): void {
   const next = structuredClone(clip);
   if (next.timelineInMs < 0) {
     next.timelineInMs = project.clips
-      .filter((item) => item.track === next.track)
+      .filter((item) => sameLane(item, next))
       .reduce(
         (end, item) => Math.max(end, item.timelineInMs + clipDurationMs(item)),
         0,
       );
   }
-  shiftFollowers(project, next.track, next.timelineInMs, duration);
+  if (ripple) shiftFollowers(project, next, next.timelineInMs, duration);
   project.clips.push(next);
   impact.createdIds.push(next.id);
 }
@@ -188,22 +259,23 @@ function splitClip(
   if (offset < 40 || duration - offset < 40) {
     throw new AppError("bad_split", "分割点必须离开片段两端至少 40 毫秒");
   }
-  const sourceSplit =
-    command.atSourceMs != null
-      ? command.atSourceMs
-      : Math.round(clip.sourceInMs + offset * speed);
-  if (sourceSplit - clip.sourceInMs < 40 || clip.sourceOutMs - sourceSplit < 40) {
-    throw new AppError("bad_split", "分割点必须离开片段两端至少 40 毫秒");
-  }
+  if (
+    offset < (clip.audioFadeInMs || 0) ||
+    duration - offset < (clip.audioFadeOutMs || 0)
+  )
+    throw new AppError(
+      "audio_fade_split",
+      "分割点位于声音淡入淡出区域，请先缩短声音淡入淡出时长",
+    );
   const right: Clip = {
     ...structuredClone(clip),
     id: command.rightId,
     timelineInMs: atMs,
-    sourceInMs: sourceSplit,
-    transitionIn: null,
+    sourceInMs: clip.sourceInMs + offset,
+    audioFadeInMs: 0,
   };
-  clip.sourceOutMs = sourceSplit;
-  clip.transitionOut = null;
+  clip.audioFadeOutMs = 0;
+  clip.sourceOutMs = clip.sourceInMs + offset;
   const rightGroups = new Map<string, string>();
   const rightGroup = (group: string) => {
     if (!rightGroups.has(group)) rightGroups.set(group, nid("grp"));
@@ -247,6 +319,11 @@ function trimClip(
   const oldDuration = clipDurationMs(clip);
   const nextIn = command.sourceInMs ?? clip.sourceInMs;
   const nextOut = command.sourceOutMs ?? clip.sourceOutMs;
+  if ((clip.audioFadeInMs || 0) + (clip.audioFadeOutMs || 0) > nextOut - nextIn)
+    throw new AppError(
+      "audio_fade_range",
+      "裁切后不足以容纳声音淡入淡出，请先缩短淡入淡出时长",
+    );
   if (nextOut - nextIn < 40)
     throw new AppError("bad_range", "裁切后的片段至少保留 40 毫秒");
   if (
@@ -275,13 +352,14 @@ function trimClip(
     else if (cue.offsetInClipMs + cue.durationMs > newDuration)
       cue.durationMs = newDuration - cue.offsetInClipMs;
   }
-  shiftFollowers(
-    project,
-    clip.track,
-    clip.timelineInMs + oldDuration,
-    newDuration - oldDuration,
-    clip.id,
-  );
+  if (command.ripple !== false)
+    shiftFollowers(
+      project,
+      clip,
+      clip.timelineInMs + oldDuration,
+      newDuration - oldDuration,
+      clip.id,
+    );
 }
 
 function moveClip(
@@ -291,25 +369,25 @@ function moveClip(
 ): void {
   const clip = clipById(project, command.clipId);
   assertMutable(clip, "移动", command.overrideLock ?? false);
+  if (command.ripple === false) {
+    clip.timelineInMs = command.timelineInMs;
+    return;
+  }
   const duration = clipDurationMs(clip);
   const oldStart = clip.timelineInMs;
   project.clips = project.clips.filter((item) => item.id !== clip.id);
-  shiftFollowers(project, clip.track, oldStart + duration, -duration);
-  let target = Math.max(0, Math.round(command.timelineInMs));
-  const overlapping = project.clips.find(
-    (c) =>
-      c.track === clip.track &&
-      target > c.timelineInMs &&
-      target < c.timelineInMs + clipDurationMs(c),
-  );
-  if (overlapping) {
-    const mid = overlapping.timelineInMs + clipDurationMs(overlapping) / 2;
-    target =
-      target < mid
-        ? overlapping.timelineInMs
-        : overlapping.timelineInMs + clipDurationMs(overlapping);
-  }
-  shiftFollowers(project, clip.track, target, duration);
+  shiftFollowers(project, clip, oldStart + duration, -duration);
+  const target = Math.max(0, command.timelineInMs);
+  if (
+    project.clips.some(
+      (c) =>
+        sameLane(c, clip) &&
+        target > c.timelineInMs &&
+        target < c.timelineInMs + clipDurationMs(c),
+    )
+  )
+    throw new AppError("overlap", "请将片段移动到片段边界或空白位置");
+  shiftFollowers(project, clip, target, duration);
   clip.timelineInMs = target;
   project.clips.push(clip);
 }
@@ -330,7 +408,7 @@ function deleteClip(
   for (const cue of [...linkedCues(project, clip.id)])
     removeCue(project, cue, impact);
   project.clips = project.clips.filter((item) => item.id !== clip.id);
-  if (ripple) shiftFollowers(project, clip.track, start + duration, -duration);
+  if (ripple) shiftFollowers(project, clip, start + duration, -duration);
   impact.notes.push(
     `删除片段 ${clip.id}${ripple ? "，后续片段已前移" : "，保留空隙"}`,
   );

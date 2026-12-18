@@ -13,7 +13,7 @@ build/
 target/
 coverage/
 media/
-cache/
+/cache/
 exports/
 workspace-data/
 test-results/
@@ -23,3 +23,7 @@ test-results/
 *.pem
 *.key
 credentials.json
+.tools/
+.pytest_cache/
+.motion/
+output/

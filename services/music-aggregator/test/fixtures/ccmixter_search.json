@@ -1,0 +1,22 @@
+[
+  {
+    "upload_id": 77101,
+    "upload_name": "古风青花轻音乐",
+    "user_real_name": "CCMixter Folk",
+    "user_name": "ccfolk",
+    "license_name": "CC BY 3.0",
+    "file_page_url": "https://ccmixter.org/files/ccfolk/77101",
+    "upload_extra": {
+      "bpm": "96"
+    },
+    "upload_tags": "guzheng,chinese,chill",
+    "files": [
+      {
+        "download_url": "https://ccmixter.org/content/ccfolk/77101.mp3",
+        "file_extra": {
+          "ps": "3:12"
+        }
+      }
+    ]
+  }
+]

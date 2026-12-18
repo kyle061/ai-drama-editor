@@ -42,36 +42,29 @@ export interface MediaAsset {
   language?: string;
   analysisStatus: "none" | "partial" | "done";
   fingerprint?: { size: number; mtimeMs: number };
+  bitrate?: number;
+  sampleRate?: number;
+  mediaCreatedAt?: string;
+  contentSha256?: string;
   shotId?: string;
   heldReason?: string;
 }
 
-export type ClipFilterPreset =
-  | "none"
-  | "cinema"
-  | "suspense"
-  | "warm"
-  | "cool"
-  | "bw";
-
-export interface ClipFilter {
-  preset: ClipFilterPreset;
-  brightness?: number;
-  contrast?: number;
-  saturation?: number;
+export interface VideoBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
-
-export type EditStrategy =
-  | "auto"
-  | "tight"
-  | "trailer"
-  | "highlight"
-  | "dialogue";
 
 export interface Clip {
   id: string;
   assetId: string;
   track: "video" | "audio";
+  /** 0 is the main picture; 1..3 are composited above it. */
+  videoLayer?: number;
+  audioLayer?: number;
+  box?: VideoBox;
   timelineInMs: number;
   sourceInMs: number;
   sourceOutMs: number;
@@ -79,9 +72,9 @@ export interface Clip {
   locked: boolean;
   mustKeep: boolean;
   volume: number;
-  transitionIn?: { type: "fade" | "flash"; durationMs: number } | null;
-  transitionOut?: { type: "fade"; durationMs: number } | null;
-  filter?: ClipFilter | null;
+  audioFadeInMs?: number;
+  audioFadeOutMs?: number;
+  transitionIn?: { type: "fade"; durationMs: number } | null;
   cropX: number;
   cropY: number;
   shotId?: string;
@@ -96,6 +89,8 @@ export interface CueStyle {
   background: string;
   position: "bottom" | "top" | "center";
   maxLines: number;
+  animation?: "fade-in" | "tech-line" | "tech-flow";
+  techFlow?: import("@auto-studio/edl").EdlTechFlow;
 }
 
 export interface Cue {
@@ -117,7 +112,7 @@ export interface Cue {
 }
 
 export type Command =
-  | { type: "addClip"; clip: Clip; overrideLock?: boolean }
+  | { type: "addClip"; clip: Clip; ripple?: boolean; overrideLock?: boolean }
   | {
       type: "split";
       clipId: string;
@@ -131,12 +126,14 @@ export type Command =
       clipId: string;
       sourceInMs?: number;
       sourceOutMs?: number;
+      ripple?: boolean;
       overrideLock?: boolean;
     }
   | {
       type: "move";
       clipId: string;
       timelineInMs: number;
+      ripple?: boolean;
       overrideLock?: boolean;
     }
   | {
@@ -153,6 +150,13 @@ export type Command =
       overrideLock?: boolean;
     }
   | {
+      type: "setAudioFades";
+      clipId: string;
+      fadeInMs: number;
+      fadeOutMs: number;
+      overrideLock?: boolean;
+    }
+  | {
       type: "setTransition";
       clipId: string;
       transition: { type: "fade" | "flash"; durationMs: number } | null;
@@ -165,26 +169,10 @@ export type Command =
       overrideLock?: boolean;
     }
   | {
-      type: "setSpeed";
+      type: "setVideoLayout";
       clipId: string;
-      speed: number;
-      overrideLock?: boolean;
-    }
-  | {
-      type: "setFilter";
-      clipId: string;
-      filter: ClipFilter | null;
-      overrideLock?: boolean;
-    }
-  | {
-      type: "closeGaps";
-      track: "video" | "audio";
-      overrideLock?: boolean;
-    }
-  | {
-      type: "replaceTrackClips";
-      track: "video" | "audio";
-      clips: Clip[];
+      videoLayer?: number;
+      box?: VideoBox | null;
       overrideLock?: boolean;
     }
   | { type: "setLock"; clipId: string; locked?: boolean; mustKeep?: boolean }
@@ -221,6 +209,16 @@ export interface Impact {
   removedCueIds: string[];
   manualCueIds: string[];
   createdIds: string[];
+}
+export interface AtomicOperationRecord {
+  operationId: string;
+  operationType: string;
+  projectId: string;
+  baseRevision: number;
+  targetId: string;
+  parameters: unknown;
+  before: { clips: Clip[]; cues: Cue[] };
+  after: { clips: Clip[]; cues: Cue[] };
 }
 
 export interface Utterance {
@@ -472,10 +470,14 @@ export interface Checkpoint {
 }
 
 export interface HistoryEntry {
+  assistantTaskId?: string;
+  assistantReport?: import("./assistant.js").AssistantReport;
+  roughCut?: import("./assistant.js").RoughCutReview;
   id: string;
   at: string;
   label: string;
   impact: string;
+  operations?: AtomicOperationRecord[];
 }
 
 export interface Deliverable {
@@ -494,11 +496,29 @@ export interface Job {
   progress: number | null;
   error?: string;
   outputPath?: string;
+  articleExport?: import("./workflow.js").ArticleExportSource;
+  quality?: import("../motion/desktopBridge.js").RenderQualityReport & {
+    type: "export-quality";
+    jobId: string;
+    file: string;
+    sha256: string;
+  };
+  qualityError?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface DocSnapshot {
+  profile?: Pick<
+    Project,
+    | "name"
+    | "mode"
+    | "aspect"
+    | "fps"
+    | "style"
+    | "sourceLanguage"
+    | "targetLanguages"
+  >;
   assets: MediaAsset[];
   clips: Clip[];
   cues: Cue[];
@@ -574,6 +594,9 @@ export interface ProviderConfig {
   concurrency: number;
   enabled: boolean;
   pricePerSecond?: number;
+  supportsSpeech?: boolean;
+  supportsImageGeneration?: boolean;
+  imageModel?: string;
 }
 
 export interface CapabilityReport {
@@ -584,6 +607,16 @@ export interface CapabilityReport {
   video: boolean | "unverified";
   vision: boolean | "unverified";
   note: string;
+}
+
+export type AITextTask = "plan" | "script" | "translate";
+export interface AITextTaskStatus {
+  providerId: string;
+  providerName: string;
+  model: string;
+  ready: boolean;
+  code?: string;
+  message: string;
 }
 
 export interface TrendSourceConfig {
@@ -610,6 +643,7 @@ export interface AppSettings {
     allowAudio: boolean;
     allowVideo: boolean;
     authorizedProviderIds: string[];
+    providerPermissions?: Record<string, ProviderDataPermissions>;
   };
   budgetLimit: number | null;
   budgetSpent: number;
@@ -619,7 +653,11 @@ export interface AppSettings {
   verifiedCapabilities: Record<string, CapabilityReport>;
 }
 
+export type ProviderDataKind = "text" | "audio" | "frames" | "video";
+export type ProviderDataPermissions = Record<ProviderDataKind, boolean>;
+
 export interface TrendRecord {
+  license?: string;
   id: string;
   sourceId: string;
   sourceItemId: string;
@@ -642,6 +680,8 @@ export interface TrendRecord {
 }
 
 export interface TrendSourceState {
+  collecting?: boolean;
+  license?: string;
   id: string;
   type: "bilibili" | "rss" | "manual";
   name: string;
@@ -654,6 +694,8 @@ export interface TrendSourceState {
 }
 
 export interface TrendLibrary {
+  revision?: number;
+  audit?: { at: string; action: string; target: string; count: number }[];
   sources: TrendSourceState[];
   items: TrendRecord[];
 }

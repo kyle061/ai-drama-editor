@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "id": 99001,
+      "title": "Deezer Lofi Preview",
+      "duration": 210,
+      "preview": "https://cdns-preview.deezer.example/preview/99001.mp3",
+      "link": "https://www.deezer.com/track/99001",
+      "artist": {
+        "name": "Deezer Studio"
+      },
+      "album": {
+        "cover_medium": "https://e-cdns-images.deezer.example/cover/99001.jpg"
+      }
+    }
+  ]
+}

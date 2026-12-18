@@ -1,0 +1,24 @@
+[Unit]
+Description=AI Auto Studio HTTPS access gateway
+After=network.target ai-auto-studio.service
+Wants=ai-auto-studio.service
+
+[Service]
+Type=simple
+User=auto-studio
+Group=auto-studio
+WorkingDirectory=/opt/ai-auto-studio/current
+EnvironmentFile=/etc/ai-auto-studio/access.env
+ExecStart=/opt/ai-auto-studio/current/bin/auto-studio-access
+Restart=on-failure
+RestartSec=5
+UMask=0077
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+{"name":"@auto-studio/desktop","version":"0.1.0","private":true,"scripts":{"dev":"npm --prefix ../.. run dev","build":"npm --prefix ../.. run build","start":"npm --prefix ../.. run desktop"}}

@@ -1,0 +1,90 @@
+{
+  "data": [
+    {
+      "id": "aud-oml-1",
+      "title": "Midnight Lofi Chill",
+      "duration": 182,
+      "genre": "Lo-Fi",
+      "mood": "Chill",
+      "bpm": 88,
+      "license": "Open Music License (OML)",
+      "is_downloadable": true,
+      "artwork": {
+        "150x150": "https://cdn.audius.example/art/oml-1-150.jpg",
+        "480x480": "https://cdn.audius.example/art/oml-1-480.jpg"
+      },
+      "user": {
+        "name": "Lofi Maker",
+        "handle": "lofimaker"
+      }
+    },
+    {
+      "id": "aud-ccby-2",
+      "title": "Coffee Shop Rain",
+      "duration": 145,
+      "genre": "Lo-Fi",
+      "mood": "Warm",
+      "bpm": 92,
+      "license": "CC BY 4.0",
+      "is_downloadable": true,
+      "artwork": {
+        "480x480": "https://cdn.audius.example/art/ccby-2-480.jpg"
+      },
+      "user": {
+        "name": "BeatSmith",
+        "handle": "beatsmith"
+      }
+    },
+    {
+      "id": "aud-arr-3",
+      "title": "Restricted Lofi Tape",
+      "duration": 160,
+      "genre": "Lo-Fi",
+      "mood": "Chill",
+      "bpm": 85,
+      "license": "All rights reserved",
+      "is_downloadable": false,
+      "artwork": {
+        "480x480": "https://cdn.audius.example/art/arr-3-480.jpg"
+      },
+      "user": {
+        "name": "Label Artist",
+        "handle": "labelartist"
+      }
+    },
+    {
+      "id": "aud-nc-4",
+      "title": "NonCommercial Sunset",
+      "duration": 150,
+      "genre": "Lo-Fi",
+      "mood": "Chill",
+      "bpm": 90,
+      "license": "CC BY-NC-SA 4.0",
+      "is_downloadable": false,
+      "artwork": {
+        "480x480": "https://cdn.audius.example/art/nc-4-480.jpg"
+      },
+      "user": {
+        "name": "Indie Creator",
+        "handle": "indie"
+      }
+    },
+    {
+      "id": "aud-nobpm-5",
+      "title": "Ambient Study Drift",
+      "duration": 200,
+      "genre": "Ambient",
+      "mood": "Calm",
+      "bpm": 0,
+      "license": "CC0 1.0",
+      "is_downloadable": true,
+      "artwork": {
+        "480x480": "https://cdn.audius.example/art/nobpm-5-480.jpg"
+      },
+      "user": {
+        "name": "Drone Lab",
+        "handle": "dronelab"
+      }
+    }
+  ]
+}

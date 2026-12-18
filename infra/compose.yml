@@ -1,0 +1,37 @@
+name: auto-studio-dev
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: services/backend/Dockerfile
+    environment:
+      AUTO_STUDIO_BACKEND_ADDR: 0.0.0.0:3792
+    ports: ["127.0.0.1:3792:3792"]
+  ai-service:
+    build:
+      context: ..
+      dockerfile: services/ai-service/Dockerfile
+    ports: ["127.0.0.1:3793:3793"]
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: auto_studio
+      POSTGRES_USER: auto_studio
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in local environment}
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auto_studio -d auto_studio"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redis-data:/data"]
+volumes:
+  postgres-data:
+  redis-data:
