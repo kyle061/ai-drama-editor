@@ -1,8 +1,16 @@
+export function clipSpeed(clip: { speed?: number }): number {
+  const s = clip.speed ?? 1;
+  return Number.isFinite(s) && s > 0 ? s : 1;
+}
+
 export function clipDurationMs(clip: {
   sourceInMs: number;
   sourceOutMs: number;
+  speed?: number;
 }): number {
-  return Math.max(0, clip.sourceOutMs - clip.sourceInMs);
+  const raw = Math.max(0, clip.sourceOutMs - clip.sourceInMs);
+  const speed = clipSpeed(clip);
+  return speed === 1 ? raw : Math.max(1, Math.round(raw / speed));
 }
 
 export function formatTimecode(ms: number): string {

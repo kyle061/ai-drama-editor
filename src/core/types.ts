@@ -46,6 +46,28 @@ export interface MediaAsset {
   heldReason?: string;
 }
 
+export type ClipFilterPreset =
+  | "none"
+  | "cinema"
+  | "suspense"
+  | "warm"
+  | "cool"
+  | "bw";
+
+export interface ClipFilter {
+  preset: ClipFilterPreset;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+}
+
+export type EditStrategy =
+  | "auto"
+  | "tight"
+  | "trailer"
+  | "highlight"
+  | "dialogue";
+
 export interface Clip {
   id: string;
   assetId: string;
@@ -53,10 +75,13 @@ export interface Clip {
   timelineInMs: number;
   sourceInMs: number;
   sourceOutMs: number;
+  speed?: number;
   locked: boolean;
   mustKeep: boolean;
   volume: number;
-  transitionIn?: { type: "fade"; durationMs: number } | null;
+  transitionIn?: { type: "fade" | "flash"; durationMs: number } | null;
+  transitionOut?: { type: "fade"; durationMs: number } | null;
+  filter?: ClipFilter | null;
   cropX: number;
   cropY: number;
   shotId?: string;
@@ -130,7 +155,36 @@ export type Command =
   | {
       type: "setTransition";
       clipId: string;
+      transition: { type: "fade" | "flash"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setTransitionOut";
+      clipId: string;
       transition: { type: "fade"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setSpeed";
+      clipId: string;
+      speed: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setFilter";
+      clipId: string;
+      filter: ClipFilter | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "closeGaps";
+      track: "video" | "audio";
+      overrideLock?: boolean;
+    }
+  | {
+      type: "replaceTrackClips";
+      track: "video" | "audio";
+      clips: Clip[];
       overrideLock?: boolean;
     }
   | { type: "setLock"; clipId: string; locked?: boolean; mustKeep?: boolean }
@@ -154,6 +208,7 @@ export type Command =
       cueId: string;
       text?: string;
       offsetInClipMs?: number;
+      absoluteInMs?: number;
       durationMs?: number;
       manualProof?: boolean;
       style?: CueStyle;
@@ -188,6 +243,7 @@ export interface Beat {
   sourceOutMs: number;
   text?: string;
   confidence: number;
+  energy?: number;
 }
 
 export interface AnalysisShot {
@@ -196,6 +252,8 @@ export interface AnalysisShot {
   sourceInMs: number;
   sourceOutMs: number;
   label: string;
+  energy?: number;
+  keyframePath?: string;
 }
 
 export interface Analysis {
@@ -322,6 +380,7 @@ export interface Plan {
   id: string;
   version: number;
   mode: ProjectMode;
+  strategy?: EditStrategy;
   goal: string;
   targetDurationMs: number;
   aspect: Aspect;

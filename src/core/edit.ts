@@ -1,6 +1,6 @@
 import { AppError } from "./errors.js";
 import { nid } from "./ids.js";
-import { clipDurationMs } from "./time.js";
+import { clipDurationMs, clipSpeed } from "./time.js";
 import type { Clip, Command, Cue, Impact, Project } from "./types.js";
 
 export function applyCommands(
@@ -40,6 +40,16 @@ function applyOne(project: Project, command: Command, impact: Impact): void {
       return setVolume(project, command);
     case "setTransition":
       return setTransition(project, command);
+    case "setTransitionOut":
+      return setTransitionOut(project, command);
+    case "setSpeed":
+      return setSpeed(project, command);
+    case "setFilter":
+      return setFilter(project, command);
+    case "closeGaps":
+      return closeGaps(project, command, impact);
+    case "replaceTrackClips":
+      return replaceTrackClips(project, command, impact);
     case "setLock":
       return setLock(project, command);
     case "setCrop":
@@ -167,23 +177,33 @@ function splitClip(
   if (project.clips.some((item) => item.id === command.rightId)) return;
   const clip = clipById(project, command.clipId);
   assertMutable(clip, "分割", command.overrideLock ?? false);
+  const speed = clipSpeed(clip);
   const duration = clipDurationMs(clip);
   const atMs =
     command.atSourceMs != null
-      ? clip.timelineInMs + (command.atSourceMs - clip.sourceInMs)
+      ? clip.timelineInMs + Math.round((command.atSourceMs - clip.sourceInMs) / speed)
       : command.atMs;
   if (atMs == null) throw new AppError("bad_split", "分割命令缺少时间位置");
   const offset = atMs - clip.timelineInMs;
   if (offset < 40 || duration - offset < 40) {
     throw new AppError("bad_split", "分割点必须离开片段两端至少 40 毫秒");
   }
+  const sourceSplit =
+    command.atSourceMs != null
+      ? command.atSourceMs
+      : Math.round(clip.sourceInMs + offset * speed);
+  if (sourceSplit - clip.sourceInMs < 40 || clip.sourceOutMs - sourceSplit < 40) {
+    throw new AppError("bad_split", "分割点必须离开片段两端至少 40 毫秒");
+  }
   const right: Clip = {
     ...structuredClone(clip),
     id: command.rightId,
     timelineInMs: atMs,
-    sourceInMs: clip.sourceInMs + offset,
+    sourceInMs: sourceSplit,
+    transitionIn: null,
   };
-  clip.sourceOutMs = clip.sourceInMs + offset;
+  clip.sourceOutMs = sourceSplit;
+  clip.transitionOut = null;
   const rightGroups = new Map<string, string>();
   const rightGroup = (group: string) => {
     if (!rightGroups.has(group)) rightGroups.set(group, nid("grp"));
@@ -223,6 +243,7 @@ function trimClip(
   const clip = clipById(project, command.clipId);
   assertMutable(clip, "裁切", command.overrideLock ?? false);
   const asset = project.assets.find((item) => item.id === clip.assetId);
+  const speed = clipSpeed(clip);
   const oldDuration = clipDurationMs(clip);
   const nextIn = command.sourceInMs ?? clip.sourceInMs;
   const nextOut = command.sourceOutMs ?? clip.sourceOutMs;
@@ -235,7 +256,7 @@ function trimClip(
   ) {
     throw new AppError("bad_range", "裁切范围超出素材时长");
   }
-  const head = nextIn - clip.sourceInMs;
+  const head = Math.round((nextIn - clip.sourceInMs) / speed);
   if (head !== 0) {
     for (const cue of [...linkedCues(project, clip.id)]) {
       cue.offsetInClipMs -= head;
@@ -274,16 +295,20 @@ function moveClip(
   const oldStart = clip.timelineInMs;
   project.clips = project.clips.filter((item) => item.id !== clip.id);
   shiftFollowers(project, clip.track, oldStart + duration, -duration);
-  const target = Math.max(0, command.timelineInMs);
-  if (
-    project.clips.some(
-      (c) =>
-        c.track === clip.track &&
-        target > c.timelineInMs &&
-        target < c.timelineInMs + clipDurationMs(c),
-    )
-  )
-    throw new AppError("overlap", "请将片段移动到片段边界或空白位置");
+  let target = Math.max(0, Math.round(command.timelineInMs));
+  const overlapping = project.clips.find(
+    (c) =>
+      c.track === clip.track &&
+      target > c.timelineInMs &&
+      target < c.timelineInMs + clipDurationMs(c),
+  );
+  if (overlapping) {
+    const mid = overlapping.timelineInMs + clipDurationMs(overlapping) / 2;
+    target =
+      target < mid
+        ? overlapping.timelineInMs
+        : overlapping.timelineInMs + clipDurationMs(overlapping);
+  }
   shiftFollowers(project, clip.track, target, duration);
   clip.timelineInMs = target;
   project.clips.push(clip);
@@ -332,9 +357,178 @@ function setTransition(
     command.transition &&
     (command.transition.durationMs < 40 || command.transition.durationMs > 2000)
   ) {
-    throw new AppError("bad_transition", "淡入时长需在 40 到 2000 毫秒之间");
+    throw new AppError("bad_transition", "转场时长需在 40 到 2000 毫秒之间");
   }
   clip.transitionIn = command.transition;
+}
+
+function setTransitionOut(
+  project: Project,
+  command: Extract<Command, { type: "setTransitionOut" }>,
+): void {
+  const clip = clipById(project, command.clipId);
+  assertMutable(clip, "设置淡出", command.overrideLock ?? false);
+  if (
+    command.transition &&
+    (command.transition.durationMs < 40 || command.transition.durationMs > 2000)
+  ) {
+    throw new AppError("bad_transition", "淡出时长需在 40 到 2000 毫秒之间");
+  }
+  clip.transitionOut = command.transition;
+}
+
+function setSpeed(
+  project: Project,
+  command: Extract<Command, { type: "setSpeed" }>,
+): void {
+  const clip = clipById(project, command.clipId);
+  assertMutable(clip, "调整倍速", command.overrideLock ?? false);
+  if (command.speed < 0.25 || command.speed > 4) {
+    throw new AppError("bad_speed", "倍速需在 0.25x 到 4x 之间");
+  }
+  const oldSpeed = clipSpeed(clip);
+  const oldDuration = clipDurationMs(clip);
+  clip.speed = Math.round(command.speed * 100) / 100;
+  const newSpeed = clipSpeed(clip);
+  const newDuration = clipDurationMs(clip);
+  const ratio = oldSpeed / newSpeed;
+  for (const cue of linkedCues(project, clip.id)) {
+    cue.offsetInClipMs = Math.round(cue.offsetInClipMs * ratio);
+    cue.durationMs = Math.max(40, Math.round(cue.durationMs * ratio));
+  }
+  shiftFollowers(
+    project,
+    clip.track,
+    clip.timelineInMs + oldDuration,
+    newDuration - oldDuration,
+    clip.id,
+  );
+}
+
+function setFilter(
+  project: Project,
+  command: Extract<Command, { type: "setFilter" }>,
+): void {
+  const clip = clipById(project, command.clipId);
+  assertMutable(clip, "调整调色滤镜", command.overrideLock ?? false);
+  if (command.filter) {
+    const { brightness = 0, contrast = 1, saturation = 1 } = command.filter;
+    if (
+      brightness < -1 ||
+      brightness > 1 ||
+      contrast < 0 ||
+      contrast > 3 ||
+      saturation < 0 ||
+      saturation > 3
+    ) {
+      throw new AppError("bad_filter", "滤镜参数超出有效范围");
+    }
+  }
+  clip.filter = command.filter;
+}
+
+function closeGaps(
+  project: Project,
+  command: Extract<Command, { type: "closeGaps" }>,
+  impact: Impact,
+): void {
+  const trackClips = project.clips
+    .filter((c) => c.track === command.track)
+    .sort((a, b) => a.timelineInMs - b.timelineInMs);
+  let cursor = 0;
+  for (const clip of trackClips) {
+    if (Math.abs(clip.timelineInMs - cursor) > 1) {
+      assertMutable(clip, "清理空隙", command.overrideLock ?? false);
+      clip.timelineInMs = cursor;
+    }
+    cursor += clipDurationMs(clip);
+  }
+  impact.notes.push("已收紧时间线空隙");
+}
+
+function replaceTrackClips(
+  project: Project,
+  command: Extract<Command, { type: "replaceTrackClips" }>,
+  impact: Impact,
+): void {
+  const existing = project.clips.filter((c) => c.track === command.track);
+  for (const clip of existing) {
+    if (clip.locked && !command.overrideLock) {
+      throw new AppError("locked", "轨道中存在已锁定片段，请先解锁后再重组");
+    }
+  }
+  for (const clip of command.clips) {
+    const asset = project.assets.find((a) => a.id === clip.assetId);
+    if (!asset) {
+      throw new AppError(
+        "missing_asset",
+        `片段引用了不存在的素材 ${clip.assetId}`,
+      );
+    }
+    if (
+      clip.sourceInMs < 0 ||
+      (asset.kind !== "image" && clip.sourceOutMs > asset.durationMs + 20) ||
+      clip.sourceOutMs - clip.sourceInMs < 40
+    ) {
+      throw new AppError("bad_range", "重组片段时间范围无效");
+    }
+  }
+  // Collect source cues bound to old clips with their original asset time ranges so we can rebind!
+  const oldCuesWithSource = project.cues
+    .filter((cue) => existing.some((c) => c.id === cue.clipId))
+    .map((cue) => {
+      const clip = existing.find((c) => c.id === cue.clipId)!;
+      const spd = clipSpeed(clip);
+      return {
+        cue: structuredClone(cue),
+        assetId: clip.assetId,
+        sourceInMs: clip.sourceInMs + Math.round(cue.offsetInClipMs * spd),
+        sourceOutMs:
+          clip.sourceInMs +
+          Math.round((cue.offsetInClipMs + cue.durationMs) * spd),
+      };
+    });
+  // Remove old track clips and their linked cues
+  const oldIds = new Set(existing.map((c) => c.id));
+  project.clips = project.clips.filter((c) => !oldIds.has(c.id));
+  project.cues = project.cues.filter((cue) => !cue.clipId || !oldIds.has(cue.clipId));
+  // Pack new clips cleanly onto timeline
+  let cursor = 0;
+  const placed: Clip[] = [];
+  for (const raw of command.clips) {
+    const next = structuredClone(raw);
+    next.track = command.track;
+    next.timelineInMs = cursor;
+    cursor += clipDurationMs(next);
+    placed.push(next);
+    project.clips.push(next);
+    impact.createdIds.push(next.id);
+  }
+  // Rebind overlapping cues onto the newly assembled clips!
+  const groupRemap = new Map<string, string>();
+  for (const clip of placed) {
+    const spd = clipSpeed(clip);
+    for (const item of oldCuesWithSource) {
+      if (item.assetId !== clip.assetId) continue;
+      const overlapIn = Math.max(clip.sourceInMs, item.sourceInMs);
+      const overlapOut = Math.min(clip.sourceOutMs, item.sourceOutMs);
+      if (overlapOut - overlapIn < 120) continue;
+      const key = clip.id + ":" + item.cue.groupId;
+      if (!groupRemap.has(key)) groupRemap.set(key, nid("grp"));
+      const rebound: Cue = {
+        ...structuredClone(item.cue),
+        id: nid("cue"),
+        groupId: groupRemap.get(key)!,
+        clipId: clip.id,
+        offsetInClipMs: Math.round((overlapIn - clip.sourceInMs) / spd),
+        durationMs: Math.max(40, Math.round((overlapOut - overlapIn) / spd)),
+        absoluteInMs: undefined,
+      };
+      project.cues.push(rebound);
+      impact.createdIds.push(rebound.id);
+    }
+  }
+  impact.notes.push(`已重组 ${placed.length} 个片段并同步关联字幕`);
 }
 
 function setLock(
@@ -435,6 +629,8 @@ function updateCue(
   if (command.text !== undefined) cue.text = command.text;
   if (command.offsetInClipMs !== undefined)
     cue.offsetInClipMs = command.offsetInClipMs;
+  if (command.absoluteInMs !== undefined && !cue.clipId)
+    cue.absoluteInMs = command.absoluteInMs;
   if (command.durationMs !== undefined) cue.durationMs = command.durationMs;
   if (command.manualProof !== undefined) {
     cue.manualProof = command.manualProof;

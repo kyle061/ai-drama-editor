@@ -90,7 +90,15 @@ beforeAll(async () => {
       );
     } else if (req.url === "/v1/models")
       res.end(JSON.stringify({ data: [{ id: "local-fixture-model" }] }));
-    else if (req.url === "/v1/chat/completions") {
+    else if (req.url === "/v1/audio/transcriptions") {
+      res.end(
+        JSON.stringify({
+          segments: [
+            { start: 0.1, end: 1.5, text: "这封信我一直留着" },
+          ],
+        }),
+      );
+    } else if (req.url === "/v1/chat/completions") {
       const data = JSON.parse(body);
       expect(data.model).toBe("local-fixture-model");
       res.end(
@@ -278,5 +286,38 @@ describe("模拟供应商协议与远程任务一致性", () => {
     expect(
       ai.safeError(new Error("upstream secret-fixture-key")),
     ).not.toContain("secret-fixture-key");
+  });
+  it("语音转写接口可提取音轨并绑定时间线字幕", async () => {
+    const p = await store.create("语音转写", "edit", "9:16");
+    const sample = path.join(root, "with-audio.mp4");
+    await run(binaries.ffmpeg, [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-y",
+      "-f",
+      "lavfi",
+      "-i",
+      "color=c=black:s=160x90:r=30",
+      "-f",
+      "lavfi",
+      "-i",
+      "sine=frequency=440:sample_rate=48000",
+      "-t",
+      "2",
+      "-c:v",
+      "libx264",
+      "-pix_fmt",
+      "yuv420p",
+      "-c:a",
+      "aac",
+      "-shortest",
+      sample,
+    ]);
+    await engine.imported(p, sample, "with-audio.mp4");
+    store.settings.dataScope.allowAudio = true;
+    await engine.transcribe(p);
+    expect(p.cues.some((c) => c.text === "这封信我一直留着")).toBe(true);
+    expect(p.analysis?.utterances).toHaveLength(1);
   });
 });

@@ -20,7 +20,8 @@ import {
   Captions,
 } from "lucide-react";
 import type { Project, Clip, MediaAsset } from "../core/types";
-import { formatTimecode } from "../core/time";
+import { clipDurationMs, clipSpeed, formatTimecode } from "../core/time";
+import { FILTER_PRESETS, filterToCss } from "../core/filters";
 import { cueRange } from "../core/subtitles";
 import { mediaUrl } from "./api";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
@@ -52,13 +53,30 @@ type Props = {
 export function Player(p: Props) {
   const [guides, setGuides] = useState(false);
   const [subtitles, setSubtitles] = useState(true);
-  const fadeDuration = p.clip?.transitionIn?.durationMs || 0;
-  const opacity = fadeDuration
-    ? Math.min(
-        1,
-        Math.max(0, (p.playhead - p.clip!.timelineInMs) / fadeDuration),
-      )
-    : 1;
+  const clipDur = p.clip ? clipDurationMs(p.clip) : 0;
+  const localMs = p.clip ? Math.max(0, p.playhead - p.clip.timelineInMs) : 0;
+  const fadeInDur =
+    p.clip?.transitionIn?.type === "fade" ? p.clip.transitionIn.durationMs : 0;
+  const flashInDur =
+    p.clip?.transitionIn?.type === "flash" ? p.clip.transitionIn.durationMs : 0;
+  const fadeOutDur = p.clip?.transitionOut?.durationMs || 0;
+  let opacity = 1;
+  if (fadeInDur > 0 && localMs < fadeInDur) {
+    opacity = Math.min(opacity, Math.max(0, localMs / fadeInDur));
+  }
+  if (fadeOutDur > 0 && clipDur > 0 && clipDur - localMs < fadeOutDur) {
+    opacity = Math.min(opacity, Math.max(0, (clipDur - localMs) / fadeOutDur));
+  }
+  const flashOpacity =
+    flashInDur > 0 && localMs < flashInDur
+      ? Math.max(0, 1 - localMs / flashInDur)
+      : 0;
+  const cssFilter = filterToCss(p.clip?.filter);
+  const speed = p.clip ? clipSpeed(p.clip) : 1;
+  const filterLabel =
+    p.clip?.filter && p.clip.filter.preset !== "none"
+      ? FILTER_PRESETS[p.clip.filter.preset]?.label
+      : "";
   const visible = p.project.cues.filter((c) => {
     const r = cueRange(c, p.project.clips);
     return r && r.inMs <= p.playhead && r.outMs > p.playhead;
@@ -70,6 +88,8 @@ export function Player(p: Props) {
           <span className="panel-dot" />
           <strong>播放器</strong>
           <span className="preview-quality">预览</span>
+          {speed !== 1 && <span className="preview-badge">{speed}x</span>}
+          {filterLabel && <span className="preview-badge">{filterLabel}</span>}
         </div>
         <span>
           {p.project.aspect} <span className="meta-separator">/</span>{" "}
@@ -104,6 +124,7 @@ export function Player(p: Props) {
                 playsInline
                 style={{
                   objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
+                  filter: cssFilter,
                 }}
                 onTimeUpdate={p.onTick}
                 onEnded={p.onEnded}
@@ -119,8 +140,11 @@ export function Player(p: Props) {
               style={{
                 opacity,
                 objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
+                filter: cssFilter,
               }}
             />
+          ) : p.duration > 0 ? (
+            <div className="monitor-gap" aria-label="时间线黑屏间隙" />
           ) : (
             <div className="monitor-empty">
               <div className="empty-frame-icon">
@@ -137,6 +161,13 @@ export function Player(p: Props) {
                 导入素材
               </button>
             </div>
+          )}
+          {flashOpacity > 0.01 && (
+            <div
+              className="flash-overlay"
+              aria-hidden="true"
+              style={{ opacity: flashOpacity }}
+            />
           )}
           {guides && (
             <div className="safe-guides" aria-hidden="true">

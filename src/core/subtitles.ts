@@ -193,6 +193,72 @@ export function toSrt(project: Project, language?: string): string {
     .join("\n");
 }
 
+function formatAssTime(ms: number): string {
+  const value = Math.max(0, Math.round(ms));
+  const hours = Math.floor(value / 3_600_000);
+  const minutes = Math.floor((value % 3_600_000) / 60_000);
+  const seconds = Math.floor((value % 60_000) / 1000);
+  const cs = Math.floor((value % 1000) / 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${hours}:${pad(minutes)}:${pad(seconds)}.${pad(cs)}`;
+}
+
+export function toAss(
+  project: Project,
+  width: number,
+  height: number,
+  mode: "bilingual" | "source" | "translation" | string = "bilingual",
+): string {
+  const isVertical = height > width;
+  const sourceSize = isVertical ? 54 : 46;
+  const transSize = isVertical ? 38 : 34;
+  const marginV = isVertical ? 180 : 68;
+  const cues = project.cues
+    .filter((cue) => {
+      if (mode === "bilingual" || mode === "all") return true;
+      if (mode === "source") return cue.role === "source";
+      if (mode === "translation") return cue.role === "translation";
+      return cue.language === mode;
+    })
+    .map((cue) => ({ cue, range: cueRange(cue, project.clips) }))
+    .filter(
+      (item): item is { cue: Cue; range: { inMs: number; outMs: number } } =>
+        item.range !== null && item.cue.text.trim().length > 0,
+    )
+    .sort(
+      (a, b) =>
+        a.range.inMs - b.range.inMs ||
+        (a.cue.role === "source" ? -1 : 1),
+    );
+  const header = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    "WrapStyle: 1",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Source,PingFang SC,${sourceSize},&H00FFFFFF,&H000000FF,&H00121418,&H96000000,1,0,0,0,100,100,0,0,1,3,1.5,2,60,60,${marginV + (mode === "bilingual" ? 56 : 0)},1`,
+    `Style: Translation,PingFang SC,${transSize},&H00DAE6DF,&H000000FF,&H00121418,&H96000000,0,0,0,0,100,100,0,0,1,2.5,1,2,60,60,${marginV},1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+  const lines = cues.map(({ cue, range }) => {
+    const style = cue.role === "translation" ? "Translation" : "Source";
+    const escaped = cue.text
+      .replace(/\r/g, "")
+      .replace(/\\/g, "\\\\")
+      .replace(/\{/g, "\\{")
+      .replace(/\}/g, "\\}")
+      .replace(/\n/g, "\\N");
+    return `Dialogue: 0,${formatAssTime(range.inMs)},${formatAssTime(range.outMs)},${style},,0,0,0,,${escaped}`;
+  });
+  return [...header, ...lines, ""].join("\n");
+}
+
 export function parseSrt(text: string, language: string): Cue[] {
   const blocks = text.replace(/\r/g, "").split(/\n{2,}/);
   const cues: Cue[] = [];

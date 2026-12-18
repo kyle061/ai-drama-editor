@@ -249,4 +249,51 @@ describe("真实本地媒体工作流", () => {
     expect(response.headers.get("content-type")).toBe("image/png");
     expect((await response.arrayBuffer()).byteLength).toBeGreaterThan(100);
   });
+  it("深度分析、一键自动剪辑、变速滤镜与硬字幕烧录导出", async () => {
+    let q: Project = await call("/projects", {
+      name: "自动剪辑与硬字幕验证",
+      mode: "edit",
+      aspect: "9:16",
+    });
+    const upload = await fetch(
+      service.url + "/api/projects/" + q.id + "/upload?name=drama.mp4",
+      {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: new Uint8Array(fixture),
+      },
+    );
+    q = await upload.json();
+    q = await call("/projects/" + q.id + "/add-cue", {
+      text: "硬字幕烧录测试",
+      startMs: 100,
+      durationMs: 1200,
+    });
+    q = await call("/projects/" + q.id + "/analyze", {});
+    expect(q.analysis?.shots.length).toBeGreaterThanOrEqual(1);
+    q = await call("/projects/" + q.id + "/auto-edit", {
+      goal: "整体 1.5 倍速，应用电影质感滤镜，加 0.3 秒闪白转场",
+      durationMs: 3000,
+      useAI: false,
+      strategy: "auto",
+    });
+    q = await waitForDone(q.id);
+    expect(q.execution.phase).toBe("completed");
+    expect(q.clips[0].speed).toBe(1.5);
+    expect(q.clips[0].filter?.preset).toBe("cinema");
+    expect(q.clips[0].transitionIn?.type).toBe("flash");
+    await call("/projects/" + q.id + "/export", {
+      burnSubtitles: true,
+      subtitleMode: "bilingual",
+    });
+    q = await waitForDone(q.id);
+    expect(q.jobs.at(-1)?.error).toBeUndefined();
+    expect(q.deliverables).toHaveLength(1);
+    const out = await probe(q.deliverables[0].path, "burned.mp4");
+    expect(out.width).toBe(1080);
+    expect(out.height).toBe(1920);
+    expect(Math.abs(out.durationMs - 2000)).toBeLessThan(250);
+    const del = await call("/projects/" + q.id + "/delete", {});
+    expect(del.deleted).toBe(q.id);
+  });
 });

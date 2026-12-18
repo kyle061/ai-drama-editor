@@ -50,16 +50,22 @@ import {
   HardDrive,
   MonitorPlay,
   CheckCircle2,
+  Mic,
+  Zap,
+  ArrowUp,
+  ArrowDown,
+  Send,
 } from "lucide-react";
 import type {
   Project,
   Clip,
   Command,
+  EditStrategy,
   AppSettings,
   TrendLibrary,
   Shot,
 } from "../core/types";
-import { clipDurationMs, formatTimecode } from "../core/time";
+import { clipDurationMs, clipSpeed, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import {
   api,
@@ -148,6 +154,7 @@ export default function App() {
   const [selected, setSelected] = useState("");
   const [playhead, setPlayhead] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [tool, setTool] = useState<"select" | "razor">("select");
   const [rightTab, setRightTab] = useState<"ai" | "properties">("ai");
   const [mediaFilter, setMediaFilter] = useState("all");
   const [mediaQuery, setMediaQuery] = useState("");
@@ -157,13 +164,21 @@ export default function App() {
   const [monitorVolume, setMonitorVolume] = useState(1);
   const [previewRate, setPreviewRate] = useState(1);
   const [showExport, setShowExport] = useState(false);
+  const [burnSubtitles, setBurnSubtitles] = useState(true);
+  const [exportSubMode, setExportSubMode] = useState("bilingual");
   const [showHelp, setShowHelp] = useState(false);
+  const [showQuickCue, setShowQuickCue] = useState(false);
+  const [quickCueText, setQuickCueText] = useState("");
+  const [quickCueDur, setQuickCueDur] = useState(2.5);
   const [fileDrag, setFileDrag] = useState(false);
+  const [strategy, setStrategy] = useState<EditStrategy>("trailer");
   const [goal, setGoal] = useState(
-    "剪成节奏紧凑的竖屏短剧预告，保留完整对白和结尾悬念",
+    "剪成节奏紧凑的爆款竖屏预告，黄金3秒冲突钩子前置，保留核心对白与结尾悬念",
   );
-  const [duration, setDuration] = useState(90);
+  const [duration, setDuration] = useState(60);
   const [useAI, setUseAI] = useState(false);
+  const [showAllSteps, setShowAllSteps] = useState(false);
+  const [quickCmd, setQuickCmd] = useState("");
   const [script, setScript] = useState("");
   const [name, setName] = useState("我的短剧");
   const [newMode, setNewMode] = useState<Project["mode"]>("edit");
@@ -173,6 +188,8 @@ export default function App() {
   const audioRefs = useRef(new Map<string, HTMLAudioElement>());
   const pRef = useRef(project);
   pRef.current = project;
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
   const durationMs = project ? timelineDurationMs(project.clips) : 0;
   const activeClip = project?.clips.find(
     (c) =>
@@ -216,21 +233,23 @@ export default function App() {
   useEffect(() => {
     void run("连接本地服务", refresh);
   }, [run]);
+  // Only poll server while background execution or export is actively running (avoids jitter during editing!)
   useEffect(() => {
-    if (!project) return;
+    if (!project || (!remoteBusy && !exporting)) return;
     const id = project.id;
     const interval = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void api<Project>("/projects/" + id)
         .then((p) => setProject((old) => (old?.id === id ? p : old)))
         .catch(() => {});
-    }, 1200);
+    }, 800);
     return () => clearInterval(interval);
-  }, [project?.id]);
+  }, [project?.id, remoteBusy, exporting]);
   useEffect(() => {
     setPlaying(false);
     setPlayhead(0);
     setSelected("");
+    setTool("select");
     setScript(project?.script?.body || "");
   }, [project?.id]);
   useEffect(() => {
@@ -242,13 +261,16 @@ export default function App() {
     )
       return;
     const el = video.current;
+    const spd = clipSpeed(activeClip);
     const onReady = () => {
       const expected =
-        (activeClip.sourceInMs + playhead - activeClip.timelineInMs) / 1000;
-      if (Math.abs(el.currentTime - expected) > 0.35) el.currentTime = expected;
+        (activeClip.sourceInMs +
+          (playheadRef.current - activeClip.timelineInMs) * spd) /
+        1000;
+      if (Math.abs(el.currentTime - expected) > 0.12) el.currentTime = expected;
       el.volume = Math.min(1, activeClip.volume) * monitorVolume;
       el.muted = monitorMuted || activeClip.audioStatus === "none";
-      el.playbackRate = previewRate;
+      el.playbackRate = Math.max(0.25, Math.min(4, previewRate * spd));
       if (playing) void el.play().catch(() => setPlaying(false));
       else el.pause();
     };
@@ -260,37 +282,73 @@ export default function App() {
     activeAsset?.id,
     playing,
     activeClip?.sourceInMs,
+    activeClip?.speed,
     activeClip?.volume,
     activeClip?.audioStatus,
     monitorMuted,
     monitorVolume,
     previewRate,
   ]);
+  // 60fps requestAnimationFrame playback loop for frame-accurate clip switching (including split clips of same asset!)
   useEffect(() => {
-    if (!playing) return;
-    if (!activeClip || activeAsset?.kind === "image") {
-      const timer = setInterval(
-        () =>
-          setPlayhead((t) => {
-            if (t + 40 * previewRate >= durationMs) {
-              if (previewLoop) return 0;
-              setPlaying(false);
-              return Math.max(0, durationMs - 1);
-            }
-            return t + 40 * previewRate;
-          }),
-        40,
+    if (!playing || durationMs <= 0) return;
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(100, now - last);
+      last = now;
+      const p = pRef.current;
+      if (!p) return;
+      const cur = playheadRef.current;
+      const clip = p.clips.find(
+        (c) =>
+          c.track === "video" &&
+          cur >= c.timelineInMs &&
+          cur < c.timelineInMs + clipDurationMs(c),
       );
-      return () => clearInterval(timer);
-    }
-  }, [
-    playing,
-    activeClip?.id,
-    activeAsset?.kind,
-    durationMs,
-    previewRate,
-    previewLoop,
-  ]);
+      const asset = clip
+        ? p.assets.find((a) => a.id === clip.assetId)
+        : undefined;
+      let nextTime = cur + dt * previewRate;
+      if (
+        clip &&
+        asset &&
+        asset.kind !== "image" &&
+        video.current &&
+        !video.current.paused &&
+        video.current.readyState >= 2
+      ) {
+        const spd = clipSpeed(clip);
+        const videoTimelineMs =
+          clip.timelineInMs +
+          (video.current.currentTime * 1000 - clip.sourceInMs) / spd;
+        const clipEnd = clip.timelineInMs + clipDurationMs(clip);
+        if (videoTimelineMs >= clipEnd - 18) {
+          // Immediately jump across split/trimmed boundary!
+          nextTime = clipEnd + 1;
+        } else if (videoTimelineMs >= clip.timelineInMs - 50) {
+          nextTime = Math.max(clip.timelineInMs, videoTimelineMs);
+        }
+      }
+      if (nextTime >= durationMs - 12) {
+        if (previewLoop) {
+          setPlayhead(0);
+          playheadRef.current = 0;
+        } else {
+          setPlaying(false);
+          setPlayhead(Math.max(0, durationMs - 1));
+          playheadRef.current = Math.max(0, durationMs - 1);
+          return;
+        }
+      } else {
+        setPlayhead(nextTime);
+        playheadRef.current = nextTime;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, durationMs, previewRate, previewLoop]);
   useEffect(() => {
     project?.clips
       .filter((c) => c.track === "audio")
@@ -298,19 +356,21 @@ export default function App() {
         const el = audioRefs.current.get(c.id);
         if (!el) return;
         const local = playhead - c.timelineInMs;
-        if (local < 0 || local >= clipDurationMs(c) || !playing) {
+        const dur = clipDurationMs(c);
+        if (local < 0 || local >= dur || !playing) {
           el.pause();
           return;
         }
-        const time = (c.sourceInMs + local) / 1000;
-        if (Math.abs(el.currentTime - time) > 0.4) el.currentTime = time;
+        const spd = clipSpeed(c);
+        const time = (c.sourceInMs + local * spd) / 1000;
+        if (Math.abs(el.currentTime - time) > 0.3) el.currentTime = time;
         el.volume = Math.min(1, c.volume) * monitorVolume;
         el.muted = monitorMuted;
-        el.playbackRate = previewRate;
+        el.playbackRate = Math.max(0.25, Math.min(4, previewRate * spd));
         void el.play().catch(() => {});
       });
   }, [
-    playhead,
+    Math.floor(playhead / 80),
     playing,
     project?.clips,
     monitorMuted,
@@ -318,17 +378,21 @@ export default function App() {
     previewRate,
   ]);
   const seek = (time: number) => {
-    setPlayhead(Math.max(0, Math.min(Math.max(0, durationMs - 1), time)));
+    const clamped = Math.max(0, Math.min(Math.max(0, durationMs - 1), time));
+    setPlayhead(clamped);
+    playheadRef.current = clamped;
     const p = pRef.current;
     const clip = p?.clips.find(
       (c) =>
         c.track === "video" &&
-        time >= c.timelineInMs &&
-        time < c.timelineInMs + clipDurationMs(c),
+        clamped >= c.timelineInMs &&
+        clamped < c.timelineInMs + clipDurationMs(c),
     );
-    if (video.current && clip && clip.id === activeClip?.id)
+    if (video.current && clip && clip.id === activeClip?.id) {
+      const spd = clipSpeed(clip);
       video.current.currentTime =
-        (clip.sourceInMs + time - clip.timelineInMs) / 1000;
+        (clip.sourceInMs + (clamped - clip.timelineInMs) * spd) / 1000;
+    }
   };
   useEffect(() => {
     if (!project || project.execution.phase !== "previewing") return;
@@ -420,19 +484,59 @@ export default function App() {
       seek(Math.max(0, durationMs - 1));
     }
   }
+  function getClipAtPlayhead() {
+    if (
+      selectedClip &&
+      !selectedClip.locked &&
+      playhead > selectedClip.timelineInMs + 40 &&
+      playhead < selectedClip.timelineInMs + clipDurationMs(selectedClip) - 40
+    ) {
+      return selectedClip;
+    }
+    return project?.clips.find(
+      (c) =>
+        c.track === "video" &&
+        !c.locked &&
+        playhead > c.timelineInMs + 40 &&
+        playhead < c.timelineInMs + clipDurationMs(c) - 40,
+    );
+  }
   function split() {
-    if (!selectedClip) return;
+    const target = getClipAtPlayhead();
+    if (!target) return;
     void edit(
       [
         {
           type: "split",
-          clipId: selectedClip.id,
-          atMs: playhead,
+          clipId: target.id,
+          atMs: Math.round(playhead),
           rightId: "clip_" + crypto.randomUUID(),
         },
       ],
       "分割片段",
     );
+  }
+  function trimToPlayhead(side: "left" | "right") {
+    const target = getClipAtPlayhead();
+    if (!target) return;
+    const spd = clipSpeed(target);
+    const sourceAt = Math.round(
+      target.sourceInMs + (playhead - target.timelineInMs) * spd,
+    );
+    if (side === "left") {
+      if (target.sourceOutMs - sourceAt < 80) return;
+      void edit(
+        [{ type: "trim", clipId: target.id, sourceInMs: sourceAt }],
+        "裁去左侧至播放头",
+      );
+      seek(target.timelineInMs);
+    } else {
+      if (sourceAt - target.sourceInMs < 80) return;
+      void edit(
+        [{ type: "trim", clipId: target.id, sourceOutMs: sourceAt }],
+        "裁去右侧至播放头",
+      );
+    }
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -443,19 +547,36 @@ export default function App() {
         (e.target as HTMLElement).isContentEditable ||
         showHelp ||
         showExport ||
+        showQuickCue ||
         blocked ||
         page !== "editor"
       )
         return;
+      const lower = e.key.toLowerCase();
       if (e.code === "Space") {
         e.preventDefault();
         if (durationMs) setPlaying((p) => !p);
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      if ((e.metaKey || e.ctrlKey) && lower === "z") {
         e.preventDefault();
         void action(e.shiftKey ? "redo" : "undo");
       }
-      if (e.key === "s" && !e.metaKey && !e.ctrlKey && selectedClip) split();
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (lower === "v") setTool("select");
+        if (lower === "c") setTool((t) => (t === "razor" ? "select" : "razor"));
+        if (lower === "s") {
+          e.preventDefault();
+          split();
+        }
+        if (lower === "q") {
+          e.preventDefault();
+          trimToPlayhead("left");
+        }
+        if (lower === "w") {
+          e.preventDefault();
+          trimToPlayhead("right");
+        }
+      }
       if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
         e.preventDefault();
         setPlaying(false);
@@ -489,6 +610,7 @@ export default function App() {
     project?.id,
     showHelp,
     showExport,
+    showQuickCue,
   ]);
   const pickMedia = () => input.current?.click();
   const nav: { id: Page; title: string; icon: ReactNode }[] = [
@@ -702,42 +824,66 @@ export default function App() {
               {projects.length ? (
                 <div className="project-list">
                   {projects.map((p) => (
-                    <button
-                      className="project-row"
-                      key={p.id}
-                      onClick={() => void openProject(p.id)}
-                    >
-                      <div
-                        className={
-                          "project-symbol " +
-                          (p.thumbnailAssetId ? "has-thumbnail" : "")
-                        }
+                    <div className="project-card-wrap" key={p.id}>
+                      <button
+                        className="project-row"
+                        onClick={() => void openProject(p.id)}
                       >
-                        {p.thumbnailAssetId ? (
-                          <img
-                            src={thumbUrl(p.id, p.thumbnailAssetId)}
-                            alt=""
-                          />
-                        ) : p.mode === "generate" ? (
-                          <BookOpen />
-                        ) : (
-                          <Film />
-                        )}
-                        <span>{p.aspect}</span>
-                      </div>
-                      <div>
-                        <strong>{p.name}</strong>
-                        <p>
-                          {p.mode === "generate" ? "剧本生成" : "素材剪辑"} ·{" "}
-                          {p.assetCount || 0} 个素材
-                          {p.durationMs ? " · " + shortTime(p.durationMs) : ""}
-                        </p>
-                      </div>
-                      <time>
-                        {new Date(p.updatedAt).toLocaleString("zh-CN")}
-                      </time>
-                      <ChevronRight />
-                    </button>
+                        <div
+                          className={
+                            "project-symbol " +
+                            (p.thumbnailAssetId ? "has-thumbnail" : "")
+                          }
+                        >
+                          {p.thumbnailAssetId ? (
+                            <img
+                              src={thumbUrl(p.id, p.thumbnailAssetId)}
+                              alt=""
+                            />
+                          ) : p.mode === "generate" ? (
+                            <BookOpen />
+                          ) : (
+                            <Film />
+                          )}
+                          <span>{p.aspect}</span>
+                        </div>
+                        <div>
+                          <strong>{p.name}</strong>
+                          <p>
+                            {p.mode === "generate" ? "剧本生成" : "素材剪辑"} ·{" "}
+                            {p.assetCount || 0} 个素材
+                            {p.durationMs ? " · " + shortTime(p.durationMs) : ""}
+                          </p>
+                        </div>
+                        <time>
+                          {new Date(p.updatedAt).toLocaleString("zh-CN")}
+                        </time>
+                        <ChevronRight />
+                      </button>
+                      <button
+                        className="icon-button project-delete"
+                        aria-label={"删除项目 " + p.name}
+                        title="删除项目"
+                        disabled={!!busy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (
+                            !window.confirm(
+                              `确认删除项目「${p.name}」及其工程数据？此操作不可撤销。`,
+                            )
+                          )
+                            return;
+                          void run("删除项目", async () => {
+                            await api("/projects/" + p.id + "/delete", {});
+                            if (project?.id === p.id) setProject(null);
+                            await refresh();
+                            setNotice("已删除项目「" + p.name + "」");
+                          });
+                        }}
+                      >
+                        <Trash2 />
+                      </button>
+                    </div>
                   ))}
                 </div>
               ) : (
@@ -906,6 +1052,14 @@ export default function App() {
                             .map((a) => (
                               <div
                                 key={a.id}
+                                draggable={!blocked && a.status === "ready"}
+                                onDragStart={(e) => {
+                                  e.dataTransfer.setData(
+                                    "text/jingxu-asset",
+                                    a.id,
+                                  );
+                                  e.dataTransfer.effectAllowed = "copy";
+                                }}
                                 className={
                                   "media-card " +
                                   (selectedClip?.assetId === a.id
@@ -915,7 +1069,7 @@ export default function App() {
                               >
                                 <button
                                   className="media-card-main"
-                                  title={"查看 " + a.name}
+                                  title={"点击定位或拖入时间线：" + a.name}
                                   onClick={() => {
                                     const c = project.clips.find(
                                       (c) => c.assetId === a.id,
@@ -960,7 +1114,7 @@ export default function App() {
                                 </button>
                                 <button
                                   className="media-add"
-                                  title="再添加到时间线"
+                                  title="添加到时间线"
                                   aria-label={"添加 " + a.name + " 到时间线"}
                                   disabled={blocked || a.status !== "ready"}
                                   onClick={() =>
@@ -972,6 +1126,21 @@ export default function App() {
                                   }
                                 >
                                   <Plus />
+                                </button>
+                                <button
+                                  className="media-del"
+                                  title="从工程移除素材"
+                                  aria-label={"移除素材 " + a.name}
+                                  disabled={blocked}
+                                  onClick={() =>
+                                    void action(
+                                      "delete-asset",
+                                      { assetId: a.id },
+                                      "移除素材",
+                                    )
+                                  }
+                                >
+                                  <Trash2 />
                                 </button>
                               </div>
                             ))}
@@ -1021,27 +1190,99 @@ export default function App() {
                       </>
                     ) : (
                       <>
-                        <div className="library-subhead">
-                          分镜可编辑，逐镜生成
-                        </div>
-                        {project.shots.map((s) => (
+                        <div className="row between library-subhead">
+                          <span>分镜可编辑，逐镜生成</span>
                           <button
+                            className="icon-button"
+                            title="新增一个分镜"
+                            aria-label="新增分镜"
+                            disabled={blocked}
+                            onClick={() =>
+                              void action(
+                                "shots-manage",
+                                { op: "add" },
+                                "新增分镜",
+                              )
+                            }
+                          >
+                            <Plus />
+                          </button>
+                        </div>
+                        {project.shots.map((s, idx) => (
+                          <div
                             className={
-                              "shot-item " +
+                              "shot-item-wrap " +
                               (selected === s.id ? "selected" : "")
                             }
                             key={s.id}
-                            onClick={() => setSelected(s.id)}
                           >
-                            <span className="shot-order">{s.order}</span>
-                            <div>
-                              <strong>{s.action.slice(0, 35)}</strong>
-                              <span>
-                                {s.shotSize} · {s.targetDurationMs / 1000} 秒 ·{" "}
-                                {s.mediaAssetId ? "已生成" : "待生成"}
-                              </span>
+                            <button
+                              className={
+                                "shot-item " +
+                                (selected === s.id ? "selected" : "")
+                              }
+                              onClick={() => setSelected(s.id)}
+                            >
+                              <span className="shot-order">{s.order}</span>
+                              <div>
+                                <strong>{s.action.slice(0, 35)}</strong>
+                                <span>
+                                  {s.shotSize} · {s.targetDurationMs / 1000} 秒 ·{" "}
+                                  {s.mediaAssetId ? "已生成" : "待生成"}
+                                </span>
+                              </div>
+                            </button>
+                            <div className="shot-actions">
+                              <button
+                                className="icon-button"
+                                aria-label="上移镜头"
+                                disabled={blocked || idx === 0}
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    { op: "move", shotId: s.id, direction: "up" },
+                                    "调整分镜顺序",
+                                  )
+                                }
+                              >
+                                <ArrowUp />
+                              </button>
+                              <button
+                                className="icon-button"
+                                aria-label="下移镜头"
+                                disabled={
+                                  blocked || idx === project.shots.length - 1
+                                }
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    {
+                                      op: "move",
+                                      shotId: s.id,
+                                      direction: "down",
+                                    },
+                                    "调整分镜顺序",
+                                  )
+                                }
+                              >
+                                <ArrowDown />
+                              </button>
+                              <button
+                                className="icon-button"
+                                aria-label="删除镜头"
+                                disabled={blocked}
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    { op: "delete", shotId: s.id },
+                                    "删除分镜",
+                                  )
+                                }
+                              >
+                                <Trash2 />
+                              </button>
                             </div>
-                          </button>
+                          </div>
                         ))}
                         {!project.shots.length && (
                           <p className="quiet-empty">
@@ -1061,6 +1302,18 @@ export default function App() {
                           onAdd={(body) =>
                             action("characters", body, "保存角色")
                           }
+                        />
+                        <div className="divider" />
+                        <h3>场景设定</h3>
+                        {project.scenes.map((sc) => (
+                          <div className="character" key={sc.id}>
+                            <strong>{sc.name}</strong>
+                            <p>{sc.description}</p>
+                          </div>
+                        ))}
+                        <SceneForm
+                          disabled={blocked}
+                          onAdd={(body) => action("scenes", body, "保存场景")}
                         />
                       </>
                     )}
@@ -1256,15 +1509,164 @@ export default function App() {
                     ) : (
                       <div className="ai-panel">
                         <div className="section-heading">
-                          <h2 className="row">让剪辑，再轻松一点。</h2>
+                          <h2 className="row">AI 自动剪辑导演</h2>
                           <span className="status-text">
                             {phaseLabels[project.execution.phase] ||
                               project.execution.phase}
                           </span>
                         </div>
-                        <p className="assistant-intro">
-                          说说你想怎么剪，先看方案，再交给 AI。
-                        </p>
+                        {project.mode === "edit" && (
+                          <div className="workflow-strip">
+                            <span
+                              className={project.clips.length ? "done" : ""}
+                            >
+                              1.素材
+                            </span>
+                            <span className={project.analysis ? "done" : ""}>
+                              2.分析
+                            </span>
+                            <span
+                              className={
+                                project.cues.some((c) => c.role === "source")
+                                  ? "done"
+                                  : ""
+                              }
+                            >
+                              3.字幕
+                            </span>
+                            <span
+                              className={
+                                project.execution.phase === "completed"
+                                  ? "done"
+                                  : ""
+                              }
+                            >
+                              4.成片
+                            </span>
+                          </div>
+                        )}
+                        {project.mode === "edit" && (
+                          <>
+                            <div className="analysis-toolbar">
+                              <Button
+                                className="grow"
+                                title="检测镜头切分、静音停顿与音频高能峰值"
+                                disabled={blocked || !project.assets.length}
+                                onClick={() =>
+                                  void action(
+                                    "analyze",
+                                    {},
+                                    "深度分析画面与声音",
+                                  ).then(
+                                    (r) =>
+                                      r &&
+                                      setNotice(
+                                        "深度分析完成：已标记镜头、静音停顿与高能峰值。",
+                                      ),
+                                  )
+                                }
+                              >
+                                <Volume2 />
+                                {project.analysis ? "重新分析" : "智能分析"}
+                              </Button>
+                              <Button
+                                className="grow"
+                                title="通过 AI 语音识别自动生成时间轴字幕"
+                                disabled={blocked || !project.clips.length}
+                                onClick={() =>
+                                  void action(
+                                    "transcribe",
+                                    {},
+                                    "语音转写生成字幕",
+                                  ).then(
+                                    (r) =>
+                                      r &&
+                                      setNotice("语音转写完成，字幕已绑定到时间线！"),
+                                  )
+                                }
+                              >
+                                <Mic />
+                                语音转字幕
+                              </Button>
+                            </div>
+                            {project.analysis && (
+                              <div className="analysis-badges">
+                                <span>
+                                  {project.analysis.shots.length} 镜头
+                                </span>
+                                <span>
+                                  {
+                                    project.analysis.beats.filter(
+                                      (b) => b.kind === "pause",
+                                    ).length
+                                  }{" "}
+                                  静音
+                                </span>
+                                <span>
+                                  {
+                                    project.analysis.beats.filter(
+                                      (b) => b.kind === "conflict",
+                                    ).length
+                                  }{" "}
+                                  高能峰值
+                                </span>
+                                <span>
+                                  {project.analysis.utterances.length} 对白
+                                </span>
+                              </div>
+                            )}
+                            <div className="strategy-grid">
+                              {(
+                                [
+                                  [
+                                    "trailer",
+                                    "爆款预告",
+                                    "黄金3秒闪白钩子 + 起承转合",
+                                    "剪成节奏紧凑的爆款竖屏预告，黄金3秒冲突钩子前置，保留核心对白与结尾悬念",
+                                    45,
+                                  ],
+                                  [
+                                    "tight",
+                                    "紧凑去气口",
+                                    "自动剪静音停顿，对白紧接",
+                                    "移除全部静音停顿，保留完整对白，让节奏更紧凑",
+                                    90,
+                                  ],
+                                  [
+                                    "highlight",
+                                    "高光快剪",
+                                    "精选高能瞬间 + 空镜提速",
+                                    "精选高光混剪，快节奏卡点串联最精彩镜头并自动淡入淡出",
+                                    30,
+                                  ],
+                                  [
+                                    "dialogue",
+                                    "对白精剪",
+                                    "只保留有效台词与呼吸缓冲",
+                                    "对白精剪：只保留所有关键台词片段，剪掉无声废片",
+                                    60,
+                                  ],
+                                ] as const
+                              ).map(([id, title, desc, presetGoal, secs]) => (
+                                <button
+                                  key={id}
+                                  className={
+                                    "strategy-card " +
+                                    (strategy === id ? "active" : "")
+                                  }
+                                  onClick={() => {
+                                    setStrategy(id);
+                                    setGoal(presetGoal);
+                                    setDuration(secs);
+                                  }}
+                                >
+                                  <strong>{title}</strong>
+                                  <span>{desc}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
                         <label className="sr-only" htmlFor="creative-goal">
                           剪辑目标
                         </label>
@@ -1273,37 +1675,9 @@ export default function App() {
                           className="goal-input"
                           value={goal}
                           onChange={(e) => setGoal(e.target.value)}
-                          rows={3}
+                          placeholder="输入你想怎么剪，例如：把高潮冲突放到开头3秒，整体1.2倍速，电影质感调色..."
+                          rows={2}
                         />
-                        <div className="prompt-presets">
-                          <button
-                            onClick={() => {
-                              setGoal(
-                                "剪成 60 秒预告，突出人物冲突，保留结尾悬念",
-                              );
-                              setDuration(60);
-                            }}
-                          >
-                            60 秒预告
-                          </button>
-                          <button
-                            onClick={() => {
-                              setGoal(
-                                "移除静音停顿，保留完整对白，让节奏更紧凑",
-                              );
-                            }}
-                          >
-                            精简停顿
-                          </button>
-                          <button
-                            onClick={() => {
-                              setGoal("保留所有关键对白，整理成 90 秒短剧");
-                              setDuration(90);
-                            }}
-                          >
-                            对白精剪
-                          </button>
-                        </div>
                         <div className="goal-options">
                           <label>
                             目标时长{" "}
@@ -1328,13 +1702,42 @@ export default function App() {
                                 checked={useAI}
                                 onChange={(e) => setUseAI(e.target.checked)}
                               />
-                              使用在线 AI 规划
+                              在线大模型导演
                             </label>
                           )}
                         </div>
-                        <div className="row">
+                        <div className="row ai-cta-row">
+                          {project.mode === "edit" && (
+                            <Button
+                              primary
+                              className="grow"
+                              disabled={blocked || !project.clips.length}
+                              onClick={() =>
+                                void action(
+                                  "auto-edit",
+                                  {
+                                    goal,
+                                    durationMs: duration * 1000,
+                                    useAI,
+                                    strategy,
+                                  },
+                                  "AI 一键自动剪辑",
+                                ).then(
+                                  (r) =>
+                                    r &&
+                                    setNotice(
+                                      "自动剪辑已启动！随时可暂停，完成后支持一键撤销。",
+                                    ),
+                                )
+                              }
+                            >
+                              <Zap />
+                              一键自动剪辑
+                            </Button>
+                          )}
                           <Button
-                            className="grow"
+                            primary={project.mode === "generate"}
+                            className={project.mode === "generate" ? "grow" : ""}
                             disabled={
                               blocked ||
                               (project.mode === "edit"
@@ -1344,34 +1747,96 @@ export default function App() {
                             onClick={() =>
                               void action(
                                 "plan",
-                                { goal, durationMs: duration * 1000, useAI },
+                                {
+                                  goal,
+                                  durationMs: duration * 1000,
+                                  useAI,
+                                  strategy,
+                                },
                                 "生成剪辑方案",
                               )
                             }
                           >
                             <WandSparkles />
-                            生成方案
+                            {project.mode === "edit" ? "先看方案" : "生成方案"}
                           </Button>
-                          {project.mode === "edit" && (
-                            <Button
-                              title="本地静音检测"
-                              disabled={blocked || !project.assets.length}
-                              onClick={() =>
-                                void action("analyze", {}, "检测静音")
-                              }
-                            >
-                              <Volume2 />
-                              <span className="sr-only">检测静音</span>
-                            </Button>
-                          )}
                         </div>
                         <p className="hint">
                           {project.mode === "generate"
                             ? "确认分镜、模型与预算后，连续生成视频。"
                             : useAI
-                              ? "向所选服务发送素材元信息与已有字幕。"
-                              : "本地规则按时长与静音粗剪，不理解剧情。"}
+                              ? "自动分析镜头、静音、高能峰值与台词后交由大模型编排（开启关键帧授权可看画面）。"
+                              : "本地智能引擎自动分析场景/高能/静音并成片，无需 API Key，支持随时撤销。"}
                         </p>
+                        {project.mode === "edit" && project.clips.length > 0 && (
+                          <div className="quick-refine">
+                            <span className="small muted">快捷微调指令</span>
+                            <div className="prompt-presets">
+                              {[
+                                ["全体 1.2x", "整体 1.2 倍速"],
+                                ["电影调色", "全部应用电影质感调色"],
+                                ["悬疑高对比", "全部应用悬疑高对比调色"],
+                                ["淡入淡出", "全部添加 0.35 秒淡入淡出转场"],
+                                ["压低 BGM", "背景音乐音量压低到 20%"],
+                                ["清理空隙", "清理空隙"],
+                              ].map(([label, cmd]) => (
+                                <button
+                                  key={label}
+                                  disabled={blocked}
+                                  onClick={() =>
+                                    void action(
+                                      "auto-edit",
+                                      {
+                                        goal: cmd,
+                                        durationMs: duration * 1000,
+                                        useAI: false,
+                                        strategy: "auto",
+                                      },
+                                      label,
+                                    )
+                                  }
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                            <form
+                              className="quick-cmd-form"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                if (!quickCmd.trim()) return;
+                                const cmd = quickCmd.trim();
+                                setQuickCmd("");
+                                void action(
+                                  "auto-edit",
+                                  {
+                                    goal: cmd,
+                                    durationMs: duration * 1000,
+                                    useAI,
+                                    strategy: "auto",
+                                  },
+                                  "执行剪辑指令",
+                                );
+                              }}
+                            >
+                              <input
+                                aria-label="输入快捷剪辑指令"
+                                value={quickCmd}
+                                onChange={(e) => setQuickCmd(e.target.value)}
+                                placeholder="例如：第2段放开头 / 1.3倍速 / 暖色调..."
+                                disabled={blocked}
+                              />
+                              <button
+                                type="submit"
+                                className="icon-button active"
+                                aria-label="执行指令"
+                                disabled={blocked || !quickCmd.trim()}
+                              >
+                                <Send />
+                              </button>
+                            </form>
+                          </div>
+                        )}
                         {plan && (
                           <div className="plan-summary">
                             <p>{plan.summary}</p>
@@ -1386,42 +1851,102 @@ export default function App() {
                           </div>
                         )}
                         <div className="next-heading">
-                          <h3>接下来三步</h3>
-                          <span className="muted small">
-                            {plan
-                              ? plan.steps.filter((s) => s.status === "done")
-                                  .length +
-                                "/" +
-                                plan.steps.length
-                              : "等待方案"}
-                          </span>
+                          <h3>
+                            {remoteBusy
+                              ? "接下来三步"
+                              : showAllSteps
+                                ? "全部剪辑步骤"
+                                : "执行步骤预览"}
+                          </h3>
+                          <div className="row">
+                            {plan && plan.steps.length > 3 && !remoteBusy && (
+                              <button
+                                className="link-btn"
+                                onClick={() => setShowAllSteps(!showAllSteps)}
+                              >
+                                {showAllSteps
+                                  ? "收起"
+                                  : `展开全部(${plan.steps.length})`}
+                              </button>
+                            )}
+                            <span className="muted small">
+                              {plan
+                                ? plan.steps.filter((s) => s.status === "done")
+                                    .length +
+                                  "/" +
+                                  plan.steps.length
+                                : "等待方案"}
+                            </span>
+                          </div>
                         </div>
                         <ol className="steps">
                           {(
-                            plan?.steps
-                              .filter(
-                                (s) => !["done", "skipped"].includes(s.status),
-                              )
-                              .slice(0, 3) || []
+                            (remoteBusy || !showAllSteps
+                              ? plan?.steps
+                                  .filter(
+                                    (s) =>
+                                      !["done", "skipped"].includes(s.status) ||
+                                      (!remoteBusy && s.status === "skipped"),
+                                  )
+                                  .slice(0, 3)
+                              : plan?.steps) || []
                           ).map((s) => (
                             <li
                               key={s.id}
                               className={
-                                s.status === "running"
-                                  ? "current"
+                                (s.status === "running"
+                                  ? "current "
                                   : s.status === "failed"
-                                    ? "failed"
-                                    : ""
+                                    ? "failed "
+                                    : s.status === "skipped"
+                                      ? "skipped "
+                                      : s.status === "done"
+                                        ? "done "
+                                        : "")
                               }
                             >
-                              <span className="step-number">
-                                {s.status === "running" ? (
-                                  <Loader2 className="spin" />
-                                ) : (
-                                  s.index
-                                )}
-                              </span>
-                              <div>
+                              {!remoteBusy &&
+                              (s.status === "pending" ||
+                                s.status === "skipped") ? (
+                                <input
+                                  type="checkbox"
+                                  className="step-check"
+                                  aria-label={`启用步骤 ${s.action}`}
+                                  checked={s.status === "pending"}
+                                  disabled={blocked}
+                                  onChange={() =>
+                                    void action(
+                                      "plan-step-toggle",
+                                      { stepId: s.id },
+                                      "切换步骤",
+                                    )
+                                  }
+                                />
+                              ) : (
+                                <span className="step-number">
+                                  {s.status === "running" ? (
+                                    <Loader2 className="spin" />
+                                  ) : s.status === "done" ? (
+                                    <Check />
+                                  ) : (
+                                    s.index
+                                  )}
+                                </span>
+                              )}
+                              <div
+                                className="step-body"
+                                onClick={() => {
+                                  if (s.highlightId) {
+                                    const clip = project.clips.find(
+                                      (c) => c.id === s.highlightId,
+                                    );
+                                    if (clip) {
+                                      setSelected(clip.id);
+                                      seek(clip.timelineInMs);
+                                    }
+                                  }
+                                }}
+                              >
                                 <strong>{s.action}</strong>
                                 <span className="small muted">
                                   {s.timeLabel}
@@ -1514,13 +2039,20 @@ export default function App() {
                   project={project}
                   playhead={playhead}
                   selected={selected}
+                  tool={tool}
                   disabled={blocked}
+                  onTool={setTool}
                   onSeek={seek}
                   onSelect={selectClip}
                   onEdit={edit}
                   onAction={action}
                   onImport={pickMedia}
                   onCaptions={() => setPage("captions")}
+                  onAddCueAtPlayhead={() => {
+                    setPlaying(false);
+                    setQuickCueText("");
+                    setShowQuickCue(true);
+                  }}
                 />
               </>
             ))}
@@ -1705,9 +2237,38 @@ export default function App() {
             </div>
             <div>
               <span>字幕</span>
-              <strong>独立 SRT 文件</strong>
+              <strong>
+                {burnSubtitles && project.cues.length
+                  ? "硬字幕烧录 + SRT"
+                  : "独立 SRT 文件"}
+              </strong>
             </div>
           </div>
+          {project.cues.length > 0 && (
+            <div className="export-sub-options">
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={burnSubtitles}
+                  onChange={(e) => setBurnSubtitles(e.target.checked)}
+                />
+                烧录字幕到视频画面（适合抖音 / 短剧平台直发）
+              </label>
+              {burnSubtitles && (
+                <label className="inline-label">
+                  烧录轨道
+                  <select
+                    value={exportSubMode}
+                    onChange={(e) => setExportSubMode(e.target.value)}
+                  >
+                    <option value="bilingual">中英双语</option>
+                    <option value="source">仅原文</option>
+                    <option value="translation">仅译文</option>
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
           <p className="hint">
             <HardDrive />
             导出保存在本机工程中，完成后可下载到其他位置。
@@ -1718,7 +2279,14 @@ export default function App() {
               primary
               disabled={blocked}
               onClick={() =>
-                void action("export", {}, "准备导出").then((result) => {
+                void action(
+                  "export",
+                  {
+                    burnSubtitles: burnSubtitles && project.cues.length > 0,
+                    subtitleMode: exportSubMode,
+                  },
+                  "准备导出",
+                ).then((result) => {
                   if (result) {
                     setShowExport(false);
                     setPage("tasks");
@@ -1730,6 +2298,65 @@ export default function App() {
               开始导出
             </Button>
           </div>
+        </Modal>
+      )}
+      {showQuickCue && project && (
+        <Modal
+          title="在当前播放头添加字幕"
+          onClose={() => setShowQuickCue(false)}
+        >
+          <p className="modal-description">
+            位置：<span className="mono">{shortTime(playhead)}</span>
+          </p>
+          <form
+            className="quick-cue-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!quickCueText.trim()) return;
+              void action(
+                "add-cue",
+                {
+                  text: quickCueText.trim(),
+                  startMs: Math.round(playhead),
+                  durationMs: Math.max(300, Math.round(quickCueDur * 1000)),
+                },
+                "添加字幕",
+              ).then((r) => {
+                if (r) {
+                  setShowQuickCue(false);
+                  setQuickCueText("");
+                }
+              });
+            }}
+          >
+            <label>
+              台词内容
+              <input
+                autoFocus
+                value={quickCueText}
+                onChange={(e) => setQuickCueText(e.target.value)}
+                placeholder="输入这句对白..."
+              />
+            </label>
+            <label>
+              显示时长 / 秒
+              <input
+                type="number"
+                min={0.3}
+                max={30}
+                step={0.1}
+                value={quickCueDur}
+                onChange={(e) => setQuickCueDur(Number(e.target.value))}
+              />
+            </label>
+            <div className="modal-actions">
+              <Button onClick={() => setShowQuickCue(false)}>取消</Button>
+              <Button primary type="submit" disabled={blocked || !quickCueText.trim()}>
+                <Check />
+                添加到时间线
+              </Button>
+            </div>
+          </form>
         </Modal>
       )}
       {showHelp && (
@@ -1765,9 +2392,11 @@ export default function App() {
           <div className="shortcut-grid">
             {[
               ["空格", "播放 / 暂停"],
-              ["S", "分割选中片段"],
+              ["V / C", "选择 / 剃刀切分工具"],
+              ["S", "在播放头处分割片段"],
+              ["Q / W", "裁去左 / 右至播放头"],
               ["← / →", "上一帧 / 下一帧"],
-              ["Delete", "删除片段"],
+              ["Delete", "波纹删除片段"],
               ["⌘ / Ctrl Z", "撤销"],
               ["⌘ / Ctrl ⇧ Z", "重做"],
             ].map(([key, label]) => (
@@ -1853,6 +2482,61 @@ function CharacterForm({
         >
           <Plus />
           添加角色
+        </Button>
+      )}
+    </div>
+  );
+}
+function SceneForm({
+  onAdd,
+  disabled,
+}: {
+  onAdd: (body: unknown) => Promise<unknown>;
+  disabled: boolean;
+}) {
+  const [show, setShow] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  return (
+    <div className="character-form">
+      {show ? (
+        <>
+          <input
+            aria-label="场景名称"
+            placeholder="场景名（如：雨夜旧书店）"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <textarea
+            aria-label="场景描述"
+            placeholder="光影、环境氛围、布景细节"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <Button
+            disabled={disabled || !name.trim()}
+            onClick={() =>
+              void onAdd({ name, description }).then((result) => {
+                if (result) {
+                  setName("");
+                  setDescription("");
+                  setShow(false);
+                }
+              })
+            }
+          >
+            <Check />
+            添加场景
+          </Button>
+        </>
+      ) : (
+        <Button
+          className="full"
+          disabled={disabled}
+          onClick={() => setShow(true)}
+        >
+          <Plus />
+          添加场景
         </Button>
       )}
     </div>
@@ -1944,6 +2628,16 @@ function CaptionsPage({
           <p className="muted">对照校对每一句，让表达准确抵达。</p>
         </div>
         <div className="row wrap">
+          <Button
+            primary
+            disabled={busy || !project || !project.clips.length}
+            onClick={() =>
+              void onAction("transcribe", {}, "AI 语音转字幕")
+            }
+          >
+            <Mic />
+            AI 语音转字幕
+          </Button>
           <Button disabled={busy || !project} onClick={importSrt}>
             <Upload />
             导入 SRT
@@ -2347,6 +3041,42 @@ function SettingsPage({
               />
               允许此服务接收本项目的文字与所选生成要求
             </label>
+            {p.kind !== "video" && (
+              <>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.dataScope.allowAudio}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        dataScope: {
+                          ...settings.dataScope,
+                          allowAudio: e.target.checked,
+                        },
+                      })
+                    }
+                  />
+                  允许发送音频用于 AI 语音转字幕（Whisper / Gemini）
+                </label>
+                <label className="check-label">
+                  <input
+                    type="checkbox"
+                    checked={settings.dataScope.allowFrames}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        dataScope: {
+                          ...settings.dataScope,
+                          allowFrames: e.target.checked,
+                        },
+                      })
+                    }
+                  />
+                  允许发送场景关键帧辅助 AI 导演看画面剪辑
+                </label>
+              </>
+            )}
             {p.kind === "video" && (
               <label className="check-label">
                 <input
@@ -2377,6 +3107,7 @@ function SettingsPage({
             {(
               [
                 ["plan", "剪辑规划"],
+                ["transcribe", "语音转字幕"],
                 ["script", "剧本分镜"],
                 ["translate", "字幕翻译"],
                 ["video", "视频生成"],

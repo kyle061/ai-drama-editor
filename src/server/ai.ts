@@ -160,19 +160,26 @@ export class AI {
       );
     }
   }
-  authorize(p: ProviderConfig, kind: "text" | "audio" | "video") {
+  authorize(p: ProviderConfig, kind: "text" | "audio" | "frames" | "video") {
     const scope = this.store.settings.dataScope;
     const allowed =
       kind === "text"
         ? scope.allowText
         : kind === "audio"
           ? scope.allowAudio
-          : scope.allowVideo;
+          : kind === "frames"
+            ? scope.allowFrames
+            : scope.allowVideo;
     if (!scope.authorizedProviderIds.includes(p.id) || !allowed)
       throw new AppError(
         "data_scope",
         "请在 AI 设置中允许此服务接收" +
-          { text: "文字", audio: "音频", video: "视频生成提示词" }[kind],
+          {
+            text: "文字",
+            audio: "音频",
+            frames: "画面关键帧",
+            video: "视频生成提示词",
+          }[kind],
       );
   }
   async models(id: string) {
@@ -191,35 +198,82 @@ export class AI {
     task: keyof Store["settings"]["assignments"],
     system: string,
     input: string,
+    frames?: Array<{ label: string; base64: string }>,
   ): Promise<string> {
     const p = this.getProvider(this.store.settings.assignments[task]);
     if (!p.model) throw new AppError("model", "请先选择或填写实际可用模型");
     this.authorize(p, "text");
+    const useFrames =
+      frames &&
+      frames.length > 0 &&
+      this.store.settings.dataScope.allowFrames &&
+      p.kind !== "deepseek";
     let route = "chat/completions";
     let payload: unknown;
     if (p.kind === "anthropic") {
       route = "messages";
+      const content = useFrames
+        ? [
+            { type: "text", text: input },
+            ...frames!.flatMap((f) => [
+              { type: "text", text: `[关键帧 ${f.label}]` },
+              {
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/jpeg",
+                  data: f.base64,
+                },
+              },
+            ]),
+          ]
+        : input;
       payload = {
         model: p.model,
         max_tokens: 4096,
         system,
-        messages: [{ role: "user", content: input }],
+        messages: [{ role: "user", content }],
       };
     } else if (p.kind === "gemini") {
       route = "models/" + encodeURIComponent(p.model) + ":generateContent";
+      const parts = useFrames
+        ? [
+            { text: input },
+            ...frames!.flatMap((f) => [
+              { text: `[关键帧 ${f.label}]` },
+              { inlineData: { mimeType: "image/jpeg", data: f.base64 } },
+            ]),
+          ]
+        : [{ text: input }];
       payload = {
         systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: input }] }],
+        contents: [{ role: "user", parts }],
       };
-    } else
+    } else {
+      const userContent = useFrames
+        ? [
+            { type: "text", text: input },
+            ...frames!.flatMap((f) => [
+              { type: "text", text: `[关键帧 ${f.label}]` },
+              {
+                type: "image_url",
+                image_url: {
+                  url: "data:image/jpeg;base64," + f.base64,
+                  detail: "low",
+                },
+              },
+            ]),
+          ]
+        : input;
       payload = {
         model: p.model,
         messages: [
           { role: "system", content: system },
-          { role: "user", content: input },
+          { role: "user", content: userContent },
         ],
         temperature: 0.3,
       };
+    }
     const data = await this.requestJson<Record<string, any>>(p, route, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -239,6 +293,92 @@ export class AI {
     if (typeof text !== "string" || !text.trim())
       throw new AppError("empty_response", "模型没有返回有效文字");
     return text;
+  }
+  async transcribe(
+    audioPath: string,
+    language: string,
+    signal?: AbortSignal,
+  ): Promise<Array<{ startMs: number; endMs: number; text: string }>> {
+    const p = this.getProvider(this.store.settings.assignments.transcribe);
+    this.authorize(p, "audio");
+    const bytes = await fs.readFile(audioPath);
+    if (p.kind === "gemini") {
+      if (!p.model) throw new AppError("model", "请先选择或填写支持音频的 Gemini 模型");
+      const route = "models/" + encodeURIComponent(p.model) + ":generateContent";
+      const data = await this.requestJson<Record<string, any>>(
+        p,
+        route,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [
+                {
+                  text: '你是精准的短剧语音转写员。按说话停顿切分字幕，只返回严格 JSON：{"segments":[{"start":0.0,"end":2.4,"text":"原语言对白"}]}。不要虚构不存在的台词；如果没有人声返回 {"segments":[]}。',
+                },
+              ],
+            },
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: `请转写以下音频（主要语言：${language}），输出带秒级起止时间的字幕 JSON。` },
+                  {
+                    inlineData: {
+                      mimeType: "audio/mpeg",
+                      data: bytes.toString("base64"),
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+        signal,
+      );
+      const text =
+        data.candidates?.[0]?.content?.parts
+          ?.map((x: any) => x.text || "")
+          .join("") || "";
+      const parsed = parseJson(text);
+      const segs = Array.isArray(parsed.segments) ? parsed.segments : [];
+      return segs
+        .map((s: any) => ({
+          startMs: Math.max(0, Math.round(Number(s.start || 0) * 1000)),
+          endMs: Math.max(0, Math.round(Number(s.end || 0) * 1000)),
+          text: String(s.text || "").trim(),
+        }))
+        .filter((s: any) => s.text && s.endMs > s.startMs);
+    }
+    const form = new FormData();
+    form.set("file", new Blob([bytes], { type: "audio/mpeg" }), "audio.mp3");
+    form.set(
+      "model",
+      p.model && /whisper|transcribe|asr/i.test(p.model)
+        ? p.model
+        : "whisper-1",
+    );
+    form.set("response_format", "verbose_json");
+    form.append("timestamp_granularities[]", "segment");
+    if (language) form.set("language", language.slice(0, 2));
+    const data = await this.requestJson<{
+      text?: string;
+      segments?: Array<{ start: number; end: number; text: string }>;
+    }>(p, "audio/transcriptions", { method: "POST", body: form }, signal);
+    if (Array.isArray(data.segments) && data.segments.length > 0) {
+      return data.segments
+        .map((s) => ({
+          startMs: Math.max(0, Math.round(Number(s.start || 0) * 1000)),
+          endMs: Math.max(0, Math.round(Number(s.end || 0) * 1000)),
+          text: String(s.text || "").trim(),
+        }))
+        .filter((s) => s.text && s.endMs > s.startMs);
+    }
+    if (data.text?.trim()) {
+      return [{ startMs: 0, endMs: 3000, text: data.text.trim() }];
+    }
+    return [];
   }
   async storyboard(
     body: string,
@@ -312,10 +452,21 @@ export class AI {
   }
 }
 export function parseJson(text: string): any {
-  const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
   try {
-    return JSON.parse(stripped);
+    return JSON.parse(candidate);
   } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1));
+      } catch {
+        /* Fall through to AppError. */
+      }
+    }
     throw new AppError("bad_json", "模型结果不是有效 JSON，请重试或调整模型");
   }
 }
