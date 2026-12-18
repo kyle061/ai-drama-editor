@@ -925,15 +925,119 @@ export async function startServer(
           case "analyze":
             await engine.localAnalysis(p);
             break;
+          case "transcribe":
+            await engine.transcribe(p);
+            break;
           case "plan": {
             const b = z
               .object({
                 goal: text,
                 durationMs: number.min(1000).max(3600000),
                 useAI: z.boolean(),
+                strategy: z
+                  .enum(["auto", "tight", "trailer", "highlight", "dialogue"])
+                  .optional(),
               })
               .parse(body);
-            await engine.plan(p, b.goal, b.durationMs, b.useAI);
+            await engine.plan(
+              p,
+              b.goal,
+              b.durationMs,
+              b.useAI,
+              b.strategy ?? "auto",
+            );
+            break;
+          }
+          case "auto-edit": {
+            const b = z
+              .object({
+                goal: text,
+                durationMs: number.min(1000).max(3600000),
+                useAI: z.boolean(),
+                strategy: z
+                  .enum(["auto", "tight", "trailer", "highlight", "dialogue"])
+                  .optional(),
+              })
+              .parse(body);
+            await engine.autoEdit(
+              p,
+              b.goal,
+              b.durationMs,
+              b.useAI,
+              b.strategy ?? "auto",
+            );
+            break;
+          }
+          case "plan-step-toggle": {
+            const b = z.object({ stepId: z.string() }).parse(body);
+            await engine.togglePlanStep(p, b.stepId);
+            break;
+          }
+          case "scenes": {
+            engine.assertIdle(p);
+            const b = z
+              .object({
+                name: z.string().min(1).max(100),
+                description: text,
+              })
+              .parse(body);
+            engine.snapshot(p);
+            p.scenes.push({
+              ...b,
+              id: nid("scene"),
+              referenceImages: [],
+              revision: 1,
+            });
+            engine.invalidate(p);
+            await store.save(p);
+            break;
+          }
+          case "shots-manage": {
+            engine.assertIdle(p);
+            const b = z
+              .object({
+                op: z.enum(["add", "delete", "move"]),
+                shotId: z.string().optional(),
+                direction: z.enum(["up", "down"]).optional(),
+                action: z.string().max(3000).optional(),
+              })
+              .parse(body);
+            engine.snapshot(p);
+            if (b.op === "add") {
+              p.shots.push({
+                id: nid("shot"),
+                order: p.shots.length + 1,
+                characterIds: p.characters.map((c) => c.id),
+                sceneId: p.scenes[0]?.id,
+                action: b.action?.trim() || "新镜头画面描述",
+                shotSize: "中景",
+                cameraMove: "固定",
+                dialogue: "",
+                subtitle: "",
+                targetDurationMs: 5000,
+                aspect: p.aspect,
+                serviceId: store.settings.assignments.video,
+                model: "",
+                referenceImagePaths: [],
+                stale: false,
+                versions: [],
+                audioStatus: "none",
+                dubbingStatus: "none",
+              });
+            } else if (b.op === "delete" && b.shotId) {
+              p.shots = p.shots
+                .filter((s) => s.id !== b.shotId)
+                .map((s, i) => ({ ...s, order: i + 1 }));
+            } else if (b.op === "move" && b.shotId && b.direction) {
+              const idx = p.shots.findIndex((s) => s.id === b.shotId);
+              const swap = b.direction === "up" ? idx - 1 : idx + 1;
+              if (idx >= 0 && swap >= 0 && swap < p.shots.length) {
+                [p.shots[idx], p.shots[swap]] = [p.shots[swap], p.shots[idx]];
+                p.shots.forEach((s, i) => (s.order = i + 1));
+              }
+            }
+            engine.invalidate(p);
+            await store.save(p);
             break;
           }
           case "start":

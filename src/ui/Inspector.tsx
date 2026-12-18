@@ -8,7 +8,9 @@ import {
   Volume2,
   Focus,
   Clock3,
-  ChevronDown,
+  Gauge,
+  Palette,
+  Sparkles,
 } from "lucide-react";
 import { frameSize } from "../core/time";
 import type {
@@ -33,43 +35,73 @@ export function Inspector({
 }) {
   const [start, setStart] = useState(0),
     [end, setEnd] = useState(0),
+    [speed, setSpeed] = useState(1),
     [volume, setVolume] = useState(1),
     [audioFadeIn, setAudioFadeIn] = useState(0),
     [audioFadeOut, setAudioFadeOut] = useState(0),
     [x, setX] = useState(0.5),
     [y, setY] = useState(0.5),
-    [fade, setFade] = useState(0);
+    [fadeInType, setFadeInType] = useState<"none" | "fade" | "flash">("none"),
+    [fadeIn, setFadeIn] = useState(0.35),
+    [fadeOut, setFadeOut] = useState(0),
+    [preset, setPreset] = useState<ClipFilterPreset>("none"),
+    [brightness, setBrightness] = useState(0),
+    [contrast, setContrast] = useState(1),
+    [saturation, setSaturation] = useState(1);
+
   useEffect(() => {
     if (clip) {
       setStart(clip.sourceInMs / 1000);
       setEnd(clip.sourceOutMs / 1000);
+      setSpeed(clipSpeed(clip));
       setVolume(clip.volume);
       setAudioFadeIn((clip.audioFadeInMs || 0) / 1000);
       setAudioFadeOut((clip.audioFadeOutMs || 0) / 1000);
       setX(clip.cropX);
       setY(clip.cropY);
-      setFade((clip.transitionIn?.durationMs || 0) / 1000);
+      setFadeInType(clip.transitionIn ? clip.transitionIn.type : "none");
+      setFadeIn((clip.transitionIn?.durationMs || 350) / 1000);
+      setFadeOut((clip.transitionOut?.durationMs || 0) / 1000);
+      const rf = resolveFilter(clip.filter);
+      setPreset(rf.preset);
+      setBrightness(rf.brightness);
+      setContrast(rf.contrast);
+      setSaturation(rf.saturation);
     }
   }, [
     clip?.id,
     clip?.sourceInMs,
     clip?.sourceOutMs,
+    clip?.speed,
     clip?.volume,
     clip?.audioFadeInMs,
     clip?.audioFadeOutMs,
     clip?.cropX,
     clip?.cropY,
+    clip?.transitionIn?.type,
     clip?.transitionIn?.durationMs,
+    clip?.transitionOut?.durationMs,
+    clip?.filter?.preset,
+    clip?.filter?.brightness,
+    clip?.filter?.contrast,
+    clip?.filter?.saturation,
   ]);
+
   if (!clip)
     return (
       <div className="inspector-empty">
         <Focus />
         <h3>让每一帧都恰到好处</h3>
-        <p>选中时间线上的片段，调整画面、声音与入出点。</p>
+        <p>选中时间线上的片段，调节倍速、调色、转场、画面与入出点。</p>
         <div className="shortcut-pairs">
           <span>
             分割片段<kbd>S</kbd>
+          </span>
+          <span>
+            剃刀切分工具<kbd>C</kbd>
+          </span>
+          <span>
+            裁去左 / 右<kbd>Q / W</kbd>
           </span>
           <span>
             逐帧查看<kbd>← →</kbd>
@@ -80,7 +112,35 @@ export function Inspector({
         </div>
       </div>
     );
+
   const locked = disabled || clip.locked;
+  const maxFade = Math.min(2, clipDurationMs(clip) / 1000);
+
+  const applyFilterValues = (
+    nextPreset: ClipFilterPreset,
+    b: number,
+    c: number,
+    s: number,
+  ) => {
+    const isDefault =
+      nextPreset === "none" &&
+      Math.abs(b) < 0.005 &&
+      Math.abs(c - 1) < 0.005 &&
+      Math.abs(s - 1) < 0.005;
+    void onSave(
+      [
+        {
+          type: "setFilter",
+          clipId: clip.id,
+          filter: isDefault
+            ? null
+            : { preset: nextPreset, brightness: b, contrast: c, saturation: s },
+        },
+      ],
+      "调整画面调色",
+    );
+  };
+
   return (
     <div className="inspector-content">
       <div className="inspector-file">
@@ -91,7 +151,8 @@ export function Inspector({
           <strong>{asset?.name || "素材缺失"}</strong>
           <span>
             {clip.track === "video" ? "视频片段" : "音频片段"} ·{" "}
-            {((clip.sourceOutMs - clip.sourceInMs) / 1000).toFixed(2)} 秒
+            {(clipDurationMs(clip) / 1000).toFixed(2)} 秒
+            {clipSpeed(clip) !== 1 ? ` (${clipSpeed(clip)}x)` : ""}
           </span>
         </div>
         <button
@@ -168,7 +229,7 @@ export function Inspector({
               type="number"
               min={0}
               step={0.1}
-              value={start}
+              value={Number(start.toFixed(2))}
               onChange={(e) => setStart(+e.target.value)}
               disabled={locked}
             />
@@ -180,7 +241,7 @@ export function Inspector({
               type="number"
               min={0}
               step={0.1}
-              value={end}
+              value={Number(end.toFixed(2))}
               onChange={(e) => setEnd(+e.target.value)}
               disabled={locked}
             />
@@ -191,8 +252,8 @@ export function Inspector({
           disabled={
             locked ||
             end <= start ||
-            (start === clip.sourceInMs / 1000 &&
-              end === clip.sourceOutMs / 1000)
+            (Math.round(start * 1000) === clip.sourceInMs &&
+              Math.round(end * 1000) === clip.sourceOutMs)
           }
           onClick={() =>
             onSave(
@@ -228,9 +289,305 @@ export function Inspector({
               )
             }
           />
-          AI 剪辑时保留此片段
+          AI 自动剪辑时必留此片段
         </label>
       </section>
+
+      {asset?.kind !== "image" && (
+        <section className="property-group">
+          <h3>
+            <Gauge />
+            变速节奏
+          </h3>
+          <div className="preset-chips">
+            {SPEED_PRESETS.map((v) => (
+              <button
+                key={v}
+                className={Math.abs(speed - v) < 0.02 ? "active" : ""}
+                disabled={locked}
+                onClick={() => {
+                  setSpeed(v);
+                  void onSave(
+                    [{ type: "setSpeed", clipId: clip.id, speed: v }],
+                    `设置 ${v}x 倍速`,
+                  );
+                }}
+              >
+                {v}x
+              </button>
+            ))}
+          </div>
+          <label className="property-slider">
+            自定义倍速<output>{speed.toFixed(2)}x</output>
+            <input
+              aria-label="片段倍速"
+              type="range"
+              min={0.25}
+              max={4}
+              step={0.05}
+              value={speed}
+              disabled={locked}
+              onChange={(e) => setSpeed(+e.target.value)}
+              onPointerUp={() =>
+                onSave(
+                  [{ type: "setSpeed", clipId: clip.id, speed }],
+                  `调整倍速 ${speed}x`,
+                )
+              }
+              onKeyUp={() =>
+                onSave(
+                  [{ type: "setSpeed", clipId: clip.id, speed }],
+                  `调整倍速 ${speed}x`,
+                )
+              }
+            />
+          </label>
+        </section>
+      )}
+
+      {clip.track === "video" && (
+        <section className="property-group">
+          <h3>
+            <Palette />
+            调色滤镜
+            <button
+              className="icon-button"
+              title="还原原片"
+              aria-label="还原原片色调"
+              disabled={locked}
+              onClick={() => {
+                setPreset("none");
+                setBrightness(0);
+                setContrast(1);
+                setSaturation(1);
+                void onSave(
+                  [{ type: "setFilter", clipId: clip.id, filter: null }],
+                  "还原原片色调",
+                );
+              }}
+            >
+              <RotateCcw />
+            </button>
+          </h3>
+          <div className="preset-chips">
+            {PRESET_KEYS.map((key) => (
+              <button
+                key={key}
+                className={preset === key ? "active" : ""}
+                disabled={locked}
+                onClick={() => {
+                  const cfg = FILTER_PRESETS[key];
+                  setPreset(key);
+                  setBrightness(cfg.brightness);
+                  setContrast(cfg.contrast);
+                  setSaturation(cfg.saturation);
+                  applyFilterValues(
+                    key,
+                    cfg.brightness,
+                    cfg.contrast,
+                    cfg.saturation,
+                  );
+                }}
+              >
+                {FILTER_PRESETS[key].label}
+              </button>
+            ))}
+          </div>
+          <label className="property-slider">
+            亮度<output>{Math.round(brightness * 100)}%</output>
+            <input
+              aria-label="亮度"
+              type="range"
+              min={-0.5}
+              max={0.5}
+              step={0.02}
+              value={brightness}
+              disabled={locked}
+              onChange={(e) => setBrightness(+e.target.value)}
+              onPointerUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+              onKeyUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+            />
+          </label>
+          <label className="property-slider">
+            对比度<output>{Math.round(contrast * 100)}%</output>
+            <input
+              aria-label="对比度"
+              type="range"
+              min={0.5}
+              max={1.8}
+              step={0.02}
+              value={contrast}
+              disabled={locked}
+              onChange={(e) => setContrast(+e.target.value)}
+              onPointerUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+              onKeyUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+            />
+          </label>
+          <label className="property-slider">
+            饱和度<output>{Math.round(saturation * 100)}%</output>
+            <input
+              aria-label="饱和度"
+              type="range"
+              min={0}
+              max={2}
+              step={0.05}
+              value={saturation}
+              disabled={locked}
+              onChange={(e) => setSaturation(+e.target.value)}
+              onPointerUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+              onKeyUp={() =>
+                applyFilterValues(preset, brightness, contrast, saturation)
+              }
+            />
+          </label>
+        </section>
+      )}
+
+      {clip.track === "video" && (
+        <section className="property-group">
+          <h3>
+            <Sparkles />
+            转场与淡入淡出
+          </h3>
+          <div className="preset-chips">
+            {(
+              [
+                ["none", "无入场"],
+                ["fade", "黑场淡入"],
+                ["flash", "闪白切入"],
+              ] as const
+            ).map(([t, label]) => (
+              <button
+                key={t}
+                className={fadeInType === t ? "active" : ""}
+                disabled={locked}
+                onClick={() => {
+                  setFadeInType(t);
+                  const ms = Math.max(80, Math.round((fadeIn || 0.35) * 1000));
+                  void onSave(
+                    [
+                      {
+                        type: "setTransition",
+                        clipId: clip.id,
+                        transition:
+                          t === "none" ? null : { type: t, durationMs: ms },
+                      },
+                    ],
+                    t === "none" ? "取消入场转场" : `设置${label}`,
+                  );
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {fadeInType !== "none" && (
+            <label className="property-slider">
+              入场时长<output>{fadeIn.toFixed(2)} 秒</output>
+              <input
+                aria-label="画面淡入时长"
+                type="range"
+                min={0.1}
+                max={Math.max(0.2, maxFade)}
+                step={0.05}
+                value={fadeIn}
+                disabled={locked}
+                onChange={(e) => setFadeIn(+e.target.value)}
+                onPointerUp={() =>
+                  onSave(
+                    [
+                      {
+                        type: "setTransition",
+                        clipId: clip.id,
+                        transition: {
+                          type: fadeInType,
+                          durationMs: Math.round(fadeIn * 1000),
+                        },
+                      },
+                    ],
+                    "调整入场转场时长",
+                  )
+                }
+                onKeyUp={() =>
+                  onSave(
+                    [
+                      {
+                        type: "setTransition",
+                        clipId: clip.id,
+                        transition: {
+                          type: fadeInType,
+                          durationMs: Math.round(fadeIn * 1000),
+                        },
+                      },
+                    ],
+                    "调整入场转场时长",
+                  )
+                }
+              />
+            </label>
+          )}
+          <label className="property-slider">
+            结尾淡出<output>{fadeOut.toFixed(2)} 秒</output>
+            <input
+              aria-label="画面淡出时长"
+              type="range"
+              min={0}
+              max={Math.max(0.2, maxFade)}
+              step={0.05}
+              value={fadeOut}
+              disabled={locked}
+              onChange={(e) => setFadeOut(+e.target.value)}
+              onPointerUp={() =>
+                onSave(
+                  [
+                    {
+                      type: "setTransitionOut",
+                      clipId: clip.id,
+                      transition:
+                        fadeOut >= 0.05
+                          ? {
+                              type: "fade",
+                              durationMs: Math.round(fadeOut * 1000),
+                            }
+                          : null,
+                    },
+                  ],
+                  "设置结尾淡出",
+                )
+              }
+              onKeyUp={() =>
+                onSave(
+                  [
+                    {
+                      type: "setTransitionOut",
+                      clipId: clip.id,
+                      transition:
+                        fadeOut >= 0.05
+                          ? {
+                              type: "fade",
+                              durationMs: Math.round(fadeOut * 1000),
+                            }
+                          : null,
+                    },
+                  ],
+                  "设置结尾淡出",
+                )
+              }
+            />
+          </label>
+        </section>
+      )}
+
       {clip.track === "video" && (
         <section className="property-group">
           <h3>
@@ -315,6 +672,7 @@ export function Inspector({
           <p className="hint">切换画幅后，选择需要保留的画面区域。</p>
         </section>
       )}
+
       <section className="property-group">
         <h3>
           <Volume2 />
@@ -431,52 +789,6 @@ export function Inspector({
           {clip.volume ? "将片段静音" : "恢复片段声音"}
         </button>
       </section>
-      {clip.track === "video" && (
-        <section className="property-group">
-          <h3>画面淡入</h3>
-          <label className="property-slider">
-            淡入时长<output>{fade.toFixed(1)} 秒</output>
-            <input
-              aria-label="画面淡入时长"
-              type="range"
-              min={0}
-              max={Math.min(2, (clip.sourceOutMs - clip.sourceInMs) / 1000)}
-              step={0.1}
-              value={fade}
-              disabled={locked}
-              onChange={(e) => setFade(+e.target.value)}
-              onPointerUp={() =>
-                onSave(
-                  [
-                    {
-                      type: "setTransition",
-                      clipId: clip.id,
-                      transition: fade
-                        ? { type: "fade", durationMs: Math.round(fade * 1000) }
-                        : null,
-                    },
-                  ],
-                  "设置画面淡入",
-                )
-              }
-              onKeyUp={() =>
-                onSave(
-                  [
-                    {
-                      type: "setTransition",
-                      clipId: clip.id,
-                      transition: fade
-                        ? { type: "fade", durationMs: Math.round(fade * 1000) }
-                        : null,
-                    },
-                  ],
-                  "设置画面淡入",
-                )
-              }
-            />
-          </label>
-        </section>
-      )}
     </div>
   );
 }

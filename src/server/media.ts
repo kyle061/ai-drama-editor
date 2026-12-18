@@ -169,7 +169,7 @@ export async function detectSilence(asset: MediaAsset): Promise<Beat[]> {
     "-i",
     asset.path,
     "-af",
-    "silencedetect=noise=-35dB:d=0.6",
+    "silencedetect=noise=-35dB:d=0.5",
     "-f",
     "null",
     "-",
@@ -185,11 +185,11 @@ export async function detectSilence(asset: MediaAsset): Promise<Beat[]> {
       id: nid("beat"),
       kind: "pause" as const,
       assetId: asset.id,
-      sourceInMs: Math.round(start + 100),
-      sourceOutMs: Math.round((ends[i] ?? asset.durationMs) - 100),
-      confidence: 0.8,
+      sourceInMs: Math.round(start + 80),
+      sourceOutMs: Math.round((ends[i] ?? asset.durationMs) - 80),
+      confidence: 0.85,
     }))
-    .filter((b) => b.sourceOutMs - b.sourceInMs >= 300);
+    .filter((b) => b.sourceOutMs - b.sourceInMs >= 260);
 }
 /** Still-preview composition; keep crop/fade semantics aligned with Go media.go. */
 export function videoFilter(

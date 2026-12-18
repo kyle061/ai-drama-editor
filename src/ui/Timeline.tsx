@@ -67,13 +67,16 @@ type Props = {
   project: Project;
   playhead: number;
   selected: string;
+  tool: "select" | "razor";
   disabled: boolean;
+  onTool: (tool: "select" | "razor") => void;
   onSeek: (ms: number) => void;
   onSelect: (id: string) => void;
   onEdit: (commands: Command[], label: string) => unknown;
-  onAction: (route: string, body?: unknown) => unknown;
+  onAction: (route: string, body?: unknown, label?: string) => unknown;
   onImport: () => void;
   onCaptions: () => void;
+  onAddCueAtPlayhead: () => void;
 };
 
 function animateTimelineChange(
@@ -147,8 +150,10 @@ export function Timeline(p: Props) {
     } | null>(null),
     [trim, setTrim] = useState<{
       id: string;
+      side: "start" | "end";
       start: number;
       end: number;
+      origStart: number;
     } | null>(null);
   const toastTimer = useRef<number>();
   const notifyEdit = (text: string) => {
@@ -193,6 +198,7 @@ export function Timeline(p: Props) {
       x: number;
       source: number;
       out: number;
+      speed: number;
     } | null>(null);
   const activeOperation = p.operation;
   const target =
@@ -380,6 +386,7 @@ export function Timeline(p: Props) {
     observer.observe(scroll.current);
     return () => observer.disconnect();
   }, []);
+
   useEffect(() => {
     if (!scroll.current || !p.playhead) return;
     const x = (p.playhead / 1000) * pps;
@@ -533,6 +540,7 @@ export function Timeline(p: Props) {
     const d = dragged ? clipDurationMs(dragged) : 0;
     const candidates = [
       0,
+      p.playhead,
       ...p.project.clips
         .filter((c) => matches(c, track, layer) && c.id !== dragged?.id)
         .flatMap((c) => {
@@ -546,38 +554,53 @@ export function Timeline(p: Props) {
           return [start, start + clipDurationMs(c)];
         }),
     ];
-    return snap
-      ? candidates.reduce(
-          (best, x) => (Math.abs(x - raw) < Math.abs(best - raw) ? x : best),
-          0,
-        )
+    if (!snap) return Math.round(raw);
+    const best = candidates.reduce(
+      (b, x) => (Math.abs(x - raw) < Math.abs(b - raw) ? x : b),
+      0,
+    );
+    return Math.abs(best - raw) < Math.max(400, (18 / pps) * 1000)
+      ? Math.round(best)
       : Math.round(raw);
   }
+
   function trimStart(e: PointerEvent, clip: Clip, side: "start" | "end") {
     if (p.disabled || clip.locked) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
+    const speed = clipSpeed(clip);
     dragRef.current = {
       id: clip.id,
       side,
       x: e.clientX,
       source: clip.sourceInMs,
       out: clip.sourceOutMs,
+      speed,
     };
-    setTrim({ id: clip.id, start: clip.sourceInMs, end: clip.sourceOutMs });
+    setTrim({
+      id: clip.id,
+      side,
+      start: clip.sourceInMs,
+      end: clip.sourceOutMs,
+      origStart: clip.sourceInMs,
+    });
   }
+
   function trimMove(e: PointerEvent) {
     const d = dragRef.current;
     if (!d) return;
-    const c = p.project.clips.find((c) => c.id === d.id)!;
+    const c = p.project.clips.find((c) => c.id === d.id);
+    if (!c) return;
     const a = p.project.assets.find((a) => a.id === c.assetId);
-    const delta = Math.round(((e.clientX - d.x) / pps) * 1000);
+    const deltaSource = Math.round((((e.clientX - d.x) / pps) * 1000) * d.speed);
     setTrim({
       id: d.id,
+      side: d.side,
+      origStart: d.source,
       start:
         d.side === "start"
-          ? Math.max(0, Math.min(d.out - 80, d.source + delta))
+          ? Math.max(0, Math.min(d.out - 80, d.source + deltaSource))
           : d.source,
       end:
         d.side === "end"
@@ -585,12 +608,13 @@ export function Timeline(p: Props) {
               d.source + 80,
               Math.min(
                 a?.kind === "image" ? 86400000 : a?.durationMs || d.out,
-                d.out + delta,
+                d.out + deltaSource,
               ),
             )
           : d.out,
     });
   }
+
   function trimEnd(e: PointerEvent) {
     if (!dragRef.current || !trim) return;
     const d = dragRef.current;
@@ -792,7 +816,7 @@ export function Timeline(p: Props) {
             aria-label="时间线缩放"
             type="range"
             min={1}
-            max={8}
+            max={12}
             step={0.25}
             value={zoom}
             onChange={(e) => setZoom(+e.target.value)}
@@ -1003,10 +1027,27 @@ export function Timeline(p: Props) {
                   e.dataTransfer.dropEffect = "move";
                   setDrop({ track, layer, time: dragTime(e, track, layer) });
                 }}
-                onDragLeave={() => setDrop(null)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDrop(null);
+                  }
+                }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const id = e.dataTransfer.getData("text/jingxu-clip");
+                  const targetTime = drop?.time ?? dragTime(e, track);
+                  const assetId = e.dataTransfer.getData("text/jingxu-asset");
+                  if (assetId) {
+                    void p.onAction(
+                      "append",
+                      { assetId, timelineInMs: targetTime },
+                      "拖入素材到时间线",
+                    );
+                    setDrop(null);
+                    return;
+                  }
+                  const id =
+                    dragId.current ||
+                    e.dataTransfer.getData("text/jingxu-clip");
                   const c = p.project.clips.find(
                     (c) => c.id === id && matches(c, track, layer),
                   );
@@ -1022,6 +1063,7 @@ export function Timeline(p: Props) {
                       ],
                       "移动片段",
                     );
+                  dragId.current = "";
                   setDrop(null);
                 }}
               >
@@ -1073,7 +1115,7 @@ export function Timeline(p: Props) {
                               style={{
                                 left: (r.inMs / 1000) * pps,
                                 width: Math.max(
-                                  8,
+                                  12,
                                   ((r.outMs - r.inMs) / 1000) * pps,
                                 ),
                               }}
@@ -1210,20 +1252,101 @@ export function Timeline(p: Props) {
                                 className="clip-waveform"
                                 style={{
                                   backgroundImage: `url("/api/projects/${p.project.id}/waveform?id=${a.id}")`,
-                                  backgroundSize: `${(a.durationMs / 1000) * pps}px 100%`,
-                                  backgroundPositionX: `${(-c.sourceInMs / 1000) * pps}px`,
+                                  backgroundSize: `${(a.durationMs / 1000 / spd) * pps}px 100%`,
+                                  backgroundPositionX: `${(-c.sourceInMs / 1000 / spd) * pps}px`,
                                 }}
+                              />
+                            )}
+                            {/* Detected silence & climax visual markers */}
+                            {clipPauses.map((b) => {
+                              const sIn = Math.max(c.sourceInMs, b.sourceInMs);
+                              const sOut = Math.min(
+                                c.sourceOutMs,
+                                b.sourceOutMs,
+                              );
+                              const leftPct =
+                                ((sIn - c.sourceInMs) /
+                                  (c.sourceOutMs - c.sourceInMs)) *
+                                100;
+                              const widthPct =
+                                ((sOut - sIn) /
+                                  (c.sourceOutMs - c.sourceInMs)) *
+                                100;
+                              return (
+                                <span
+                                  key={b.id}
+                                  className="clip-marker silence"
+                                  title="检测到的静音停顿"
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    width: `${Math.max(1.5, widthPct)}%`,
+                                  }}
+                                />
+                              );
+                            })}
+                            {clipClimaxes.map((b) => {
+                              const sIn = Math.max(c.sourceInMs, b.sourceInMs);
+                              const sOut = Math.min(
+                                c.sourceOutMs,
+                                b.sourceOutMs,
+                              );
+                              const leftPct =
+                                ((sIn - c.sourceInMs) /
+                                  (c.sourceOutMs - c.sourceInMs)) *
+                                100;
+                              const widthPct =
+                                ((sOut - sIn) /
+                                  (c.sourceOutMs - c.sourceInMs)) *
+                                100;
+                              return (
+                                <span
+                                  key={b.id}
+                                  className="clip-marker climax"
+                                  title="高能情绪峰值"
+                                  style={{
+                                    left: `${leftPct}%`,
+                                    width: `${Math.max(2, widthPct)}%`,
+                                  }}
+                                />
+                              );
+                            })}
+                            {c.transitionIn && (
+                              <span
+                                className={
+                                  "clip-trans in " + c.transitionIn.type
+                                }
+                                title={
+                                  c.transitionIn.type === "flash"
+                                    ? "闪白入场"
+                                    : "淡入"
+                                }
+                              />
+                            )}
+                            {c.transitionOut && (
+                              <span
+                                className="clip-trans out"
+                                title="淡出"
                               />
                             )}
                             <div className="clip-label">
                               {c.locked ? (
                                 <LockKeyhole />
+                              ) : c.mustKeep ? (
+                                <Star />
                               ) : track === "video" ? (
                                 <Film />
                               ) : (
                                 <Music2 />
                               )}
                               <span>{a?.name || "素材缺失"}</span>
+                              {spd !== 1 && (
+                                <em className="clip-badge">{spd}x</em>
+                              )}
+                              {c.transitionIn?.type === "flash" && (
+                                <em className="clip-badge flash">
+                                  <Zap />
+                                </em>
+                              )}
                             </div>
                             {showSplitGuide && (
                               <div
@@ -1304,7 +1427,7 @@ export function Timeline(p: Props) {
                             )}
                             {currentTrim && (
                               <span className="trim-time">
-                                {short(currentTrim.end - currentTrim.start)}
+                                {short(visualDurMs)}
                               </span>
                             )}
                           </div>

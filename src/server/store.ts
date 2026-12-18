@@ -162,6 +162,14 @@ export class Store {
     await this.save(p);
     return p;
   }
+  async remove(id: string) {
+    const p = this.get(id);
+    this.projects.delete(id);
+    const pending = this.saves.get(id);
+    if (pending) await pending.catch(() => {});
+    this.saves.delete(id);
+    await fs.rm(p.directory, { recursive: true, force: true });
+  }
   async save(p: Project) {
     p.updatedAt = new Date().toISOString();
     p.saveState = "saved";

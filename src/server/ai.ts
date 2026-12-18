@@ -427,7 +427,6 @@ export class ModelGateway {
       },
       signal,
     );
-    return (await r.json()) as { id: string; status: string };
   }
   async queryVideo(providerId: string, remoteId: string, signal: AbortSignal) {
     const p = this.getProvider(providerId);
@@ -458,10 +457,21 @@ export class ModelGateway {
 // Compatibility export for existing engine clients; there is only one adapter implementation.
 export { ModelGateway as AI };
 export function parseJson(text: string): any {
-  const stripped = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
   try {
-    return JSON.parse(stripped);
+    return JSON.parse(candidate);
   } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start >= 0 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1));
+      } catch {
+        /* Fall through to AppError. */
+      }
+    }
     throw new AppError("bad_json", "模型结果不是有效 JSON，请重试或调整模型");
   }
 }

@@ -1,8 +1,18 @@
 import { describe, it, expect } from "vitest";
 import { createProjectData } from "../src/core/content.js";
 import { applyCommands } from "../src/core/edit.js";
-import { buildEditPlan } from "../src/core/planner.js";
-import { cueRange, ensureTranslations, toSrt } from "../src/core/subtitles.js";
+import {
+  buildEditPlan,
+  parseLocalInstruction,
+  planFromAiOperations,
+} from "../src/core/planner.js";
+import { clipDurationMs } from "../src/core/time.js";
+import {
+  cueRange,
+  ensureTranslations,
+  toAss,
+  toSrt,
+} from "../src/core/subtitles.js";
 import type { Project } from "../src/core/types.js";
 function fixture(): Project {
   const p = createProjectData({
@@ -196,5 +206,159 @@ describe("规则规划与执行命令", () => {
     p.clips[0].mustKeep = true;
     const plan = buildEditPlan(p, input);
     expect(plan.conflict?.code).toBe("duration_must_keep");
+  });
+  it("变速、滤镜、淡出、拖动重排与清理空隙正确工作", () => {
+    const p = fixture();
+    p.clips.push({
+      ...p.clips[0],
+      id: "c2",
+      timelineInMs: 10000,
+      sourceInMs: 0,
+      sourceOutMs: 2000,
+    });
+    // Close gap first
+    let next = applyCommands(p, [{ type: "closeGaps", track: "video" }]).project;
+    expect(next.clips.find((c) => c.id === "c2")?.timelineInMs).toBe(8000);
+    // Speed 2x halves duration (8000 -> 4000) and shifts c2 to 4000, scales cue
+    next = applyCommands(next, [{ type: "setSpeed", clipId: "c", speed: 2 }]).project;
+    expect(clipDurationMs(next.clips.find((c) => c.id === "c")!)).toBe(4000);
+    expect(next.clips.find((c) => c.id === "c2")?.timelineInMs).toBe(4000);
+    expect(next.cues[0].offsetInClipMs).toBe(1000);
+    expect(next.cues[0].durationMs).toBe(1500);
+    // Moving c2 into middle of c cleanly snaps to boundary without throwing overlap error
+    next = applyCommands(next, [{ type: "move", clipId: "c2", timelineInMs: 500 }]).project;
+    expect(next.clips.find((c) => c.id === "c2")?.timelineInMs).toBe(0);
+    expect(next.clips.find((c) => c.id === "c")?.timelineInMs).toBe(2000);
+    // Filter + flash transition + fade out
+    next = applyCommands(next, [
+      { type: "setFilter", clipId: "c", filter: { preset: "cinema" } },
+      { type: "setTransition", clipId: "c", transition: { type: "flash", durationMs: 250 } },
+      { type: "setTransitionOut", clipId: "c", transition: { type: "fade", durationMs: 400 } },
+    ]).project;
+    const c = next.clips.find((x) => x.id === "c")!;
+    expect(c.filter?.preset).toBe("cinema");
+    expect(c.transitionIn?.type).toBe("flash");
+    expect(c.transitionOut?.durationMs).toBe(400);
+    expect(toAss(next, 1080, 1920, "bilingual")).toContain("保留这句对白");
+  });
+  it("爆款预告策略将高能镜头前置为闪白钩子并压低BGM", () => {
+    const p = fixture();
+    p.assets.push({
+      id: "bgm",
+      kind: "audio",
+      path: "/tmp/bgm.mp3",
+      name: "bgm.mp3",
+      durationMs: 10000,
+      hasAudio: true,
+      status: "ready",
+      origin: "import",
+      analysisStatus: "none",
+    });
+    p.clips.push({
+      id: "bgm_clip",
+      assetId: "bgm",
+      track: "audio",
+      timelineInMs: 0,
+      sourceInMs: 0,
+      sourceOutMs: 10000,
+      locked: false,
+      mustKeep: false,
+      volume: 0.6,
+      cropX: 0.5,
+      cropY: 0.5,
+      audioStatus: "native",
+    });
+    p.analysis = {
+      updatedAt: "",
+      method: "test",
+      limitation: "",
+      language: "zh",
+      uncertain: false,
+      utterances: [
+        {
+          id: "u1",
+          assetId: "a",
+          sourceInMs: 5500,
+          sourceOutMs: 8500,
+          text: "凭什么！真相到底是什么？",
+          language: "zh",
+          confidence: 1,
+          uncertain: false,
+          mixed: false,
+        },
+      ],
+      shots: [
+        { id: "s1", assetId: "a", sourceInMs: 1000, sourceOutMs: 4500, label: "镜头 1", energy: 0.3 },
+        { id: "s2", assetId: "a", sourceInMs: 4500, sourceOutMs: 9000, label: "镜头 2", energy: 0.92 },
+      ],
+      beats: [
+        { id: "b1", kind: "conflict", assetId: "a", sourceInMs: 5500, sourceOutMs: 8500, confidence: 0.9, energy: 0.92 },
+      ],
+    };
+    const plan = buildEditPlan(p, {
+      ...input,
+      goal: "剪成爆款预告，突出冲突钩子",
+      targetDurationMs: 6000,
+      strategy: "trailer",
+    });
+    const next = applyCommands(
+      p,
+      plan.steps.flatMap((s) => s.commands),
+    ).project;
+    const vids = next.clips
+      .filter((c) => c.track === "video")
+      .sort((a, b) => a.timelineInMs - b.timelineInMs);
+    expect(vids.length).toBeGreaterThanOrEqual(2);
+    expect(vids[0].sourceInMs).toBe(4500);
+    expect(vids[0].transitionIn?.type).toBe("flash");
+    expect(next.clips.find((c) => c.id === "bgm_clip")?.volume).toBe(0.22);
+  });
+  it("AI 导演高级操作（重组、变速、滤镜、保留真实剪辑原因）与本地自然语言指令", () => {
+    const p = fixture();
+    const aiPlan = planFromAiOperations(
+      p,
+      [
+        {
+          action: "assemble_segments",
+          purpose: "高潮开场 + 铺垫收尾",
+          segments: [
+            {
+              assetId: "a",
+              sourceInMs: 5000,
+              sourceOutMs: 7000,
+              speed: 1,
+              transitionIn: { type: "flash", durationMs: 250 },
+              filter: "suspense",
+              purpose: "悬疑开场钩子",
+            },
+            {
+              assetId: "a",
+              sourceInMs: 1000,
+              sourceOutMs: 4000,
+              speed: 1.5,
+              purpose: "快节奏交代背景",
+            },
+          ],
+        },
+      ],
+      input,
+    );
+    const assembled = applyCommands(
+      p,
+      aiPlan.steps.flatMap((s) => s.commands),
+    ).project;
+    expect(assembled.clips).toHaveLength(2);
+    expect(assembled.clips[0].filter?.preset).toBe("suspense");
+    expect(clipDurationMs(assembled.clips[1])).toBe(2000);
+    // Local NL command parser
+    const parsed = parseLocalInstruction(
+      p,
+      "整体1.25倍速，切换电影质感滤镜，加0.4秒淡入淡出",
+    );
+    expect(parsed?.operations.map((o) => o.action)).toEqual([
+      "set_speed",
+      "set_filter",
+      "set_transition",
+    ]);
   });
 });

@@ -188,6 +188,7 @@ export function Player(p: Props) {
                 style={{
                   opacity,
                   objectPosition: `${p.clip!.cropX * 100}% ${p.clip!.cropY * 100}%`,
+                  filter: cssFilter,
                 }}
               />
             ) : hasPicture ? (

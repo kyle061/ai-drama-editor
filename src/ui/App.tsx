@@ -61,6 +61,7 @@ import type {
   Project,
   Clip,
   Command,
+  EditStrategy,
   AppSettings,
   TrendLibrary,
   Shot,
@@ -264,6 +265,8 @@ export default function App() {
   const [monitorVolume, setMonitorVolume] = useState(1);
   const [previewRate, setPreviewRate] = useState(1);
   const [showExport, setShowExport] = useState(false);
+  const [burnSubtitles, setBurnSubtitles] = useState(true);
+  const [exportSubMode, setExportSubMode] = useState("bilingual");
   const [showHelp, setShowHelp] = useState(false);
   const [operation, setOperation] = useState<OperationPreview | null>(null);
   const [roughCutOpen, setRoughCutOpen] = useState(false);
@@ -313,6 +316,7 @@ export default function App() {
     resolve: (p: Project | undefined) => void;
   } | null>(null);
   const [fileDrag, setFileDrag] = useState(false);
+  const [strategy, setStrategy] = useState<EditStrategy>("trailer");
   const [goal, setGoal] = useState(
     "剪成节奏紧凑的竖屏视频预告，保留完整对白和结尾悬念",
   );
@@ -591,8 +595,9 @@ export default function App() {
   useEffect(() => {
     void run("连接本地服务", refresh);
   }, [run]);
+  // Only poll server while background execution or export is actively running (avoids jitter during editing!)
   useEffect(() => {
-    if (!project) return;
+    if (!project || (!remoteBusy && !exporting)) return;
     const id = project.id;
     const interval = window.setInterval(() => {
       if (
@@ -611,9 +616,9 @@ export default function App() {
             );
         })
         .catch(() => {});
-    }, 1200);
+    }, 800);
     return () => clearInterval(interval);
-  }, [project?.id]);
+  }, [project?.id, remoteBusy, exporting]);
   useEffect(() => {
     setPlaying(false);
     setPlayhead(0);
@@ -635,6 +640,7 @@ export default function App() {
     )
       return;
     const el = video.current;
+    const spd = clipSpeed(activeClip);
     const onReady = () => {
       const expected =
         (activeClip.sourceInMs + playhead - activeClip.timelineInMs) / 1000;
@@ -669,6 +675,7 @@ export default function App() {
     activeAsset?.id,
     playing,
     activeClip?.sourceInMs,
+    activeClip?.speed,
     activeClip?.volume,
     activeClip?.audioStatus,
     monitorMuted,
@@ -676,31 +683,66 @@ export default function App() {
     previewRate,
     page,
   ]);
+  // 60fps requestAnimationFrame playback loop for frame-accurate clip switching (including split clips of same asset!)
   useEffect(() => {
-    if (!playing) return;
-    if (!activeClip || activeAsset?.kind === "image") {
-      const timer = setInterval(
-        () =>
-          setPlayhead((t) => {
-            if (t + 40 * previewRate >= durationMs) {
-              if (previewLoop) return 0;
-              setPlaying(false);
-              return Math.max(0, durationMs - 1);
-            }
-            return t + 40 * previewRate;
-          }),
-        40,
+    if (!playing || durationMs <= 0) return;
+    let raf = 0;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(100, now - last);
+      last = now;
+      const p = pRef.current;
+      if (!p) return;
+      const cur = playheadRef.current;
+      const clip = p.clips.find(
+        (c) =>
+          c.track === "video" &&
+          cur >= c.timelineInMs &&
+          cur < c.timelineInMs + clipDurationMs(c),
       );
-      return () => clearInterval(timer);
-    }
-  }, [
-    playing,
-    activeClip?.id,
-    activeAsset?.kind,
-    durationMs,
-    previewRate,
-    previewLoop,
-  ]);
+      const asset = clip
+        ? p.assets.find((a) => a.id === clip.assetId)
+        : undefined;
+      let nextTime = cur + dt * previewRate;
+      if (
+        clip &&
+        asset &&
+        asset.kind !== "image" &&
+        video.current &&
+        !video.current.paused &&
+        video.current.readyState >= 2
+      ) {
+        const spd = clipSpeed(clip);
+        const videoTimelineMs =
+          clip.timelineInMs +
+          (video.current.currentTime * 1000 - clip.sourceInMs) / spd;
+        const clipEnd = clip.timelineInMs + clipDurationMs(clip);
+        if (videoTimelineMs >= clipEnd - 18) {
+          // Immediately jump across split/trimmed boundary!
+          nextTime = clipEnd + 1;
+        } else if (videoTimelineMs >= clip.timelineInMs - 50) {
+          nextTime = Math.max(clip.timelineInMs, videoTimelineMs);
+        }
+      }
+      if (nextTime >= durationMs - 12) {
+        if (previewLoop) {
+          setPlayhead(0);
+          playheadRef.current = 0;
+        } else {
+          setPlaying(false);
+          setPlayhead(Math.max(0, durationMs - 1));
+          playheadRef.current = Math.max(0, durationMs - 1);
+          return;
+        }
+      } else {
+        setPlayhead(nextTime);
+        playheadRef.current = nextTime;
+      }
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [playing, durationMs, previewRate, previewLoop]);
   useEffect(() => {
     const el = video.current;
     if (!el || !activeClip || activeAsset?.kind === "image") return;
@@ -740,7 +782,8 @@ export default function App() {
         const el = audioRefs.current.get(c.id);
         if (!el) return;
         const local = playhead - c.timelineInMs;
-        if (local < 0 || local >= clipDurationMs(c) || !playing) {
+        const dur = clipDurationMs(c);
+        if (local < 0 || local >= dur || !playing) {
           el.pause();
           return;
         }
@@ -761,11 +804,11 @@ export default function App() {
           return;
         }
         el.muted = monitorMuted;
-        el.playbackRate = previewRate;
+        el.playbackRate = Math.max(0.25, Math.min(4, previewRate * spd));
         void el.play().catch(() => {});
       });
   }, [
-    playhead,
+    Math.floor(playhead / 80),
     playing,
     monitorProject?.clips,
     monitorMuted,
@@ -1577,19 +1620,59 @@ export default function App() {
       seek(Math.max(0, durationMs - 1));
     }
   }
+  function getClipAtPlayhead() {
+    if (
+      selectedClip &&
+      !selectedClip.locked &&
+      playhead > selectedClip.timelineInMs + 40 &&
+      playhead < selectedClip.timelineInMs + clipDurationMs(selectedClip) - 40
+    ) {
+      return selectedClip;
+    }
+    return project?.clips.find(
+      (c) =>
+        c.track === "video" &&
+        !c.locked &&
+        playhead > c.timelineInMs + 40 &&
+        playhead < c.timelineInMs + clipDurationMs(c) - 40,
+    );
+  }
   function split() {
-    if (!selectedClip) return;
+    const target = getClipAtPlayhead();
+    if (!target) return;
     void edit(
       [
         {
           type: "split",
-          clipId: selectedClip.id,
-          atMs: playhead,
+          clipId: target.id,
+          atMs: Math.round(playhead),
           rightId: "clip_" + crypto.randomUUID(),
         },
       ],
       "分割片段",
     );
+  }
+  function trimToPlayhead(side: "left" | "right") {
+    const target = getClipAtPlayhead();
+    if (!target) return;
+    const spd = clipSpeed(target);
+    const sourceAt = Math.round(
+      target.sourceInMs + (playhead - target.timelineInMs) * spd,
+    );
+    if (side === "left") {
+      if (target.sourceOutMs - sourceAt < 80) return;
+      void edit(
+        [{ type: "trim", clipId: target.id, sourceInMs: sourceAt }],
+        "裁去左侧至播放头",
+      );
+      seek(target.timelineInMs);
+    } else {
+      if (sourceAt - target.sourceInMs < 80) return;
+      void edit(
+        [{ type: "trim", clipId: target.id, sourceOutMs: sourceAt }],
+        "裁去右侧至播放头",
+      );
+    }
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -1600,10 +1683,12 @@ export default function App() {
         (e.target as HTMLElement).isContentEditable ||
         showHelp ||
         showExport ||
+        showQuickCue ||
         blocked ||
         page !== "editor"
       )
         return;
+      const lower = e.key.toLowerCase();
       if (e.code === "Space") {
         e.preventDefault();
         if (durationMs) {
@@ -1611,11 +1696,26 @@ export default function App() {
           setPlaying((p) => !p);
         }
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+      if ((e.metaKey || e.ctrlKey) && lower === "z") {
         e.preventDefault();
         void action(e.shiftKey ? "redo" : "undo");
       }
-      if (e.key === "s" && !e.metaKey && !e.ctrlKey && selectedClip) split();
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (lower === "v") setTool("select");
+        if (lower === "c") setTool((t) => (t === "razor" ? "select" : "razor"));
+        if (lower === "s") {
+          e.preventDefault();
+          split();
+        }
+        if (lower === "q") {
+          e.preventDefault();
+          trimToPlayhead("left");
+        }
+        if (lower === "w") {
+          e.preventDefault();
+          trimToPlayhead("right");
+        }
+      }
       if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
         e.preventDefault();
         setPlaying(false);
@@ -1649,6 +1749,7 @@ export default function App() {
     project?.id,
     showHelp,
     showExport,
+    showQuickCue,
   ]);
   const pickMedia = () => input.current?.click();
   const nav: { id: Page; title: string; icon: ReactNode }[] = [
@@ -2545,6 +2646,14 @@ export default function App() {
                             return (
                               <div
                                 key={a.id}
+                                draggable={!blocked && a.status === "ready"}
+                                onDragStart={(e) => {
+                                  e.dataTransfer.setData(
+                                    "text/jingxu-asset",
+                                    a.id,
+                                  );
+                                  e.dataTransfer.effectAllowed = "copy";
+                                }}
                                 className={
                                   "media-card " +
                                   (selectedClip?.assetId === a.id
@@ -2683,27 +2792,99 @@ export default function App() {
                       </>
                     ) : (
                       <>
-                        <div className="library-subhead">
-                          分镜可编辑，逐镜生成
-                        </div>
-                        {project.shots.map((s) => (
+                        <div className="row between library-subhead">
+                          <span>分镜可编辑，逐镜生成</span>
                           <button
+                            className="icon-button"
+                            title="新增一个分镜"
+                            aria-label="新增分镜"
+                            disabled={blocked}
+                            onClick={() =>
+                              void action(
+                                "shots-manage",
+                                { op: "add" },
+                                "新增分镜",
+                              )
+                            }
+                          >
+                            <Plus />
+                          </button>
+                        </div>
+                        {project.shots.map((s, idx) => (
+                          <div
                             className={
-                              "shot-item " +
+                              "shot-item-wrap " +
                               (selected === s.id ? "selected" : "")
                             }
                             key={s.id}
-                            onClick={() => setSelected(s.id)}
                           >
-                            <span className="shot-order">{s.order}</span>
-                            <div>
-                              <strong>{s.action.slice(0, 35)}</strong>
-                              <span>
-                                {s.shotSize} · {s.targetDurationMs / 1000} 秒 ·{" "}
-                                {s.mediaAssetId ? "已生成" : "待生成"}
-                              </span>
+                            <button
+                              className={
+                                "shot-item " +
+                                (selected === s.id ? "selected" : "")
+                              }
+                              onClick={() => setSelected(s.id)}
+                            >
+                              <span className="shot-order">{s.order}</span>
+                              <div>
+                                <strong>{s.action.slice(0, 35)}</strong>
+                                <span>
+                                  {s.shotSize} · {s.targetDurationMs / 1000} 秒 ·{" "}
+                                  {s.mediaAssetId ? "已生成" : "待生成"}
+                                </span>
+                              </div>
+                            </button>
+                            <div className="shot-actions">
+                              <button
+                                className="icon-button"
+                                aria-label="上移镜头"
+                                disabled={blocked || idx === 0}
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    { op: "move", shotId: s.id, direction: "up" },
+                                    "调整分镜顺序",
+                                  )
+                                }
+                              >
+                                <ArrowUp />
+                              </button>
+                              <button
+                                className="icon-button"
+                                aria-label="下移镜头"
+                                disabled={
+                                  blocked || idx === project.shots.length - 1
+                                }
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    {
+                                      op: "move",
+                                      shotId: s.id,
+                                      direction: "down",
+                                    },
+                                    "调整分镜顺序",
+                                  )
+                                }
+                              >
+                                <ArrowDown />
+                              </button>
+                              <button
+                                className="icon-button"
+                                aria-label="删除镜头"
+                                disabled={blocked}
+                                onClick={() =>
+                                  void action(
+                                    "shots-manage",
+                                    { op: "delete", shotId: s.id },
+                                    "删除分镜",
+                                  )
+                                }
+                              >
+                                <Trash2 />
+                              </button>
                             </div>
-                          </button>
+                          </div>
                         ))}
                         {!project.shots.length && (
                           <p className="quiet-empty">
@@ -2723,6 +2904,18 @@ export default function App() {
                           onAdd={(body) =>
                             action("characters", body, "保存角色")
                           }
+                        />
+                        <div className="divider" />
+                        <h3>场景设定</h3>
+                        {project.scenes.map((sc) => (
+                          <div className="character" key={sc.id}>
+                            <strong>{sc.name}</strong>
+                            <p>{sc.description}</p>
+                          </div>
+                        ))}
+                        <SceneForm
+                          disabled={blocked}
+                          onAdd={(body) => action("scenes", body, "保存场景")}
                         />
                       </>
                     )}
@@ -3725,7 +3918,9 @@ export default function App() {
                   temporary={executionActive || !!localResult}
                   playhead={playhead}
                   selected={selected}
+                  tool={tool}
                   disabled={blocked}
+                  onTool={setTool}
                   onSeek={seek}
                   onSelect={selectClip}
                   onEdit={edit}
@@ -3824,6 +4019,65 @@ export default function App() {
           }}
         />
       )}
+      {showQuickCue && project && (
+        <Modal
+          title="在当前播放头添加字幕"
+          onClose={() => setShowQuickCue(false)}
+        >
+          <p className="modal-description">
+            位置：<span className="mono">{shortTime(playhead)}</span>
+          </p>
+          <form
+            className="quick-cue-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!quickCueText.trim()) return;
+              void action(
+                "add-cue",
+                {
+                  text: quickCueText.trim(),
+                  startMs: Math.round(playhead),
+                  durationMs: Math.max(300, Math.round(quickCueDur * 1000)),
+                },
+                "添加字幕",
+              ).then((r) => {
+                if (r) {
+                  setShowQuickCue(false);
+                  setQuickCueText("");
+                }
+              });
+            }}
+          >
+            <label>
+              台词内容
+              <input
+                autoFocus
+                value={quickCueText}
+                onChange={(e) => setQuickCueText(e.target.value)}
+                placeholder="输入这句对白..."
+              />
+            </label>
+            <label>
+              显示时长 / 秒
+              <input
+                type="number"
+                min={0.3}
+                max={30}
+                step={0.1}
+                value={quickCueDur}
+                onChange={(e) => setQuickCueDur(Number(e.target.value))}
+              />
+            </label>
+            <div className="modal-actions">
+              <Button onClick={() => setShowQuickCue(false)}>取消</Button>
+              <Button primary type="submit" disabled={blocked || !quickCueText.trim()}>
+                <Check />
+                添加到时间线
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
       {showHelp && (
         <Modal title="快速上手" onClose={() => setShowHelp(false)}>
           <p className="modal-description">三个步骤，把灵感变成作品。</p>
@@ -3857,9 +4111,11 @@ export default function App() {
           <div className="shortcut-grid">
             {[
               ["空格", "播放 / 暂停"],
-              ["S", "分割选中片段"],
+              ["V / C", "选择 / 剃刀切分工具"],
+              ["S", "在播放头处分割片段"],
+              ["Q / W", "裁去左 / 右至播放头"],
               ["← / →", "上一帧 / 下一帧"],
-              ["Delete", "删除片段"],
+              ["Delete", "波纹删除片段"],
               ["⌘ / Ctrl Z", "撤销"],
               ["⌘ / Ctrl ⇧ Z", "重做"],
             ].map(([key, label]) => (
@@ -3978,6 +4234,61 @@ function CharacterForm({
         >
           <Plus />
           添加角色
+        </Button>
+      )}
+    </div>
+  );
+}
+function SceneForm({
+  onAdd,
+  disabled,
+}: {
+  onAdd: (body: unknown) => Promise<unknown>;
+  disabled: boolean;
+}) {
+  const [show, setShow] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  return (
+    <div className="character-form">
+      {show ? (
+        <>
+          <input
+            aria-label="场景名称"
+            placeholder="场景名（如：雨夜旧书店）"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <textarea
+            aria-label="场景描述"
+            placeholder="光影、环境氛围、布景细节"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+          <Button
+            disabled={disabled || !name.trim()}
+            onClick={() =>
+              void onAdd({ name, description }).then((result) => {
+                if (result) {
+                  setName("");
+                  setDescription("");
+                  setShow(false);
+                }
+              })
+            }
+          >
+            <Check />
+            添加场景
+          </Button>
+        </>
+      ) : (
+        <Button
+          className="full"
+          disabled={disabled}
+          onClick={() => setShow(true)}
+        >
+          <Plus />
+          添加场景
         </Button>
       )}
     </div>
@@ -5042,6 +5353,7 @@ function SettingsPage({
             {(
               [
                 ["plan", "剪辑规划"],
+                ["transcribe", "语音转字幕"],
                 ["script", "剧本分镜"],
                 ["translate", "字幕翻译"],
                 ["video", "视频生成"],

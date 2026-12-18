@@ -68,6 +68,7 @@ export interface Clip {
   timelineInMs: number;
   sourceInMs: number;
   sourceOutMs: number;
+  speed?: number;
   locked: boolean;
   mustKeep: boolean;
   volume: number;
@@ -158,6 +159,12 @@ export type Command =
   | {
       type: "setTransition";
       clipId: string;
+      transition: { type: "fade" | "flash"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setTransitionOut";
+      clipId: string;
       transition: { type: "fade"; durationMs: number } | null;
       overrideLock?: boolean;
     }
@@ -189,6 +196,7 @@ export type Command =
       cueId: string;
       text?: string;
       offsetInClipMs?: number;
+      absoluteInMs?: number;
       durationMs?: number;
       manualProof?: boolean;
       style?: CueStyle;
@@ -233,6 +241,7 @@ export interface Beat {
   sourceOutMs: number;
   text?: string;
   confidence: number;
+  energy?: number;
 }
 
 export interface AnalysisShot {
@@ -241,6 +250,8 @@ export interface AnalysisShot {
   sourceInMs: number;
   sourceOutMs: number;
   label: string;
+  energy?: number;
+  keyframePath?: string;
 }
 
 export interface Analysis {
@@ -367,6 +378,7 @@ export interface Plan {
   id: string;
   version: number;
   mode: ProjectMode;
+  strategy?: EditStrategy;
   goal: string;
   targetDurationMs: number;
   aspect: Aspect;
