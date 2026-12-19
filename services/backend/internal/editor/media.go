@@ -344,6 +344,47 @@ func coverVideoFilter(w, h int64, cropX, cropY float64) string {
 	return fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*%s:(ih-oh)*%s,setsar=1", w, h, w, h, f(cropX), f(cropY))
 }
 
+func videoFilter(c Clip) string {
+	if c.Filter == nil {
+		return ""
+	}
+	brightness, contrast, saturation := 0.0, 1.0, 1.0
+	switch c.Filter.Preset {
+	case "cinema":
+		brightness, contrast, saturation = -.04, 1.16, .9
+	case "suspense":
+		brightness, contrast, saturation = -.07, 1.28, .72
+	case "warm":
+		brightness, contrast, saturation = .04, 1.06, 1.22
+	case "cool":
+		brightness, contrast, saturation = -.02, 1.12, .82
+	case "bw":
+		brightness, contrast, saturation = 0, 1.22, 0
+	case "none":
+	default:
+		return ""
+	}
+	if c.Filter.Brightness != nil {
+		brightness = *c.Filter.Brightness
+	}
+	if c.Filter.Contrast != nil {
+		contrast = *c.Filter.Contrast
+	}
+	if c.Filter.Saturation != nil {
+		saturation = *c.Filter.Saturation
+	}
+	if math.Abs(brightness) < .005 && math.Abs(contrast-1) < .005 && math.Abs(saturation-1) < .005 && c.Filter.Preset == "none" {
+		return ""
+	}
+	filter := fmt.Sprintf("eq=brightness=%.3f:contrast=%.3f:saturation=%.3f", brightness, contrast, saturation)
+	if c.Filter.Preset == "warm" {
+		filter += ",colorbalance=rs=0.06:gs=0.02:bs=-0.05"
+	} else if c.Filter.Preset == "cool" {
+		filter += ",colorbalance=rs=-0.04:gs=0.01:bs=0.06"
+	}
+	return filter
+}
+
 func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(float64, string), photos *photoRenderSession) (string, error) {
 	if hasVideoLayout(p) {
 		return renderLayers(ctx, p, doc, progress)
@@ -355,9 +396,15 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 	clips := []Clip{}
 	for _, track := range doc.Tracks {
 		for _, c := range track.Clips {
-			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
+			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Speed: c.Speed, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
 			if c.TransitionIn != nil {
-				clip.TransitionIn = &Transition{Type: "fade", DurationMS: millis(c.TransitionIn.DurationTicks)}
+				clip.TransitionIn = &Transition{Type: c.TransitionIn.Type, DurationMS: millis(c.TransitionIn.DurationTicks)}
+			}
+			if c.TransitionOut != nil {
+				clip.TransitionOut = &Transition{Type: "fade", DurationMS: millis(c.TransitionOut.DurationTicks)}
+			}
+			if c.Filter != nil {
+				clip.Filter = &ClipFilter{Preset: c.Filter.Preset, Brightness: c.Filter.Brightness, Contrast: c.Filter.Contrast, Saturation: c.Filter.Saturation}
 			}
 			if c.ImportedAudioAssetId != nil {
 				clip.ImportedAudioAssetID = *c.ImportedAudioAssetId
@@ -470,8 +517,21 @@ func renderDocument(ctx context.Context, p Project, doc edl.Edl, progress func(f
 			audioMap = "1:a:0"
 		}
 		vf := coverVideoFilter(w, h, c.CropX, c.CropY)
+		if c.SpeedValue() != 1 {
+			vf += ",setpts=PTS/" + f(c.SpeedValue())
+		}
+		if effect := videoFilter(c); effect != "" {
+			vf += "," + effect
+		}
 		if c.TransitionIn != nil {
-			vf += ",fade=t=in:d=" + f(c.TransitionIn.DurationMS/1000)
+			color := "black"
+			if c.TransitionIn.Type == "flash" {
+				color = "white"
+			}
+			vf += ",fade=t=in:color=" + color + ":d=" + f(c.TransitionIn.DurationMS/1000)
+		}
+		if c.TransitionOut != nil {
+			vf += ",fade=t=out:st=" + f((c.Duration()-c.TransitionOut.DurationMS)/1000) + ":d=" + f(c.TransitionOut.DurationMS/1000)
 		}
 		args = append(args, "-t", f(c.Duration()/1000), "-map", "0:v:0", "-map", audioMap, "-vf", vf, "-af", audioFilter(c)+",apad")
 		args = append(args, encode...)

@@ -2999,5 +2999,108 @@
         "audioCodec": "aac"
       }
     }
+  },
+  {
+    "name": "speed-filter-flash-transition",
+    "valid": true,
+    "document": {
+      "schemaVersion": "2.0.0",
+      "project": {
+        "id": "project-1",
+        "name": "Protocol fixture",
+        "revision": 1,
+        "frameRate": {
+          "numerator": 30000,
+          "denominator": 1001
+        },
+        "resolution": {
+          "width": 1920,
+          "height": 1080
+        },
+        "timebase": {
+          "ticksPerSecond": 35280000
+        }
+      },
+      "assets": [
+        {
+          "id": "asset-1",
+          "type": "video",
+          "uri": "asset://asset-1",
+          "name": "fixture.mp4",
+          "durationTicks": 352800000,
+          "hasAudio": true,
+          "status": "ready"
+        }
+      ],
+      "tracks": [
+        {
+          "id": "track-1",
+          "type": "video",
+          "name": "V1",
+          "order": 0,
+          "muted": false,
+          "locked": false,
+          "clips": [
+            {
+              "id": "clip-1",
+              "assetId": "asset-1",
+              "timelineStart": 0,
+              "timelineDuration": 70560000,
+              "sourceStart": 35280000,
+              "sourceDuration": 105840000,
+              "speed": 1.5,
+              "volume": 1,
+              "cropX": 0.5,
+              "cropY": 0.5,
+              "locked": false,
+              "mustKeep": false,
+              "audioStatus": "native",
+              "transitionIn": {
+                "type": "flash",
+                "durationTicks": 3528000
+              },
+              "transitionOut": {
+                "type": "fade",
+                "durationTicks": 3528000
+              },
+              "filter": {
+                "preset": "cinema"
+              }
+            }
+          ]
+        }
+      ],
+      "subtitles": [
+        {
+          "id": "subtitle-1",
+          "groupId": "group-1",
+          "clipId": "clip-1",
+          "offsetTicks": 35280000,
+          "durationTicks": 17640000,
+          "language": "zh",
+          "role": "source",
+          "text": "Protocol test subtitle",
+          "manualProof": true,
+          "stale": false,
+          "uncertain": false,
+          "origin": "manual",
+          "quality": "source",
+          "style": {
+            "fontFamily": "sans-serif",
+            "fontSize": 60,
+            "color": "#ffffff",
+            "background": "#00000099",
+            "position": "top",
+            "maxLines": 2,
+            "animation": "fade-in"
+          }
+        }
+      ],
+      "render": {
+        "format": "mp4",
+        "videoCodec": "h264",
+        "audioCodec": "aac"
+      }
+    }
   }
 ]

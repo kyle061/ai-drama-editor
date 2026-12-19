@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"sort"
 )
 
 // Derived split identities must be stable between an approved preview and its
@@ -40,6 +41,10 @@ type Command struct {
 	ReleaseMustKeep bool            `json:"releaseMustKeep,omitempty"`
 	Ripple          *bool           `json:"ripple,omitempty"`
 	Transition      *Transition     `json:"transition,omitempty"`
+	Speed           *float64        `json:"speed,omitempty"`
+	Filter          *ClipFilter     `json:"filter,omitempty"`
+	Track           string          `json:"track,omitempty"`
+	Clips           []Clip          `json:"clips,omitempty"`
 	Text            *string         `json:"text,omitempty"`
 	OffsetMS        *float64        `json:"offsetInClipMs,omitempty"`
 	DurationMS      *float64        `json:"durationMs,omitempty"`
@@ -86,7 +91,7 @@ func cueMutable(p *Project, c Cue, override bool) error {
 	return mutable(p.Clips[i], override)
 }
 func apply(p *Project, cmd Command) error {
-	for _, v := range []*float64{cmd.AtMS, cmd.AtSourceMS, cmd.SourceInMS, cmd.SourceOutMS, cmd.TimelineInMS, cmd.Volume, cmd.CropX, cmd.CropY, cmd.OffsetMS, cmd.DurationMS, cmd.FadeInMS, cmd.FadeOutMS} {
+	for _, v := range []*float64{cmd.AtMS, cmd.AtSourceMS, cmd.SourceInMS, cmd.SourceOutMS, cmd.TimelineInMS, cmd.Volume, cmd.CropX, cmd.CropY, cmd.OffsetMS, cmd.DurationMS, cmd.FadeInMS, cmd.FadeOutMS, cmd.Speed} {
 		if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
 			return errors.New("时间与数值必须有效")
 		}
@@ -147,6 +152,15 @@ func apply(p *Project, cmd Command) error {
 			return nil
 		}
 		return errors.New("找不到字幕")
+	}
+	if cmd.Type == "closeGaps" || cmd.Type == "replaceTrackClips" {
+		if cmd.Track != "video" && cmd.Track != "audio" {
+			return errors.New("轨道必须为 video 或 audio")
+		}
+		if cmd.Type == "closeGaps" {
+			return closeGaps(p, cmd.Track, cmd.OverrideLock)
+		}
+		return replaceTrackClips(p, cmd.Track, cmd.Clips, cmd.OverrideLock)
 	}
 	if cmd.Type == "addClip" {
 		if cmd.Clip == nil {
@@ -234,10 +248,40 @@ func apply(p *Project, cmd Command) error {
 		p.Clips[i].CropX = *cmd.CropX
 		p.Clips[i].CropY = *cmd.CropY
 	case "setTransition":
-		if cmd.Transition != nil && (cmd.Transition.Type != "fade" || cmd.Transition.DurationMS < 40 || cmd.Transition.DurationMS > 2000) {
-			return errors.New("淡入需为 40～2000 毫秒")
+		if cmd.Transition != nil && (cmd.Transition.Type != "fade" && cmd.Transition.Type != "flash" || cmd.Transition.DurationMS < 40 || cmd.Transition.DurationMS > 2000 || cmd.Transition.DurationMS > c.Duration()) {
+			return errors.New("转场需为 fade 或 flash，时长 40～2000 毫秒")
 		}
 		p.Clips[i].TransitionIn = cmd.Transition
+	case "setTransitionOut":
+		if cmd.Transition != nil && (cmd.Transition.Type != "fade" || cmd.Transition.DurationMS < 40 || cmd.Transition.DurationMS > 2000 || cmd.Transition.DurationMS > c.Duration()) {
+			return errors.New("淡出需为 40～2000 毫秒")
+		}
+		p.Clips[i].TransitionOut = cmd.Transition
+	case "setSpeed":
+		if cmd.Speed == nil || *cmd.Speed < 0.25 || *cmd.Speed > 4 {
+			return errors.New("倍速需在 0.25x 到 4x 之间")
+		}
+		oldSpeed, oldDuration := c.SpeedValue(), c.Duration()
+		newSpeed := math.Round(*cmd.Speed*100) / 100
+		p.Clips[i].Speed = newSpeed
+		newDuration := p.Clips[i].Duration()
+		ratio := oldSpeed / newSpeed
+		for j := range p.Cues {
+			if p.Cues[j].ClipID == c.ID {
+				p.Cues[j].OffsetMS = math.Round(p.Cues[j].OffsetMS * ratio)
+				p.Cues[j].DurationMS = math.Max(40, math.Round(p.Cues[j].DurationMS*ratio))
+			}
+		}
+		if err = shift(p, c.Track, c.layer(), c.TimelineInMS+oldDuration, newDuration-oldDuration, c.ID); err != nil {
+			return err
+		}
+	case "setFilter":
+		if cmd.Filter != nil {
+			if err = validateFilter(*cmd.Filter); err != nil {
+				return err
+			}
+		}
+		p.Clips[i].Filter = cmd.Filter
 	case "clearAudio":
 		p.Clips[i].AudioStatus = "none"
 		p.Clips[i].ImportedAudioAssetID = ""
@@ -409,6 +453,164 @@ func apply(p *Project, cmd Command) error {
 	}
 	return nil
 }
+
+func validateFilter(filter ClipFilter) error {
+	switch filter.Preset {
+	case "none", "cinema", "suspense", "warm", "cool", "bw":
+	default:
+		return errors.New("未知滤镜预设")
+	}
+	if filter.Brightness != nil && (*filter.Brightness < -1 || *filter.Brightness > 1) {
+		return errors.New("亮度必须在 -1 到 1 之间")
+	}
+	if filter.Contrast != nil && (*filter.Contrast < 0 || *filter.Contrast > 3) {
+		return errors.New("对比度必须在 0 到 3 之间")
+	}
+	if filter.Saturation != nil && (*filter.Saturation < 0 || *filter.Saturation > 3) {
+		return errors.New("饱和度必须在 0 到 3 之间")
+	}
+	return nil
+}
+
+func closeGaps(p *Project, track string, override bool) error {
+	lanes := map[int][]int{}
+	for i := range p.Clips {
+		if p.Clips[i].Track == track {
+			lanes[p.Clips[i].layer()] = append(lanes[p.Clips[i].layer()], i)
+		}
+	}
+	for _, indexes := range lanes {
+		sort.SliceStable(indexes, func(i, j int) bool {
+			return p.Clips[indexes[i]].TimelineInMS < p.Clips[indexes[j]].TimelineInMS
+		})
+		cursor := 0.0
+		for _, index := range indexes {
+			clip := &p.Clips[index]
+			if math.Abs(clip.TimelineInMS-cursor) > 1 {
+				if err := mutable(*clip, override); err != nil {
+					return err
+				}
+				clip.TimelineInMS = cursor
+			}
+			cursor += clip.Duration()
+		}
+	}
+	return nil
+}
+
+func replaceTrackClips(p *Project, track string, replacements []Clip, override bool) error {
+	existing := []Clip{}
+	for _, clip := range p.Clips {
+		if clip.Track == track {
+			existing = append(existing, clip)
+			if err := mutable(clip, override); err != nil {
+				return err
+			}
+		}
+	}
+	assets := map[string]Asset{}
+	for _, asset := range p.Assets {
+		assets[asset.ID] = asset
+	}
+	ids := map[string]bool{}
+	for _, clip := range p.Clips {
+		if clip.Track != track {
+			ids[clip.ID] = true
+		}
+	}
+	for _, clip := range replacements {
+		if clip.ID == "" || ids[clip.ID] {
+			return errors.New("重组片段标识重复")
+		}
+		ids[clip.ID] = true
+		asset, ok := assets[clip.AssetID]
+		if !ok {
+			return fmt.Errorf("找不到素材 %s", clip.AssetID)
+		}
+		if math.IsNaN(clip.TimelineInMS) || math.IsInf(clip.TimelineInMS, 0) || clip.TimelineInMS < 0 ||
+			math.IsNaN(clip.SourceInMS) || math.IsInf(clip.SourceInMS, 0) || clip.SourceInMS < 0 ||
+			math.IsNaN(clip.SourceOutMS) || math.IsInf(clip.SourceOutMS, 0) ||
+			clip.SourceOutMS-clip.SourceInMS < 40 ||
+			(asset.Kind != "image" && clip.SourceOutMS > asset.DurationMS+20) ||
+			clip.SpeedValue() < 0.25 || clip.SpeedValue() > 4 {
+			return errors.New("重组片段时间范围无效")
+		}
+	}
+	oldCues := []struct {
+		cue                 Cue
+		assetID             string
+		sourceIn, sourceOut float64
+	}{}
+	for _, cue := range p.Cues {
+		for _, clip := range existing {
+			if cue.ClipID == clip.ID {
+				spd := clip.SpeedValue()
+				oldCues = append(oldCues, struct {
+					cue                 Cue
+					assetID             string
+					sourceIn, sourceOut float64
+				}{cue: cue, assetID: clip.AssetID, sourceIn: clip.SourceInMS + math.Round(cue.OffsetMS*spd), sourceOut: clip.SourceInMS + math.Round((cue.OffsetMS+cue.DurationMS)*spd)})
+				break
+			}
+		}
+	}
+	oldIDs := map[string]bool{}
+	for _, clip := range existing {
+		oldIDs[clip.ID] = true
+	}
+	keptClips := p.Clips[:0]
+	for _, clip := range p.Clips {
+		if !oldIDs[clip.ID] {
+			keptClips = append(keptClips, clip)
+		}
+	}
+	p.Clips = keptClips
+	keptCues := p.Cues[:0]
+	for _, cue := range p.Cues {
+		if cue.ClipID == "" || !oldIDs[cue.ClipID] {
+			keptCues = append(keptCues, cue)
+		}
+	}
+	p.Cues = keptCues
+	placed := make([]Clip, 0, len(replacements))
+	cursor := 0.0
+	for _, raw := range replacements {
+		next := raw
+		next.Track = track
+		next.TimelineInMS = cursor
+		cursor += next.Duration()
+		placed = append(placed, next)
+		p.Clips = append(p.Clips, next)
+	}
+	groupRemap := map[string]string{}
+	for _, clip := range placed {
+		spd := clip.SpeedValue()
+		for _, item := range oldCues {
+			if item.assetID != clip.AssetID {
+				continue
+			}
+			overlapIn := math.Max(clip.SourceInMS, item.sourceIn)
+			overlapOut := math.Min(clip.SourceOutMS, item.sourceOut)
+			if overlapOut-overlapIn < 120 {
+				continue
+			}
+			key := clip.ID + ":" + item.cue.GroupID
+			if groupRemap[key] == "" {
+				groupRemap[key] = id("grp")
+			}
+			rebound := item.cue
+			rebound.ID = id("cue")
+			rebound.GroupID = groupRemap[key]
+			rebound.ClipID = clip.ID
+			rebound.OffsetMS = math.Round((overlapIn - clip.SourceInMS) / spd)
+			rebound.DurationMS = math.Max(40, math.Round((overlapOut-overlapIn)/spd))
+			rebound.AbsoluteMS = nil
+			p.Cues = append(p.Cues, rebound)
+		}
+	}
+	return nil
+}
+
 func affected(a, b State) (State, State) {
 	before, after := State{[]Clip{}, []Cue{}}, State{[]Clip{}, []Cue{}}
 	for _, c := range a.Clips {

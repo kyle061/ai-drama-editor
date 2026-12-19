@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"io"
+	"math"
 	"sync"
 )
 
@@ -112,7 +113,8 @@ func Validate(data []byte) (Edl, error) {
 			if c.Box != nil && (t.Type != "video" || c.Box.X+c.Box.W > float64(out.Project.Resolution.Width) || c.Box.Y+c.Box.H > float64(out.Project.Resolution.Height)) {
 				return out, fmt.Errorf("box range")
 			}
-			if c.SourceDuration != c.TimelineDuration {
+			expectedTimeline := int64(math.Max(1, math.Round((float64(c.SourceDuration)/35280)/c.Speed)*35280))
+			if math.Abs(float64(c.TimelineDuration-expectedTimeline)) > 35280 {
 				return out, fmt.Errorf("speed mapping")
 			}
 			if c.ImportedAudioAssetId != nil {
@@ -125,6 +127,9 @@ func Validate(data []byte) (Edl, error) {
 			}
 			if c.TransitionIn != nil && c.TransitionIn.DurationTicks > c.TimelineDuration {
 				return out, fmt.Errorf("transition range")
+			}
+			if c.TransitionOut != nil && c.TransitionOut.DurationTicks > c.TimelineDuration {
+				return out, fmt.Errorf("transition out range")
 			}
 			fadeIn, fadeOut := int64(0), int64(0)
 			if c.AudioFadeInTicks != nil {

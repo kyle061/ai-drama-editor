@@ -39,26 +39,38 @@ type EdlTransition struct {
 	Type          string `json:"type"`
 	DurationTicks int64  `json:"durationTicks"`
 }
+type EdlTransitionOut struct {
+	Type          string `json:"type"`
+	DurationTicks int64  `json:"durationTicks"`
+}
+type EdlClipFilter struct {
+	Preset     string   `json:"preset"`
+	Brightness *float64 `json:"brightness,omitempty"`
+	Contrast   *float64 `json:"contrast,omitempty"`
+	Saturation *float64 `json:"saturation,omitempty"`
+}
 type EdlClip struct {
-	Id                   string         `json:"id"`
-	AssetId              string         `json:"assetId"`
-	TimelineStart        int64          `json:"timelineStart"`
-	TimelineDuration     int64          `json:"timelineDuration"`
-	SourceStart          int64          `json:"sourceStart"`
-	SourceDuration       int64          `json:"sourceDuration"`
-	Speed                float64        `json:"speed"`
-	Volume               float64        `json:"volume"`
-	AudioFadeInTicks     *int64         `json:"audioFadeInTicks,omitempty"`
-	AudioFadeOutTicks    *int64         `json:"audioFadeOutTicks,omitempty"`
-	CropX                float64        `json:"cropX"`
-	CropY                float64        `json:"cropY"`
-	Locked               bool           `json:"locked"`
-	MustKeep             bool           `json:"mustKeep"`
-	AudioStatus          string         `json:"audioStatus"`
-	ImportedAudioAssetId *string        `json:"importedAudioAssetId,omitempty"`
-	TransitionIn         *EdlTransition `json:"transitionIn,omitempty"`
-	ShotId               *string        `json:"shotId,omitempty"`
-	Box                  *EdlBox        `json:"box,omitempty"`
+	Id                   string            `json:"id"`
+	AssetId              string            `json:"assetId"`
+	TimelineStart        int64             `json:"timelineStart"`
+	TimelineDuration     int64             `json:"timelineDuration"`
+	SourceStart          int64             `json:"sourceStart"`
+	SourceDuration       int64             `json:"sourceDuration"`
+	Speed                float64           `json:"speed"`
+	Volume               float64           `json:"volume"`
+	AudioFadeInTicks     *int64            `json:"audioFadeInTicks,omitempty"`
+	AudioFadeOutTicks    *int64            `json:"audioFadeOutTicks,omitempty"`
+	CropX                float64           `json:"cropX"`
+	CropY                float64           `json:"cropY"`
+	Locked               bool              `json:"locked"`
+	MustKeep             bool              `json:"mustKeep"`
+	AudioStatus          string            `json:"audioStatus"`
+	ImportedAudioAssetId *string           `json:"importedAudioAssetId,omitempty"`
+	TransitionIn         *EdlTransition    `json:"transitionIn,omitempty"`
+	TransitionOut        *EdlTransitionOut `json:"transitionOut,omitempty"`
+	Filter               *EdlClipFilter    `json:"filter,omitempty"`
+	ShotId               *string           `json:"shotId,omitempty"`
+	Box                  *EdlBox           `json:"box,omitempty"`
 }
 type EdlTrack struct {
 	Id     string    `json:"id"`
@@ -108,6 +120,35 @@ type EdlRender struct {
 	Format       string  `json:"format"`
 	VideoCodec   string  `json:"videoCodec"`
 	AudioCodec   string  `json:"audioCodec"`
+}
+type EdlSetSpeedCommand struct {
+	Type         string  `json:"type"`
+	ClipId       string  `json:"clipId"`
+	Speed        float64 `json:"speed"`
+	OverrideLock *bool   `json:"overrideLock,omitempty"`
+}
+type EdlSetFilterCommand struct {
+	Type         string        `json:"type"`
+	ClipId       string        `json:"clipId"`
+	Filter       EdlClipFilter `json:"filter"`
+	OverrideLock *bool         `json:"overrideLock,omitempty"`
+}
+type EdlCloseGapsCommand struct {
+	Type         string `json:"type"`
+	Track        string `json:"track"`
+	OverrideLock *bool  `json:"overrideLock,omitempty"`
+}
+type EdlReplaceTrackClipsCommand struct {
+	Type         string    `json:"type"`
+	Track        string    `json:"track"`
+	Clips        []EdlClip `json:"clips"`
+	OverrideLock *bool     `json:"overrideLock,omitempty"`
+}
+type EdlSetTransitionOutCommand struct {
+	Type         string           `json:"type"`
+	ClipId       string           `json:"clipId"`
+	Transition   EdlTransitionOut `json:"transition"`
+	OverrideLock *bool            `json:"overrideLock,omitempty"`
 }
 type Edl struct {
 	SchemaVersion string        `json:"schemaVersion"`

@@ -68,7 +68,11 @@ export function validateEdl(input: unknown): Edl {
           c.box.y + c.box.h > edl.project.resolution.height)
       )
         issues.push(`box range: ${c.id}`);
-      if (c.timelineDuration !== c.sourceDuration)
+      const expectedTimeline = Math.max(
+        1,
+        Math.round((c.sourceDuration / TICKS_PER_MS) / c.speed) * TICKS_PER_MS,
+      );
+      if (Math.abs(c.timelineDuration - expectedTimeline) > TICKS_PER_MS)
         issues.push(`speed mapping: ${c.id}`);
       if (
         !safeSum(c.sourceStart, c.sourceDuration) ||
@@ -86,6 +90,8 @@ export function validateEdl(input: unknown): Edl {
         issues.push(`missing audio binding: ${c.id}`);
       if (c.transitionIn && c.transitionIn.durationTicks > c.timelineDuration)
         issues.push(`transition range: ${c.id}`);
+      if (c.transitionOut && c.transitionOut.durationTicks > c.timelineDuration)
+        issues.push(`transition out range: ${c.id}`);
       if (
         (c.audioFadeInTicks ?? 0) + (c.audioFadeOutTicks ?? 0) >
         c.timelineDuration

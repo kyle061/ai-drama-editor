@@ -41,7 +41,7 @@ func layerVisual(p Project, at, length float64, w, h int64, still bool) ([]strin
 		if a.Kind == "image" {
 			args = append(args, "-loop", "1")
 		} else {
-			args = append(args, "-ss", f((c.SourceInMS+local)/1000))
+			args = append(args, "-ss", f((c.SourceInMS+local*c.SpeedValue())/1000))
 		}
 		args = append(args, "-t", f(length/1000), "-i", a.Path)
 		x, y, bw, bh := 0., 0., float64(cw), float64(ch)
@@ -53,13 +53,26 @@ func layerVisual(p Project, at, length float64, w, h int64, still bool) ([]strin
 		sw := max(int64(2), int64(math.Round(bw*float64(w)/float64(cw)/2))*2)
 		sh := max(int64(2), int64(math.Round(bh*float64(h)/float64(ch)/2))*2)
 		filter := fmt.Sprintf("[%d:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d:(iw-ow)*%s:(ih-oh)*%s,setsar=1,format=rgba,setpts=PTS-STARTPTS", i+1, sw, sh, sw, sh, f(c.CropX), f(c.CropY))
+		if c.SpeedValue() != 1 {
+			filter += ",setpts=PTS/" + f(c.SpeedValue())
+		}
+		if effect := videoFilter(c); effect != "" {
+			filter += "," + effect
+		}
 		if c.TransitionIn != nil {
 			if still {
 				gain := min(1., local/c.TransitionIn.DurationMS)
 				filter += fmt.Sprintf(",colorchannelmixer=aa=%s", f(gain))
 			} else {
-				filter += fmt.Sprintf("+%s/TB,fade=t=in:d=%s:alpha=1,setpts=PTS-STARTPTS", f(local/1000), f(c.TransitionIn.DurationMS/1000))
+				color := "black"
+				if c.TransitionIn.Type == "flash" {
+					color = "white"
+				}
+				filter += fmt.Sprintf("+%s/TB,fade=t=in:color=%s:d=%s:alpha=1,setpts=PTS-STARTPTS", f(local/1000), color, f(c.TransitionIn.DurationMS/1000))
 			}
+		}
+		if c.TransitionOut != nil && !still {
+			filter += fmt.Sprintf(",fade=t=out:st=%s:d=%s", f((c.Duration()-c.TransitionOut.DurationMS)/1000), f(c.TransitionOut.DurationMS/1000))
 		}
 		filter += fmt.Sprintf("[layer%d]", i)
 		filters = append(filters, filter, fmt.Sprintf("[%s][layer%d]overlay=x=%s:y=%s:shortest=0:eof_action=pass:repeatlast=0[base%d]", label, i, f(x*float64(w)/float64(cw)), f(y*float64(h)/float64(ch)), i+1))

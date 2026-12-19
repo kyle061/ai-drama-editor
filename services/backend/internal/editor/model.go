@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -39,6 +40,12 @@ type Transition struct {
 	Type       string  `json:"type"`
 	DurationMS float64 `json:"durationMs"`
 }
+type ClipFilter struct {
+	Preset     string   `json:"preset"`
+	Brightness *float64 `json:"brightness,omitempty"`
+	Contrast   *float64 `json:"contrast,omitempty"`
+	Saturation *float64 `json:"saturation,omitempty"`
+}
 type VideoBox struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
@@ -56,12 +63,15 @@ type Clip struct {
 	TimelineInMS         float64     `json:"timelineInMs"`
 	SourceInMS           float64     `json:"sourceInMs"`
 	SourceOutMS          float64     `json:"sourceOutMs"`
+	Speed                float64     `json:"speed,omitempty"`
 	Locked               bool        `json:"locked"`
 	MustKeep             bool        `json:"mustKeep"`
 	Volume               float64     `json:"volume"`
 	AudioFadeInMS        float64     `json:"audioFadeInMs,omitempty"`
 	AudioFadeOutMS       float64     `json:"audioFadeOutMs,omitempty"`
 	TransitionIn         *Transition `json:"transitionIn,omitempty"`
+	TransitionOut        *Transition `json:"transitionOut,omitempty"`
+	Filter               *ClipFilter `json:"filter,omitempty"`
 	CropX                float64     `json:"cropX"`
 	CropY                float64     `json:"cropY"`
 	ShotID               string      `json:"shotId,omitempty"`
@@ -69,7 +79,19 @@ type Clip struct {
 	ImportedAudioAssetID string      `json:"importedAudioAssetId,omitempty"`
 }
 
-func (c Clip) Duration() float64 { return c.SourceOutMS - c.SourceInMS }
+func (c Clip) SpeedValue() float64 {
+	if c.Speed > 0 && !math.IsNaN(c.Speed) && !math.IsInf(c.Speed, 0) {
+		return c.Speed
+	}
+	return 1
+}
+func (c Clip) Duration() float64 {
+	raw := math.Max(0, c.SourceOutMS-c.SourceInMS)
+	if c.SpeedValue() == 1 {
+		return raw
+	}
+	return math.Max(1, math.Round(raw/c.SpeedValue()))
+}
 
 func (c Clip) layer() int {
 	if c.Track == "audio" {
