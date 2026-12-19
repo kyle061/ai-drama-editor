@@ -42,6 +42,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { api } from "../ui/api";
+import "./motionFetch";
 import { SFX_LIBRARY, sfxSource } from "../shared/sfxLibrary";
 import { WorkbenchRecording } from "./panels/WorkbenchRecording";
 import { useMotionDucking, useMotionPreviewAudio } from "./useMotionPreviewAudio";
@@ -152,7 +153,7 @@ import {
   MediaLibraryPanel,
   MEDIA_LIBRARY_DRAG,
   tryUploadToDisk,
-  fileToBase64,
+  uploadMotionFile,
   workspaceMediaAsset,
   type BatchImportError,
   type WorkspaceMediaAsset,
@@ -1737,7 +1738,7 @@ export function MotionStudio() {
         if (file) {
           if (file.size > 48 * 1024 * 1024) throw new Error("浏览器可直接处理 48 MB 内的视频，大文件请在桌面应用中选择。");
           setAiFeedback("正在保存素材副本…");
-          imported = await post("upload-media", { name: file.name, dataBase64: await fileToBase64(file) });
+          imported = await uploadMotionFile(file);
         } else {
           const picked = await desktop!.openMediaFile();
           if (picked.canceled || !picked.filePath) return;

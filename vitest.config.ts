@@ -6,5 +6,6 @@ export default defineConfig({
     testTimeout: 60000,
     hookTimeout: 60000,
     include: ["tests/**/*.test.ts"],
+    maxWorkers: process.env.CI ? 2 : undefined,
   },
 });
