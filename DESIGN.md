@@ -12,4 +12,4 @@ AI Auto Studio 是面向视频创作者的桌面剪辑工作台。真实素材�
 
 视觉取自 [Awesome DESIGN.md 的 Apple 设计分析](https://github.com/VoltAgent/awesome-design-md/blob/main/design-md/apple/DESIGN.md)，工具和键盘交互参考 [Apple 的 macOS 设计指南](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos/)。
 
-网页版首页和 `/?legacy=1` 打开此剪辑台。`/?motion=1` 打开 ClipForge AI 导演及其工程。两套界面各自读取原有工程。Electron 启动与离屏渲染继续打开 ClipForge。
+网页版首页和 `/?legacy=1` 打开主剪辑工作台。`/?motion=1`、`/?render=1` 或 `/?headless=1` 显式打开 ClipForge AI 导演及其工程。`/admin` 保持后台页面。Electron 启动打开主剪辑工作台，离屏渲染窗口显式使用 `?render=1`。

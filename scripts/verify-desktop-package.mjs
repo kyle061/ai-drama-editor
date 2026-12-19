@@ -40,6 +40,7 @@ import { verifyProjectPackage } from "./verify-project-package.mjs";
 import { verifyMotionAssistantPackage } from "./verify-motion-assistant-package.mjs";
 import { verifyRetakeReviewPackage } from "./verify-retake-review-package.mjs";
 import { verifyPauseReviewPackage } from "./verify-pause-review-package.mjs";
+import { evaluateInstalledWorkbench, navigateInstalledWorkbench } from "./installed-workbench.mjs";
 
 const executable = path.resolve(process.argv[2] || "");
 assert(process.argv[2], "Pass the installed application executable");
@@ -276,6 +277,16 @@ try {
   assert(coverFrames.frames.length > 0 && coverFrames.frames.every(({ atSec, jpeg }) =>
     atSec > 0 && atSec < 2.5 && Buffer.from(jpeg, "base64").readUInt16BE(0) === 0xffd8));
   assert.equal((await motion("timeline")).tag, coverTimeline.tag);
+  await evaluateInstalledWorkbench({ base, log }, async () => {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const app = document.querySelector(".app.studio-workspace[data-page]");
+      if (app && !app.classList.contains("motion-studio-app")) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  }).then((loaded) => assert(loaded, "Default Electron window did not load the primary App workbench"));
+  await navigateInstalledWorkbench({ base, log }, `${base}/?motion=1&home=1`);
   const projectHomeFixture = await verifyProjectHomePackage({ base, log }, {
     sourceProjectId: activeProjectId, sourceTag: coverTimeline.tag,
     sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
@@ -545,6 +556,7 @@ try {
   await stopApplication();
   launch("application-restart.log");
   ({ base, token } = await discoverApplication());
+  await navigateInstalledWorkbench({ base, log }, `${base}/?motion=1&home=1`);
   result.crossProjectExportFixture = await resumeCrossProjectExportPackage({
     base, log, ffprobe: ffprobe.path, previous: exportsBeforeRestart,
   });
