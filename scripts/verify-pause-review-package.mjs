@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export async function seedPauseReviewFixture({ base, directory, ffmpeg }) {
+export async function seedPauseReviewFixture({ base, directory, ffmpeg, token }) {
   const source = path.join(directory, "pause-review.mp4");
   execFileSync(ffmpeg, [
     "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=royalblue:s=640x360:r=24:d=7",
@@ -12,13 +12,28 @@ export async function seedPauseReviewFixture({ base, directory, ffmpeg }) {
     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", source,
   ]);
   const read = async (route) => {
-    const response = await fetch(base + "/__motion/" + route);
+    const response = await fetch(base + "/__motion/" + route, {
+      headers: { Authorization: "Bearer " + token },
+    });
     assert(response.ok, route);
     return response.json();
   };
   const post = async (route, body, headers = {}) => {
+    if (route === "upload-media" && body?.dataBase64) {
+      const response = await fetch(base + "/__motion/upload-media", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/octet-stream",
+          "X-Motion-File-Name": encodeURIComponent(String(body.name || "upload.bin")),
+        },
+        body: Buffer.from(String(body.dataBase64), "base64"),
+      });
+      const data = await response.json();
+      return { status: response.status, ...data };
+    }
     const response = await fetch(base + "/__motion/" + route, {
-      method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
     });
     const data = await response.json();
     return { status: response.status, ...data };

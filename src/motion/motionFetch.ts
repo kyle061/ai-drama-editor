@@ -5,7 +5,7 @@ async function ensureMotionSession() {
   if (motionToken) return;
   if (!sessionRequest) {
     sessionRequest = (async () => {
-      const response = await window.fetch("/api/session", {
+      const response = await nativeFetch("/api/session", {
         headers: { "X-Jingxu-Client": "desktop-v1" },
         credentials: "include",
       });
@@ -29,8 +29,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (!pathname.startsWith("/__motion/")) return nativeFetch(input, init);
   await ensureMotionSession();
   const headers = new Headers(input instanceof Request ? input.headers : undefined);
-  for (const [key, value] of Object.entries(init?.headers || {})) headers.set(key, String(value));
+  if (init?.headers) {
+    new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+  }
   headers.set("Authorization", "Bearer " + motionToken);
-  return nativeFetch(input, { ...init, headers, credentials: "include" });
+  const response = await nativeFetch(input, { ...init, headers, credentials: "include" });
+  if (response.status === 401) motionToken = "";
+  return response;
 };
 

@@ -90,7 +90,7 @@ describe("motion route authentication and streaming upload", () => {
         "Content-Type": "application/octet-stream",
         "X-Motion-File-Name": "stream.wav",
       },
-      body: wavFixture(),
+      body: wavFixture(130),
     });
     expect(upload.status).toBe(200);
     const result = await upload.json();
@@ -100,6 +100,18 @@ describe("motion route authentication and streaming upload", () => {
       headers: { Cookie: "jingxu=" + token },
     });
     expect(media.status).toBe(200);
+
+    const chineseUpload = await fetch(service.url + "/__motion/upload-media", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/octet-stream",
+        "X-Motion-File-Name": encodeURIComponent("测试音频.wav"),
+      },
+      body: wavFixture(140),
+    });
+    expect(chineseUpload.status).toBe(200);
+    expect((await chineseUpload.json()).asset?.name).toBe("测试音频.wav");
   });
 });
 

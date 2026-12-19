@@ -2097,6 +2097,13 @@ export class MotionWorkspaceService {
     if (!lstat || (kind === "file" ? !lstat.isFile() : !lstat.isDirectory()) || lstat.isSymbolicLink()) {
       throw new AppError("forbidden", "不允许访问该本地路径");
     }
+    const real = await fsp.realpath(abs).catch(() => "");
+    const comparableReal = process.platform === "darwin" && real.startsWith("/private/")
+      ? real.slice("/private".length)
+      : real;
+    if (!comparableReal || comparableReal !== abs) {
+      throw new AppError("forbidden", "不允许访问该本地路径");
+    }
     return { raw, abs };
   }
 
@@ -4086,7 +4093,7 @@ export class MotionWorkspaceService {
       const { abs } = await this.assertLocalMediaPath(filePath, "file");
       const ext = path.extname(abs).toLowerCase();
       if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-        throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+        throw new AppError("forbidden", `不支持的媒体文件格式: ${ext || "未知"}`);
       }
       const stat = await fsp.stat(abs);
       if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
@@ -4665,7 +4672,9 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/upload-media" && req.method === "POST") {
-      const name = String(req.headers["x-motion-file-name"] || url.searchParams.get("name") || "upload.bin");
+      const rawName = String(req.headers["x-motion-file-name"] || url.searchParams.get("name") || "upload.bin");
+      let name = rawName;
+      try { name = decodeURIComponent(rawName); } catch { /* preserve the raw filename */ }
       json(await this.uploadMediaStream(req, name));
       return true;
     }

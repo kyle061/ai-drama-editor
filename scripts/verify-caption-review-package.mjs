@@ -82,6 +82,21 @@ async function verifyCaptionTools() {
 
 async function reviewCaptionFixture() {
   const post = async (route, body) => {
+    if (route === "upload-media" && body?.dataBase64) {
+      const encoded = atob(String(body.dataBase64));
+      const bytes = Uint8Array.from(encoded, (char) => char.charCodeAt(0));
+      const response = await fetch("/__motion/upload-media", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Motion-File-Name": encodeURIComponent(String(body.name || "upload.bin")),
+        },
+        body: bytes,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || route + " failed");
+      return data;
+    }
     const response = await fetch("/__motion/" + route, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });

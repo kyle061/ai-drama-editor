@@ -5,7 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyExportDeliveryPackage({ base, log, directory, ffmpeg, ffprobe }, target) {
+export async function verifyExportDeliveryPackage({ base, log, directory, ffmpeg, ffprobe, token }, target) {
   const context = { base, log };
   const packageResult = await evaluateInstalledWorkbench(context, async ({ timelineTag }) => {
     const until = async (check, reason) => {
@@ -154,7 +154,9 @@ export async function verifyExportDeliveryPackage({ base, log, directory, ffmpeg
   const canceled = await renderGif(path.join(exportFolder, "已取消.gif"), true);
   assert(canceled.canceled, JSON.stringify(canceled));
   assert.deepEqual((await fs.readdir(exportFolder)).sort(), ["项目回看 (2).gif", "项目回看.gif"].sort());
-  const saved = await (await fetch(base + "/__motion/timeline", { cache: "no-store" })).json();
+  const saved = await (await fetch(base + "/__motion/timeline", {
+    cache: "no-store", headers: { Authorization: "Bearer " + token },
+  })).json();
   assert.equal(saved.tag, target.timelineTag);
   return { ...packageResult, gifDecoded: true, concurrentFilePreserved: true, stagingCleaned: true };
 }

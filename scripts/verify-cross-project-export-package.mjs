@@ -5,11 +5,28 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyCrossProjectExportPackage({ base, log, source, ffprobe }) {
+export async function verifyCrossProjectExportPackage({ base, log, source, ffprobe, token }) {
   const motion = async (route, body, headers = {}) => {
+    if (route === "upload-media" && body?.dataBase64) {
+      const response = await fetch(base + "/__motion/upload-media", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/octet-stream",
+          "X-Motion-File-Name": encodeURIComponent(String(body.name || "upload.bin")),
+        },
+        body: Buffer.from(String(body.dataBase64), "base64"),
+      });
+      const data = await response.json();
+      assert(response.ok, data.error || route);
+      return data;
+    }
     const response = await fetch(base + "/__motion/" + route, {
       method: body === undefined ? "GET" : "POST",
-      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+      headers: {
+        Authorization: "Bearer " + token,
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await response.json();

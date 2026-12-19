@@ -90,7 +90,7 @@ export async function uploadMotionFile(file: File) {
     method: "POST",
     headers: {
       "Content-Type": "application/octet-stream",
-      "X-Motion-File-Name": file.name,
+      "X-Motion-File-Name": encodeURIComponent(file.name),
     },
     body: file,
   });

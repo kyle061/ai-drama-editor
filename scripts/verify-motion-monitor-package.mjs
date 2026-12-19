@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
 export async function verifyMotionMonitorPackage(context) {
-  const before = await fetch(context.base + "/__motion/timeline", { cache: "no-store" });
+  const before = await fetch(context.base + "/__motion/timeline", {
+    cache: "no-store", headers: { Authorization: "Bearer " + context.token },
+  });
   assert(before.ok);
   const { tag, timeline } = await before.json();
   const firstClip = timeline.mediaTrack.find(({ type, start }) => type === "video" && start === 0);

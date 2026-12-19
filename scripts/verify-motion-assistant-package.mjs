@@ -125,7 +125,10 @@ export async function verifyMotionAssistantPackage({ base, token }) {
     assert.equal(stored.timeline.motionTrack[0].props.title, "已保存的片头");
     assert.equal(stored.timeline.subtitleTrack[0].text, "剪辑协作者已改字幕");
     assert.equal((await fetch(base + "/__motion/timeline", {
-      method: "POST", headers: { "Content-Type": "application/json", "If-Match": current.timelineTag },
+      method: "POST", headers: {
+        Authorization: "Bearer " + token,
+        "Content-Type": "application/json", "If-Match": current.timelineTag,
+      },
       body: JSON.stringify({ timeline: original.timeline }),
     })).status, 409);
     assert.match((await client.call("apply_edits", edit)).error, /变化/);
