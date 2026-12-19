@@ -279,9 +279,29 @@ func renderPhotoTimeline(ctx context.Context, p Project, doc edl.Edl, assets map
 			assClock = fmt.Sprintf("setpts=PTS+%d", shot.first)
 		}
 		photo := photos[shot.clip.AssetId]
+		effectClip := Clip{SourceOutMS: millis(shot.clip.TimelineDuration)}
+		if shot.clip.Filter != nil {
+			effectClip.Filter = &ClipFilter{Preset: shot.clip.Filter.Preset, Brightness: shot.clip.Filter.Brightness, Contrast: shot.clip.Filter.Contrast, Saturation: shot.clip.Filter.Saturation}
+		}
+		if shot.clip.TransitionIn != nil {
+			effectClip.TransitionIn = &Transition{Type: shot.clip.TransitionIn.Type, DurationMS: millis(shot.clip.TransitionIn.DurationTicks)}
+		}
+		if shot.clip.TransitionOut != nil {
+			effectClip.TransitionOut = &Transition{Type: "fade", DurationMS: millis(shot.clip.TransitionOut.DurationTicks)}
+		}
 		filter := coverVideoFilter(w, h, shot.clip.CropX, shot.clip.CropY) + ",format=yuv420p"
+		if effect := videoFilter(effectClip); effect != "" {
+			filter += "," + effect
+		}
 		if fade := shot.clip.TransitionIn; fade != nil {
-			filter += ",fade=t=in:d=" + f(millis(fade.DurationTicks)/1000)
+			color := "black"
+			if fade.Type == "flash" {
+				color = "white"
+			}
+			filter += ",fade=t=in:color=" + color + ":d=" + f(millis(fade.DurationTicks)/1000)
+		}
+		if fade := effectClip.TransitionOut; fade != nil {
+			filter += ",fade=t=out:st=" + f((effectClip.Duration()-fade.DurationMS)/1000) + ":d=" + f(fade.DurationMS/1000)
 		}
 		key := sha256.Sum256([]byte(fmt.Sprintf("%s\n%x\n%s\n%d\n%s\n%s\n%s", p.ID, photo.digest, fps, shot.frames, filter, assClock, ass)))
 		part := filepath.Join(temp, fmt.Sprintf("photo-part-%d.mp4", i))

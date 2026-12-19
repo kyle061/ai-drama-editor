@@ -69,7 +69,8 @@ func protocol(p Project) (edl.Edl, error) {
 			if c.Track != kind || c.layer() != layer {
 				continue
 			}
-			clip := edl.EdlClip{Id: c.ID, AssetId: c.AssetID, TimelineStart: ticks(c.TimelineInMS), TimelineDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), SourceStart: ticks(c.SourceInMS), SourceDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), Speed: 1, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, Locked: c.Locked, MustKeep: c.MustKeep, AudioStatus: c.AudioStatus}
+			speed := c.SpeedValue()
+			clip := edl.EdlClip{Id: c.ID, AssetId: c.AssetID, TimelineStart: ticks(c.TimelineInMS), TimelineDuration: ticks(c.Duration()), SourceStart: ticks(c.SourceInMS), SourceDuration: ticks(c.SourceOutMS) - ticks(c.SourceInMS), Speed: speed, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, Locked: c.Locked, MustKeep: c.MustKeep, AudioStatus: c.AudioStatus}
 			if c.Box != nil {
 				clip.Box = &edl.EdlBox{X: c.Box.X, Y: c.Box.Y, W: c.Box.W, H: c.Box.H}
 			}
@@ -90,7 +91,13 @@ func protocol(p Project) (edl.Edl, error) {
 				clip.ShotId = &v
 			}
 			if c.TransitionIn != nil {
-				clip.TransitionIn = &edl.EdlTransition{Type: "fade", DurationTicks: ticks(c.TransitionIn.DurationMS)}
+				clip.TransitionIn = &edl.EdlTransition{Type: c.TransitionIn.Type, DurationTicks: ticks(c.TransitionIn.DurationMS)}
+			}
+			if c.TransitionOut != nil {
+				clip.TransitionOut = &edl.EdlTransitionOut{Type: "fade", DurationTicks: ticks(c.TransitionOut.DurationMS)}
+			}
+			if c.Filter != nil {
+				clip.Filter = &edl.EdlClipFilter{Preset: c.Filter.Preset, Brightness: c.Filter.Brightness, Contrast: c.Filter.Contrast, Saturation: c.Filter.Saturation}
 			}
 			track.Clips = append(track.Clips, clip)
 		}
@@ -295,10 +302,14 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 		}
 		seen[key] = true
 		for _, c := range track.Clips {
-			if c.Speed != 1 {
-				return Project{}, errors.New("暂不支持速度映射")
+			if c.Speed < 0.25 || c.Speed > 4 || math.IsNaN(c.Speed) || math.IsInf(c.Speed, 0) {
+				return Project{}, errors.New("速度需在 0.25x 到 4x 之间")
 			}
-			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
+			speed := c.Speed
+			if speed == 1 && oldClips[c.Id].Speed == 0 {
+				speed = 0
+			}
+			clip := Clip{ID: c.Id, AssetID: c.AssetId, Track: track.Type, TimelineInMS: millis(c.TimelineStart), SourceInMS: millis(c.SourceStart), SourceOutMS: millis(c.SourceStart + c.SourceDuration), Speed: speed, Locked: c.Locked, MustKeep: c.MustKeep, Volume: c.Volume, CropX: c.CropX, CropY: c.CropY, AudioStatus: c.AudioStatus}
 			if track.Type == "audio" {
 				clip.AudioLayer = layer
 			} else {
@@ -322,7 +333,16 @@ func projectFromEDL(p Project, doc edl.Edl) (Project, error) {
 				clip.ShotID = oldClips[c.Id].ShotID
 			}
 			if c.TransitionIn != nil {
-				clip.TransitionIn = &Transition{Type: "fade", DurationMS: millis(c.TransitionIn.DurationTicks)}
+				clip.TransitionIn = &Transition{Type: c.TransitionIn.Type, DurationMS: millis(c.TransitionIn.DurationTicks)}
+			}
+			if c.TransitionOut != nil {
+				clip.TransitionOut = &Transition{Type: "fade", DurationMS: millis(c.TransitionOut.DurationTicks)}
+			}
+			if c.Filter != nil {
+				if err := validateFilter(ClipFilter{Preset: c.Filter.Preset, Brightness: c.Filter.Brightness, Contrast: c.Filter.Contrast, Saturation: c.Filter.Saturation}); err != nil {
+					return Project{}, err
+				}
+				clip.Filter = &ClipFilter{Preset: c.Filter.Preset, Brightness: c.Filter.Brightness, Contrast: c.Filter.Contrast, Saturation: c.Filter.Saturation}
 			}
 			next.Clips = append(next.Clips, clip)
 		}

@@ -34,8 +34,18 @@ export interface EdlAsset {
   status: "ready" | "missing" | "unsupported" | "damaged";
 }
 export interface EdlTransition {
+  type: "fade" | "flash";
+  durationTicks: number;
+}
+export interface EdlTransitionOut {
   type: "fade";
   durationTicks: number;
+}
+export interface EdlClipFilter {
+  preset: "none" | "cinema" | "suspense" | "warm" | "cool" | "bw";
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
 }
 export interface EdlClip {
   id: string;
@@ -44,7 +54,7 @@ export interface EdlClip {
   timelineDuration: number;
   sourceStart: number;
   sourceDuration: number;
-  speed: 1;
+  speed: number;
   volume: number;
   audioFadeInTicks?: number;
   audioFadeOutTicks?: number;
@@ -55,6 +65,8 @@ export interface EdlClip {
   audioStatus: "native" | "imported" | "none";
   importedAudioAssetId?: string;
   transitionIn?: EdlTransition;
+  transitionOut?: EdlTransitionOut;
+  filter?: EdlClipFilter;
   shotId?: string;
   box?: EdlBox;
 }
@@ -106,6 +118,35 @@ export interface EdlRender {
   format: "mp4";
   videoCodec: "h264";
   audioCodec: "aac";
+}
+export interface EdlSetSpeedCommand {
+  type: "setSpeed";
+  clipId: string;
+  speed: number;
+  overrideLock?: boolean;
+}
+export interface EdlSetFilterCommand {
+  type: "setFilter";
+  clipId: string;
+  filter: EdlClipFilter;
+  overrideLock?: boolean;
+}
+export interface EdlCloseGapsCommand {
+  type: "closeGaps";
+  track: "video" | "audio";
+  overrideLock?: boolean;
+}
+export interface EdlReplaceTrackClipsCommand {
+  type: "replaceTrackClips";
+  track: "video" | "audio";
+  clips: Array<EdlClip>;
+  overrideLock?: boolean;
+}
+export interface EdlSetTransitionOutCommand {
+  type: "setTransitionOut";
+  clipId: string;
+  transition: EdlTransitionOut;
+  overrideLock?: boolean;
 }
 export interface Edl {
   schemaVersion: "2.0.0";

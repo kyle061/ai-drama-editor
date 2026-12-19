@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import sys
 from pathlib import Path
 from typing import cast
@@ -9,6 +10,7 @@ SCHEMA_PATH = (Path(sys._MEIPASS) / 'schema/edl.schema.json') if getattr(sys, 'f
 SCHEMA = json.loads(SCHEMA_PATH.read_text())
 VALIDATOR = Draft7Validator(SCHEMA)
 MAX_TIME = 9007199254740991
+TICKS_PER_MS = 35280
 
 def validate_edl(value: object) -> Edl:
     VALIDATOR.validate(value)
@@ -42,7 +44,15 @@ def validate_edl(value: object) -> Edl:
             box = clip.get('box')
             if box and (track['type'] != 'video' or box['x'] + box['w'] > doc['project']['resolution']['width'] or box['y'] + box['h'] > doc['project']['resolution']['height']):
                 raise ValueError('box range')
-            if clip['sourceDuration'] != clip['timelineDuration']:
+            speed = clip['speed']
+            if speed < 0.25 or speed > 4.0:
+                raise ValueError('speed range')
+            expected_timeline = max(
+                1,
+                math.floor((clip['sourceDuration'] / TICKS_PER_MS) / speed + 0.5)
+                * TICKS_PER_MS,
+            )
+            if abs(clip['timelineDuration'] - expected_timeline) > TICKS_PER_MS:
                 raise ValueError('speed mapping')
             if clip['timelineStart'] < end:
                 raise ValueError('overlap')

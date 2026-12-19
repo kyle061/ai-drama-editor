@@ -8,7 +8,7 @@ import {
   type EdlFrameRate,
 } from "@auto-studio/edl";
 import type { Project, Clip, Cue, Aspect } from "./types.js";
-import { frameSize } from "./time.js";
+import { clipDurationMs, clipSpeed, frameSize } from "./time.js";
 import { AppError } from "./errors.js";
 export const cueStyleInput = z.object({
   fontFamily: z.string(),
@@ -114,10 +114,10 @@ export function toProtocolEdl(
           id: c.id,
           assetId: c.assetId,
           timelineStart: msToTicks(c.timelineInMs),
-          timelineDuration: msToTicks(c.sourceOutMs) - msToTicks(c.sourceInMs),
+          timelineDuration: msToTicks(clipDurationMs(c)),
           sourceStart: msToTicks(c.sourceInMs),
           sourceDuration: msToTicks(c.sourceOutMs) - msToTicks(c.sourceInMs),
-          speed: 1,
+          speed: clipSpeed(c),
           volume: c.volume,
           ...(c.box ? { box: c.box } : {}),
           ...(c.audioFadeInMs !== undefined && c.audioFadeInMs !== 0
@@ -138,11 +138,20 @@ export function toProtocolEdl(
           ...(c.transitionIn
             ? {
                 transitionIn: {
-                  type: "fade",
+                  type: c.transitionIn.type,
                   durationTicks: msToTicks(c.transitionIn.durationMs),
                 },
               }
             : {}),
+          ...(c.transitionOut
+            ? {
+                transitionOut: {
+                  type: "fade" as const,
+                  durationTicks: msToTicks(c.transitionOut.durationMs),
+                },
+              }
+            : {}),
+          ...(c.filter ? { filter: c.filter } : {}),
         })),
     })),
     subtitles: p.cues.map((c) => ({
@@ -209,7 +218,21 @@ export function migrateEdl(input: unknown): Edl {
           importedAudioAssetId: z.string().optional(),
           shotId: z.string().optional(),
           transitionIn: z
+            .object({ type: z.enum(["fade", "flash"]), durationMs: n.positive() })
+            .nullable()
+            .optional(),
+          transitionOut: z
             .object({ type: z.literal("fade"), durationMs: n.positive() })
+            .nullable()
+            .optional(),
+          speed: z.number().min(0.25).max(4).optional(),
+          filter: z
+            .object({
+              preset: z.enum(["none", "cinema", "suspense", "warm", "cool", "bw"]),
+              brightness: z.number().min(-1).max(1).optional(),
+              contrast: z.number().min(0).max(3).optional(),
+              saturation: z.number().min(0).max(3).optional(),
+            })
             .nullable()
             .optional(),
         }),
@@ -323,9 +346,14 @@ export function restoreEdlContent(p: Project, input: unknown): void {
       mustKeep: c.mustKeep,
       audioStatus: c.audioStatus,
       importedAudioAssetId: c.importedAudioAssetId,
+      speed: c.speed,
       transitionIn: c.transitionIn
-        ? { type: "fade", durationMs: ticksToMs(c.transitionIn.durationTicks) }
+        ? { type: c.transitionIn.type, durationMs: ticksToMs(c.transitionIn.durationTicks) }
         : undefined,
+      transitionOut: c.transitionOut
+        ? { type: "fade", durationMs: ticksToMs(c.transitionOut.durationTicks) }
+        : undefined,
+      filter: c.filter,
       shotId: c.shotId ?? oldClips.get(c.id)?.shotId,
     })),
   );

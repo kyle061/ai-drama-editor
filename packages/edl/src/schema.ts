@@ -232,6 +232,28 @@ export const schema = {
       "properties": {
         "type": {
           "type": "string",
+          "enum": [
+            "fade",
+            "flash"
+          ]
+        },
+        "durationTicks": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "type",
+        "durationTicks"
+      ]
+    },
+    "TransitionOut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
           "const": "fade"
         },
         "durationTicks": {
@@ -243,6 +265,41 @@ export const schema = {
       "required": [
         "type",
         "durationTicks"
+      ]
+    },
+    "ClipFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": [
+            "none",
+            "cinema",
+            "suspense",
+            "warm",
+            "cool",
+            "bw"
+          ]
+        },
+        "brightness": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "contrast": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "saturation": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "preset"
       ]
     },
     "Clip": {
@@ -281,7 +338,8 @@ export const schema = {
         },
         "speed": {
           "type": "number",
-          "const": 1
+          "minimum": 0.25,
+          "maximum": 4
         },
         "volume": {
           "type": "number",
@@ -329,6 +387,12 @@ export const schema = {
         },
         "transitionIn": {
           "$ref": "#/$defs/Transition"
+        },
+        "transitionOut": {
+          "$ref": "#/$defs/TransitionOut"
+        },
+        "filter": {
+          "$ref": "#/$defs/ClipFilter"
         },
         "shotId": {
           "type": "string",
@@ -651,6 +715,139 @@ export const schema = {
         "format",
         "videoCodec",
         "audioCodec"
+      ]
+    },
+    "SetSpeedCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "setSpeed"
+        },
+        "clipId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "overrideLock": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "clipId",
+        "speed"
+      ]
+    },
+    "SetFilterCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "setFilter"
+        },
+        "clipId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "filter": {
+          "$ref": "#/$defs/ClipFilter"
+        },
+        "overrideLock": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "clipId",
+        "filter"
+      ]
+    },
+    "CloseGapsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "closeGaps"
+        },
+        "track": {
+          "type": "string",
+          "enum": [
+            "video",
+            "audio"
+          ]
+        },
+        "overrideLock": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "track"
+      ]
+    },
+    "ReplaceTrackClipsCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "replaceTrackClips"
+        },
+        "track": {
+          "type": "string",
+          "enum": [
+            "video",
+            "audio"
+          ]
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Clip"
+          },
+          "maxItems": 10000
+        },
+        "overrideLock": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "track",
+        "clips"
+      ]
+    },
+    "SetTransitionOutCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "setTransitionOut"
+        },
+        "clipId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transition": {
+          "$ref": "#/$defs/TransitionOut"
+        },
+        "overrideLock": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "clipId",
+        "transition"
       ]
     }
   }

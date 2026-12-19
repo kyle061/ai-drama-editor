@@ -30,8 +30,16 @@ class EdlAsset(TypedDict):
     hasAudio: bool
     status: Literal["ready", "missing", "unsupported", "damaged"]
 class EdlTransition(TypedDict):
+    type: Literal["fade", "flash"]
+    durationTicks: int
+class EdlTransitionOut(TypedDict):
     type: Literal["fade"]
     durationTicks: int
+class EdlClipFilter(TypedDict):
+    preset: Literal["none", "cinema", "suspense", "warm", "cool", "bw"]
+    brightness: NotRequired[float]
+    contrast: NotRequired[float]
+    saturation: NotRequired[float]
 class EdlClip(TypedDict):
     id: str
     assetId: str
@@ -39,7 +47,7 @@ class EdlClip(TypedDict):
     timelineDuration: int
     sourceStart: int
     sourceDuration: int
-    speed: Literal[1]
+    speed: float
     volume: float
     audioFadeInTicks: NotRequired[int]
     audioFadeOutTicks: NotRequired[int]
@@ -50,6 +58,8 @@ class EdlClip(TypedDict):
     audioStatus: Literal["native", "imported", "none"]
     importedAudioAssetId: NotRequired[str]
     transitionIn: NotRequired[EdlTransition]
+    transitionOut: NotRequired[EdlTransitionOut]
+    filter: NotRequired[EdlClipFilter]
     shotId: NotRequired[str]
     box: NotRequired[EdlBox]
 class EdlTrack(TypedDict):
@@ -96,6 +106,30 @@ class EdlRender(TypedDict):
     format: Literal["mp4"]
     videoCodec: Literal["h264"]
     audioCodec: Literal["aac"]
+class EdlSetSpeedCommand(TypedDict):
+    type: Literal["setSpeed"]
+    clipId: str
+    speed: float
+    overrideLock: NotRequired[bool]
+class EdlSetFilterCommand(TypedDict):
+    type: Literal["setFilter"]
+    clipId: str
+    filter: EdlClipFilter
+    overrideLock: NotRequired[bool]
+class EdlCloseGapsCommand(TypedDict):
+    type: Literal["closeGaps"]
+    track: Literal["video", "audio"]
+    overrideLock: NotRequired[bool]
+class EdlReplaceTrackClipsCommand(TypedDict):
+    type: Literal["replaceTrackClips"]
+    track: Literal["video", "audio"]
+    clips: List[EdlClip]
+    overrideLock: NotRequired[bool]
+class EdlSetTransitionOutCommand(TypedDict):
+    type: Literal["setTransitionOut"]
+    clipId: str
+    transition: EdlTransitionOut
+    overrideLock: NotRequired[bool]
 class Edl(TypedDict):
     schemaVersion: Literal["2.0.0"]
     project: EdlProject

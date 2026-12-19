@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,110 @@ func TestEnhancedVolumeIsMeasuredInDecodedOutput(t *testing.T) {
 	}
 	if ratio := levels[1] / levels[0]; ratio < 1.9 || ratio > 2.1 {
 		t.Fatal("200% gain not present in decoded audio", levels, ratio)
+	}
+}
+
+func TestSpeedFilterAndFlashTransitionExport(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	doc, err := edl.Validate(request.EDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	video := doc.Tracks[0].Clips[0]
+	video.TimelineStart = 0
+	video.SourceStart = 0
+	video.SourceDuration = ticks(1000)
+	video.TimelineDuration = ticks(667)
+	video.Speed = 1.5
+	video.TransitionIn = &edl.EdlTransition{Type: "flash", DurationTicks: ticks(100)}
+	video.TransitionOut = &edl.EdlTransitionOut{Type: "fade", DurationTicks: ticks(100)}
+	video.Filter = &edl.EdlClipFilter{Preset: "cinema"}
+	doc.Tracks[0].Clips = []edl.EdlClip{video}
+	for i := range doc.Tracks[1:] {
+		doc.Tracks[i+1].Clips = []edl.EdlClip{}
+	}
+	doc.Subtitles = []edl.EdlSubtitle{}
+	request.ID = "speed_filter_flash"
+	request.EDL, err = edl.Serialize(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = renderer.Start(request); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitRender(t, renderer, request.ID)
+	if job.State != "completed" {
+		t.Fatal(job.Error)
+	}
+	data, err := run(context.Background(), "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", job.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
+	if err != nil || math.Abs(seconds*1000-667) > 150 {
+		t.Fatalf("unexpected rendered duration %q", strings.TrimSpace(string(data)))
+	}
+	streams, err := run(context.Background(), "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", job.OutputPath)
+	if err != nil || strings.TrimSpace(string(streams)) != "video" {
+		t.Fatalf("missing video stream: %s %v", streams, err)
+	}
+	streams, err = run(context.Background(), "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", job.OutputPath)
+	if err != nil || strings.TrimSpace(string(streams)) != "audio" {
+		t.Fatalf("missing audio stream: %s %v", streams, err)
+	}
+}
+
+func TestMultiLayerSpeedFilterAndTransitionsExport(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	doc, err := edl.Validate(request.EDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := doc.Tracks[0].Clips[0]
+	main.TimelineStart = 0
+	main.SourceStart = 0
+	main.SourceDuration = ticks(1000)
+	main.TimelineDuration = ticks(667)
+	main.Speed = 1.5
+	main.TransitionIn = &edl.EdlTransition{Type: "flash", DurationTicks: ticks(100)}
+	main.TransitionOut = &edl.EdlTransitionOut{Type: "fade", DurationTicks: ticks(100)}
+	main.Filter = &edl.EdlClipFilter{Preset: "cinema"}
+	overlay := main
+	overlay.Id = "clip_overlay"
+	overlay.Box = &edl.EdlBox{X: 1200, Y: 80, W: 640, H: 360}
+	doc.Tracks[0].Clips = []edl.EdlClip{main}
+	doc.Tracks = append(doc.Tracks, edl.EdlTrack{Id: "track-video-1", Type: "video", Name: "V2", Order: 1, Clips: []edl.EdlClip{overlay}})
+	for i := range doc.Tracks {
+		if doc.Tracks[i].Type == "audio" {
+			doc.Tracks[i].Clips = []edl.EdlClip{}
+		}
+	}
+	doc.Subtitles = []edl.EdlSubtitle{}
+	request.ID = "multi_layer_speed_filter_flash"
+	request.EDL, err = edl.Serialize(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = renderer.Start(request); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitRender(t, renderer, request.ID)
+	if job.State != "completed" {
+		t.Fatal(job.Error)
+	}
+	data, err := run(context.Background(), "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", job.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
+	if err != nil || math.Abs(seconds*1000-667) > 150 {
+		t.Fatalf("unexpected multi-layer duration %q", strings.TrimSpace(string(data)))
+	}
+	for _, stream := range []string{"v:0", "a:0"} {
+		value, probeErr := run(context.Background(), "ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=codec_type", "-of", "csv=p=0", job.OutputPath)
+		if probeErr != nil || strings.TrimSpace(string(value)) == "" {
+			t.Fatalf("missing %s stream: %s %v", stream, value, probeErr)
+		}
 	}
 }
 

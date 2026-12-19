@@ -441,7 +441,9 @@ function setTransition(
   assertMutable(clip, "设置转场", command.overrideLock ?? false);
   if (
     command.transition &&
-    (command.transition.durationMs < 40 || command.transition.durationMs > 2000)
+    (command.transition.durationMs < 40 ||
+      command.transition.durationMs > 2000 ||
+      command.transition.durationMs > clipDurationMs(clip))
   ) {
     throw new AppError("bad_transition", "转场时长需在 40 到 2000 毫秒之间");
   }
@@ -456,7 +458,9 @@ function setTransitionOut(
   assertMutable(clip, "设置淡出", command.overrideLock ?? false);
   if (
     command.transition &&
-    (command.transition.durationMs < 40 || command.transition.durationMs > 2000)
+    (command.transition.durationMs < 40 ||
+      command.transition.durationMs > 2000 ||
+      command.transition.durationMs > clipDurationMs(clip))
   ) {
     throw new AppError("bad_transition", "淡出时长需在 40 到 2000 毫秒之间");
   }
@@ -518,16 +522,23 @@ function closeGaps(
   command: Extract<Command, { type: "closeGaps" }>,
   impact: Impact,
 ): void {
-  const trackClips = project.clips
-    .filter((c) => c.track === command.track)
-    .sort((a, b) => a.timelineInMs - b.timelineInMs);
-  let cursor = 0;
-  for (const clip of trackClips) {
-    if (Math.abs(clip.timelineInMs - cursor) > 1) {
-      assertMutable(clip, "清理空隙", command.overrideLock ?? false);
-      clip.timelineInMs = cursor;
+  const lanes = new Map<number, Clip[]>();
+  for (const clip of project.clips.filter((c) => c.track === command.track)) {
+    const lane = command.track === "video" ? clip.videoLayer ?? 0 : clip.audioLayer ?? 0;
+    const clips = lanes.get(lane) ?? [];
+    clips.push(clip);
+    lanes.set(lane, clips);
+  }
+  for (const trackClips of lanes.values()) {
+    trackClips.sort((a, b) => a.timelineInMs - b.timelineInMs);
+    let cursor = 0;
+    for (const clip of trackClips) {
+      if (Math.abs(clip.timelineInMs - cursor) > 1) {
+        assertMutable(clip, "清理空隙", command.overrideLock ?? false);
+        clip.timelineInMs = cursor;
+      }
+      cursor += clipDurationMs(clip);
     }
-    cursor += clipDurationMs(clip);
   }
   impact.notes.push("已收紧时间线空隙");
 }
@@ -552,9 +563,12 @@ function replaceTrackClips(
       );
     }
     if (
+      clip.timelineInMs < 0 ||
       clip.sourceInMs < 0 ||
       (asset.kind !== "image" && clip.sourceOutMs > asset.durationMs + 20) ||
-      clip.sourceOutMs - clip.sourceInMs < 40
+      clip.sourceOutMs - clip.sourceInMs < 40 ||
+      clipSpeed(clip) < 0.25 ||
+      clipSpeed(clip) > 4
     ) {
       throw new AppError("bad_range", "重组片段时间范围无效");
     }
