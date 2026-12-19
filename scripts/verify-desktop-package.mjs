@@ -236,10 +236,26 @@ try {
     await fs.copyFile(source, path.join(referenceDir, name));
   }
   const motion = async (route, body) => {
-    const response = await fetch(base + "/__motion/" + route, body === undefined ? undefined : {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+    if (route === "upload-media" && body?.dataBase64) {
+      const response = await fetch(base + "/__motion/upload-media", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/octet-stream",
+          "X-Motion-File-Name": encodeURIComponent(String(body.name || "upload.bin")),
+        },
+        body: Buffer.from(String(body.dataBase64), "base64"),
+      });
+      assert(response.ok, await response.clone().text());
+      return response.json();
+    }
+    const response = await fetch(base + "/__motion/" + route, {
+      ...(body === undefined ? {} : {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      headers: { Authorization: "Bearer " + token, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     });
     assert(response.ok, await response.clone().text());
     return response.json();
@@ -257,7 +273,7 @@ try {
   for (const asset of restored.linked) {
     const old = references.linked.find(({ id }) => id === asset.id);
     assert(old && old.url === asset.url && old.sha256 === asset.sha256);
-    const media = await fetch(base + asset.url);
+    const media = await fetch(base + asset.url, { headers: { Authorization: "Bearer " + token } });
     assert(media.ok);
     assert.equal(digest(Buffer.from(await media.arrayBuffer())), digest(original));
   }
@@ -294,7 +310,7 @@ try {
   const firstDeliveryFixture = await verifyFirstDeliveryPackage({
     base, log, directory, ffmpeg, ffprobe: ffprobe.path, call,
   }, motion);
-  const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log });
+  const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log, token });
   const libraryTabsFixture = await verifyLibraryTabsPackage({ base, log }, {
     id: activeProjectId, title: coverTimeline.timeline.title, tag: coverTimeline.tag,
   });
@@ -302,7 +318,7 @@ try {
     id: activeProjectId, tag: coverTimeline.tag, url: restored.linked[0].url, title: coverTimeline.timeline.title,
   } });
   const exportDeliveryFixture = await verifyExportDeliveryPackage(
-    { base, log, directory, ffmpeg, ffprobe: ffprobe.path }, { projectId: activeProjectId, timelineTag: coverTimeline.tag },
+    { base, log, directory, ffmpeg, ffprobe: ffprobe.path, token }, { projectId: activeProjectId, timelineTag: coverTimeline.tag },
   );
   const mediaFitFixture = await verifyMediaFitPackage({ base, log, ffmpeg }, motion, coverTimeline.timeline.title);
   const photoStoryFixture = await verifyPhotoStoryPackage({ base, log, ffmpeg, ffprobe: ffprobe.path }, motion);
@@ -465,7 +481,7 @@ try {
   });
   const result = {
     captionReviewFixture: await verifyCaptionReviewPackage({ base, log, ffmpeg }),
-    pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg }),
+    pauseReviewFixture: await verifyPauseReviewPackage({ base, directory, ffmpeg, token }),
     retakeReviewFixture: await verifyRetakeReviewPackage({ base, log, directory, ffmpeg, call }, motion),
     videoLayersFixture: await verifyVideoLayersPackage({
       call,
@@ -523,7 +539,7 @@ try {
     readOnlyFolderRecovery: restored.linked.length,
     localCoverFrameSamples: coverFrames.sampled,
     motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
-    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg }),
+    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg, token }),
     workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
 
     motionMonitorFixture,
@@ -552,7 +568,7 @@ try {
     scope:
       "Installed process/API and macOS resource seal; not native window interaction, Developer ID or Apple notarization",
   };
-  const exportsBeforeRestart = await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path });
+  const exportsBeforeRestart = await verifyCrossProjectExportPackage({ base, log, source: original, ffprobe: ffprobe.path, token });
   await stopApplication();
   launch("application-restart.log");
   ({ base, token } = await discoverApplication());

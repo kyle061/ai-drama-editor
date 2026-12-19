@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyProjectPackage({ base, log, directory, ffmpeg }) {
+export async function verifyProjectPackage({ base, log, directory, ffmpeg, token }) {
   const referenceDir = path.join(directory, "工程原始素材");
   await fs.mkdir(referenceDir);
   const fixtures = [
@@ -24,6 +24,7 @@ export async function verifyProjectPackage({ base, log, directory, ffmpeg }) {
     const response = await fetch(origin + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
+        Authorization: "Bearer " + token,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),

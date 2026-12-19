@@ -121,7 +121,11 @@ export async function startServer(
   const motionWorkspace = new MotionWorkspaceService(
     store.directory,
     undefined,
-    { aiGateway: ai, goBackend: backend.motion },
+    {
+      aiGateway: ai,
+      goBackend: backend.motion,
+      allowLocalImports: options.localMotionAssistant === true,
+    },
   );
   const browserExports = new Map<string, { directory: string; expires: ReturnType<typeof setTimeout> }>();
   let renderingBrowserExport = false;
@@ -316,7 +320,7 @@ export async function startServer(
             throw new AppError("client", "需要应用客户端");
           res.setHeader(
             "Set-Cookie",
-            "jingxu=" + token + "; HttpOnly; SameSite=Strict; Path=/api",
+            "jingxu=" + token + "; HttpOnly; SameSite=Strict; Path=/",
           );
           return apiJson(res, { token, encryptedStorage: ai.encryptedStorage });
         }
@@ -428,7 +432,7 @@ export async function startServer(
         if (url.pathname === "/api/bootstrap") {
           res.setHeader(
             "Set-Cookie",
-            "jingxu=" + token + "; HttpOnly; SameSite=Strict; Path=/api",
+            "jingxu=" + token + "; HttpOnly; SameSite=Strict; Path=/",
           );
           return apiJson(res, {
             projects: [...store.projects.values()].map((p) => ({
@@ -1068,6 +1072,24 @@ export async function startServer(
           throw new AppError("origin", "拒绝跨站请求");
         if (req.headers["sec-fetch-site"] === "cross-site")
           throw new AppError("origin", "拒绝跨站请求");
+        // Motion routes are served by the same local service as /api. Keep the
+        // bearer token requirement in front of every route, including project
+        // listing and media imports. A strict session cookie is only accepted
+        // for GETs which stream registered media.
+        const bearer = req.headers.authorization === "Bearer " + token;
+        const cookie = req.headers.cookie
+          ?.split("; ")
+          .find((x) => x.startsWith("jingxu="))
+          ?.slice(7);
+        const mediaGet = req.method === "GET" && (
+          url.pathname.startsWith("/__motion/media/") ||
+          url.pathname.startsWith("/__motion/linked/") ||
+          url.pathname.startsWith("/__motion/sfx/") ||
+          url.pathname.startsWith("/__motion/bgm/") ||
+          url.pathname.startsWith("/__motion/exports/play/")
+        );
+        if (!bearer && !(mediaGet && cookie === token))
+          throw new AppError("auth", "本地会话已失效，请刷新页面");
       }
       if (url.pathname.startsWith("/__motion/exports/play/")) {
         const id = url.pathname.slice("/__motion/exports/play/".length);
@@ -1094,11 +1116,10 @@ export async function startServer(
           (r) =>
             jsonBody(
               r,
-              url.pathname === "/__motion/upload-media"
-                ? 96 * 1024 * 1024
-                : 4 * 1024 * 1024,
+              4 * 1024 * 1024,
             ),
           sendFile,
+          options.localMotionAssistant === true,
         )
       ) {
         return;
@@ -1151,6 +1172,10 @@ export async function startServer(
             : e instanceof AppError &&
                 (e.code.startsWith("workflow_") || e.code.startsWith("trends_"))
               ? (e.details as { status: number } | undefined)?.status || 400
+          : e instanceof AppError && e.code === "forbidden"
+            ? 403
+            : e instanceof AppError && e.code === "size"
+              ? 413
               : 400,
       );
     } finally {

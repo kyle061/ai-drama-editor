@@ -117,6 +117,7 @@ export interface ProvenanceLogEntry {
 
 const MAX_AUDIO_DOWNLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_LOCAL_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_UPLOAD_MEDIA_BYTES = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_FILES = 50;
 const MAX_REDIRECT_HOPS = 3;
 
@@ -741,6 +742,7 @@ export class MotionWorkspaceService {
   private readonly seedTimelinePath: string | undefined;
   private readonly aiGateway?: MotionAiGatewayAdapter;
   private readonly goBackend?: MotionGoBackendAdapter;
+  private readonly allowLocalImports: boolean;
   private readonly sourcePlanKey = crypto.randomBytes(32);
   private readonly activeTalkingHeads = new Set<string>();
   private readonly activeCaptionGenerations = new Set<string>();
@@ -754,6 +756,7 @@ export class MotionWorkspaceService {
     deps?: {
       aiGateway?: MotionAiGatewayAdapter;
       goBackend?: MotionGoBackendAdapter;
+      allowLocalImports?: boolean;
     },
   ) {
     this.baseDir = path.join(workspaceRoot, "motion-workspace");
@@ -770,6 +773,7 @@ export class MotionWorkspaceService {
     this.seedTimelinePath = seedTimelinePath;
     this.aiGateway = deps?.aiGateway;
     this.goBackend = deps?.goBackend;
+    this.allowLocalImports = deps?.allowLocalImports === true;
   }
 
   private async readAuditState(): Promise<{
@@ -2077,6 +2081,32 @@ export class MotionWorkspaceService {
     return "audio";
   }
 
+  private validateLocalPathInput(value: string, kind: "file" | "directory") {
+    const raw = String(value || "").trim();
+    if (!raw || raw.includes("\0") || raw.split(/[\\/]+/).includes("..")) {
+      throw new AppError("forbidden", "不允许访问该本地路径");
+    }
+    const abs = path.resolve(raw);
+    if (!path.isAbsolute(abs)) throw new AppError("forbidden", "不允许访问该本地路径");
+    return { raw, abs, kind };
+  }
+
+  private async assertLocalMediaPath(value: string, kind: "file" | "directory") {
+    const { raw, abs } = this.validateLocalPathInput(value, kind);
+    const lstat = await fsp.lstat(abs).catch(() => null);
+    if (!lstat || (kind === "file" ? !lstat.isFile() : !lstat.isDirectory()) || lstat.isSymbolicLink()) {
+      throw new AppError("forbidden", "不允许访问该本地路径");
+    }
+    const real = await fsp.realpath(abs).catch(() => "");
+    const comparableReal = process.platform === "darwin" && real.startsWith("/private/")
+      ? real.slice("/private".length)
+      : real;
+    if (!comparableReal || comparableReal !== abs) {
+      throw new AppError("forbidden", "不允许访问该本地路径");
+    }
+    return { raw, abs };
+  }
+
   async listAssets(): Promise<MotionAssetRecord[]> {
     const records = await this.readAssetsIndex();
     return Promise.all(records.map(async (record) => ({
@@ -2088,11 +2118,7 @@ export class MotionWorkspaceService {
   async linkReadOnlyFolder(folderPath: string) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
-      const absDir = path.resolve(String(folderPath || ""));
-      const stat = await fsp.stat(absDir).catch(() => null);
-      if (!stat || !stat.isDirectory()) {
-        throw new Error("所选文件夹不存在或不可访问");
-      }
+      const { abs: absDir } = await this.assertLocalMediaPath(folderPath, "directory");
       const entries = await fsp.readdir(absDir);
       const existing = await this.readAssetsIndex();
       const added: MotionAssetRecord[] = [];
@@ -2102,8 +2128,8 @@ export class MotionWorkspaceService {
         const fullPath = path.join(absDir, entry);
         const ext = path.extname(entry).toLowerCase();
         if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) continue;
-        const fstat = await fsp.stat(fullPath).catch(() => null);
-        if (!fstat || !fstat.isFile()) continue;
+        const fstat = await fsp.lstat(fullPath).catch(() => null);
+        if (!fstat || !fstat.isFile() || fstat.isSymbolicLink()) continue;
 
         const probe = await probeMediaFile(fullPath);
         if (!probe.ok) {
@@ -2178,86 +2204,84 @@ export class MotionWorkspaceService {
     });
   }
 
+  private async finishUploadedMedia(tmpPath: string, rawName: string) {
+    const ext = path.extname(rawName).toLowerCase();
+    if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
+      throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+    }
+    try {
+      const probe = await probeMediaFile(tmpPath);
+      if (!probe.ok) throw new Error(probe.error || "文件损坏或不受支持，已拒绝导入");
+      const sha256 = await computeFileSha256(tmpPath);
+      const assets = await this.readAssetsIndex();
+      const dup = assets.find((a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath));
+      if (dup) {
+        await fsp.unlink(tmpPath).catch(() => undefined);
+        return { ok: true, deduplicated: true, storedName: dup.storedName, name: dup.name,
+          url: dup.url, localPath: dup.localPath, sha256, probe: dup.probe, asset: dup };
+      }
+      const base = path.basename(rawName, ext).replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_").slice(0, 60);
+      const storedName = `${base}_${Date.now()}${ext}`;
+      const dest = path.join(this.mediaDir, storedName);
+      await fsp.rename(tmpPath, dest);
+      const record: MotionAssetRecord = {
+        id: `ast_${crypto.randomBytes(4).toString("hex")}`, name: rawName, storedName, sha256,
+        mode: "copy", kind: this.inferAssetKind(ext, probe), localPath: dest,
+        url: `/__motion/media/${encodeURIComponent(storedName)}`, probe, addedAt: new Date().toISOString(),
+      };
+      assets.unshift(record);
+      await this.writeAssetsIndex(assets);
+      await this.appendProvenance("import", `复制导入素材「${rawName}」(${probe.videoCodec || probe.audioCodec || ext})`);
+      return { ok: true, deduplicated: false, storedName, name: rawName, url: record.url,
+        localPath: dest, sha256, probe, asset: record };
+    } catch (err) {
+      await fsp.unlink(tmpPath).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async uploadMediaStream(req: IncomingMessage, name: string) {
+    return this.enqueueWrite(async () => {
+      await this.ensureInitialized();
+      const rawName = String(name || "").trim();
+      const ext = path.extname(rawName).toLowerCase();
+      if (!rawName || !ALLOWED_MEDIA_EXTENSIONS.has(ext)) throw new Error("不支持的媒体文件格式");
+      const declared = Number(req.headers["content-length"] || 0);
+      if (declared > MAX_UPLOAD_MEDIA_BYTES) throw new AppError("size", "上传文件超过单次上传 64MB 限制");
+      const tmpPath = path.join(this.mediaDir, `.upload_${process.pid}_${crypto.randomUUID()}${ext}`);
+      let handle: fsp.FileHandle | undefined;
+      let total = 0;
+      try {
+        handle = await fsp.open(tmpPath, "w", 0o600);
+        for await (const chunk of req) {
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          total += bytes.length;
+          if (total > MAX_UPLOAD_MEDIA_BYTES) throw new AppError("size", "上传文件超过单次上传 64MB 限制");
+          await handle.write(bytes);
+        }
+        await handle.close();
+        handle = undefined;
+        if (total === 0) throw new Error("上传文件为空");
+        return await this.finishUploadedMedia(tmpPath, rawName);
+      } catch (error) {
+        await handle?.close().catch(() => undefined);
+        await fsp.unlink(tmpPath).catch(() => undefined);
+        throw error;
+      }
+    });
+  }
+
   async uploadMediaBase64(payload: { name: string; dataBase64: string }) {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       const rawName = String(payload?.name || "").trim();
-      if (!rawName) throw new Error("缺少文件名");
       const ext = path.extname(rawName).toLowerCase();
-      if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-        throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
-      }
-      const base64Body = String(payload?.dataBase64 || "").replace(/^data:[^;]+;base64,/, "");
-      const buf = Buffer.from(base64Body, "base64");
-      if (buf.length === 0 || buf.length > 64 * 1024 * 1024) {
-        throw new Error("上传文件为空或超过单次上传 64MB 限制");
-      }
-      const tmpPath = path.join(
-        this.mediaDir,
-        `.upload_${process.pid}_${crypto.randomUUID()}${ext}`,
-      );
-      await fsp.writeFile(tmpPath, buf);
-      try {
-        const probe = await probeMediaFile(tmpPath);
-        if (!probe.ok) {
-          throw new Error(probe.error || "文件损坏或不受支持，已拒绝导入");
-        }
-        const sha256 = await computeFileSha256(tmpPath);
-        const assets = await this.readAssetsIndex();
-        const dup = assets.find(
-          (a) => a.mode === "copy" && a.sha256 === sha256 && fs.existsSync(a.localPath),
-        );
-        if (dup) {
-          await fsp.unlink(tmpPath).catch(() => undefined);
-          return {
-            ok: true,
-            deduplicated: true,
-            storedName: dup.storedName,
-            name: dup.name,
-            url: dup.url,
-            localPath: dup.localPath,
-            sha256,
-            probe: dup.probe,
-            asset: dup,
-          };
-        }
-        const base = path
-          .basename(rawName, ext)
-          .replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]/g, "_")
-          .slice(0, 60);
-        const storedName = `${base}_${Date.now()}${ext}`;
-        const dest = path.join(this.mediaDir, storedName);
-        await fsp.rename(tmpPath, dest);
-        const record: MotionAssetRecord = {
-          id: `ast_${crypto.randomBytes(4).toString("hex")}`,
-          name: rawName,
-          storedName,
-          sha256,
-          mode: "copy",
-          kind: this.inferAssetKind(ext, probe),
-          localPath: dest,
-          url: `/__motion/media/${encodeURIComponent(storedName)}`,
-          probe,
-          addedAt: new Date().toISOString(),
-        };
-        assets.unshift(record);
-        await this.writeAssetsIndex(assets);
-        await this.appendProvenance("import", `复制导入素材「${rawName}」(${probe.videoCodec || probe.audioCodec || ext})`);
-        return {
-          ok: true,
-          deduplicated: false,
-          storedName,
-          name: rawName,
-          url: record.url,
-          localPath: dest,
-          sha256,
-          probe,
-          asset: record,
-        };
-      } catch (err) {
-        await fsp.unlink(tmpPath).catch(() => undefined);
-        throw err;
-      }
+      const buf = Buffer.from(String(payload?.dataBase64 || "").replace(/^data:[^;]+;base64,/, ""), "base64");
+      if (!rawName || !ALLOWED_MEDIA_EXTENSIONS.has(ext) || buf.length === 0 || buf.length > MAX_UPLOAD_MEDIA_BYTES)
+        throw new AppError("size", "上传文件为空或超过单次上传 64MB 限制");
+      const tmpPath = path.join(this.mediaDir, `.upload_${process.pid}_${crypto.randomUUID()}${ext}`);
+      await fsp.writeFile(tmpPath, buf, { mode: 0o600 });
+      return this.finishUploadedMedia(tmpPath, rawName);
     });
   }
 
@@ -4064,15 +4088,14 @@ export class MotionWorkspaceService {
     return this.enqueueWrite(async () => {
       await this.ensureInitialized();
       if (!filePath || typeof filePath !== "string") {
-        throw new Error("未指定媒体文件路径");
+        throw new AppError("forbidden", "不允许访问该本地路径");
       }
-      const abs = path.resolve(filePath);
+      const { abs } = await this.assertLocalMediaPath(filePath, "file");
       const ext = path.extname(abs).toLowerCase();
       if (!ALLOWED_MEDIA_EXTENSIONS.has(ext)) {
-        throw new Error(`不支持的媒体文件格式: ${ext || "未知"}`);
+        throw new AppError("forbidden", `不支持的媒体文件格式: ${ext || "未知"}`);
       }
       const stat = await fsp.stat(abs);
-      if (!stat.isFile()) throw new Error("所选媒体文件不存在");
       if (stat.size <= 0 || stat.size > MAX_LOCAL_MEDIA_BYTES) {
         throw new Error("媒体文件为空或超出大小限制");
       }
@@ -4327,6 +4350,7 @@ export class MotionWorkspaceService {
       file: string,
       attachment: boolean,
     ) => Promise<void>,
+    desktopMode = this.allowLocalImports,
   ): Promise<boolean> {
     if (!url.pathname.startsWith("/__motion/")) return false;
 
@@ -4416,6 +4440,7 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/import-media" && req.method === "POST") {
+      if (!desktopMode) throw new AppError("forbidden", "浏览器模式不允许读取本地路径，请上传媒体文件");
       const body = await readBody(req);
       json(await this.importLocalMedia(String(body.filePath || "")));
       return true;
@@ -4624,6 +4649,12 @@ export class MotionWorkspaceService {
       return true;
     }
 
+    const projectDelete = url.pathname.match(/^\/__motion\/projects\/([^/]+)$/);
+    if (projectDelete && req.method === "DELETE") {
+      json(await this.deleteProject(decodeURIComponent(projectDelete[1])));
+      return true;
+    }
+
     if (url.pathname === "/__motion/assets" && req.method === "GET") {
       json({ assets: await this.listAssets() });
       return true;
@@ -4641,17 +4672,15 @@ export class MotionWorkspaceService {
     }
 
     if (url.pathname === "/__motion/upload-media" && req.method === "POST") {
-      const body = await readBody(req);
-      json(
-        await this.uploadMediaBase64({
-          name: String(body.name || ""),
-          dataBase64: String(body.dataBase64 || ""),
-        }),
-      );
+      const rawName = String(req.headers["x-motion-file-name"] || url.searchParams.get("name") || "upload.bin");
+      let name = rawName;
+      try { name = decodeURIComponent(rawName); } catch { /* preserve the raw filename */ }
+      json(await this.uploadMediaStream(req, name));
       return true;
     }
 
     if (url.pathname === "/__motion/link-folder" && req.method === "POST") {
+      if (!desktopMode) throw new AppError("forbidden", "浏览器模式不允许读取本地路径，请上传媒体文件");
       const body = await readBody(req);
       json(await this.linkReadOnlyFolder(String(body.folderPath || "")));
       return true;

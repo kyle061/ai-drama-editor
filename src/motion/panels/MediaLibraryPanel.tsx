@@ -85,13 +85,22 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("文件读取失败"));
-    reader.readAsDataURL(file);
+export async function uploadMotionFile(file: File) {
+  const response = await fetch("/__motion/upload-media", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-Motion-File-Name": encodeURIComponent(file.name),
+    },
+    body: file,
   });
+  const data = response.headers.get("content-type")?.includes("application/json")
+    ? await response.json()
+    : null;
+  if (!response.ok || !data?.asset) {
+    throw new Error(data?.error || `工作区未能保存素材（HTTP ${response.status}）`);
+  }
+  return data;
 }
 
 export async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMediaAsset; error?: BatchImportError }> {
@@ -101,17 +110,20 @@ export async function tryUploadToDisk(file: File): Promise<{ asset?: WorkspaceMe
       throw new Error("浏览器导入上限为 48 MB，请用 ClipForge 桌面应用导入该文件。");
     }
     const route = filePath ? "import-media" : "upload-media";
-    const body = filePath ? { filePath } : { name: file.name, dataBase64: await fileToBase64(file) };
-    const response = await fetch(`/__motion/${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const data = response.headers.get("content-type")?.includes("application/json")
-      ? await response.json()
-      : null;
-    if (!response.ok || !data?.asset) {
-      throw new Error(data?.error || `工作区未能保存素材（HTTP ${response.status}）`);
+    const response = filePath
+      ? await fetch(`/__motion/${route}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filePath }),
+        })
+      : undefined;
+    const data = filePath
+      ? response && response.headers.get("content-type")?.includes("application/json")
+        ? await response.json()
+        : null
+      : await uploadMotionFile(file);
+    if ((filePath && (!response || !response.ok)) || !data?.asset) {
+      throw new Error(data?.error || `工作区未能保存素材（HTTP ${response?.status ?? 0}）`);
     }
     return {
       asset: { ...workspaceMediaAsset(data.asset), deduplicated: Boolean(data.deduplicated) },

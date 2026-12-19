@@ -70,7 +70,6 @@ jobs:
     timeout-minutes: 25
     concurrency:
       group: ai-auto-studio-production
-      queue: max
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
