@@ -6,23 +6,23 @@ import "./tailwind.css";
 import "./studio-workspace.css";
 import "./workbench-tools.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { resolveSurfaceMode } from "./surfaceMode";
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
-const path = window.location.pathname.replace(/\/$/, "");
-const params = new URLSearchParams(window.location.search);
-const useMotionStudio =
-  params.get("render") === "1" ||
-  params.get("headless") === "1" ||
-  params.get("motion") === "1";
+const surfaceMode = resolveSurfaceMode(
+  window.location.pathname,
+  window.location.search,
+);
+const useMotionStudio = surfaceMode === "motion";
 const motionStyles = useMotionStudio
   ? import("../motion/motion-studio.css")
   : undefined;
 document.documentElement.dataset.workbenchTheme =
-  path === "/admin" || !useMotionStudio ? "apple" : "motion";
+  surfaceMode !== "motion" ? "apple" : "motion";
 const Surface = React.lazy(async () => {
   if (motionStyles) await motionStyles;
-  return path === "/admin"
+  return surfaceMode === "admin"
     ? import("./AdminPage")
     : useMotionStudio
       ? import("../motion/MotionStudio").then((m) => ({

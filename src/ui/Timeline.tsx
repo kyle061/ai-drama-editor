@@ -49,6 +49,7 @@ import {
 } from "./timelineReceiptMotion";
 import { layerOf } from "./videoLayout";
 import { thumbUrl } from "./api";
+import { formatPointerTimecode } from "./timelinePointer";
 import "./timeline-action-motion.css";
 import "./timeline-workspace.css";
 const laneOf = (clip: Clip) =>
@@ -690,9 +691,7 @@ export function Timeline(p: Props) {
     if (rect) p.onSeek(Math.max(0, ((clientX - rect.left) / pps) * 1000));
   };
   const pointerTimecode =
-    hoverPointer && Number.isFinite(hoverPointer.ms) && hoverPointer.ms >= 0
-      ? short(hoverPointer.ms)
-      : "--:--.--";
+    formatPointerTimecode(hoverPointer?.ms ?? null);
   return (
     <section
       className="timeline pro-timeline timeline-workspace"

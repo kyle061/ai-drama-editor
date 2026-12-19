@@ -2,19 +2,56 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function evaluateInstalledWorkbench({ base, log }, operation, input, { viewport, userGesture = false } = {}) {
+async function findInstalledWorkbenchTarget({ base, log }) {
   const deadline = Date.now() + 15000;
-  let target;
-  while (!target && Date.now() < deadline) {
+  while (Date.now() < deadline) {
     const output = await fs.readFile(log, "utf8");
     const port = output.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)?.[1];
     if (port) {
-      const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(1500) })
-        .then((response) => response.json()).catch(() => []);
-      target = targets.find((entry) => entry.type === "page" && entry.url.startsWith(base + "/"));
+      const targets = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(1500),
+      })
+        .then((response) => response.json())
+        .catch(() => []);
+      const target = targets.find(
+        (entry) => entry.type === "page" && entry.url.startsWith(base + "/"),
+      );
+      if (target?.webSocketDebuggerUrl) return target;
     }
-    if (!target) await delay(200);
+    await delay(200);
   }
+  return undefined;
+}
+
+export async function navigateInstalledWorkbench(context, url) {
+  const target = await findInstalledWorkbenchTarget(context);
+  assert(target?.webSocketDebuggerUrl, "Installed workbench render target is unavailable");
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Installed workbench navigation timed out")), 15000);
+      const finish = (fn, value) => {
+        clearTimeout(timeout);
+        fn(value);
+      };
+      socket.addEventListener("error", () => finish(reject, new Error("Installed workbench debug socket failed")), { once: true });
+      socket.addEventListener("open", () => {
+        socket.send(JSON.stringify({ id: 1, method: "Page.navigate", params: { url } }));
+      }, { once: true });
+      socket.addEventListener("message", (event) => {
+        const data = JSON.parse(event.data);
+        if (data.id !== 1) return;
+        if (data.error) finish(reject, new Error(data.error.message));
+        else finish(resolve, data.result);
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
+export async function evaluateInstalledWorkbench({ base, log }, operation, input, { viewport, userGesture = false } = {}) {
+  const target = await findInstalledWorkbenchTarget({ base, log });
   assert(target?.webSocketDebuggerUrl, "Installed workbench render target is unavailable");
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   try {
