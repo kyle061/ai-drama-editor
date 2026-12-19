@@ -7,7 +7,7 @@ import { Store } from "../src/server/store.js";
 import { AI } from "../src/server/ai.js";
 import { Engine, newClip } from "../src/server/engine.js";
 import { OperationService } from "../src/server/operations.js";
-import { run, binaries } from "../src/server/media.js";
+import { run, binaries, probe, thumbnail } from "../src/server/media.js";
 import type { Project } from "../src/core/types.js";
 import { withProviderPermissions } from "../src/core/permissions.js";
 let root: string;
@@ -93,6 +93,13 @@ beforeAll(async () => {
       );
     } else if (req.url === "/v1/models")
       res.end(JSON.stringify({ data: [{ id: "local-fixture-model" }] }));
+    else if (req.url === "/v1/audio/transcriptions")
+      res.end(
+        JSON.stringify({
+          segments: [{ start: 0, end: 2, text: "这封信我一直留着" }],
+        }),
+      );
+    else if (req.url === "/api/v1/permissions/check") res.end("{}");
     else if (req.url === "/v1/chat/completions") {
       textRequests++;
       const data = JSON.parse(body);
@@ -137,8 +144,27 @@ beforeAll(async () => {
     (p) => p.id,
   );
   store.settings.dataScope.allowVideo = true;
-  ai = new AI(store);
-  engine = new Engine(store, ai);
+  ai = new AI(store, undefined, {
+    authorize: async () => {},
+    pythonContext: {
+      permissionUrl:
+        "http://127.0.0.1:" + (remote.address() as { port: number }).port,
+      permissionToken: "fixture-permission",
+    },
+  });
+  engine = new Engine(store, ai, undefined, undefined, async (project, file, name) => {
+    const imports = path.join(project.directory, "imports");
+    await fs.mkdir(imports, { recursive: true });
+    const local = path.join(imports, path.basename(file));
+    if (path.resolve(file) !== path.resolve(local)) await fs.copyFile(file, local);
+    const asset = await probe(local, name);
+    await thumbnail(asset, path.join(project.directory, "thumbnails")).catch(() => {});
+    return {
+      project: { ...project, assets: [...project.assets, asset], clips: [...project.clips, newClip(project, asset)] },
+      operations: [],
+      warnings: [],
+    };
+  });
 });
 afterAll(async () => {
   engine?.shutdown();

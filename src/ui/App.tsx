@@ -49,6 +49,8 @@ import {
   ChevronDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
+  ArrowDown,
   Keyboard,
   MonitorPlay,
   PictureInPicture2,
@@ -81,7 +83,7 @@ import { assistantPreview } from "./api";
 import type { AssistantProgress, RoughCutOptions } from "../core/assistant";
 import { CaptionStyleEditor } from "./CaptionStyleEditor";
 import { TechFlowEditor } from "./TechFlowEditor";
-import { clipDurationMs, formatTimecode } from "../core/time";
+import { clipDurationMs, clipSpeed, formatTimecode } from "../core/time";
 import {
   CUE_FADE_IN_MS,
   cueRange,
@@ -253,6 +255,7 @@ export default function App() {
   });
   const { selected, setSelected, playhead, setPlayhead, playing, setPlaying } =
     useEditorState();
+  const [tool, setTool] = useState<"select" | "razor">("select");
   const [advancedAssistant, setAdvancedAssistant] = useState(false);
   const [rightTab, setRightTab] = useState<"ai" | "properties" | "activity">(
     "ai",
@@ -268,6 +271,9 @@ export default function App() {
   const [burnSubtitles, setBurnSubtitles] = useState(true);
   const [exportSubMode, setExportSubMode] = useState("bilingual");
   const [showHelp, setShowHelp] = useState(false);
+  const [showQuickCue, setShowQuickCue] = useState(false);
+  const [quickCueText, setQuickCueText] = useState("");
+  const [quickCueDur, setQuickCueDur] = useState(2.5);
   const [operation, setOperation] = useState<OperationPreview | null>(null);
   const [roughCutOpen, setRoughCutOpen] = useState(false);
   const [roughCutDetecting, setRoughCutDetecting] = useState(false);
@@ -459,6 +465,8 @@ export default function App() {
   }, [page]);
   const pRef = useRef(project);
   pRef.current = project;
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
   const localReview =
     operation?.action === "rough-cut" ||
     operation?.action === "opening-title" ||
@@ -781,6 +789,7 @@ export default function App() {
       .forEach((c) => {
         const el = audioRefs.current.get(c.id);
         if (!el) return;
+        const spd = clipSpeed(c);
         const local = playhead - c.timelineInMs;
         const dur = clipDurationMs(c);
         if (local < 0 || local >= dur || !playing) {
@@ -3663,6 +3672,7 @@ export default function App() {
                                         <li key={item.id} className={item.severity}>
                                           <span>{item.title}</span>
                                           <small>{item.message}</small>
+                                          <small>{item.suggestion}</small>
                                           {(item.clipId || item.timeRange) && (
                                             <button
                                               type="button"
@@ -3721,6 +3731,7 @@ export default function App() {
                                           <li key={item.id} className={item.severity}>
                                             <span>{item.title}</span>
                                             <small>{item.message}</small>
+                                            <small>{item.suggestion}</small>
                                             {(item.clipId || item.timeRange) && (
                                               <button
                                                 type="button"
@@ -3994,6 +4005,7 @@ export default function App() {
                   onAction={action}
                   onImport={pickMedia}
                   onCaptions={() => openEditorTool("captions")}
+                  onAddCueAtPlayhead={() => setShowQuickCue(true)}
                 />
                 {upcomingCanvasOperations.map((step) => (
                   <OperationConnector

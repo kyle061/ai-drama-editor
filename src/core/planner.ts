@@ -938,7 +938,6 @@ function finishPlan(
     invalidated: false,
     summary,
     quality,
-    qualityReport: quality,
   };
 }
 
@@ -1047,11 +1046,20 @@ function addPlanEvidence(project: Project, steps: PlanStep[]): PlanStep[] {
         uncertain: step.subtitleBind.uncertain,
       });
     }
+    const reliableEvidence =
+      !!analysis &&
+      !analysis.uncertain &&
+      evidence.some(
+        (item) =>
+          item.kind !== "clip" &&
+          !item.uncertain &&
+          (item.confidence === undefined || item.confidence >= 0.5),
+      );
     return {
       ...step,
       evidence,
       evidenceSummary:
-        evidence.length > 0
+        reliableEvidence
           ? evidence.map((item) => item.summary).join(" · ")
           : "需要人工确认",
     };
