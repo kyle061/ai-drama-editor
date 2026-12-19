@@ -274,7 +274,7 @@ async function applyAction(
             .default(""),
         })
         .parse(body);
-      await engine.transcribe(p, b.assetId, b.language);
+      await engine.transcribeAsset(p, b.assetId, b.language);
       break;
     }
     case "restore-edl": {

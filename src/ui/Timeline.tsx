@@ -28,6 +28,8 @@ import {
   Volume2,
   VolumeX,
   Check,
+  Star,
+  Zap,
 } from "lucide-react";
 import type {
   Project,
@@ -37,7 +39,7 @@ import type {
   Cue,
 } from "../core/types";
 import { operationTarget, operationNames } from "./OperationTrace";
-import { clipDurationMs, formatTimecode } from "../core/time";
+import { clipDurationMs, clipSpeed, formatTimecode } from "../core/time";
 import { cueRange, timelineDurationMs } from "../core/subtitles";
 import {
   timelineClipRange,
@@ -1058,7 +1060,7 @@ export function Timeline(p: Props) {
                 }}
                 onDrop={(e) => {
                   e.preventDefault();
-                  const targetTime = drop?.time ?? dragTime(e, track);
+                  const targetTime = drop?.time ?? dragTime(e, track, layer);
                   const assetId = e.dataTransfer.getData("text/jingxu-asset");
                   if (assetId) {
                     void p.onAction(
@@ -1170,6 +1172,24 @@ export function Timeline(p: Props) {
                               : clipDurationMs(c)) /
                               1000) *
                               pps,
+                          ),
+                          spd = clipSpeed(c),
+                          visualDurMs = currentTrim
+                            ? currentTrim.end - currentTrim.start
+                            : clipDurationMs(c),
+                          clipPauses = (p.project.analysis?.beats || []).filter(
+                            (beat) =>
+                              beat.kind === "pause" &&
+                              beat.assetId === c.assetId &&
+                              beat.sourceOutMs > c.sourceInMs &&
+                              beat.sourceInMs < c.sourceOutMs,
+                          ),
+                          clipClimaxes = (p.project.analysis?.beats || []).filter(
+                            (beat) =>
+                              beat.kind === "conflict" &&
+                              beat.assetId === c.assetId &&
+                              beat.sourceOutMs > c.sourceInMs &&
+                              beat.sourceInMs < c.sourceOutMs,
                           ),
                           isSelected = p.selected === c.id,
                           clipCanSplit =
@@ -1600,7 +1620,7 @@ export function Timeline(p: Props) {
                   )}
               </div>
             ))}
-            {hover && !trim && (
+            {hover && !trim && !hoverPointer && (
               <div
                 className={
                   "timeline-skimmer" + (razorActive ? " is-razor" : "")

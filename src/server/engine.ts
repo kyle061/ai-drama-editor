@@ -47,7 +47,16 @@ import type {
 import type { Store } from "./store.js";
 import type { ModelGateway } from "./ai.js";
 import { parseJson } from "./ai.js";
-import { detectSilence, probe, thumbnail } from "./media.js";
+import {
+  detectAudioEnergy,
+  detectScenes,
+  detectSilence,
+  extractAudioForAsr,
+  extractKeyframes,
+  probe,
+  scoreShotEnergy,
+  thumbnail,
+} from "./media.js";
 
 export const newClip = (p: Project, a: MediaAsset): Clip => ({
   id: nid("clip"),
@@ -473,7 +482,7 @@ export class Engine {
     await this.store.save(p);
     return p;
   }
-  async transcribe(p: Project, assetId: string, language: string) {
+  async transcribeAsset(p: Project, assetId: string, language: string) {
     this.assertIdle(p);
     const asset = p.assets.find(
       (a) => a.id === assetId && a.status === "ready" && a.hasAudio,
@@ -690,8 +699,13 @@ export class Engine {
         job.phase = `提取音轨并转写 ${i + 1}/${assetIds.length} · ${asset.name}`;
         const mp3Path = path.join(tempDir, `${asset.id}.mp3`);
         await extractAudioForAsr(asset, mp3Path);
-        const segs = await this.ai.transcribe(mp3Path, p.sourceLanguage);
-        for (const seg of segs) {
+        const transcription = await this.ai.transcribe(
+          p.id,
+          asset.id,
+          mp3Path,
+          p.sourceLanguage,
+        );
+        for (const seg of transcription.segments) {
           utterances.push({
             id: nid("utt"),
             assetId: asset.id,
@@ -854,14 +868,14 @@ export class Engine {
       strategy?: EditStrategy;
     },
   ): Promise<Plan> {
-    const frames: Array<{ label: string; base64: string }> = [];
+    const frames: Array<{ label: string; data: string }> = [];
     if (this.store.settings.dataScope.allowFrames && p.analysis?.shots.length) {
       for (const shot of p.analysis.shots.filter((s) => s.keyframePath).slice(0, 6)) {
         try {
           const buf = await fs.readFile(shot.keyframePath!);
           frames.push({
             label: `${shot.assetId} ${shot.sourceInMs}ms-${shot.sourceOutMs}ms (${shot.label})`,
-            base64: buf.toString("base64"),
+            data: buf.toString("base64"),
           });
         } catch {
           /* Ignore unreadable keyframe */
@@ -948,6 +962,8 @@ export class Engine {
         "plan",
         systemPrompt,
         JSON.stringify(payload),
+        false,
+        undefined,
         frames.length ? frames : undefined,
       ),
     );
@@ -1174,10 +1190,7 @@ export class Engine {
     if (!plan || plan.invalidated)
       throw new AppError("plan", "请先生成并检查新方案");
     if (plan.conflict) throw new AppError("conflict", plan.conflict.message);
-    const quality =
-      plan.quality ??
-      plan.qualityReport ??
-      (plan.mode === "edit" ? analyzeQuality(p) : undefined);
+    const quality = plan.mode === "edit" ? analyzeQuality(p) : plan.quality;
     if (quality && !quality.canConfirm)
       throw new AppError(
         "quality",

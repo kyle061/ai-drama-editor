@@ -41,6 +41,7 @@ import { TechTitleOverlay } from "./TechTitleOverlay";
 import { CUE_FADE_IN_MS, cueRange, isVisualCue } from "../core/subtitles";
 import { mediaUrl } from "./api";
 import { pictureStyle, layerOf } from "./videoLayout";
+import { filterToCss } from "../core/filters";
 import { defaultCaptionStyle } from "./CaptionStyleEditor";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
@@ -92,6 +93,7 @@ export function Player(p: Props) {
       : undefined;
   const hasPicture = p.project.clips.some((clip) => clip.track === "video");
   const fadeDuration = p.clip?.transitionIn?.durationMs || 0;
+  const cssFilter = filterToCss(p.clip?.filter);
   const opacity = fadeDuration
     ? Math.min(
         1,

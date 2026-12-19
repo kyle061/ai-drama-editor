@@ -1563,6 +1563,20 @@ kbd {
   white-space: nowrap;
   color: #84979f;
 }
+.plan-quality-copy {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  line-height: 1.35;
+}
+.plan-quality-copy small {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.plan-quality-copy .plan-quality-suggestion {
+  color: #9ed9c3;
+}
 .plan-quality-summary li button {
   border: 0;
   background: transparent;
