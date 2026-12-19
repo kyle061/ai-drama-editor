@@ -106,6 +106,60 @@ func TestSpeedFilterAndFlashTransitionExport(t *testing.T) {
 	}
 }
 
+func TestMultiLayerSpeedFilterAndTransitionsExport(t *testing.T) {
+	renderer, request, _ := renderFixture(t)
+	doc, err := edl.Validate(request.EDL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := doc.Tracks[0].Clips[0]
+	main.TimelineStart = 0
+	main.SourceStart = 0
+	main.SourceDuration = ticks(1000)
+	main.TimelineDuration = ticks(667)
+	main.Speed = 1.5
+	main.TransitionIn = &edl.EdlTransition{Type: "flash", DurationTicks: ticks(100)}
+	main.TransitionOut = &edl.EdlTransitionOut{Type: "fade", DurationTicks: ticks(100)}
+	main.Filter = &edl.EdlClipFilter{Preset: "cinema"}
+	overlay := main
+	overlay.Id = "clip_overlay"
+	overlay.Box = &edl.EdlBox{X: 1200, Y: 80, W: 640, H: 360}
+	doc.Tracks[0].Clips = []edl.EdlClip{main}
+	doc.Tracks = append(doc.Tracks, edl.EdlTrack{Id: "track-video-1", Type: "video", Name: "V2", Order: 1, Clips: []edl.EdlClip{overlay}})
+	for i := range doc.Tracks {
+		if doc.Tracks[i].Type == "audio" {
+			doc.Tracks[i].Clips = []edl.EdlClip{}
+		}
+	}
+	doc.Subtitles = []edl.EdlSubtitle{}
+	request.ID = "multi_layer_speed_filter_flash"
+	request.EDL, err = edl.Serialize(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = renderer.Start(request); err != nil {
+		t.Fatal(err)
+	}
+	job := awaitRender(t, renderer, request.ID)
+	if job.State != "completed" {
+		t.Fatal(job.Error)
+	}
+	data, err := run(context.Background(), "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", job.OutputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
+	if err != nil || math.Abs(seconds*1000-667) > 150 {
+		t.Fatalf("unexpected multi-layer duration %q", strings.TrimSpace(string(data)))
+	}
+	for _, stream := range []string{"v:0", "a:0"} {
+		value, probeErr := run(context.Background(), "ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=codec_type", "-of", "csv=p=0", job.OutputPath)
+		if probeErr != nil || strings.TrimSpace(string(value)) == "" {
+			t.Fatalf("missing %s stream: %s %v", stream, value, probeErr)
+		}
+	}
+}
+
 func TestAudioFadesMeasuredAfterTrimAndTimelineDelay(t *testing.T) {
 	renderer, request, _ := renderFixture(t)
 	source := request.Assets[0].Path

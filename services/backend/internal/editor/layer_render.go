@@ -43,7 +43,11 @@ func layerVisual(p Project, at, length float64, w, h int64, still bool) ([]strin
 		} else {
 			args = append(args, "-ss", f((c.SourceInMS+local*c.SpeedValue())/1000))
 		}
-		args = append(args, "-t", f(length/1000), "-i", a.Path)
+		inputLength := length
+		if a.Kind != "image" {
+			inputLength *= c.SpeedValue()
+		}
+		args = append(args, "-t", f(inputLength/1000), "-i", a.Path)
 		x, y, bw, bh := 0., 0., float64(cw), float64(ch)
 		if c.Box != nil {
 			x, y, bw, bh = c.Box.X, c.Box.Y, c.Box.W, c.Box.H
@@ -59,20 +63,27 @@ func layerVisual(p Project, at, length float64, w, h int64, still bool) ([]strin
 		if effect := videoFilter(c); effect != "" {
 			filter += "," + effect
 		}
-		if c.TransitionIn != nil {
-			if still {
+		filter += ",trim=duration=" + f(length/1000) + ",setpts=PTS-STARTPTS"
+		if still {
+			if c.TransitionIn != nil {
 				gain := min(1., local/c.TransitionIn.DurationMS)
 				filter += fmt.Sprintf(",colorchannelmixer=aa=%s", f(gain))
-			} else {
+			}
+		} else if c.TransitionIn != nil || c.TransitionOut != nil {
+			// The segment is decoded from its local source position, so move its
+			// PTS onto the clip clock once before applying either transition.
+			filter += fmt.Sprintf(",setpts=PTS-STARTPTS+%s/TB", f(local/1000))
+			if c.TransitionIn != nil {
 				color := "black"
 				if c.TransitionIn.Type == "flash" {
 					color = "white"
 				}
-				filter += fmt.Sprintf("+%s/TB,fade=t=in:color=%s:d=%s:alpha=1,setpts=PTS-STARTPTS", f(local/1000), color, f(c.TransitionIn.DurationMS/1000))
+				filter += fmt.Sprintf(",fade=t=in:color=%s:d=%s:alpha=1", color, f(c.TransitionIn.DurationMS/1000))
 			}
-		}
-		if c.TransitionOut != nil && !still {
-			filter += fmt.Sprintf(",fade=t=out:st=%s:d=%s", f((c.Duration()-c.TransitionOut.DurationMS)/1000), f(c.TransitionOut.DurationMS/1000))
+			if c.TransitionOut != nil {
+				filter += fmt.Sprintf(",fade=t=out:st=%s:d=%s", f((c.Duration()-c.TransitionOut.DurationMS)/1000), f(c.TransitionOut.DurationMS/1000))
+			}
+			filter += ",setpts=PTS-STARTPTS"
 		}
 		filter += fmt.Sprintf("[layer%d]", i)
 		filters = append(filters, filter, fmt.Sprintf("[%s][layer%d]overlay=x=%s:y=%s:shortest=0:eof_action=pass:repeatlast=0[base%d]", label, i, f(x*float64(w)/float64(cw)), f(y*float64(h)/float64(ch)), i+1))
