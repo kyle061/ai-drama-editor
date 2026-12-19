@@ -18,6 +18,23 @@ class GatewayError(Exception):
         super().__init__(message)
 
 
+def _supplier_response_error(status: int, content_type: str, body: str) -> Optional[GatewayError]:
+    sample = body.lstrip().lower()
+    if ("text/html" in content_type.lower() or "<!doctype html" in sample or "<html" in sample):
+        return GatewayError(
+            "provider_response",
+            f"服务返回 {status}：HTML 响应，请检查 API 地址是否包含 /v1",
+            status if status >= 400 else 502,
+        )
+    if "codex official clients" in sample or "forbidden_error" in sample:
+        return GatewayError(
+            "provider_client_restricted",
+            "仅允许 Codex 官方客户端，请联系服务管理员检查账号、分组或服务配置",
+            403,
+        )
+    return None
+
+
 def complete_text(data: dict, kind: str) -> str:
     """Normalize completed visible text; never use reasoning or partial output."""
     try:
@@ -282,6 +299,13 @@ class ModelGateway:
             response = await client.send(upstream, stream=request.action == "video-content")
             if not response.is_success:
                 await response.aread()
+                supplier_error = _supplier_response_error(
+                    response.status_code,
+                    response.headers.get("content-type", ""),
+                    response.text,
+                )
+                if supplier_error:
+                    raise supplier_error
                 message = response.text[:500]
                 key = request.key.get_secret_value()
                 if key:
@@ -296,6 +320,14 @@ class ModelGateway:
                         await response.aclose()
                         await client.aclose()
                 return StreamingResponse(content(), media_type=response.headers.get("content-type", "application/octet-stream"))
+            await response.aread()
+            supplier_error = _supplier_response_error(
+                response.status_code,
+                response.headers.get("content-type", ""),
+                response.text,
+            )
+            if supplier_error:
+                raise supplier_error
             data = response.json()
             if not isinstance(data, dict):
                 raise GatewayError("bad_response", "服务没有返回有效对象")

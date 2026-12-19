@@ -1,6 +1,6 @@
 import { AppError } from "./errors.js";
 import { nid } from "./ids.js";
-import { clipDurationMs } from "./time.js";
+import { clipDurationMs, clipSpeed } from "./time.js";
 import type {
   Clip,
   Command,
@@ -59,7 +59,11 @@ export function applyCommands(
             ? command.cueId
             : command.type === "addClip"
               ? command.clip.id
-              : command.cue.id,
+              : command.type === "addCue"
+                ? command.cue.id
+                : "track" in command
+                  ? command.track
+                  : project.id,
       parameters: structuredClone(command),
       before: { clips: clips.before, cues: cues.before },
       after: { clips: clips.after, cues: cues.after },
@@ -377,16 +381,20 @@ function moveClip(
   const oldStart = clip.timelineInMs;
   project.clips = project.clips.filter((item) => item.id !== clip.id);
   shiftFollowers(project, clip, oldStart + duration, -duration);
-  const target = Math.max(0, command.timelineInMs);
-  if (
-    project.clips.some(
-      (c) =>
-        sameLane(c, clip) &&
-        target > c.timelineInMs &&
-        target < c.timelineInMs + clipDurationMs(c),
-    )
-  )
-    throw new AppError("overlap", "请将片段移动到片段边界或空白位置");
+  let target = Math.max(0, Math.round(command.timelineInMs));
+  const overlapping = project.clips.find(
+    (c) =>
+      sameLane(c, clip) &&
+      target > c.timelineInMs &&
+      target < c.timelineInMs + clipDurationMs(c),
+  );
+  if (overlapping) {
+    const mid = overlapping.timelineInMs + clipDurationMs(overlapping) / 2;
+    target =
+      target < mid
+        ? overlapping.timelineInMs
+        : overlapping.timelineInMs + clipDurationMs(overlapping);
+  }
   shiftFollowers(project, clip, target, duration);
   clip.timelineInMs = target;
   project.clips.push(clip);
@@ -476,7 +484,7 @@ function setSpeed(
   }
   shiftFollowers(
     project,
-    clip.track,
+    clip,
     clip.timelineInMs + oldDuration,
     newDuration - oldDuration,
     clip.id,

@@ -50,6 +50,28 @@ export interface MediaAsset {
   heldReason?: string;
 }
 
+export type ClipFilterPreset =
+  | "none"
+  | "cinema"
+  | "suspense"
+  | "warm"
+  | "cool"
+  | "bw";
+
+export interface ClipFilter {
+  preset: ClipFilterPreset;
+  brightness?: number;
+  contrast?: number;
+  saturation?: number;
+}
+
+export type EditStrategy =
+  | "auto"
+  | "tight"
+  | "trailer"
+  | "highlight"
+  | "dialogue";
+
 export interface VideoBox {
   x: number;
   y: number;
@@ -74,7 +96,9 @@ export interface Clip {
   volume: number;
   audioFadeInMs?: number;
   audioFadeOutMs?: number;
-  transitionIn?: { type: "fade"; durationMs: number } | null;
+  transitionIn?: { type: "fade" | "flash"; durationMs: number } | null;
+  transitionOut?: { type: "fade"; durationMs: number } | null;
+  filter?: ClipFilter | null;
   cropX: number;
   cropY: number;
   shotId?: string;
@@ -166,6 +190,29 @@ export type Command =
       type: "setTransitionOut";
       clipId: string;
       transition: { type: "fade"; durationMs: number } | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setSpeed";
+      clipId: string;
+      speed: number;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "setFilter";
+      clipId: string;
+      filter: ClipFilter | null;
+      overrideLock?: boolean;
+    }
+  | {
+      type: "closeGaps";
+      track: "video" | "audio";
+      overrideLock?: boolean;
+    }
+  | {
+      type: "replaceTrackClips";
+      track: "video" | "audio";
+      clips: Clip[];
       overrideLock?: boolean;
     }
   | {
@@ -350,13 +397,9 @@ export interface QualityIssue {
   id: string;
   rule: string;
   severity: QualitySeverity;
-  /** `level` is kept as a readable alias for consumers that render severity labels. */
-  level: QualitySeverity;
   title: string;
   message: string;
-  description: string;
   suggestion: string;
-  recommendation: string;
   clipId?: string;
   cueId?: string;
   relatedIds: string[];
@@ -445,7 +488,6 @@ export interface Plan {
   summary: string;
   /** Quality is absent on legacy plans and is populated for newly generated edit plans. */
   quality?: QualityReport;
-  qualityReport?: QualityReport;
 }
 
 export interface ExecutionState {

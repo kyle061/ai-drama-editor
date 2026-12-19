@@ -284,12 +284,17 @@ export class ModelGateway {
     input: string,
     editorAssistant = false,
     signal?: AbortSignal,
+    images?: HighlightImage[],
   ): Promise<string> {
     const status = this.textTaskStatus(task);
     if (!status.ready)
       throw new AppError(status.code || "provider", status.message);
     const p = this.getProvider(status.providerId);
     await this.permissionService?.authorize(p.id, "text");
+    if (images?.length) {
+      this.authorize(p, "frames");
+      await this.permissionService?.authorize(p.id, "frames");
+    }
     const { text } = (await (
       await this.request(
         p,
@@ -298,6 +303,7 @@ export class ModelGateway {
           system,
           input,
           ...(editorAssistant ? { toolId: "editor-assist" } : {}),
+          ...(images?.length ? { images } : {}),
         },
         signal,
       )
@@ -427,6 +433,7 @@ export class ModelGateway {
       },
       signal,
     );
+    return (await r.json()) as { id: string; status: string };
   }
   async queryVideo(providerId: string, remoteId: string, signal: AbortSignal) {
     const p = this.getProvider(providerId);

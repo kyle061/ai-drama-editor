@@ -12,6 +12,11 @@ import {
   Palette,
   Sparkles,
 } from "lucide-react";
+import { clipDurationMs, clipSpeed } from "../core/time";
+import {
+  FILTER_PRESETS,
+  resolveFilter,
+} from "../core/filters";
 import { frameSize } from "../core/time";
 import type {
   Aspect,
@@ -19,7 +24,12 @@ import type {
   Clip,
   MediaAsset,
   Command,
+  ClipFilterPreset,
 } from "../core/types";
+
+const SPEED_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const PRESET_KEYS = Object.keys(FILTER_PRESETS) as ClipFilterPreset[];
+
 export function Inspector({
   clip,
   aspect,

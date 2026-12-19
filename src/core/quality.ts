@@ -27,12 +27,9 @@ function issue(input: {
     id: input.id,
     rule: input.rule,
     severity: input.severity,
-    level: input.severity,
     title: input.title,
     message: input.message,
-    description: input.message,
     suggestion: input.suggestion,
-    recommendation: input.suggestion,
     clipId: input.clipId,
     cueId: input.cueId,
     relatedIds,
@@ -111,8 +108,11 @@ function addTimelineIssues(project: Project, issues: QualityIssue[]): void {
     const ordered = clips.slice().sort((a, b) => {
       return a.timelineInMs - b.timelineInMs || a.id.localeCompare(b.id);
     });
+    if (ordered.length < 2) continue;
+    let maxOutClip = ordered[0];
+    let maxOutMs = clipRange(maxOutClip).outMs;
     for (let index = 1; index < ordered.length; index += 1) {
-      const previous = ordered[index - 1];
+      const previous = maxOutClip;
       const current = ordered[index];
       const previousRange = clipRange(previous);
       const currentRange = clipRange(current);
@@ -126,6 +126,7 @@ function addTimelineIssues(project: Project, issues: QualityIssue[]): void {
             message: `${key} 上的片段 ${previous.id} 与 ${current.id} 发生重叠。`,
             suggestion: "调整入点或出点，确保同一轨道的片段按顺序排列。",
             relatedIds: [previous.id, current.id],
+            clipId: current.id,
             timeRange: {
               inMs: currentRange.inMs,
               outMs: Math.min(previousRange.outMs, currentRange.outMs),
@@ -142,12 +143,17 @@ function addTimelineIssues(project: Project, issues: QualityIssue[]): void {
             message: `${key} 上的片段 ${previous.id} 与 ${current.id} 之间有 ${formatTimecode(currentRange.inMs - previousRange.outMs)} 的空隙。`,
             suggestion: "确认这是有意留出的黑屏，或使用清理空隙来对齐片段。",
             relatedIds: [previous.id, current.id],
+            clipId: current.id,
             timeRange: {
               inMs: previousRange.outMs,
               outMs: currentRange.inMs,
             },
           }),
         );
+      }
+      if (currentRange.outMs > maxOutMs) {
+        maxOutMs = currentRange.outMs;
+        maxOutClip = current;
       }
     }
   }
@@ -194,6 +200,7 @@ function addSubtitleIssues(project: Project, issues: QualityIssue[]): void {
             message: `字幕 ${cue.id} 的时间范围 ${formatTimecode(range.inMs)} – ${formatTimecode(range.outMs)} 超出了${outsideClip ? "关联片段或" : ""}时间线。`,
             suggestion: "缩短字幕时长，或把字幕重新绑定到覆盖该时间范围的片段。",
             cueId: cue.id,
+            clipId: clip?.id,
             timeRange: range,
           }),
         );
@@ -212,6 +219,7 @@ function addSubtitleIssues(project: Project, issues: QualityIssue[]): void {
           message: `字幕 ${cue.id} 超过了 ${maxLines} 行或单行 ${maxChars} 字的可读范围。`,
           suggestion: "拆分字幕或精简文本后再导出。",
           cueId: cue.id,
+          clipId: clip?.id,
           timeRange: range ?? undefined,
         }),
       );
@@ -226,6 +234,7 @@ function addSubtitleIssues(project: Project, issues: QualityIssue[]): void {
           message: `字幕 ${cue.id} 来自不确定的识别结果。`,
           suggestion: "播放原片并校对这条字幕后再继续。",
           cueId: cue.id,
+          clipId: clip?.id,
           timeRange: range ?? undefined,
         }),
       );
@@ -267,9 +276,3 @@ export function analyzeQuality(project: Project): QualityReport {
           : "未发现时间线、素材或字幕质量问题。",
   };
 }
-
-/** Descriptive aliases make the pure rule entry point easy to discover. */
-export const buildQualityReport = analyzeQuality;
-export const inspectProjectQuality = analyzeQuality;
-export const analyzeProjectQuality = analyzeQuality;
-export const createQualityReport = analyzeQuality;
