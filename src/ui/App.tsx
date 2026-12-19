@@ -3652,6 +3652,33 @@ export default function App() {
                                   上次已保存方案 · {plan.steps.length} 步
                                 </summary>
                                 <p>{plan.summary}</p>
+                                {plan.quality && (
+                                  <div className="plan-quality-summary" aria-label="方案质量报告">
+                                    <strong>质量与证据</strong>
+                                    <p className={plan.quality.canConfirm ? "" : "warning"}>
+                                      {plan.quality.summary}
+                                    </p>
+                                    <ul>
+                                      {plan.quality.issues.map((item) => (
+                                        <li key={item.id} className={item.severity}>
+                                          <span>{item.title}</span>
+                                          <small>{item.message}</small>
+                                          {(item.clipId || item.timeRange) && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (item.clipId) setSelected(item.clipId);
+                                                if (item.timeRange) seek(item.timeRange.inMs);
+                                              }}
+                                            >
+                                              定位
+                                            </button>
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
                                 {plan.conflict && (
                                   <p className="warning">
                                     {plan.conflict.message}
@@ -3664,6 +3691,11 @@ export default function App() {
                                       <p>{step.timeLabel}</p>
                                       <p>{step.purpose}</p>
                                       <p>{step.impact}</p>
+                                      {step.evidenceSummary && (
+                                        <p className="plan-step-evidence">
+                                          证据 · {step.evidenceSummary}
+                                        </p>
+                                      )}
                                       {step.error && (
                                         <p className="warning">{step.error}</p>
                                       )}
@@ -3678,6 +3710,33 @@ export default function App() {
                                 <div className="plan-summary">
                                   <strong>已保存方案</strong>
                                   <p>{plan.summary}</p>
+                                  {plan.quality && (
+                                    <div className="plan-quality-summary" aria-label="方案质量报告">
+                                      <strong>质量与证据</strong>
+                                      <p className={plan.quality.canConfirm ? "" : "warning"}>
+                                        {plan.quality.summary}
+                                      </p>
+                                      <ul>
+                                        {plan.quality.issues.map((item) => (
+                                          <li key={item.id} className={item.severity}>
+                                            <span>{item.title}</span>
+                                            <small>{item.message}</small>
+                                            {(item.clipId || item.timeRange) && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (item.clipId) setSelected(item.clipId);
+                                                  if (item.timeRange) seek(item.timeRange.inMs);
+                                                }}
+                                              >
+                                                定位
+                                              </button>
+                                            )}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
                                   {plan.invalidated && (
                                     <p className="warning">
                                       工程已修改，请重新生成方案。
@@ -3734,6 +3793,11 @@ export default function App() {
                                         {s.timeLabel}
                                       </span>
                                       <p>{s.purpose}</p>
+                                      {s.evidenceSummary && (
+                                        <p className="plan-step-evidence">
+                                          证据 · {s.evidenceSummary}
+                                        </p>
+                                      )}
                                       {s.error && (
                                         <p className="warning">{s.error}</p>
                                       )}
@@ -3781,6 +3845,7 @@ export default function App() {
                                       !plan ||
                                       plan.invalidated ||
                                       !!plan.conflict ||
+                                      (!!plan.quality && !plan.quality.canConfirm) ||
                                       project.execution.phase === "completed"
                                     }
                                     onClick={() =>
@@ -3788,7 +3853,9 @@ export default function App() {
                                     }
                                   >
                                     <Play />
-                                    {plan?.approved
+                                    {plan?.quality && !plan.quality.canConfirm
+                                      ? "修复质量错误后执行"
+                                      : plan?.approved
                                       ? "继续未完成步骤"
                                       : "确认方案并执行"}
                                   </Button>

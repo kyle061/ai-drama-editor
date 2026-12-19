@@ -2,6 +2,7 @@ import { AppError } from "./errors.js";
 import { nid } from "./ids.js";
 import { clipDurationMs, clipSpeed, formatTimecode } from "./time.js";
 import { FILTER_PRESETS } from "./filters.js";
+import { analyzeQuality } from "./quality.js";
 import type {
   Beat,
   Clip,
@@ -10,6 +11,7 @@ import type {
   EditStrategy,
   Plan,
   PlanStep,
+  PlanEvidence,
   Project,
   Shot,
 } from "./types.js";
@@ -915,7 +917,8 @@ function finishPlan(
   conflict: Plan["conflict"],
   summary: string,
 ): Plan {
-  const ordered = orderSteps(steps);
+  const ordered = orderSteps(addPlanEvidence(project, steps));
+  const quality = analyzeQuality(project);
   return {
     id: nid("plan"),
     version: project.plans.length + 1,
@@ -934,7 +937,125 @@ function finishPlan(
     createdAt: project.updatedAt,
     invalidated: false,
     summary,
+    quality,
+    qualityReport: quality,
   };
+}
+
+function addPlanEvidence(project: Project, steps: PlanStep[]): PlanStep[] {
+  const analysis = project.analysis;
+  return steps.map((step) => {
+    const evidence: PlanEvidence[] = [];
+    const seen = new Set<string>();
+    const add = (item: PlanEvidence) => {
+      const key = `${item.kind}:${item.id}`;
+      if (!seen.has(key) && evidence.length < 4) {
+        seen.add(key);
+        evidence.push(item);
+      }
+    };
+    const touchedClips = project.clips.filter((clip) => step.touches.includes(clip.id));
+    for (const clip of touchedClips) {
+      const range = {
+        inMs: clip.timelineInMs,
+        outMs: clip.timelineInMs + clipDurationMs(clip),
+      };
+      add({
+        kind: "clip",
+        id: clip.id,
+        label: `镜头 ${clip.id}`,
+        summary: `当前时间线片段 ${formatTimecode(range.inMs)} – ${formatTimecode(range.outMs)}`,
+        assetId: clip.assetId,
+        timeRange: range,
+        timecode: `${formatTimecode(range.inMs)} – ${formatTimecode(range.outMs)}`,
+      });
+      if (!analysis) continue;
+      const sourceIn = clip.sourceInMs;
+      const sourceOut = clip.sourceOutMs;
+      for (const utterance of analysis.utterances) {
+        if (
+          utterance.assetId !== clip.assetId ||
+          utterance.sourceInMs >= sourceOut ||
+          utterance.sourceOutMs <= sourceIn
+        )
+          continue;
+        add({
+          kind: "utterance",
+          id: utterance.id,
+          label: "对白",
+          summary: utterance.uncertain ? "需要人工确认的对白" : utterance.text,
+          assetId: utterance.assetId,
+          timeRange: { inMs: utterance.sourceInMs, outMs: utterance.sourceOutMs },
+          timecode: `${formatTimecode(utterance.sourceInMs)} – ${formatTimecode(utterance.sourceOutMs)}`,
+          confidence: utterance.confidence,
+          uncertain: utterance.uncertain,
+        });
+      }
+      for (const beat of analysis.beats) {
+        if (
+          beat.assetId !== clip.assetId ||
+          beat.sourceInMs >= sourceOut ||
+          beat.sourceOutMs <= sourceIn
+        )
+          continue;
+        add({
+          kind: "beat",
+          id: beat.id,
+          label: beat.kind === "conflict" ? "冲突峰值" : "节奏标记",
+          summary:
+            beat.text?.trim() ||
+            (beat.kind === "conflict" ? "检测到情绪冲突峰值" : "检测到节奏变化"),
+          assetId: beat.assetId,
+          timeRange: { inMs: beat.sourceInMs, outMs: beat.sourceOutMs },
+          timecode: `${formatTimecode(beat.sourceInMs)} – ${formatTimecode(beat.sourceOutMs)}`,
+          confidence: beat.confidence,
+        });
+      }
+      for (const shot of analysis.shots) {
+        if (
+          shot.assetId !== clip.assetId ||
+          shot.sourceInMs >= sourceOut ||
+          shot.sourceOutMs <= sourceIn
+        )
+          continue;
+        add({
+          kind: "shot",
+          id: shot.id,
+          label: shot.label || "镜头",
+          summary: shot.label || "分析得到的镜头范围",
+          assetId: shot.assetId,
+          timeRange: { inMs: shot.sourceInMs, outMs: shot.sourceOutMs },
+          timecode: `${formatTimecode(shot.sourceInMs)} – ${formatTimecode(shot.sourceOutMs)}`,
+          confidence: shot.energy,
+        });
+      }
+    }
+    if (step.subtitleBind) {
+      add({
+        kind: "utterance",
+        id: step.subtitleBind.text || step.id,
+        label: "对白字幕",
+        summary: step.subtitleBind.uncertain
+          ? "需要人工确认的对白字幕"
+          : step.subtitleBind.text,
+        assetId: step.subtitleBind.assetId || undefined,
+        timeRange: {
+          inMs: step.subtitleBind.sourceInMs,
+          outMs: step.subtitleBind.sourceOutMs,
+        },
+        timecode: `${formatTimecode(step.subtitleBind.sourceInMs)} – ${formatTimecode(step.subtitleBind.sourceOutMs)}`,
+        uncertain: step.subtitleBind.uncertain,
+      });
+    }
+    return {
+      ...step,
+      evidence,
+      evidenceSummary:
+        evidence.length > 0
+          ? evidence.map((item) => item.summary).join(" · ")
+          : "需要人工确认",
+    };
+  });
 }
 
 function orderSteps(steps: PlanStep[]): PlanStep[] {

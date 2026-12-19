@@ -27,6 +27,7 @@ import {
   planFromAiOperations,
   type AiEditOperation,
 } from "../core/planner.js";
+import { analyzeQuality } from "../core/quality.js";
 import { ensureTranslations, isVisualCue, timelineDurationMs } from "../core/subtitles.js";
 import type {
   AnalysisShot,
@@ -1173,6 +1174,15 @@ export class Engine {
     if (!plan || plan.invalidated)
       throw new AppError("plan", "请先生成并检查新方案");
     if (plan.conflict) throw new AppError("conflict", plan.conflict.message);
+    const quality =
+      plan.quality ??
+      plan.qualityReport ??
+      (plan.mode === "edit" ? analyzeQuality(p) : undefined);
+    if (quality && !quality.canConfirm)
+      throw new AppError(
+        "quality",
+        `质量报告发现 ${quality.errorCount} 个错误，请修复后重新生成方案`,
+      );
     if (plan.steps.some((s) => s.kind === "generate" && s.costEstimate == null))
       throw new AppError(
         "unknown_cost",
