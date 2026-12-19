@@ -53,7 +53,10 @@ import "./timeline-action-motion.css";
 import "./timeline-workspace.css";
 const laneOf = (clip: Clip) =>
   clip.track === "audio" ? (clip.audioLayer ?? 0) : layerOf(clip);
-const short = (n: number) => formatTimecode(n).replace(/^00:/, "").slice(0, -1);
+const short = (n: number) => {
+  const safe = Number.isFinite(n) && n >= 0 ? n : 0;
+  return formatTimecode(safe).replace(/^00:/, "").slice(0, -1);
+};
 const rulerSteps = [
   0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600,
 ];
@@ -130,10 +133,10 @@ function animateTimelineChange(
 }
 
 export function Timeline(p: Props) {
+  const tool = p.tool;
   const [zoom, setZoom] = useState(1),
     [width, setWidth] = useState(760),
     [snap, setSnap] = useState(true),
-    [tool, setTool] = useState<"select" | "blade">("select"),
     [intent, setIntent] = useState<"split" | "delete" | "duplicate" | null>(
       null,
     ),
@@ -155,6 +158,11 @@ export function Timeline(p: Props) {
       layer: number;
       time: number;
     } | null>(null),
+    [splitSpark, setSplitSpark] = useState<{
+      x: number;
+      track: string;
+      layer: number;
+    } | null>(null),
     [trim, setTrim] = useState<{
       id: string;
       side: "start" | "end";
@@ -163,13 +171,20 @@ export function Timeline(p: Props) {
       origStart: number;
     } | null>(null);
   const toastTimer = useRef<number>();
+  const splitSparkTimer = useRef<number>();
   const notifyEdit = (text: string) => {
     window.clearTimeout(toastTimer.current);
     const id = Date.now();
     setToast({ id, text });
     toastTimer.current = window.setTimeout(() => setToast(null), 1800);
   };
-  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(toastTimer.current);
+      window.clearTimeout(splitSparkTimer.current);
+    },
+    [],
+  );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -185,12 +200,12 @@ export function Timeline(p: Props) {
       )
         return;
       const k = e.key.toLowerCase();
-      if (k === "v") setTool("select");
-      else if (k === "b") setTool("blade");
+      if (k === "v") p.onTool("select");
+      else if (k === "b" || k === "c") p.onTool("razor");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [p.disabled]);
+  }, [p.disabled, p.onTool]);
   const [scrollY, setScrollY] = useState(0);
   const [scrollX, setScrollX] = useState(0);
   const [settledReceipt, setSettledReceipt] = useState("");
@@ -409,6 +424,7 @@ export function Timeline(p: Props) {
     p.playhead < selected.timelineInMs + clipDurationMs(selected) - 40;
   const split = () => {
     if (selected) {
+      showSplitSpark(selected, p.playhead);
       notifyEdit("已在播放位置分割");
       void p.onEdit(
         [
@@ -423,6 +439,12 @@ export function Timeline(p: Props) {
       );
     }
   };
+  const showSplitSpark = (clip: Clip, atMs: number) => {
+    const x = Math.max(0, (Math.max(0, atMs) / 1000) * pps);
+    setSplitSpark({ x, track: clip.track, layer: laneOf(clip) });
+    window.clearTimeout(splitSparkTimer.current);
+    splitSparkTimer.current = window.setTimeout(() => setSplitSpark(null), 420);
+  };
   const splitAt = (clip: Clip, atMs: number) => {
     if (
       p.disabled ||
@@ -431,6 +453,7 @@ export function Timeline(p: Props) {
       atMs >= clip.timelineInMs + clipDurationMs(clip) - 40
     )
       return;
+    showSplitSpark(clip, atMs);
     notifyEdit(`已剪开 · ${short(atMs)}`);
     p.onSelect(clip.id);
     p.onSeek(atMs);
@@ -653,7 +676,7 @@ export function Timeline(p: Props) {
         hover.ms > c.timelineInMs + 40 &&
         hover.ms < c.timelineInMs + clipDurationMs(c) - 40,
     );
-  const razorActive = tool === "blade" && !!hoverClip && !p.disabled;
+  const razorActive = tool === "razor" && !!hoverClip && !p.disabled;
   const updateHoverPointer = (e: PointerEvent<HTMLElement>, razor: boolean) => {
     const rect = e.currentTarget.getBoundingClientRect();
     setHoverPointer({
@@ -666,6 +689,10 @@ export function Timeline(p: Props) {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (rect) p.onSeek(Math.max(0, ((clientX - rect.left) / pps) * 1000));
   };
+  const pointerTimecode =
+    hoverPointer && Number.isFinite(hoverPointer.ms) && hoverPointer.ms >= 0
+      ? short(hoverPointer.ms)
+      : "--:--.--";
   return (
     <section
       className="timeline pro-timeline timeline-workspace"
@@ -692,20 +719,20 @@ export function Timeline(p: Props) {
               title="选择与拖动（V）"
               aria-label="选择工具"
               aria-pressed={tool === "select"}
-              onClick={() => setTool("select")}
+              onClick={() => p.onTool("select")}
             >
               <MousePointer2 />
             </button>
             <button
               className={
                 "timeline-tool timeline-blade-toggle " +
-                (tool === "blade" ? "active" : "")
+                (tool === "razor" ? "active" : "")
               }
-              title="剃刀剪辑模式：悬停预览切口，点击直接剪开（B）"
+              title="剃刀剪辑模式：悬停预览切口，点击直接剪开（B / C）"
               aria-label="剃刀剪辑工具"
-              aria-pressed={tool === "blade"}
+              aria-pressed={tool === "razor"}
               disabled={p.disabled}
-              onClick={() => setTool(tool === "blade" ? "select" : "blade")}
+              onClick={() => p.onTool(tool === "razor" ? "select" : "razor")}
             >
               <Scissors />
               <span>剃刀</span>
@@ -821,6 +848,16 @@ export function Timeline(p: Props) {
               <Magnet />
             </button>
           </div>
+        </div>
+        <div
+          className="timeline-pointer-telemetry mono"
+          aria-label={`指针 ${pointerTimecode}，吸附 ${snap ? "开启" : "关闭"}`}
+        >
+          <span className="timeline-pointer-label">POINTER</span>
+          <time>{pointerTimecode}</time>
+          <span className="timeline-pointer-snap">
+            SNAP {snap ? "ON" : "OFF"}
+          </span>
         </div>
         <div className="timeline-zoom" role="group" aria-label="时间线缩放">
           <button
@@ -1019,7 +1056,7 @@ export function Timeline(p: Props) {
                 style={{ backgroundSize: `${tick * pps}px 100%` }}
                 onPointerMove={(e) => {
                   if (e.pointerType === "touch" || dragRef.current) return;
-                  updateHoverPointer(e, tool === "blade" && track !== "subtitle");
+                  updateHoverPointer(e, tool === "razor" && track !== "subtitle");
                   const rect = e.currentTarget.getBoundingClientRect();
                   const x = Math.max(0, e.clientX - rect.left);
                   const ms = Math.round((x / pps) * 1000);
@@ -1031,7 +1068,7 @@ export function Timeline(p: Props) {
                       e.currentTarget.getBoundingClientRect().left) /
                       pps) *
                     1000;
-                  if (tool === "blade" && !p.disabled) {
+                  if (tool === "razor" && !p.disabled) {
                     const targetBladeClip = p.project.clips.find(
                       (c) =>
                         matches(c, track, layer) &&
@@ -1238,7 +1275,7 @@ export function Timeline(p: Props) {
                               )
                             }
                             onDragStart={(e) => {
-                              if (tool === "blade") {
+                              if (tool === "razor") {
                                 e.preventDefault();
                                 return;
                               }
@@ -1257,7 +1294,7 @@ export function Timeline(p: Props) {
                             }}
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (tool === "blade" && !p.disabled) {
+                              if (tool === "razor" && !p.disabled) {
                                 const rect =
                                   e.currentTarget.getBoundingClientRect();
                                 const clickMs =
@@ -1618,6 +1655,16 @@ export function Timeline(p: Props) {
                       </span>
                     </div>
                   )}
+                {splitSpark?.track === track && splitSpark.layer === layer && (
+                  <div
+                    className="timeline-split-spark"
+                    style={{ left: splitSpark.x }}
+                    aria-hidden="true"
+                  >
+                    <i />
+                    <b />
+                  </div>
+                )}
               </div>
             ))}
             {hover && !trim && !hoverPointer && (
@@ -1708,17 +1755,17 @@ export function Timeline(p: Props) {
         {p.temporary && (
           <span className="timeline-temporary">暂存 · 未保存</span>
         )}
-        {(trim || selected || tool === "blade") && (
+        {(trim || selected || tool === "razor") && (
           <span className="timeline-tip">
             {trim
               ? "松开以应用裁切"
-              : tool === "blade"
+              : tool === "razor"
                 ? "剃刀模式：在片段上移动悬停预览切口，点击直接剪开（按 V 返回选择）"
                 : "拖动片段调整位置，拖动边缘裁切，悬停工具按钮预览剪辑位置"}
           </span>
         )}
         <span className="timeline-footer-help">
-          <kbd>V</kbd> 选择 <kbd>B</kbd> 剃刀 <kbd>S</kbd> 分割 <kbd>空格</kbd>{" "}
+          <kbd>V</kbd> 选择 <kbd>B</kbd>/<kbd>C</kbd> 剃刀 <kbd>S</kbd> 分割 <kbd>空格</kbd>{" "}
           播放
         </span>
       </div>
