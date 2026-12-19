@@ -3671,8 +3671,10 @@ export default function App() {
                                       {plan.quality.issues.map((item) => (
                                         <li key={item.id} className={item.severity}>
                                           <span>{item.title}</span>
-                                          <small>{item.message}</small>
-                                          <small>{item.suggestion}</small>
+                                          <div className="plan-quality-copy">
+                                            <small>{item.message}</small>
+                                            <small className="plan-quality-suggestion">{item.suggestion}</small>
+                                          </div>
                                           {(item.clipId || item.timeRange) && (
                                             <button
                                               type="button"
@@ -3730,8 +3732,10 @@ export default function App() {
                                         {plan.quality.issues.map((item) => (
                                           <li key={item.id} className={item.severity}>
                                             <span>{item.title}</span>
-                                            <small>{item.message}</small>
-                                            <small>{item.suggestion}</small>
+                                            <div className="plan-quality-copy">
+                                              <small>{item.message}</small>
+                                              <small className="plan-quality-suggestion">{item.suggestion}</small>
+                                            </div>
                                             {(item.clipId || item.timeRange) && (
                                               <button
                                                 type="button"
