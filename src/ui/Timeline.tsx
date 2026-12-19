@@ -141,6 +141,11 @@ export function Timeline(p: Props) {
       track: string;
       layer: number;
     } | null>(null),
+    [hoverPointer, setHoverPointer] = useState<{
+      x: number;
+      ms: number;
+      razor: boolean;
+    } | null>(null),
     [hoveredClipId, setHoveredClipId] = useState(""),
     [toast, setToast] = useState<{ id: number; text: string } | null>(null),
     [drop, setDrop] = useState<{
@@ -191,6 +196,7 @@ export function Timeline(p: Props) {
   const receiptLanes = useRef<{ id: string; positions: Map<string, number> }>();
   const dragId = useRef("");
   const scroll = useRef<HTMLDivElement>(null),
+    canvasRef = useRef<HTMLDivElement>(null),
     muteHistory = useRef(new Map<string, number>()),
     dragRef = useRef<{
       id: string;
@@ -646,6 +652,18 @@ export function Timeline(p: Props) {
         hover.ms < c.timelineInMs + clipDurationMs(c) - 40,
     );
   const razorActive = tool === "blade" && !!hoverClip && !p.disabled;
+  const updateHoverPointer = (e: PointerEvent<HTMLElement>, razor: boolean) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setHoverPointer({
+      x: Math.max(0, e.clientX - rect.left),
+      ms: Math.max(0, ((e.clientX - rect.left) / pps) * 1000),
+      razor,
+    });
+  };
+  const seekFromClientX = (clientX: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) p.onSeek(Math.max(0, ((clientX - rect.left) / pps) * 1000));
+  };
   return (
     <section
       className="timeline pro-timeline timeline-workspace"
@@ -942,11 +960,13 @@ export function Timeline(p: Props) {
         >
           <div
             className="timeline-canvas"
+            ref={canvasRef}
             style={{ width: canvas }}
             data-tool={tool}
             data-action-moving={moving || undefined}
             onPointerLeave={() => {
               setHover(null);
+              setHoverPointer(null);
               setHoveredClipId("");
             }}
           >
@@ -964,6 +984,7 @@ export function Timeline(p: Props) {
                 );
               }}
               onPointerMove={(e) => {
+                updateHoverPointer(e, false);
                 if (e.buttons === 1)
                   p.onSeek(
                     ((e.clientX -
@@ -972,6 +993,7 @@ export function Timeline(p: Props) {
                       1000,
                   );
               }}
+              onPointerLeave={() => setHoverPointer(null)}
             >
               {Array.from(
                 { length: Math.min(600, Math.ceil(canvasEnd / tick) + 1) },
@@ -995,6 +1017,7 @@ export function Timeline(p: Props) {
                 style={{ backgroundSize: `${tick * pps}px 100%` }}
                 onPointerMove={(e) => {
                   if (e.pointerType === "touch" || dragRef.current) return;
+                  updateHoverPointer(e, tool === "blade" && track !== "subtitle");
                   const rect = e.currentTarget.getBoundingClientRect();
                   const x = Math.max(0, e.clientX - rect.left);
                   const ms = Math.round((x / pps) * 1000);
@@ -1030,6 +1053,7 @@ export function Timeline(p: Props) {
                 onDragLeave={(e) => {
                   if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                     setDrop(null);
+                    setHoverPointer(null);
                   }
                 }}
                 onDrop={(e) => {
@@ -1591,11 +1615,54 @@ export function Timeline(p: Props) {
                 )}
               </div>
             )}
+            {hoverPointer && !trim && (
+              <div
+                className={"hover-tech-line" + (hoverPointer.razor ? " razor" : "")}
+                style={{ left: hoverPointer.x }}
+                aria-hidden="true"
+              >
+                <span className="hover-time-pill">
+                  {hoverPointer.razor ? "✂ " : ""}
+                  {short(hoverPointer.ms)}
+                </span>
+                <span className="hover-reticle-ring" />
+              </div>
+            )}
             <div
               className="global-playhead"
               style={{ left: (p.playhead / 1000) * pps }}
             >
-              <span />
+              <div
+                className="playhead-cap"
+                role="slider"
+                aria-label="播放头"
+                aria-valuemin={0}
+                aria-valuemax={duration}
+                aria-valuenow={p.playhead}
+                aria-valuetext={short(p.playhead)}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  seekFromClientX(e.clientX);
+                }}
+                onPointerMove={(e) => {
+                  if (e.buttons === 1) seekFromClientX(e.clientX);
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId))
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                }}
+                onPointerCancel={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId))
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                }}
+              >
+                <span className="playhead-diamond">◆</span>
+                <span className="playhead-readout">{short(p.playhead)}</span>
+              </div>
+              <div className="playhead-laser" />
+              <div className="playhead-node" />
             </div>
             {toast && (
               <div

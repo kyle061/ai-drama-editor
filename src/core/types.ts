@@ -342,6 +342,51 @@ export interface PlanConflict {
   options: Array<"extend_duration" | "keep_reviewing">;
 }
 
+export type QualitySeverity = "error" | "warning";
+
+/** A deterministic, actionable finding produced from the current project snapshot. */
+export interface QualityIssue {
+  /** Stable rule/id pair so a finding can be tracked across renders. */
+  id: string;
+  rule: string;
+  severity: QualitySeverity;
+  /** `level` is kept as a readable alias for consumers that render severity labels. */
+  level: QualitySeverity;
+  title: string;
+  message: string;
+  description: string;
+  suggestion: string;
+  recommendation: string;
+  clipId?: string;
+  cueId?: string;
+  relatedIds: string[];
+  timecode?: string;
+  timeRange?: { inMs: number; outMs: number };
+}
+
+export interface QualityReport {
+  issues: QualityIssue[];
+  errorCount: number;
+  warningCount: number;
+  canConfirm: boolean;
+  requiresHumanReview: boolean;
+  summary: string;
+}
+
+export type PlanEvidenceKind = "clip" | "utterance" | "beat" | "shot";
+
+export interface PlanEvidence {
+  kind: PlanEvidenceKind;
+  id: string;
+  label: string;
+  summary: string;
+  assetId?: string;
+  timeRange?: { inMs: number; outMs: number };
+  timecode?: string;
+  confidence?: number;
+  uncertain?: boolean;
+}
+
 export interface PlanStep {
   id: string;
   index: number;
@@ -372,6 +417,9 @@ export interface PlanStep {
   costBasis: string;
   error?: string;
   failOnce?: boolean;
+  /** Evidence is optional to keep plans written by older versions readable. */
+  evidence?: PlanEvidence[];
+  evidenceSummary?: string;
 }
 
 export interface Plan {
@@ -395,6 +443,9 @@ export interface Plan {
   createdAt: string;
   invalidated: boolean;
   summary: string;
+  /** Quality is absent on legacy plans and is populated for newly generated edit plans. */
+  quality?: QualityReport;
+  qualityReport?: QualityReport;
 }
 
 export interface ExecutionState {
