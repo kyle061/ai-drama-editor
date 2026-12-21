@@ -128,6 +128,12 @@ import "./project-hub.css";
 import "./editor-navigation.css";
 import { MusicDock } from "./MusicDock";
 import { PlanQualityPanel } from "./PlanQualityPanel";
+import {
+  activeWorkflowStep,
+  WorkflowStepper,
+  type WorkflowStep,
+} from "./WorkflowStepper";
+import { AiEngineLogPanel } from "./AiEngineLogPanel";
 
 const ProductionPage = lazy(() =>
   import("./ProductionPage").then((module) => ({
@@ -1785,6 +1791,23 @@ export default function App() {
     }
     setPlaying(false);
   }
+  function navigateWorkflowStep(step: WorkflowStep) {
+    if (step.target === "editor") {
+      navigate("editor");
+      setRightTab("ai");
+      setEditorTool("");
+      return;
+    }
+    navigate(step.target);
+  }
+  function focusAiPlanning() {
+    setPage("editor");
+    setEditorTool("");
+    setRightTab("ai");
+    setUseAI(true);
+    setAdvancedAssistant(false);
+    setPlaying(false);
+  }
   function navigationButton({ id, title, icon }: (typeof nav)[number]) {
     return (
       <button
@@ -2079,6 +2102,12 @@ export default function App() {
             <div>{nav.slice(4).map(navigationButton)}</div>
           </details>
         </nav>
+        <WorkflowStepper
+          activeStep={activeWorkflowStep(page, editorTool)}
+          disabled={!!busy || !!operation}
+          onNavigate={navigateWorkflowStep}
+          onAutoEdit={focusAiPlanning}
+        />
         <div className="titlebar-right">
           {project && page === "editor" && (
             <>
@@ -3305,6 +3334,16 @@ export default function App() {
                           编辑记录
                         </button>
                       </div>
+                    )}
+                    {!inlineReview && project && (
+                      <AiEngineLogPanel
+                        project={project}
+                        operation={operation}
+                        execution={executionView}
+                        completedOperation={completedOperation}
+                        assistantProgress={assistantProgress}
+                        assistantError={assistantError}
+                      />
                     )}
                     {inlineReview && operation && (
                       <div

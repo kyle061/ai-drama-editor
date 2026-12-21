@@ -1,5 +1,6 @@
 import { create } from "zustand";
 type Update<T> = T | ((previous: T) => T);
+export const EDITOR_DRAFT_STORAGE_KEY = "clipforge-editor-drafts:v1";
 export interface ConversationOptions {
   frames: boolean | null;
   subtitles: boolean;
@@ -42,6 +43,75 @@ export const emptyProductionDraft: ProductionDraft = {
   productionLanguage: "",
   openingEffect: "none",
 };
+type PersistedDrafts = Pick<
+  EditorState,
+  "conversationDrafts" | "productionDrafts"
+>;
+
+const getStorage = (): Storage | undefined => {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+};
+
+function readPersistedDrafts(): PersistedDrafts {
+  const storage = getStorage();
+  if (!storage) return { conversationDrafts: {}, productionDrafts: {} };
+  try {
+    const value = JSON.parse(
+      storage.getItem(EDITOR_DRAFT_STORAGE_KEY) || "{}",
+    ) as Partial<PersistedDrafts>;
+    const conversationDrafts =
+      value.conversationDrafts && typeof value.conversationDrafts === "object"
+        ? Object.fromEntries(
+            Object.entries(value.conversationDrafts).filter(
+              ([id, draft]) => typeof id === "string" && typeof draft === "string",
+            ),
+          )
+        : {};
+    const productionDrafts =
+      value.productionDrafts && typeof value.productionDrafts === "object"
+        ? Object.fromEntries(
+            Object.entries(value.productionDrafts)
+              .filter(
+                ([id, draft]) =>
+                  typeof id === "string" &&
+                  !!draft &&
+                  typeof draft === "object" &&
+                  !Array.isArray(draft),
+              )
+              .map(([id, draft]) => [
+                id,
+                { ...emptyProductionDraft, ...(draft as Partial<ProductionDraft>) },
+              ]),
+          )
+        : {};
+    return { conversationDrafts, productionDrafts };
+  } catch {
+    return { conversationDrafts: {}, productionDrafts: {} };
+  }
+}
+
+function writePersistedDrafts(value: PersistedDrafts) {
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(EDITOR_DRAFT_STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    // Draft editing remains available when storage is disabled or full.
+  }
+}
+
+export function loadEditorDrafts(): PersistedDrafts {
+  return readPersistedDrafts();
+}
+
+export function persistEditorDrafts(value: PersistedDrafts) {
+  writePersistedDrafts(value);
+}
 interface EditorState {
   conversationDrafts: Record<string, string>;
   setConversationDraft: (id: string, value: string) => void;
@@ -62,8 +132,10 @@ interface EditorState {
 }
 const next = <T>(value: Update<T>, old: T): T =>
   typeof value === "function" ? (value as (old: T) => T)(old) : value;
+const persisted = readPersistedDrafts();
+
 export const useEditorState = create<EditorState>((set) => ({
-  conversationDrafts: {},
+  conversationDrafts: persisted.conversationDrafts,
   conversationOptions: {},
   setConversationOptions: (id, patch) =>
     set((s) => ({
@@ -79,7 +151,7 @@ export const useEditorState = create<EditorState>((set) => ({
     set((s) => ({
       conversationDrafts: { ...s.conversationDrafts, [id]: value },
     })),
-  productionDrafts: {},
+  productionDrafts: persisted.productionDrafts,
   setProductionDraft: (id, patch) =>
     set((s) => ({
       productionDrafts: {
@@ -105,3 +177,15 @@ export const useEditorState = create<EditorState>((set) => ({
   setPlayhead: (value) => set((s) => ({ playhead: next(value, s.playhead) })),
   setPlaying: (value) => set((s) => ({ playing: next(value, s.playing) })),
 }));
+
+useEditorState.subscribe((state, previous) => {
+  if (
+    state.conversationDrafts !== previous.conversationDrafts ||
+    state.productionDrafts !== previous.productionDrafts
+  ) {
+    writePersistedDrafts({
+      conversationDrafts: state.conversationDrafts,
+      productionDrafts: state.productionDrafts,
+    });
+  }
+});
