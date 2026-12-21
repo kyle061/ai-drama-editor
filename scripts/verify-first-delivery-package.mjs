@@ -6,7 +6,7 @@ import http from "node:http";
 import path from "node:path";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyFirstDeliveryPackage({ base, log, directory, ffmpeg, ffprobe, call }, motion) {
+export async function verifyFirstDeliveryPackage({ base, log, directory, ffmpeg, ffprobe, call, fetchMotion }, motion) {
   const source = execFileSync(ffmpeg, [
     "-v", "error", "-f", "lavfi", "-i", "color=c=navy:s=180x320:r=30:d=3.5",
     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:d=3.5",
@@ -116,14 +116,14 @@ export async function verifyFirstDeliveryPackage({ base, log, directory, ffmpeg,
     assert(result.delivery.seconds > 3.4 && result.delivery.seconds < 3.7);
     const localPath = path.join(directory, "userData", "workspace", "motion-workspace", "projects", result.projectId, "exports", result.file);
     const disk = await fs.readFile(localPath);
-    const snippet = await fetch(result.delivery.playback, { headers: { Connection: "close", Range: "bytes=0-511" } });
+    const snippet = await fetchMotion(result.delivery.playback, { headers: { Connection: "close", Range: "bytes=0-511" } });
     assert.equal(snippet.status, 206);
     assert.deepEqual(Buffer.from(await snippet.arrayBuffer()), disk.subarray(0, 512));
-    const received = await fetch(result.delivery.playback, { headers: { Connection: "close" } });
+    const received = await fetchMotion(result.delivery.playback, { headers: { Connection: "close" } });
     assert.equal(received.status, 200);
     const sha = (input) => createHash("sha256").update(input).digest("hex");
     assert.equal(sha(Buffer.from(await received.arrayBuffer())), sha(disk));
-    const fromAnotherOrigin = await fetch(result.delivery.playback, {
+    const fromAnotherOrigin = await fetchMotion(result.delivery.playback, {
       headers: { Connection: "close", Origin: "https://outside.invalid" },
     });
     assert(!fromAnotherOrigin.ok);

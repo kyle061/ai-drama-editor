@@ -64,9 +64,9 @@ const resources = process.platform === "darwin"
   : path.join(path.dirname(executable), "resources");
 const coverLicense = await fs.readFile(path.join(resources, "licenses", "pigo.txt"), "utf8");
 assert.match(coverLicense, /MIT License[\s\S]*Endre Simo/);
-const directory = await fs.mkdtemp(
-  path.join(os.tmpdir(), "auto-studio-package-"),
-);
+// Windows runners can expose the temp directory under an 8.3 alias.
+const tempRoot = process.platform === "win32" ? await fs.realpath(os.tmpdir()) : os.tmpdir();
+const directory = await fs.mkdtemp(path.join(tempRoot, "auto-studio-package-"));
 let log;
 let child;
 let launchError;
@@ -184,6 +184,16 @@ async function discoverApplication() {
 try {
   launch("application.log");
   let { base, token } = await discoverApplication();
+  function fetchMotion(resource, options = {}) {
+    const url = new URL(resource, base);
+    assert.equal(url.origin, base);
+    assert(url.pathname.startsWith("/__motion/"));
+    return fetch(url, {
+      ...options,
+      redirect: "error",
+      headers: { ...options.headers, Authorization: "Bearer " + token },
+    });
+  }
   async function call(route, body) {
     const response = await fetch(base + "/api" + route, {
       method: body === undefined ? "GET" : "POST",
@@ -308,7 +318,7 @@ try {
     sourceUrl: restored.linked[0].url, sourceTitle: coverTimeline.timeline.title,
   });
   const firstDeliveryFixture = await verifyFirstDeliveryPackage({
-    base, log, directory, ffmpeg, ffprobe: ffprobe.path, call,
+    base, log, directory, ffmpeg, ffprobe: ffprobe.path, call, fetchMotion,
   }, motion);
   const motionMonitorFixture = await verifyMotionMonitorPackage({ base, log, token });
   const libraryTabsFixture = await verifyLibraryTabsPackage({ base, log }, {
@@ -539,8 +549,8 @@ try {
     readOnlyFolderRecovery: restored.linked.length,
     localCoverFrameSamples: coverFrames.sampled,
     motionAssistantFixture: await verifyMotionAssistantPackage({ base, token }),
-    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg, token }),
-    workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path }),
+    projectPackageFixture: await verifyProjectPackage({ base, log, directory, ffmpeg, fetchMotion }),
+    workbenchRecordingFixture: await verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe: ffprobe.path, fetchMotion }),
 
     motionMonitorFixture,
     projectHomeFixture,

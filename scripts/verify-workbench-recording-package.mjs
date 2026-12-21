@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe }) {
+export async function verifyWorkbenchRecordingPackage({ base, log, directory, ffmpeg, ffprobe, fetchMotion }) {
   const result = await evaluateInstalledWorkbench({ base, log }, async () => {
     const bridge = window.autoStudioDesktop;
     const fixture = document.createElement("div");
@@ -49,7 +49,7 @@ export async function verifyWorkbenchRecordingPackage({ base, log, directory, ff
   assert.equal(result.asset.kind, "video");
   assert.equal(result.asset.mode, "copy");
   assert.equal(result.asset.probe.hasAudio, false);
-  const response = await fetch(base + result.asset.url);
+  const response = await fetchMotion(result.asset.url);
   assert(response.ok);
   const file = path.join(directory, "installed-workbench-recording.mp4");
   await fs.writeFile(file, Buffer.from(await response.arrayBuffer()));

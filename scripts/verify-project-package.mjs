@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { evaluateInstalledWorkbench } from "./installed-workbench.mjs";
 
-export async function verifyProjectPackage({ base, log, directory, ffmpeg, token }) {
+export async function verifyProjectPackage({ base, log, directory, ffmpeg, fetchMotion }) {
   const referenceDir = path.join(directory, "工程原始素材");
   await fs.mkdir(referenceDir);
   const fixtures = [
@@ -21,10 +21,9 @@ export async function verifyProjectPackage({ base, log, directory, ffmpeg, token
   }
   const origin = base + "/__motion/";
   async function motion(route, body, headers = {}) {
-    const response = await fetch(origin + route, {
+    const response = await fetchMotion(origin + route, {
       method: body === undefined ? "GET" : "POST",
       headers: {
-        Authorization: "Bearer " + token,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -75,10 +74,10 @@ export async function verifyProjectPackage({ base, log, directory, ffmpeg, token
   const exported = await motion("project-packages/export", {
     projectId: sourceId, includeVersions: true,
   }, { "If-Match": currentSaved.tag });
-  const download = await fetch(origin + "project-packages/download/" + exported.id);
+  const download = await fetchMotion(origin + "project-packages/download/" + exported.id);
   assert.equal(download.status, 200);
   const zip = Buffer.from(await download.arrayBuffer());
-  const preview = () => fetch(origin + "project-packages/preview", {
+  const preview = () => fetchMotion(origin + "project-packages/preview", {
     method: "POST", headers: { "Content-Type": "application/zip" }, body: zip,
   }).then(async (response) => {
     const result = await response.json();
@@ -86,7 +85,7 @@ export async function verifyProjectPackage({ base, log, directory, ffmpeg, token
     return result;
   });
   await fs.rename(referenceDir, path.join(directory, "临时移出素材"));
-  assert.equal((await fetch(base + archived.mediaTrack[0].src)).status, 404);
+  assert.equal((await fetchMotion(archived.mediaTrack[0].src)).status, 404);
   const inspected = await preview();
   assert.equal(inspected.nameConflict, true);
   assert.deepEqual(inspected.media.map(({ name }) => name).sort(), ["初稿.mp4", "新版.mp4"].sort());
@@ -107,7 +106,7 @@ export async function verifyProjectPackage({ base, log, directory, ffmpeg, token
   assert.notEqual(oldClip.src, archived.mediaTrack[0].src);
   assert.deepEqual([oldClip.sourceStart, newClip.sourceStart], [0.25, 0.5]);
   for (const [project, name] of [[comparison.saved, "初稿.mp4"], [comparison.current, "新版.mp4"]]) {
-    const media = await fetch(base + project.mediaTrack[0].src);
+    const media = await fetchMotion(project.mediaTrack[0].src);
     assert(media.ok);
     const sha = createHash("sha256").update(Buffer.from(await media.arrayBuffer())).digest("hex");
     assert.equal(sha, reviewed.media.find((item) => item.name === name).sha256);
