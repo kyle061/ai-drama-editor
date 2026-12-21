@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { analyzeQuality, buildQualityFixCommands } from "../core/quality";
 import { applyCommands } from "../core/edit";
 import type { Command, Project, QualityIssue, QualityReport } from "../core/types";
@@ -20,28 +20,22 @@ export function PlanQualityPanel({
 }) {
   const [current, setCurrent] = useState(quality);
   const [busy, setBusy] = useState(false);
-  const qualityKey = JSON.stringify(
-    quality.issues.map((item) => [item.id, item.severity, item.fixable]),
-  );
-  const previousQualityKey = useRef(qualityKey);
   useEffect(() => {
-    if (qualityKey === previousQualityKey.current) return;
-    previousQualityKey.current = qualityKey;
-    setCurrent(quality);
-  }, [quality, qualityKey]);
+    setCurrent(analyzeQuality(project));
+  }, [project]);
 
   async function fix(issueIds: string[], label: string) {
     if (busy) return;
     const result = buildQualityFixCommands(project, issueIds);
     if (result.commands.length === 0) return;
     setBusy(true);
-    const optimistic = applyCommands(project, result.commands).project;
-    setCurrent(analyzeQuality(optimistic));
     try {
+      const optimistic = applyCommands(project, result.commands).project;
+      setCurrent(analyzeQuality(optimistic));
       const saved = await onEdit(result.commands, label);
-      setCurrent(saved ? analyzeQuality(saved) : analyzeQuality(optimistic));
+      setCurrent(saved ? analyzeQuality(saved) : analyzeQuality(project));
     } catch {
-      setCurrent(quality);
+      setCurrent(analyzeQuality(project));
     } finally {
       setBusy(false);
     }
@@ -107,21 +101,23 @@ function QualityIssueRow({
         <small>{item.message}</small>
         <small className="plan-quality-suggestion">{item.suggestion}</small>
       </div>
-      {(item.clipId || item.timeRange) && (
-        <button type="button" onClick={onLocate}>
-          定位
-        </button>
-      )}
-      {item.fixable && item.fixLabel && (
-        <button type="button" disabled={busy} onClick={onFix}>
-          {item.fixLabel}
-        </button>
-      )}
-      {onImport && (
-        <button type="button" disabled={busy} onClick={onImport}>
-          重新导入
-        </button>
-      )}
+      <div className="plan-quality-actions">
+        {(item.clipId || item.timeRange) && (
+          <button type="button" onClick={onLocate}>
+            定位
+          </button>
+        )}
+        {item.fixable && item.fixLabel && (
+          <button type="button" disabled={busy} onClick={onFix}>
+            {item.fixLabel}
+          </button>
+        )}
+        {onImport && (
+          <button type="button" disabled={busy} onClick={onImport}>
+            重新导入
+          </button>
+        )}
+      </div>
     </li>
   );
 }

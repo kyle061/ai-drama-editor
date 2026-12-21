@@ -185,4 +185,52 @@ describe("quality auto-fix commands", () => {
     expect(plan.steps.flatMap((step) => step.commands)).toEqual([]);
     expect(plan.steps.some((step) => step.purpose.includes("锁定或必保"))).toBe(true);
   });
+
+  it("keeps compound asset and subtitle fixes as one safe batch", () => {
+    const missingAssetProject = projectFixture();
+    missingAssetProject.assets[0].status = "missing";
+    missingAssetProject.cues.push({
+      id: "cue-broken-asset",
+      groupId: "broken",
+      language: "zh",
+      role: "source",
+      text: "这是一条失效素材上的超长字幕需要一起清理",
+      clipId: "clip-a",
+      offsetInClipMs: 2900,
+      durationMs: 500,
+      manualProof: false,
+      stale: false,
+      uncertain: false,
+      origin: "manual",
+      quality: "source",
+    });
+    const missingBatch = buildQualityFixCommands(missingAssetProject);
+    expect(
+      missingBatch.commands.some(
+        (command) =>
+          ("cueId" in command && command.cueId === "cue-broken-asset") ||
+          (command.type === "addCue" && command.cue.id === "cue-broken-asset:2"),
+      ),
+    ).toBe(false);
+    expect(() => applyCommands(missingAssetProject, missingBatch.commands)).not.toThrow();
+
+    const compoundCueProject = projectFixture();
+    compoundCueProject.cues.push({
+      id: "cue-compound",
+      groupId: "compound",
+      language: "zh",
+      role: "source",
+      text: "这是一条同时超出边界和可读长度的字幕内容",
+      clipId: "clip-a",
+      offsetInClipMs: 2900,
+      durationMs: 500,
+      manualProof: false,
+      stale: false,
+      uncertain: false,
+      origin: "manual",
+      quality: "source",
+    });
+    const compoundBatch = buildQualityFixCommands(compoundCueProject);
+    expect(() => applyCommands(compoundCueProject, compoundBatch.commands)).not.toThrow();
+  });
 });

@@ -1563,7 +1563,7 @@ kbd {
 }
 .plan-quality-summary li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) repeat(3, auto);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
   padding: 4px 6px;
@@ -1603,6 +1603,14 @@ kbd {
   color: #9ed9c3;
   cursor: pointer;
   font-size: 11px;
+}
+.plan-quality-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .plan-step-evidence {
   color: #9cc9be !important;

@@ -372,6 +372,8 @@ export function buildQualityFixCommands(
   const skippedIssueIds: string[] = [];
   const closedTracks = new Set<string>();
   const deferredGapCommands: Command[] = [];
+  const deletedClipIds = new Set<string>();
+  const mutatedCueIds = new Set<string>();
 
   const skip = (id: string) => {
     if (!skippedIssueIds.includes(id)) skippedIssueIds.push(id);
@@ -411,6 +413,7 @@ export function buildQualityFixCommands(
         continue;
       }
       commands.push({ type: "deleteCue", cueId: item.cueId });
+      mutatedCueIds.add(item.cueId);
       fixed(item.id);
       continue;
     }
@@ -421,7 +424,12 @@ export function buildQualityFixCommands(
         skip(item.id);
         continue;
       }
+      if (deletedClipIds.has(clip.id)) {
+        fixed(item.id);
+        continue;
+      }
       commands.push({ type: "delete", clipId: clip.id, ripple: true });
+      deletedClipIds.add(clip.id);
       fixed(item.id);
       continue;
     }
@@ -433,9 +441,17 @@ export function buildQualityFixCommands(
       skip(item.id);
       continue;
     }
+    if (mutatedCueIds.has(cue.id)) {
+      skip(item.id);
+      continue;
+    }
     const boundClip = cue.clipId
       ? project.clips.find((candidate) => candidate.id === cue.clipId)
       : undefined;
+    if (boundClip && deletedClipIds.has(boundClip.id)) {
+      fixed(item.id);
+      continue;
+    }
     if (clipProtected(boundClip)) {
       skip(item.id);
       continue;
@@ -450,6 +466,7 @@ export function buildQualityFixCommands(
         const duration = clipDurationMs(boundClip);
         if (duration < 40) {
           commands.push({ type: "deleteCue", cueId: cue.id });
+          mutatedCueIds.add(cue.id);
           fixed(item.id);
           continue;
         }
@@ -463,6 +480,7 @@ export function buildQualityFixCommands(
         );
         if (maximumOffset < minimumOffset) {
           commands.push({ type: "deleteCue", cueId: cue.id });
+          mutatedCueIds.add(cue.id);
           fixed(item.id);
           continue;
         }
@@ -477,6 +495,7 @@ export function buildQualityFixCommands(
         );
         if (nextDuration < 40) {
           commands.push({ type: "deleteCue", cueId: cue.id });
+          mutatedCueIds.add(cue.id);
           fixed(item.id);
           continue;
         }
@@ -488,6 +507,7 @@ export function buildQualityFixCommands(
             durationMs: Math.round(nextDuration),
           });
         }
+        mutatedCueIds.add(cue.id);
         fixed(item.id);
         continue;
       }
@@ -510,6 +530,7 @@ export function buildQualityFixCommands(
       const nextDuration = Math.min(Math.max(40, cue.durationMs), timelineEnd - absoluteIn);
       if (nextDuration < 40) {
         commands.push({ type: "deleteCue", cueId: cue.id });
+        mutatedCueIds.add(cue.id);
       } else if (absoluteIn !== cue.absoluteInMs || nextDuration !== cue.durationMs) {
         commands.push({
           type: "updateCue",
@@ -518,6 +539,7 @@ export function buildQualityFixCommands(
           durationMs: Math.round(nextDuration),
         });
       }
+      mutatedCueIds.add(cue.id);
       fixed(item.id);
       continue;
     }
@@ -553,6 +575,7 @@ export function buildQualityFixCommands(
         durationMs: firstDuration,
       });
       commands.push({ type: "addCue", cue: second });
+      mutatedCueIds.add(cue.id);
       fixed(item.id);
     } else {
       skip(item.id);
