@@ -43,6 +43,7 @@ import { mediaUrl } from "./api";
 import { pictureStyle, layerOf } from "./videoLayout";
 import { filterToCss } from "../core/filters";
 import { defaultCaptionStyle } from "./CaptionStyleEditor";
+import { AudioLevelMeter } from "./AudioLevelMeter";
 const time = (n: number) => formatTimecode(n).slice(0, -1);
 setLanguage("zh-CN");
 type Props = {
@@ -446,6 +447,12 @@ export function Player(p: Props) {
               volume={p.volume}
               onMute={p.onMute}
               onVolume={p.onVolume}
+            />
+            <AudioLevelMeter
+              mediaRef={p.videoRef}
+              playing={p.playing}
+              muted={p.muted}
+              volume={p.volume}
             />
             {p.asset?.kind === "video" && (
               <MediaFullscreenButton
