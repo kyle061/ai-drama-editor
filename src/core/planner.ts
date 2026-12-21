@@ -14,6 +14,7 @@ import type {
   PlanEvidence,
   Project,
   Shot,
+  StyleTemplate,
 } from "./types.js";
 
 interface Piece {
@@ -55,6 +56,7 @@ export function buildEditPlan(
     budgetLimit: number | null;
     strategy?: EditStrategy;
     purposeOverrides?: Map<string, string>;
+    styleTemplate?: StyleTemplate;
   },
 ): Plan {
   const videos = project.clips
@@ -79,7 +81,7 @@ export function buildEditPlan(
       (strategy === "dialogue" && (project.analysis?.utterances.length ?? 0) > 0))
   ) {
     const rich = buildSmartAssemblyPlan(project, videos, input, strategy);
-    if (rich) return rich;
+    if (rich) return applyStyleTemplate(rich, project, input.styleTemplate);
   }
 
   const steps: PlanStep[] = [];
@@ -243,6 +245,76 @@ export function buildEditPlan(
     describeEdit(input.goal, steps, conflict),
   );
   plan.strategy = strategy;
+  return applyStyleTemplate(plan, project, input.styleTemplate);
+}
+
+function applyStyleTemplate(plan: Plan, project: Project, template?: StyleTemplate): Plan {
+  if (!template) return plan;
+  const transitionFor = (clip: Clip) => {
+    const duration = Math.min(
+      template.pace === "fast" ? 180 : 300,
+      2000,
+      Math.floor(clipDurationMs(clip) / 2),
+    );
+    return duration >= 40 ? duration : null;
+  };
+  const assembled = plan.steps
+    .flatMap((step) => step.commands)
+    .find((command) => command.type === "replaceTrackClips" && command.track === "video");
+  if (assembled?.type === "replaceTrackClips") {
+    for (const clip of assembled.clips) {
+      if (clip.locked || clip.mustKeep) continue;
+      if (template.recommendedFilter !== "none") clip.filter = { preset: template.recommendedFilter };
+      if (template.recommendedTransition !== "none") {
+        const duration = transitionFor(clip);
+        if (duration != null) clip.transitionIn = { type: template.recommendedTransition, durationMs: duration };
+      }
+    }
+    plan.summary = `${plan.summary} 已套用参考模版“${template.name}”，目标镜头间隔约 ${formatTimecode(template.avgCutDurationMs)}。`;
+    return plan;
+  }
+  const clips = project.clips.filter(
+    (clip) => clip.track === "video" && !clip.locked && !clip.mustKeep,
+  );
+  const commands: Command[] = [];
+  for (const clip of clips) {
+    if (template.recommendedFilter !== "none") {
+      commands.push({
+        type: "setFilter",
+        clipId: clip.id,
+        filter: { preset: template.recommendedFilter },
+      });
+    }
+    if (template.recommendedTransition !== "none") {
+      const duration = transitionFor(clip);
+      if (duration != null)
+        commands.push({
+          type: "setTransition",
+          clipId: clip.id,
+          transition: { type: template.recommendedTransition, durationMs: duration },
+        });
+    }
+  }
+  if (!commands.length) return plan;
+  const step: PlanStep = {
+    id: nid("step"),
+    index: 0,
+    kind: "edit",
+    targetLabel: "视频轨",
+    action: "套用参考模版风格",
+    timeLabel: `镜头节奏约 ${formatTimecode(template.avgCutDurationMs)}`,
+    purpose: `依据 ${template.name} 的${template.pace === "fast" ? "快" : template.pace === "slow" ? "慢" : "中"}节奏套用滤镜和转场`,
+    impact: `应用 ${template.recommendedFilter} 滤镜与 ${template.recommendedTransition} 转场，锁定和必留片段保持不变`,
+    status: "pending",
+    dependsOn: [],
+    touches: clips.map((clip) => clip.id),
+    commands,
+    producesIds: [],
+    costEstimate: 0,
+    costBasis: "本地参考模版分析，无外部调用",
+  };
+  plan.steps = orderSteps(addPlanEvidence(project, [step, ...plan.steps]));
+  plan.summary = `${plan.summary} 已套用参考模版“${template.name}”，目标镜头间隔约 ${formatTimecode(template.avgCutDurationMs)}。`;
   return plan;
 }
 

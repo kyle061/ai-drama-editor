@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { Transform } from "node:stream";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -28,6 +29,28 @@ import { prepareMotionExport } from "../motion/exportSettings.js";
 import type { Project } from "../core/types.js";
 import { VersionTargetSchema } from "../motion/versions.js";
 import { AspectFitModeSchema } from "../motion/schema.js";
+import {
+  analyzeStyleTemplate,
+  deleteStyleTemplate,
+  listStyleTemplates,
+  saveStyleTemplate,
+} from "./styleTemplates.js";
+
+export const MAX_STYLE_TEMPLATE_UPLOAD_BYTES = 128 * 1024 * 1024;
+
+function limitedUpload(maxBytes: number) {
+  let size = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      size += Buffer.byteLength(chunk);
+      if (size > maxBytes) {
+        callback(new AppError("size", "参考视频上传超过 128MB"));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+}
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -341,6 +364,53 @@ export async function startServer(
               ));
           if (!mediaRequest || cookie !== token)
             throw new AppError("auth", "本地会话已失效，请刷新页面");
+        }
+        if (url.pathname === "/api/templates" && req.method === "GET") {
+          return apiJson(res, await listStyleTemplates(directory));
+        }
+        const templateDelete = url.pathname.match(/^\/api\/templates\/([a-zA-Z0-9_-]+)$/);
+        if (templateDelete && req.method === "DELETE") {
+          const deleted = await deleteStyleTemplate(directory, templateDelete[1]);
+          if (!deleted) throw new AppError("not_found", "找不到这个参考模版");
+          return apiJson(res, { deleted: true });
+        }
+        if (url.pathname === "/api/templates/analyze" && req.method === "POST") {
+          let temporary: string | undefined;
+          let sourceName = url.searchParams.get("name") || "参考视频";
+          try {
+            const contentType = req.headers["content-type"] || "";
+            if (contentType.includes("application/json")) {
+              const body = z.object({ projectId: z.string().min(1), assetId: z.string().min(1) }).strict().parse(await jsonBody(req, 32 * 1024));
+              const project = store.get(body.projectId);
+              const asset = project.assets.find((item) => item.id === body.assetId);
+              if (!asset || asset.kind !== "video" || asset.status !== "ready") throw new AppError("template_media_invalid", "找不到可用的视频素材");
+              let projectDirectory: string;
+              let resolved: string;
+              try {
+                projectDirectory = await fsp.realpath(project.directory);
+                resolved = await fsp.realpath(asset.path);
+              } catch {
+                throw new AppError("template_media_invalid", "找不到可用的视频素材");
+              }
+              if (!resolved.startsWith(projectDirectory + path.sep)) throw new AppError("media_path", "素材路径越出工程范围");
+              temporary = resolved;
+              sourceName = asset.name;
+            } else {
+              const contentLength = Number(req.headers["content-length"] || 0);
+              if (Number.isFinite(contentLength) && contentLength > MAX_STYLE_TEMPLATE_UPLOAD_BYTES)
+                throw new AppError("size", "参考视频上传超过 128MB");
+              const inputDir = path.join(directory, "template-inputs");
+              await fsp.mkdir(inputDir, { recursive: true });
+              const extension = path.extname(sourceName || ".mp4").toLowerCase();
+              const safeExtension = /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : ".mp4";
+              temporary = path.join(inputDir, nid("reference") + safeExtension);
+              await pipeline(req, limitedUpload(MAX_STYLE_TEMPLATE_UPLOAD_BYTES), fs.createWriteStream(temporary));
+            }
+            const template = await analyzeStyleTemplate(temporary, sourceName);
+            return apiJson(res, await saveStyleTemplate(directory, template));
+          } finally {
+            if (temporary && temporary.startsWith(path.join(directory, "template-inputs") + path.sep)) await fsp.rm(temporary, { force: true });
+          }
         }
         if (url.pathname === "/api/motion-narration" && req.method === "POST") {
           const abort = new AbortController();
@@ -941,14 +1011,21 @@ export async function startServer(
                 strategy: z
                   .enum(["auto", "tight", "trailer", "highlight", "dialogue"])
                   .optional(),
+                styleTemplateId: z.string().min(1).max(200).optional(),
               })
               .parse(body);
+            const styleTemplate = b.styleTemplateId
+              ? (await listStyleTemplates(directory)).find((item) => item.id === b.styleTemplateId)
+              : undefined;
+            if (b.styleTemplateId && !styleTemplate)
+              throw new AppError("template_invalid", "参考模版不存在或已删除");
             await engine.plan(
               p,
               b.goal,
               b.durationMs,
               b.useAI,
               b.strategy ?? "auto",
+              styleTemplate,
             );
             break;
           }
@@ -961,14 +1038,21 @@ export async function startServer(
                 strategy: z
                   .enum(["auto", "tight", "trailer", "highlight", "dialogue"])
                   .optional(),
+                styleTemplateId: z.string().min(1).max(200).optional(),
               })
               .parse(body);
+            const styleTemplate = b.styleTemplateId
+              ? (await listStyleTemplates(directory)).find((item) => item.id === b.styleTemplateId)
+              : undefined;
+            if (b.styleTemplateId && !styleTemplate)
+              throw new AppError("template_invalid", "参考模版不存在或已删除");
             await engine.autoEdit(
               p,
               b.goal,
               b.durationMs,
               b.useAI,
               b.strategy ?? "auto",
+              styleTemplate,
             );
             break;
           }

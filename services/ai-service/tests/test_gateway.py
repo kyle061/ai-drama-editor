@@ -40,6 +40,49 @@ def test_real_supplier_protocol_adapters(kind, route, payload):
         assert result["usage"] == {"prompt_tokens": 4, "completion_tokens": 2}
 
 
+@pytest.mark.parametrize("base,expected", [
+    ("https://example.com", "https://example.com/v1/audio/transcriptions"),
+    ("https://example.com/v1", "https://example.com/v1/audio/transcriptions"),
+    ("https://example.com/v1/", "https://example.com/v1/audio/transcriptions"),
+    ("https://example.com/custom/v1", "https://example.com/custom/v1/audio/transcriptions"),
+    ("https://example.com/v1/chat/completions", "https://example.com/v1/audio/transcriptions"),
+    ("https://example.com/v1/audio/transcriptions", "https://example.com/v1/audio/transcriptions"),
+])
+def test_transcription_url_normalization_does_not_duplicate_v1(base, expected):
+    calls = []
+    def supplier(req):
+        calls.append(req)
+        assert req.method == "POST"
+        assert req.headers["authorization"] == "Bearer fixture-secret"
+        assert b'name="model"' in req.content and b'fixture-model' in req.content
+        assert b'name="response_format"' in req.content and b'verbose_json' in req.content
+        assert b'name="file"' in req.content and b'RIFF' in req.content
+        return httpx.Response(200, json={"segments": []})
+    message = request(action="transcribe", key="fixture-secret")
+    message.provider.baseUrl = base
+    asyncio.run(ModelGateway(httpx.MockTransport(supplier)).speech_chunk(message, b"RIFFfixture"))
+    assert calls[0].url == expected
+
+
+def test_explicit_transcription_endpoint_is_used_verbatim():
+    calls = []
+    def supplier(req):
+        calls.append(req)
+        return httpx.Response(200, json={"segments": []})
+    message = request(action="transcribe", key="fixture-secret")
+    message.provider.baseUrl = "https://example.com/custom"
+    message.provider.transcriptionEndpoint = "https://example.com/asr/transcribe"
+    asyncio.run(ModelGateway(httpx.MockTransport(supplier)).speech_chunk(message, b"audio"))
+    assert calls[0].url == "https://example.com/asr/transcribe"
+
+
+def test_explicit_remote_http_transcription_endpoint_is_rejected_before_send():
+    message = request(action="transcribe", key="fixture-secret")
+    message.provider.transcriptionEndpoint = "http://remote.example.com/asr/transcribe"
+    with pytest.raises(GatewayError, match="有效的语音转写接口地址"):
+        asyncio.run(ModelGateway(httpx.MockTransport(lambda req: httpx.Response(200, json={"segments": []}))).speech_chunk(message, b"audio"))
+
+
 def test_denied_scope_never_contacts_supplier_and_grant_can_be_reused():
     calls = []
     def supplier(req):
