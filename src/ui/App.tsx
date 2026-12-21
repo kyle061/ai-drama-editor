@@ -134,6 +134,8 @@ import {
   type WorkflowStep,
 } from "./WorkflowStepper";
 import { AiEngineLogPanel } from "./AiEngineLogPanel";
+import { StyleTemplatePanel } from "./StyleTemplatePanel";
+import type { StyleTemplate } from "../core/types";
 
 const ProductionPage = lazy(() =>
   import("./ProductionPage").then((module) => ({
@@ -1957,6 +1959,27 @@ export default function App() {
           projectPicker={
             !project && pendingTrendId ? projectPicker("trends") : null
           }
+          onApplyTemplate={(template) => {
+            if (!project) return;
+            void action(
+              "plan",
+              {
+                goal: "套用参考视频模版",
+                durationMs: Math.max(
+                  1000,
+                  project.clips
+                    .filter((clip) => clip.track === "video")
+                    .reduce(
+                      (sum, clip) => sum + Math.max(0, clip.sourceOutMs - clip.sourceInMs),
+                      0,
+                    ),
+                ),
+                useAI: false,
+                styleTemplateId: template.id,
+              },
+              "套用参考模版生成方案",
+            );
+          }}
         />
       )}
       {(page === "production" ||
@@ -5514,6 +5537,7 @@ function TrendsPage({
   onRequireProject,
   projectPicker,
   embedded,
+  onApplyTemplate,
 }: {
   project: Project | null;
   busy: boolean;
@@ -5522,6 +5546,7 @@ function TrendsPage({
   onRequireProject: (id: string) => void;
   projectPicker: ReactNode;
   embedded: boolean;
+  onApplyTemplate: (template: StyleTemplate) => void;
 }) {
   const [search, setSearch] = useState("");
   const picker = useRef<HTMLDivElement>(null);
@@ -5563,6 +5588,7 @@ function TrendsPage({
         </button>
       </div>
       <div ref={picker}>{projectPicker}</div>
+      <StyleTemplatePanel project={project} busy={busy} onApply={onApplyTemplate} />
       <div className="tool-reference-meta">
         <span className="tool-hint">
           {library ? `${items.length} 条参考资料` : "平台订阅与人工资料"}

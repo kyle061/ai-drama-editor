@@ -35,6 +35,21 @@ def _supplier_response_error(status: int, content_type: str, body: str) -> Optio
     return None
 
 
+def normalized_base_url(value: str) -> str:
+    """Return an OpenAI-compatible API root without duplicating /v1 paths."""
+    try:
+        parsed = urlsplit(value.strip())
+        _ = parsed.port
+    except ValueError as error:
+        raise GatewayError("base_url", "请填写有效的 AI 服务地址") from error
+    if not parsed.scheme or not parsed.netloc:
+        raise GatewayError("base_url", "请填写有效的 AI 服务地址")
+    path = parsed.path.rstrip("/")
+    if not path:
+        path = "/v1"
+    return parsed._replace(path=path, query="", fragment="").geturl().rstrip("/") + "/"
+
+
 def complete_text(data: dict, kind: str) -> str:
     """Normalize completed visible text; never use reasoning or partial output."""
     try:
@@ -79,6 +94,7 @@ class Provider(BaseModel):
     supportsSpeech: StrictBool = False
     supportsImageGeneration: StrictBool = False
     imageModel: str = Field(default="", max_length=200)
+    transcriptionEndpoint: str = Field(default="", max_length=2000)
 
 
 class Grant(BaseModel):
@@ -174,7 +190,7 @@ class ModelGateway:
             fields["prompt"] = "、".join(request.motionTerminology)
         try:
             async with httpx.AsyncClient(transport=self.transport,timeout=request.provider.timeoutMs/1000,follow_redirects=False,trust_env=False) as client:
-                response = await client.post(base+"audio/transcriptions",headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})
+                response = await client.post(self.transcription_endpoint(request, base),headers=headers,data=fields,files={"file":("audio.wav",audio,"audio/wav")})
                 if not response.is_success:
                     # A confirmed plain-text missing route is distinct from a
                     # model_not_found JSON response at a working ASR endpoint.
@@ -215,7 +231,20 @@ class ModelGateway:
             headers = {"x-goog-api-key": key}
         else:
             headers = {"Authorization": "Bearer " + (key or "local")}
-        return provider.baseUrl.rstrip("/") + "/", headers
+        return normalized_base_url(provider.baseUrl), headers
+
+    def transcription_endpoint(self, request: GatewayRequest, base: str | None = None) -> str:
+        explicit = request.provider.transcriptionEndpoint.strip()
+        if explicit:
+            try:
+                endpoint = urlsplit(explicit)
+                _ = endpoint.port
+            except ValueError as error:
+                raise GatewayError("base_url", "请填写有效的语音转写接口地址") from error
+            if not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or endpoint.scheme not in {"http", "https"}:
+                raise GatewayError("base_url", "请填写有效的语音转写接口地址")
+            return explicit.rstrip("/")
+        return (base or normalized_base_url(request.provider.baseUrl)).rstrip("/") + "/audio/transcriptions"
 
     def authorize(self, request: GatewayRequest, kind: str) -> None:
         if not getattr(request.permissions, kind, False):

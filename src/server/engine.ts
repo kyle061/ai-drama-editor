@@ -43,6 +43,7 @@ import type {
   MediaAsset,
   AtomicOperationRecord,
   CueStyle,
+  StyleTemplate,
 } from "../core/types.js";
 import type { Store } from "./store.js";
 import type { ModelGateway } from "./ai.js";
@@ -794,6 +795,7 @@ export class Engine {
     durationMs: number,
     useAI: boolean,
     strategy: EditStrategy = "auto",
+    styleTemplate?: StyleTemplate,
   ) {
     this.assertIdle(p);
     this.busy.add(p.id);
@@ -812,6 +814,7 @@ export class Engine {
         languages: p.targetLanguages,
         budgetLimit: this.store.settings.budgetLimit,
         strategy,
+        styleTemplate,
       };
       let plan: Plan;
       if (p.mode === "generate") {
@@ -1050,8 +1053,9 @@ export class Engine {
     durationMs: number,
     useAI: boolean,
     strategy: EditStrategy = "auto",
+    styleTemplate?: StyleTemplate,
   ) {
-    await this.plan(p, goal, durationMs, useAI, strategy);
+    await this.plan(p, goal, durationMs, useAI, strategy, styleTemplate);
     const active = p.plans.find((x) => x.id === p.activePlanId);
     if (active && !active.conflict && !active.invalidated) {
       await this.start(p);

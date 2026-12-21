@@ -6,6 +6,7 @@ import type {
 } from "../core/types";
 import type { AssistantInput, AssistantProgress } from "../core/assistant";
 import type { OperationPreview } from "../core/edl";
+import type { StyleTemplate } from "../core/types";
 let token = "";
 export interface ProjectSummary {
   id: string;
@@ -102,6 +103,35 @@ export async function api<T>(
   }
   return result;
 }
+
+export async function apiDelete<T>(route: string): Promise<T> {
+  await session();
+  const response = await fetch("/api" + route, {
+    method: "DELETE",
+    headers: { Authorization: "Bearer " + token },
+  });
+  if (!response.headers.get("Content-Type")?.includes("application/json")) {
+    token = "";
+    throw new Error("登录已失效，请刷新页面后重试");
+  }
+  const result = await response.json();
+  if (!response.ok) throw Object.assign(new Error(result.error || "请求失败"), { code: result.code });
+  return result as T;
+}
+
+export const styleTemplates = {
+  list: () => api<StyleTemplate[]>("/templates"),
+  analyze: (file: Blob, name: string) => api<StyleTemplate>("/templates/analyze?name=" + encodeURIComponent(name), undefined, file),
+  analyzeAsset: (projectId: string, assetId: string) => api<StyleTemplate>("/templates/analyze", { projectId, assetId }),
+  remove: (id: string) => apiDelete<{ deleted: boolean }>("/templates/" + encodeURIComponent(id)),
+  apply: (project: Project, template: StyleTemplate) => api<Project>("/projects/" + project.id + "/plan", {
+    goal: "套用参考视频模版",
+    durationMs: Math.max(1000, project.clips.filter((clip) => clip.track === "video").reduce((sum, clip) => sum + Math.max(0, clip.sourceOutMs - clip.sourceInMs), 0)),
+    useAI: false,
+    strategy: "auto",
+    styleTemplateId: template.id,
+  }),
+};
 export const mediaUrl = (projectId: string, assetId: string) =>
   "/api/projects/" + projectId + "/media?id=" + encodeURIComponent(assetId);
 export async function apiBlob(

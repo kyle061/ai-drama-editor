@@ -58,6 +58,22 @@ export type ClipFilterPreset =
   | "cool"
   | "bw";
 
+/** A measured reference-video style that can be applied to a local edit plan. */
+export interface StyleTemplate {
+  id: string;
+  name: string;
+  sourceName: string;
+  durationMs: number;
+  cutPointsMs: number[];
+  avgCutDurationMs: number;
+  pace: "fast" | "medium" | "slow";
+  bpm: number | null;
+  beatPointsMs: number[];
+  recommendedFilter: ClipFilterPreset;
+  recommendedTransition: "none" | "fade" | "flash";
+  createdAt: string;
+}
+
 export interface ClipFilter {
   preset: ClipFilterPreset;
   brightness?: number;
@@ -694,6 +710,8 @@ export interface ProviderConfig {
   supportsSpeech?: boolean;
   supportsImageGeneration?: boolean;
   imageModel?: string;
+  /** Optional explicit OpenAI-compatible audio transcription URL. */
+  transcriptionEndpoint?: string;
 }
 
 export interface CapabilityReport {
