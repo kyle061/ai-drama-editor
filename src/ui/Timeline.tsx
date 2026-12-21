@@ -52,6 +52,55 @@ import { thumbUrl } from "./api";
 import { formatPointerTimecode } from "./timelinePointer";
 import "./timeline-action-motion.css";
 import "./timeline-workspace.css";
+
+export type TransitionChoice = "none" | "fade" | "flash";
+
+export function cycleTransition(
+  current: TransitionChoice | null | undefined,
+): TransitionChoice {
+  return current === "none" ? "fade" : current === "fade" ? "flash" : "none";
+}
+
+type BeatPoint = { sourceInMs: number; assetId?: string };
+
+export function findAdjacentBeat(
+  beats: readonly (BeatPoint | number)[],
+  playheadMs: number,
+  direction: "previous" | "next" | -1 | 1,
+  clips: readonly Pick<
+    Clip,
+    "assetId" | "timelineInMs" | "sourceInMs" | "sourceOutMs"
+  >[] = [],
+): number | undefined {
+  const times = beats
+    .flatMap((beat) => {
+      const sourceInMs = typeof beat === "number" ? beat : beat.sourceInMs;
+      if (typeof beat === "number" || !beat.assetId || !clips.length)
+        return [sourceInMs];
+      const matching = clips.filter(
+        (clip) =>
+          clip.assetId === beat.assetId &&
+          beat.sourceInMs >= clip.sourceInMs &&
+          beat.sourceInMs <= clip.sourceOutMs,
+      );
+      return matching.length
+        ? matching.map(
+            (clip) =>
+              clip.timelineInMs + Math.max(0, beat.sourceInMs - clip.sourceInMs),
+          )
+        : [sourceInMs];
+    })
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b);
+  if (direction === "previous" || direction === -1) {
+    for (let i = times.length - 1; i >= 0; i -= 1)
+      if (times[i] < playheadMs - 1) return times[i];
+  } else {
+    for (const time of times) if (time > playheadMs + 1) return time;
+  }
+  return undefined;
+}
+
 const laneOf = (clip: Clip) =>
   clip.track === "audio" ? (clip.audioLayer ?? 0) : layerOf(clip);
 const short = (n: number) => {
@@ -706,6 +755,60 @@ export function Timeline(p: Props) {
               / {short(duration)}
             </span>
           </div>
+          <div className="timeline-beat-nav" role="group" aria-label="节拍导航">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="上一个节拍"
+              title={p.project.analysis?.beats?.length ? "上一个节拍" : "尚未分析节拍"}
+              disabled={
+                !p.project.analysis?.beats?.length ||
+                findAdjacentBeat(
+                  p.project.analysis.beats,
+                  p.playhead,
+                  "previous",
+                  p.project.clips,
+                ) === undefined
+              }
+              onClick={() => {
+                const at = findAdjacentBeat(
+                  p.project.analysis?.beats || [],
+                  p.playhead,
+                  "previous",
+                  p.project.clips,
+                );
+                if (at !== undefined) p.onSeek(at);
+              }}
+            >
+              ◁
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="下一个节拍"
+              title={p.project.analysis?.beats?.length ? "下一个节拍" : "尚未分析节拍"}
+              disabled={
+                !p.project.analysis?.beats?.length ||
+                findAdjacentBeat(
+                  p.project.analysis.beats,
+                  p.playhead,
+                  "next",
+                  p.project.clips,
+                ) === undefined
+              }
+              onClick={() => {
+                const at = findAdjacentBeat(
+                  p.project.analysis?.beats || [],
+                  p.playhead,
+                  "next",
+                  p.project.clips,
+                );
+                if (at !== undefined) p.onSeek(at);
+              }}
+            >
+              ▷
+            </button>
+          </div>
         </div>
         <div className="timeline-tools" role="group" aria-label="编辑工具">
           <div
@@ -1046,6 +1149,19 @@ export function Timeline(p: Props) {
                 },
               )}
             </div>
+            {(p.project.analysis?.beats || []).map((beat) => {
+              const at = findAdjacentBeat([beat], -1, "next", p.project.clips);
+              if (at === undefined || at > canvasEnd * 1000) return null;
+              return (
+                <span
+                  className="timeline-beat-line"
+                  key={beat.id}
+                  style={{ left: (at / 1000) * pps }}
+                  title="已分析节拍"
+                  aria-hidden="true"
+                />
+              );
+            })}
             {lanes.map(({ track, layer }) => (
               <div
                 key={`${track}-${layer}`}
@@ -1337,6 +1453,48 @@ export function Timeline(p: Props) {
                                 }}
                               />
                             )}
+                            <button
+                              type="button"
+                              className={
+                                "transition-diamond " +
+                                (c.transitionIn?.type || "none")
+                              }
+                              style={{ left: 3 }}
+                              title={`转场：${
+                                c.transitionIn?.type === "fade"
+                                  ? "淡入"
+                                  : c.transitionIn?.type === "flash"
+                                    ? "闪白"
+                                    : "无"
+                              }，点击切换`}
+                              aria-label="切换片段转场"
+                              disabled={p.disabled || c.locked}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const next = cycleTransition(
+                                  c.transitionIn?.type || "none",
+                                );
+                                void p.onEdit(
+                                  [
+                                    {
+                                      type: "setTransition",
+                                      clipId: c.id,
+                                      transition:
+                                        next === "none"
+                                          ? null
+                                          : {
+                                              type: next,
+                                              durationMs:
+                                                next === "flash" ? 260 : 350,
+                                            },
+                                    },
+                                  ],
+                                  "切换片段转场",
+                                );
+                              }}
+                            >
+                              ◆
+                            </button>
                             {/* Detected silence & climax visual markers */}
                             {clipPauses.map((b) => {
                               const sIn = Math.max(c.sourceInMs, b.sourceInMs);
