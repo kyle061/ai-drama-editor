@@ -127,6 +127,7 @@ import type { ProviderDataKind } from "../core/types";
 import "./project-hub.css";
 import "./editor-navigation.css";
 import { MusicDock } from "./MusicDock";
+import { PlanQualityPanel } from "./PlanQualityPanel";
 import {
   activeWorkflowStep,
   WorkflowStepper,
@@ -3701,34 +3702,14 @@ export default function App() {
                                 </summary>
                                 <p>{plan.summary}</p>
                                 {plan.quality && (
-                                  <div className="plan-quality-summary" aria-label="方案质量报告">
-                                    <strong>质量与证据</strong>
-                                    <p className={plan.quality.canConfirm ? "" : "warning"}>
-                                      {plan.quality.summary}
-                                    </p>
-                                    <ul>
-                                      {plan.quality.issues.map((item) => (
-                                        <li key={item.id} className={item.severity}>
-                                          <span>{item.title}</span>
-                                          <div className="plan-quality-copy">
-                                            <small>{item.message}</small>
-                                            <small className="plan-quality-suggestion">{item.suggestion}</small>
-                                          </div>
-                                          {(item.clipId || item.timeRange) && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                if (item.clipId) setSelected(item.clipId);
-                                                if (item.timeRange) seek(item.timeRange.inMs);
-                                              }}
-                                            >
-                                              定位
-                                            </button>
-                                          )}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
+                                  <PlanQualityPanel
+                                    project={project}
+                                    quality={plan.quality}
+                                    onEdit={edit}
+                                    onSelect={setSelected}
+                                    onSeek={seek}
+                                    onImport={pickMedia}
+                                  />
                                 )}
                                 {plan.conflict && (
                                   <p className="warning">
@@ -3762,34 +3743,14 @@ export default function App() {
                                   <strong>已保存方案</strong>
                                   <p>{plan.summary}</p>
                                   {plan.quality && (
-                                    <div className="plan-quality-summary" aria-label="方案质量报告">
-                                      <strong>质量与证据</strong>
-                                      <p className={plan.quality.canConfirm ? "" : "warning"}>
-                                        {plan.quality.summary}
-                                      </p>
-                                      <ul>
-                                        {plan.quality.issues.map((item) => (
-                                          <li key={item.id} className={item.severity}>
-                                            <span>{item.title}</span>
-                                            <div className="plan-quality-copy">
-                                              <small>{item.message}</small>
-                                              <small className="plan-quality-suggestion">{item.suggestion}</small>
-                                            </div>
-                                            {(item.clipId || item.timeRange) && (
-                                              <button
-                                                type="button"
-                                                onClick={() => {
-                                                  if (item.clipId) setSelected(item.clipId);
-                                                  if (item.timeRange) seek(item.timeRange.inMs);
-                                                }}
-                                              >
-                                                定位
-                                              </button>
-                                            )}
-                                          </li>
-                                        ))}
-                                      </ul>
-                                    </div>
+                                    <PlanQualityPanel
+                                      project={project}
+                                      quality={plan.quality}
+                                      onEdit={edit}
+                                      onSelect={setSelected}
+                                      onSeek={seek}
+                                      onImport={pickMedia}
+                                    />
                                   )}
                                   {plan.invalidated && (
                                     <p className="warning">

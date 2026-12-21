@@ -405,6 +405,10 @@ export interface QualityIssue {
   relatedIds: string[];
   timecode?: string;
   timeRange?: { inMs: number; outMs: number };
+  /** Whether the issue can be resolved by a deterministic undoable command. */
+  fixable?: boolean;
+  /** Short action label shown by the quality panel. */
+  fixLabel?: string;
 }
 
 export interface QualityReport {

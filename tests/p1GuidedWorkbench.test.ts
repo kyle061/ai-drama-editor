@@ -127,4 +127,3 @@ describe("P1 guided workbench", () => {
     expect(deriveAiEngineLog({ project: { ...project, plans: [], history: [] } }).length).toBe(0);
   });
 });
-

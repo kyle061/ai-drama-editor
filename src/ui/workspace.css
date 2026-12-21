@@ -1697,6 +1697,26 @@ kbd {
 .plan-quality-summary > strong {
   color: #c5e6d8;
 }
+.plan-quality-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.plan-quality-header button {
+  border: 1px solid #54786d;
+  border-radius: 4px;
+  background: #19342f;
+  color: #bce9d5;
+  cursor: pointer;
+  font-size: 11px;
+  padding: 3px 7px;
+}
+.plan-quality-header button:disabled,
+.plan-quality-summary li button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
 .plan-quality-summary > p {
   margin: 3px 0 5px;
 }
@@ -1749,6 +1769,14 @@ kbd {
   color: #9ed9c3;
   cursor: pointer;
   font-size: 11px;
+}
+.plan-quality-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .plan-step-evidence {
   color: #9cc9be !important;

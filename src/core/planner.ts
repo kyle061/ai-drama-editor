@@ -67,7 +67,8 @@ export function buildEditPlan(
     );
 
   const strategy = inferEditStrategy(input.goal, input.strategy);
-  const canRewriteTrack = videos.every((c) => !c.locked);
+  const canRewriteTrack = videos.every((c) => !c.locked && !c.mustKeep);
+  const hasProtectedVideo = videos.some((c) => c.locked || c.mustKeep);
   const totalCurrentMs = videos.reduce((s, c) => s + clipDurationMs(c), 0);
 
   // Use rich multi-segment assembly for trailer / highlight / dialogue when unlocked and meaningful
@@ -108,7 +109,7 @@ export function buildEditPlan(
         input.purposeOverrides?.get(
           `${pause.assetId}:${pause.sourceInMs}:${pause.sourceOutMs}`,
         ) || pause.text;
-      const removal = removeRange(piece, pause, customPurpose);
+      const removal = removeRange(piece, pause, customPurpose, hasProtectedVideo);
       if (!removal) continue;
       pieces = pieces
         .filter((item) => item.id !== piece.id)
@@ -127,8 +128,8 @@ export function buildEditPlan(
         item.sourceOutMs >= conflictBeat.sourceOutMs - 5,
     );
     const first = pieces.slice().sort((a, b) => a.sourceInMs - b.sourceInMs)[0];
-    if (piece && first && piece.id !== first.id && !piece.locked) {
-      steps.push(moveStep(piece, conflictBeat));
+    if (piece && first && piece.id !== first.id && !piece.locked && !piece.mustKeep) {
+      steps.push(moveStep(piece, conflictBeat, !hasProtectedVideo));
       pieces = [piece, ...pieces.filter((item) => item.id !== piece.id)];
     }
   }
@@ -148,13 +149,14 @@ export function buildEditPlan(
             type: "trim",
             clipId: victim.id,
             sourceOutMs: victim.sourceOutMs - excess,
+            ripple: !hasProtectedVideo,
           },
         ],
       });
       victim.sourceOutMs -= excess;
       break;
     }
-    steps.push(deleteStep(victim));
+    steps.push(deleteStep(victim, !hasProtectedVideo));
     pieces = pieces.filter((item) => item.id !== victim.id);
     flexible = pieces.filter(
       (piece) => !piece.mustKeep && !piece.locked && !piece.conflict,
@@ -184,7 +186,7 @@ export function buildEditPlan(
         c.timelineInMs >
           videos[i - 1].timelineInMs + clipDurationMs(videos[i - 1]) + 40,
     );
-    if (hasGap) {
+    if (hasGap && videos.every((clip) => !clip.locked && !clip.mustKeep)) {
       steps.push({
         id: nid("step"),
         index: 0,
@@ -266,7 +268,7 @@ function buildSmartAssemblyPlan(
   },
   strategy: "trailer" | "highlight" | "dialogue",
 ): Plan | null {
-  const mustKeepClips = videos.filter((c) => c.mustKeep);
+  const mustKeepClips = videos.filter((c) => c.mustKeep || c.locked);
   const mustKeepMs = mustKeepClips.reduce((s, c) => s + clipDurationMs(c), 0);
   if (mustKeepMs > input.targetDurationMs) {
     const conflict = {
@@ -312,7 +314,7 @@ function buildSmartAssemblyPlan(
       text: string;
     }> = [];
     for (const clip of videos) {
-      if (clip.mustKeep) {
+      if (clip.mustKeep || clip.locked) {
         rawRanges.push({
           clip,
           inMs: clip.sourceInMs,
@@ -350,6 +352,7 @@ function buildSmartAssemblyPlan(
       if (
         total + dur > input.targetDurationMs &&
         !item.clip.mustKeep &&
+        !item.clip.locked &&
         assembled.length > 0
       )
         continue;
@@ -419,7 +422,7 @@ function buildSmartAssemblyPlan(
             0,
           );
         const silenceRatio = silenceOverlap / (seg.outMs - seg.inMs);
-        if (silenceRatio > 0.75 && !clip.mustKeep) continue;
+        if (silenceRatio > 0.75 && !clip.mustKeep && !clip.locked) continue;
 
         const segUtts = utterances.filter(
           (u) =>
@@ -444,7 +447,7 @@ function buildSmartAssemblyPlan(
         if (segUtts.length > 0) score += 0.4;
         if (dramaticText) score += 0.55;
         score -= silenceRatio * 0.5;
-        if (clip.mustKeep) score += 1.5;
+        if (clip.mustKeep || clip.locked) score += 1.5;
 
         candidates.push({
           clip,
@@ -454,7 +457,7 @@ function buildSmartAssemblyPlan(
           score,
           hasDialogue: segUtts.length > 0,
           label: segUtts[0]?.text.slice(0, 14) || seg.label,
-          mustKeep: clip.mustKeep,
+          mustKeep: clip.mustKeep || clip.locked,
         });
       }
     }
@@ -645,7 +648,11 @@ function buildSmartAssemblyPlan(
 
   // If project has BGM audio clips, add smart BGM ducking step!
   const bgms = project.clips.filter(
-    (c) => c.track === "audio" && !c.locked && c.volume > 0.28,
+    (c) =>
+      c.track === "audio" &&
+      !c.locked &&
+      !c.mustKeep &&
+      c.volume > 0.28,
   );
   if (bgms.length > 0 && videos.some((v) => v.audioStatus !== "none")) {
     steps.push({
@@ -727,6 +734,7 @@ function removeRange(
   piece: Piece,
   pause: Beat,
   customPurpose?: string,
+  preserveProtected = false,
 ): { kept: Piece[]; step: PlanStep } | null {
   const pauseIn = Math.max(piece.sourceInMs, pause.sourceInMs);
   const pauseOut = Math.min(piece.sourceOutMs, pause.sourceOutMs);
@@ -736,13 +744,14 @@ function removeRange(
   const producesIds: string[] = [];
   const rightId = `${piece.id}_r_${Math.round(pauseOut)}`;
   if (pauseIn - piece.sourceInMs < 40 && piece.sourceOutMs - pauseOut < 40) {
-    commands.push({ type: "delete", clipId: piece.id, ripple: true });
+      commands.push({ type: "delete", clipId: piece.id, ripple: !preserveProtected });
   } else if (pauseIn - piece.sourceInMs < 40) {
     commands.push({
       type: "trim",
       clipId: piece.id,
       sourceInMs: pauseOut,
       sourceOutMs: piece.sourceOutMs,
+      ripple: !preserveProtected,
     });
     kept.push({ ...piece, sourceInMs: pauseOut });
   } else if (piece.sourceOutMs - pauseOut < 40) {
@@ -751,6 +760,7 @@ function removeRange(
       clipId: piece.id,
       sourceInMs: piece.sourceInMs,
       sourceOutMs: pauseIn,
+      ripple: !preserveProtected,
     });
     kept.push({ ...piece, sourceOutMs: pauseIn });
   } else {
@@ -758,7 +768,7 @@ function removeRange(
     commands.push(
       { type: "split", clipId: piece.id, atSourceMs: pauseIn, rightId: midId },
       { type: "split", clipId: midId, atSourceMs: pauseOut, rightId },
-      { type: "delete", clipId: midId, ripple: true },
+      { type: "delete", clipId: midId, ripple: !preserveProtected },
     );
     producesIds.push(rightId, midId);
     kept.push(
@@ -794,7 +804,7 @@ function removeRange(
   };
 }
 
-function moveStep(piece: Piece, beat: Beat): PlanStep {
+function moveStep(piece: Piece, beat: Beat, ripple = true): PlanStep {
   return {
     id: nid("step"),
     index: 0,
@@ -807,7 +817,7 @@ function moveStep(piece: Piece, beat: Beat): PlanStep {
     status: "pending",
     dependsOn: [],
     touches: [piece.id, piece.originClipId],
-    commands: [{ type: "move", clipId: piece.id, timelineInMs: 0 }],
+    commands: [{ type: "move", clipId: piece.id, timelineInMs: 0, ripple }],
     producesIds: [],
     highlightId: piece.id,
     costEstimate: 0,
@@ -815,7 +825,7 @@ function moveStep(piece: Piece, beat: Beat): PlanStep {
   };
 }
 
-function deleteStep(piece: Piece): PlanStep {
+function deleteStep(piece: Piece, ripple = true): PlanStep {
   return {
     id: nid("step"),
     index: 0,
@@ -828,7 +838,7 @@ function deleteStep(piece: Piece): PlanStep {
     status: "pending",
     dependsOn: [],
     touches: [piece.id],
-    commands: [{ type: "delete", clipId: piece.id, ripple: true }],
+    commands: [{ type: "delete", clipId: piece.id, ripple }],
     producesIds: [],
     highlightId: piece.id,
     costEstimate: 0,
@@ -1336,7 +1346,29 @@ export function planFromAiOperations(
   );
 
   // 1. If AI chose full sequence assembly (best for trailers, highlights, re-cuts!)
-  if (assembleOp && assembleOp.segments?.length) {
+  const protectedVideos = project.clips.filter(
+    (clip) => clip.track === "video" && (clip.locked || clip.mustKeep),
+  );
+  if (assembleOp && assembleOp.segments?.length && protectedVideos.length > 0) {
+    steps.push({
+      id: nid("step"),
+      index: 0,
+      kind: "edit",
+      targetLabel: "视频轨（受保护片段）",
+      action: "保留锁定与必保片段",
+      timeLabel: "整条时间线",
+      purpose:
+        "AI 重组请求包含锁定或必保片段，已保留这些片段的原始 ID、源范围和属性，避免自动删除、裁切或移动。",
+      impact: "未对受保护视频发送重组命令，请先解除保护后再重新生成。",
+      status: "pending",
+      dependsOn: [],
+      touches: protectedVideos.map((clip) => clip.id),
+      commands: [],
+      producesIds: [],
+      costEstimate: 0,
+      costBasis: "本地保护规则",
+    });
+  } else if (assembleOp && assembleOp.segments?.length) {
     let cursor = 0;
     const newClips: Clip[] = [];
     for (const seg of assembleOp.segments) {
@@ -1465,7 +1497,9 @@ export function planFromAiOperations(
   // 3. Apply direct clip-level / global polishing operations (speed, transitions, filters, volume, trim, reorder)
   const resolveTargets = (op: AiEditOperation): Clip[] => {
     if (op.clipId) {
-      const c = project.clips.find((x) => x.id === op.clipId && !x.locked);
+      const c = project.clips.find(
+        (x) => x.id === op.clipId && !x.locked && !x.mustKeep,
+      );
       return c ? [c] : [];
     }
     const trackFilter =
@@ -1474,11 +1508,63 @@ export function planFromAiOperations(
         : op.target === "all"
           ? () => true
           : (c: Clip) => c.track === "video";
-    return project.clips.filter((c) => !c.locked && trackFilter(c));
+    return project.clips.filter(
+      (c) => !c.locked && !c.mustKeep && trackFilter(c),
+    );
   };
 
   for (const op of directOps) {
+    if (
+      ["set_speed", "trim_clip", "reorder_clip"].includes(op.action) &&
+      project.clips.some(
+        (clip) => clip.track === "video" && (clip.locked || clip.mustKeep),
+      )
+    ) {
+      const protectedClips = project.clips.filter(
+        (clip) => clip.track === "video" && (clip.locked || clip.mustKeep),
+      );
+      steps.push({
+        id: nid("step"),
+        index: 0,
+        kind: "edit",
+        targetLabel: "视频轨（受保护片段）",
+        action: "跳过会移动受保护片段的操作",
+        timeLabel: "整条时间线",
+        purpose: "锁定或必保片段不会因倍速、裁切或重排而移动。",
+        impact: "未发送可能连带移动受保护片段的命令。",
+        status: "pending",
+        dependsOn: [],
+        touches: protectedClips.map((clip) => clip.id),
+        commands: [],
+        producesIds: [],
+        costEstimate: 0,
+        costBasis: "本地保护规则",
+      });
+      continue;
+    }
     if (op.action === "close_gaps") {
+      if (project.clips.some((clip) => clip.track === "video" && (clip.locked || clip.mustKeep))) {
+        steps.push({
+          id: nid("step"),
+          index: 0,
+          kind: "edit",
+          targetLabel: "视频轨（受保护片段）",
+          action: "跳过受保护片段的清隙",
+          timeLabel: "整条时间线",
+          purpose: "锁定或必保片段不会因 AI 清隙而移动。",
+          impact: "未发送会移动受保护片段的清隙命令。",
+          status: "pending",
+          dependsOn: [],
+          touches: project.clips
+            .filter((clip) => clip.track === "video" && (clip.locked || clip.mustKeep))
+            .map((clip) => clip.id),
+          commands: [],
+          producesIds: [],
+          costEstimate: 0,
+          costBasis: "本地保护规则",
+        });
+        continue;
+      }
       steps.push({
         id: nid("step"),
         index: 0,
