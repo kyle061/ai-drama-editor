@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { activeWorkflowStep, WORKFLOW_STEPS } from "../src/ui/WorkflowStepper";
-import { cycleTransition, findAdjacentBeat } from "../src/ui/Timeline";
+import {
+  beatTimelinePositions,
+  cycleTransition,
+  findAdjacentBeat,
+} from "../src/ui/Timeline";
 import { deriveAiEngineLog } from "../src/ui/AiEngineLogPanel";
 import type { Project } from "../src/core/types";
 
@@ -53,6 +57,7 @@ describe("P1 guided workbench", () => {
         timelineInMs: 2000,
         sourceInMs: 1000,
         sourceOutMs: 5000,
+        speed: 1,
       },
     ];
     const beats = [
@@ -62,12 +67,27 @@ describe("P1 guided workbench", () => {
     expect(findAdjacentBeat(beats, 2500, "previous", clips)).toBe(2200);
     expect(findAdjacentBeat(beats, 2500, "next", clips)).toBe(3200);
     expect(findAdjacentBeat([100, 200, 300], 200, "previous")).toBe(100);
+
+    const fastClip = { ...clips[0], timelineInMs: 4000, speed: 2 };
+    expect(
+      beatTimelinePositions([{ sourceInMs: 1200, assetId: "asset" }], [fastClip]),
+    ).toEqual([4100]);
+    expect(
+      beatTimelinePositions([{ sourceInMs: 5200, assetId: "asset" }], clips),
+    ).toEqual([]);
+    expect(
+      beatTimelinePositions([{ sourceInMs: 0, assetId: "asset" }], [
+        { ...clips[0], timelineInMs: 0, sourceInMs: 0 },
+      ]),
+    ).toEqual([0]);
   });
 
   it("cycles transition badges through none, fade, and flash", () => {
     expect(cycleTransition("none")).toBe("fade");
     expect(cycleTransition("fade")).toBe("flash");
     expect(cycleTransition("flash")).toBe("none");
+    expect(cycleTransition(null)).toBe("fade");
+    expect(cycleTransition(undefined)).toBe("fade");
   });
 
   it("derives engine logs only from project receipts and execution state", () => {

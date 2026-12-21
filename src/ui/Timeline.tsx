@@ -58,40 +58,52 @@ export type TransitionChoice = "none" | "fade" | "flash";
 export function cycleTransition(
   current: TransitionChoice | null | undefined,
 ): TransitionChoice {
-  return current === "none" ? "fade" : current === "fade" ? "flash" : "none";
+  if (!current || current === "none") return "fade";
+  return current === "fade" ? "flash" : "none";
 }
 
 type BeatPoint = { sourceInMs: number; assetId?: string };
+
+type BeatClip = Pick<
+  Clip,
+  "assetId" | "timelineInMs" | "sourceInMs" | "sourceOutMs" | "speed"
+>;
+
+export function beatTimelinePositions(
+  beats: readonly (BeatPoint | number)[],
+  clips: readonly BeatClip[] = [],
+): number[] {
+  return Array.from(
+    new Set(
+      beats.flatMap((beat) => {
+        const sourceInMs = typeof beat === "number" ? beat : beat.sourceInMs;
+        if (typeof beat === "number" || !beat.assetId || !clips.length)
+          return [sourceInMs];
+        const matching = clips.filter(
+          (clip) =>
+            clip.assetId === beat.assetId &&
+            beat.sourceInMs >= clip.sourceInMs &&
+            beat.sourceInMs < clip.sourceOutMs,
+        );
+        return matching.map(
+          (clip) =>
+            clip.timelineInMs +
+            Math.max(0, beat.sourceInMs - clip.sourceInMs) / clipSpeed(clip),
+        );
+      }),
+    ),
+  )
+    .filter((time) => Number.isFinite(time))
+    .sort((a, b) => a - b);
+}
 
 export function findAdjacentBeat(
   beats: readonly (BeatPoint | number)[],
   playheadMs: number,
   direction: "previous" | "next" | -1 | 1,
-  clips: readonly Pick<
-    Clip,
-    "assetId" | "timelineInMs" | "sourceInMs" | "sourceOutMs"
-  >[] = [],
+  clips: readonly BeatClip[] = [],
 ): number | undefined {
-  const times = beats
-    .flatMap((beat) => {
-      const sourceInMs = typeof beat === "number" ? beat : beat.sourceInMs;
-      if (typeof beat === "number" || !beat.assetId || !clips.length)
-        return [sourceInMs];
-      const matching = clips.filter(
-        (clip) =>
-          clip.assetId === beat.assetId &&
-          beat.sourceInMs >= clip.sourceInMs &&
-          beat.sourceInMs <= clip.sourceOutMs,
-      );
-      return matching.length
-        ? matching.map(
-            (clip) =>
-              clip.timelineInMs + Math.max(0, beat.sourceInMs - clip.sourceInMs),
-          )
-        : [sourceInMs];
-    })
-    .filter((time) => Number.isFinite(time))
-    .sort((a, b) => a - b);
+  const times = beatTimelinePositions(beats, clips);
   if (direction === "previous" || direction === -1) {
     for (let i = times.length - 1; i >= 0; i -= 1)
       if (times[i] < playheadMs - 1) return times[i];
@@ -741,6 +753,10 @@ export function Timeline(p: Props) {
   };
   const pointerTimecode =
     formatPointerTimecode(hoverPointer?.ms ?? null);
+  const beatPositions = beatTimelinePositions(
+    p.project.analysis?.beats || [],
+    p.project.clips,
+  );
   return (
     <section
       className="timeline pro-timeline timeline-workspace"
@@ -1149,13 +1165,12 @@ export function Timeline(p: Props) {
                 },
               )}
             </div>
-            {(p.project.analysis?.beats || []).map((beat) => {
-              const at = findAdjacentBeat([beat], -1, "next", p.project.clips);
-              if (at === undefined || at > canvasEnd * 1000) return null;
+            {beatPositions.map((at) => {
+              if (at > canvasEnd * 1000) return null;
               return (
                 <span
                   className="timeline-beat-line"
-                  key={beat.id}
+                  key={`beat-${at}`}
                   style={{ left: (at / 1000) * pps }}
                   title="已分析节拍"
                   aria-hidden="true"
@@ -1361,6 +1376,7 @@ export function Timeline(p: Props) {
                                 : isSelected && intent === "split"
                                   ? " clip-intent-split"
                                   : "";
+                        const transitionDurationMs = clipDurationMs(c);
                         return (
                           <div
                             role="button"
@@ -1468,11 +1484,21 @@ export function Timeline(p: Props) {
                                     : "无"
                               }，点击切换`}
                               aria-label="切换片段转场"
-                              disabled={p.disabled || c.locked}
+                              disabled={
+                                p.disabled ||
+                                c.locked ||
+                                transitionDurationMs < 40
+                              }
                               onClick={(event) => {
                                 event.stopPropagation();
                                 const next = cycleTransition(
                                   c.transitionIn?.type || "none",
+                                );
+                                const preferredDurationMs =
+                                  next === "flash" ? 260 : 350;
+                                const durationMs = Math.min(
+                                  preferredDurationMs,
+                                  Math.max(40, Math.floor(transitionDurationMs)),
                                 );
                                 void p.onEdit(
                                   [
@@ -1484,8 +1510,7 @@ export function Timeline(p: Props) {
                                           ? null
                                           : {
                                               type: next,
-                                              durationMs:
-                                                next === "flash" ? 260 : 350,
+                                              durationMs,
                                             },
                                     },
                                   ],
