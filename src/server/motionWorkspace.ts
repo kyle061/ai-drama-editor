@@ -746,6 +746,7 @@ export class MotionWorkspaceService {
   private readonly sourcePlanKey = crypto.randomBytes(32);
   private readonly activeTalkingHeads = new Set<string>();
   private readonly activeCaptionGenerations = new Set<string>();
+  private readonly pendingBgmWrites = new Map<string, Promise<void>>();
   private writeChain: Promise<unknown> = Promise.resolve();
   private initializing?: Promise<void>;
   private legacyAuditOwners?: Promise<Map<string, string>>;
@@ -3363,13 +3364,16 @@ export class MotionWorkspaceService {
     await this.ensureInitialized();
     const safe = presetId.replace(/[^a-z0-9_-]/gi, "") || "tech-pulse";
     const durKey = Math.max(2, Math.min(180, Math.round(durationSec * 10) / 10));
-    const bgmDir = path.join(this.baseDir, "bgm");
-    await fsp.mkdir(bgmDir, { recursive: true });
-    const file = path.join(bgmDir, `${safe}_${durKey}s.wav`);
-    if (!fs.existsSync(file)) {
+    const file = path.join(this.baseDir, "bgm", `${safe}_${durKey}s.wav`);
+    if (fs.existsSync(file)) return file;
+    // Preview and render can request the same WAV before either has opened it.
+    let write = this.pendingBgmWrites.get(file);
+    if (!write) {
       const wav = encodeWavMono16(synthBgm(safe, durKey, 22050), 22050);
-      await this.atomicWriteFile(file, wav);
+      write = this.atomicWriteFile(file, wav).finally(() => this.pendingBgmWrites.delete(file));
+      this.pendingBgmWrites.set(file, write);
     }
+    await write;
     return file;
   }
 

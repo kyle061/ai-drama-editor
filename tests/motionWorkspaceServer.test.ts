@@ -89,6 +89,32 @@ describe("desktop MotionWorkspaceService", () => {
     }
   });
 
+  test("preview and render share one BGM write and can retry after a failed write", async () => {
+    const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-bgm-write-"));
+    const service = new MotionWorkspaceService(tmp, undefined);
+    const writes = vi.spyOn(fsp, "rename");
+    try {
+      await service.ensureInitialized();
+      writes.mockClear();
+      const [preview, render] = await Promise.all([
+        service.ensureBgm("warm-story", 4),
+        service.resolveLocalAssetFile("/__motion/bgm/warm-story?duration=4"),
+      ]);
+      expect(render).toBe(preview);
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect((await fsp.readFile(preview)).toString("ascii", 0, 4)).toBe("RIFF");
+
+      writes.mockRejectedValueOnce(new Error("rename failed"));
+      await expect(service.ensureBgm("warm-story", 5)).rejects.toThrow("rename failed");
+      const retry = await service.ensureBgm("warm-story", 5);
+      expect(retry).not.toBe(preview);
+      expect((await fsp.stat(retry)).size).toBeGreaterThan(44);
+    } finally {
+      writes.mockRestore();
+      await fsp.rm(tmp, { recursive: true, force: true });
+    }
+  });
+
   test("saves a talking-head edit once and keeps authored captions, motion, and aspect", async () => {
     const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), "motion-talking-head-"));
     try {
