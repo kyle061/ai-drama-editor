@@ -1,4 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { Transform } from "node:stream";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -34,6 +35,22 @@ import {
   listStyleTemplates,
   saveStyleTemplate,
 } from "./styleTemplates.js";
+
+export const MAX_STYLE_TEMPLATE_UPLOAD_BYTES = 128 * 1024 * 1024;
+
+function limitedUpload(maxBytes: number) {
+  let size = 0;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      size += Buffer.byteLength(chunk);
+      if (size > maxBytes) {
+        callback(new AppError("size", "参考视频上传超过 128MB"));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+}
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -367,15 +384,27 @@ export async function startServer(
               const project = store.get(body.projectId);
               const asset = project.assets.find((item) => item.id === body.assetId);
               if (!asset || asset.kind !== "video" || asset.status !== "ready") throw new AppError("template_media_invalid", "找不到可用的视频素材");
-              const resolved = path.resolve(asset.path);
-              if (!resolved.startsWith(path.resolve(project.directory) + path.sep)) throw new AppError("media_path", "素材路径越出工程范围");
+              let projectDirectory: string;
+              let resolved: string;
+              try {
+                projectDirectory = await fsp.realpath(project.directory);
+                resolved = await fsp.realpath(asset.path);
+              } catch {
+                throw new AppError("template_media_invalid", "找不到可用的视频素材");
+              }
+              if (!resolved.startsWith(projectDirectory + path.sep)) throw new AppError("media_path", "素材路径越出工程范围");
               temporary = resolved;
               sourceName = asset.name;
             } else {
+              const contentLength = Number(req.headers["content-length"] || 0);
+              if (Number.isFinite(contentLength) && contentLength > MAX_STYLE_TEMPLATE_UPLOAD_BYTES)
+                throw new AppError("size", "参考视频上传超过 128MB");
               const inputDir = path.join(directory, "template-inputs");
               await fsp.mkdir(inputDir, { recursive: true });
-              temporary = path.join(inputDir, nid("reference") + path.extname(sourceName || ".mp4").toLowerCase());
-              await pipeline(req, fs.createWriteStream(temporary));
+              const extension = path.extname(sourceName || ".mp4").toLowerCase();
+              const safeExtension = /^\.[a-z0-9]{1,8}$/.test(extension) ? extension : ".mp4";
+              temporary = path.join(inputDir, nid("reference") + safeExtension);
+              await pipeline(req, limitedUpload(MAX_STYLE_TEMPLATE_UPLOAD_BYTES), fs.createWriteStream(temporary));
             }
             const template = await analyzeStyleTemplate(temporary, sourceName);
             return apiJson(res, await saveStyleTemplate(directory, template));

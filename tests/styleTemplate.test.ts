@@ -3,9 +3,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import http from "node:http";
 import { promisify } from "node:util";
 import ffmpegStatic from "ffmpeg-static";
-import { startServer } from "../src/server/main";
+import { MAX_STYLE_TEMPLATE_UPLOAD_BYTES, startServer } from "../src/server/main";
 import type { StyleTemplate } from "../src/core/types";
 import { createProjectData } from "../src/core/content";
 import { buildEditPlan } from "../src/core/planner";
@@ -58,11 +59,27 @@ describe("reference style templates", () => {
     await fs.mkdir(uiDir);
     await fs.writeFile(path.join(uiDir, "index.html"), "<main />");
     const service = await startServer({ port: 0, directory, uiDir });
+    const unauthenticated = await fetch(service.url + "/api/templates/analyze", { method: "POST", body: Buffer.from("not a video") });
+    expect(unauthenticated.status).toBe(401);
     const token = (await (await fetch(service.url + "/api/session", { headers: { "X-Jingxu-Client": "desktop-v1" } })).json()).token as string;
     const response = await fetch(service.url + "/api/templates/analyze?name=broken.mp4", {
       method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" }, body: Buffer.from("not a video"),
     });
     expect(response.status).toBe(400);
+    const oversized = await new Promise<number>((resolve, reject) => {
+      const target = new URL(service.url + "/api/templates/analyze?name=oversized.mp4");
+      const request = http.request({ hostname: target.hostname, port: target.port, path: target.pathname + target.search, method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream", "Content-Length": String(MAX_STYLE_TEMPLATE_UPLOAD_BYTES + 1) } }, (result) => { result.resume(); result.once("end", () => resolve(result.statusCode || 0)); });
+      request.once("error", reject);
+      request.write("x");
+      request.end();
+    });
+    expect(oversized).toBe(413);
+    const longVideo = path.join(directory, "long.mp4");
+    await run(ffmpegStatic as string, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1", "-t", "301", "-c:v", "libx264", "-pix_fmt", "yuv420p", longVideo]);
+    const tooLong = await fetch(service.url + "/api/templates/analyze?name=long.mp4", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" }, body: await fs.readFile(longVideo),
+    });
+    expect(tooLong.status).toBe(400);
     await new Promise<void>((resolve) => service.server.close(() => resolve()));
   });
 
@@ -76,4 +93,36 @@ describe("reference style templates", () => {
     expect(styleStep?.touches).toEqual(["free"]);
     expect(styleStep?.commands.every((command) => "clipId" in command && command.clipId === "free")).toBe(true);
   });
+
+  it("clamps template transitions to short clip durations", () => {
+    const project = createProjectData({ name: "fixture", mode: "edit", aspect: "16:9", directory: "/tmp", now: new Date().toISOString() });
+    project.clips = [{ id: "short", assetId: "asset", track: "video", timelineInMs: 0, sourceInMs: 0, sourceOutMs: 60, speed: 1, locked: false, mustKeep: false, volume: 1, cropX: 0, cropY: 0, audioStatus: "native" }];
+    const plan = buildEditPlan(project, { goal: "套用模版", targetDurationMs: 1000, languages: ["en"], budgetLimit: null, styleTemplate: { id: "template_short", name: "short", sourceName: "short.mp4", durationMs: 1000, cutPointsMs: [], avgCutDurationMs: 1000, pace: "fast", bpm: null, beatPointsMs: [], recommendedFilter: "none", recommendedTransition: "fade", createdAt: new Date().toISOString() } });
+    const styleStep = plan.steps.find((step) => step.action === "套用参考模版风格");
+    expect(styleStep?.commands.some((command) => command.type === "setTransition")).toBeFalsy();
+  });
+
+  it("estimates tempo from real rhythmic audio onsets", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "style-template-rhythm-"));
+    const uiDir = path.join(directory, "ui");
+    await fs.mkdir(uiDir);
+    await fs.writeFile(path.join(uiDir, "index.html"), "<main />");
+    const source = path.join(directory, "rhythm.mp4");
+    await run(ffmpegStatic as string, [
+      "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=green:s=160x90:r=25:d=4",
+      "-f", "lavfi", "-i", "aevalsrc=if(lt(mod(t\\,0.5)\\,0.04)\\,0.9*sin(2*PI*880*t)\\,0):s=8000:d=4",
+      "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source,
+    ]);
+    const service = await startServer({ port: 0, directory, uiDir });
+    const token = (await (await fetch(service.url + "/api/session", { headers: { "X-Jingxu-Client": "desktop-v1" } })).json()).token as string;
+    const response = await fetch(service.url + "/api/templates/analyze?name=rhythm.mp4", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/octet-stream" }, body: await fs.readFile(source),
+    });
+    const template = await response.json() as StyleTemplate;
+    expect(response.ok).toBe(true);
+    expect(template.bpm).toBeGreaterThanOrEqual(110);
+    expect(template.bpm).toBeLessThanOrEqual(130);
+    expect(template.beatPointsMs.length).toBeGreaterThan(0);
+    await new Promise<void>((resolve) => service.server.close(() => resolve()));
+  }, 120_000);
 });

@@ -45,6 +45,8 @@ def test_real_supplier_protocol_adapters(kind, route, payload):
     ("https://example.com/v1", "https://example.com/v1/audio/transcriptions"),
     ("https://example.com/v1/", "https://example.com/v1/audio/transcriptions"),
     ("https://example.com/custom/v1", "https://example.com/custom/v1/audio/transcriptions"),
+    ("https://example.com/v1/chat/completions", "https://example.com/v1/audio/transcriptions"),
+    ("https://example.com/v1/audio/transcriptions", "https://example.com/v1/audio/transcriptions"),
 ])
 def test_transcription_url_normalization_does_not_duplicate_v1(base, expected):
     calls = []
@@ -72,6 +74,13 @@ def test_explicit_transcription_endpoint_is_used_verbatim():
     message.provider.transcriptionEndpoint = "https://example.com/asr/transcribe"
     asyncio.run(ModelGateway(httpx.MockTransport(supplier)).speech_chunk(message, b"audio"))
     assert calls[0].url == "https://example.com/asr/transcribe"
+
+
+def test_explicit_remote_http_transcription_endpoint_is_rejected_before_send():
+    message = request(action="transcribe", key="fixture-secret")
+    message.provider.transcriptionEndpoint = "http://remote.example.com/asr/transcribe"
+    with pytest.raises(GatewayError, match="有效的语音转写接口地址"):
+        asyncio.run(ModelGateway(httpx.MockTransport(lambda req: httpx.Response(200, json={"segments": []}))).speech_chunk(message, b"audio"))
 
 
 def test_denied_scope_never_contacts_supplier_and_grant_can_be_reused():

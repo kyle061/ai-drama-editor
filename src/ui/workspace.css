@@ -6006,3 +6006,20 @@ kbd {
 .project-options .segments button { flex: 1; }
 .project-options > div > .button { width: 100%; justify-content: center; }
 .workspace-tool-panel .page-heading h1 { display: none; }
+
+.style-template-panel {
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+}
+.style-template-panel > .section-heading { margin-bottom: 8px; }
+.style-template-panel > p { margin: 0 0 12px; line-height: 1.5; }
+.style-template-panel input[type="file"],
+.style-template-panel select { min-height: 34px; max-width: 100%; border: 1px solid var(--line); border-radius: 7px; background: var(--surface, #18201f); color: var(--text); padding: 6px 8px; }
+.style-template-list { display: grid; gap: 10px; margin-top: 14px; }
+.style-template-card { padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface, #18201f); }
+.style-template-card p { margin: 6px 0; color: var(--muted); line-height: 1.45; }
+.style-template-card .button { margin-top: 6px; }

@@ -45,6 +45,10 @@ def normalized_base_url(value: str) -> str:
     if not parsed.scheme or not parsed.netloc:
         raise GatewayError("base_url", "请填写有效的 AI 服务地址")
     path = parsed.path.rstrip("/")
+    for suffix in ("/chat/completions", "/audio/transcriptions"):
+        if path.lower().endswith(suffix):
+            path = path[: -len(suffix)].rstrip("/")
+            break
     if not path:
         path = "/v1"
     return parsed._replace(path=path, query="", fragment="").geturl().rstrip("/") + "/"
@@ -241,7 +245,15 @@ class ModelGateway:
                 _ = endpoint.port
             except ValueError as error:
                 raise GatewayError("base_url", "请填写有效的语音转写接口地址") from error
-            if not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment or endpoint.scheme not in {"http", "https"}:
+            local = endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                not endpoint.hostname
+                or endpoint.username
+                or endpoint.password
+                or endpoint.query
+                or endpoint.fragment
+                or (endpoint.scheme != "https" and not (endpoint.scheme == "http" and local))
+            ):
                 raise GatewayError("base_url", "请填写有效的语音转写接口地址")
             return explicit.rstrip("/")
         return (base or normalized_base_url(request.provider.baseUrl)).rstrip("/") + "/audio/transcriptions"

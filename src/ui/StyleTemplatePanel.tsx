@@ -30,6 +30,7 @@ export function StyleTemplatePanel({
           : undefined;
       if (!template) throw new Error("请选择参考视频或当前工程中的视频素材");
       await queryClient.invalidateQueries({ queryKey: ["style-templates"] });
+      if (file && input.current) input.current.value = "";
       setMessage(`已拆解 ${template.cutPointsMs.length} 个切点`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "模版拆解失败");
@@ -38,8 +39,13 @@ export function StyleTemplatePanel({
     }
   };
   const remove = async (id: string) => {
-    await styleTemplates.remove(id);
-    await queryClient.invalidateQueries({ queryKey: ["style-templates"] });
+    try {
+      await styleTemplates.remove(id);
+      await queryClient.invalidateQueries({ queryKey: ["style-templates"] });
+      setMessage("已删除参考模版");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "删除模版失败");
+    }
   };
   return (
     <section className="style-template-panel" aria-label="参考视频拆解模版">
@@ -47,7 +53,7 @@ export function StyleTemplatePanel({
       <p className="muted small">上传不超过 5 分钟的参考视频，提取镜头节奏、音乐节拍和画面风格。</p>
       <div className="row wrap">
         <input ref={input} type="file" accept="video/*" disabled={busy || working} />
-        <select aria-label="选择工程视频素材" value={selectedAsset} onChange={(event) => setSelectedAsset(event.target.value)} disabled={busy || working || !project}>
+        <select aria-label="选择工程视频素材" value={selectedAsset} onChange={(event) => { setSelectedAsset(event.target.value); if (input.current) input.current.value = ""; }} disabled={busy || working || !project}>
           <option value="">选择当前工程视频</option>
           {project?.assets.filter((asset) => asset.kind === "video" && asset.status === "ready").map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
         </select>

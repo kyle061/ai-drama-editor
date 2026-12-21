@@ -7,6 +7,7 @@ import type {
 import type { AssistantInput, AssistantProgress } from "../core/assistant";
 import type { OperationPreview } from "../core/edl";
 import type { StyleTemplate } from "../core/types";
+import { clipDurationMs } from "../core/time";
 let token = "";
 export interface ProjectSummary {
   id: string;
@@ -126,7 +127,7 @@ export const styleTemplates = {
   remove: (id: string) => apiDelete<{ deleted: boolean }>("/templates/" + encodeURIComponent(id)),
   apply: (project: Project, template: StyleTemplate) => api<Project>("/projects/" + project.id + "/plan", {
     goal: "套用参考视频模版",
-    durationMs: Math.max(1000, project.clips.filter((clip) => clip.track === "video").reduce((sum, clip) => sum + Math.max(0, clip.sourceOutMs - clip.sourceInMs), 0)),
+    durationMs: Math.max(1000, project.clips.filter((clip) => clip.track === "video").reduce((sum, clip) => sum + clipDurationMs(clip), 0)),
     useAI: false,
     strategy: "auto",
     styleTemplateId: template.id,

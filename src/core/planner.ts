@@ -250,6 +250,14 @@ export function buildEditPlan(
 
 function applyStyleTemplate(plan: Plan, project: Project, template?: StyleTemplate): Plan {
   if (!template) return plan;
+  const transitionFor = (clip: Clip) => {
+    const duration = Math.min(
+      template.pace === "fast" ? 180 : 300,
+      2000,
+      Math.floor(clipDurationMs(clip) / 2),
+    );
+    return duration >= 40 ? duration : null;
+  };
   const assembled = plan.steps
     .flatMap((step) => step.commands)
     .find((command) => command.type === "replaceTrackClips" && command.track === "video");
@@ -258,7 +266,8 @@ function applyStyleTemplate(plan: Plan, project: Project, template?: StyleTempla
       if (clip.locked || clip.mustKeep) continue;
       if (template.recommendedFilter !== "none") clip.filter = { preset: template.recommendedFilter };
       if (template.recommendedTransition !== "none") {
-        clip.transitionIn = { type: template.recommendedTransition, durationMs: template.pace === "fast" ? 180 : 300 };
+        const duration = transitionFor(clip);
+        if (duration != null) clip.transitionIn = { type: template.recommendedTransition, durationMs: duration };
       }
     }
     plan.summary = `${plan.summary} 已套用参考模版“${template.name}”，目标镜头间隔约 ${formatTimecode(template.avgCutDurationMs)}。`;
@@ -277,11 +286,13 @@ function applyStyleTemplate(plan: Plan, project: Project, template?: StyleTempla
       });
     }
     if (template.recommendedTransition !== "none") {
-      commands.push({
-        type: "setTransition",
-        clipId: clip.id,
-        transition: { type: template.recommendedTransition, durationMs: template.pace === "fast" ? 180 : 300 },
-      });
+      const duration = transitionFor(clip);
+      if (duration != null)
+        commands.push({
+          type: "setTransition",
+          clipId: clip.id,
+          transition: { type: template.recommendedTransition, durationMs: duration },
+        });
     }
   }
   if (!commands.length) return plan;

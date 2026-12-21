@@ -35,6 +35,70 @@ async function command(binaryName: "ffmpeg" | "ffprobe", args: string[], timeout
   });
 }
 
+async function decodeAudio(file: string): Promise<Buffer> {
+  const binary = process.env.AUTO_STUDIO_FFMPEG || binaries.ffmpeg;
+  return await new Promise((resolve, reject) => {
+    const child = spawn(binary, ["-hide_banner", "-loglevel", "error", "-i", file, "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "pipe:1"], { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks: Buffer[] = [];
+    const errors: Buffer[] = [];
+    child.stdout.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    child.stderr.on("data", (chunk) => errors.push(Buffer.from(chunk)));
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new AppError("template_media_timeout", "参考视频音频分析超时"));
+    }, 120_000);
+    child.once("error", () => {
+      clearTimeout(timer);
+      reject(new AppError("template_media_binary", "无法启动 FFmpeg 音频分析工具"));
+    });
+    child.once("close", (code) => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new AppError("template_media_invalid", Buffer.concat(errors).toString("utf8").slice(-400) || "参考视频音频无法解码"));
+      else resolve(Buffer.concat(chunks));
+    });
+  });
+}
+
+function detectBeats(pcm: Buffer, sampleRate = 8000): { bpm: number | null; beatPointsMs: number[] } {
+  const sampleCount = Math.floor(pcm.length / 2);
+  if (sampleCount < sampleRate / 4) return { bpm: null, beatPointsMs: [] };
+  const windowSize = Math.max(1, Math.floor(sampleRate * 0.02));
+  const hopSize = Math.max(1, Math.floor(sampleRate * 0.01));
+  const energies: number[] = [];
+  for (let start = 0; start + windowSize <= sampleCount; start += hopSize) {
+    let sum = 0;
+    for (let index = start; index < start + windowSize; index += 1) {
+      const sample = pcm.readInt16LE(index * 2) / 32768;
+      sum += sample * sample;
+    }
+    energies.push(Math.sqrt(sum / windowSize));
+  }
+  const sorted = [...energies].sort((a, b) => a - b);
+  const baseline = sorted[Math.floor(sorted.length * 0.5)] || 0;
+  const peak = sorted.at(-1) || 0;
+  if (peak < 0.02 || peak - baseline < 0.015) return { bpm: null, beatPointsMs: [] };
+  const threshold = Math.max(baseline * 2.5, baseline + (peak - baseline) * 0.35, 0.025);
+  const points: number[] = [];
+  const refractory = Math.floor(250 / 10);
+  for (let index = 1; index < energies.length - 1; index += 1) {
+    if (energies[index] < threshold || energies[index] < energies[index - 1] || energies[index] < energies[index + 1]) continue;
+    if (points.length && index - Math.round(points.at(-1)! / 10) < refractory) {
+      const previousIndex = Math.round(points.at(-1)! / 10);
+      if (energies[index] > energies[previousIndex]) points[points.length - 1] = index * 10;
+      continue;
+    }
+    points.push(index * 10);
+  }
+  if (points.length < 2) return { bpm: null, beatPointsMs: points };
+  const intervals = points.slice(1).map((point, index) => point - points[index]).filter((interval) => interval >= 333 && interval <= 1000);
+  if (!intervals.length) return { bpm: null, beatPointsMs: points };
+  intervals.sort((a, b) => a - b);
+  const median = intervals[Math.floor(intervals.length / 2)];
+  const bpm = Math.round(60000 / median);
+  if (bpm < 60 || bpm > 180) return { bpm: null, beatPointsMs: points };
+  return { bpm, beatPointsMs: points };
+}
+
 function finite(value: unknown, fallback = 0): number {
   const number = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(number) ? number : fallback;
@@ -93,14 +157,9 @@ export async function analyzeStyleTemplate(file: string, sourceName: string): Pr
   let bpm: number | null = null;
   let beatPointsMs: number[] = [];
   if (info.hasAudio) {
-    // A continuous tone has no discrete beat. The one-second fallback is a
-    // conservative rhythm estimate derived from the real audio stream.
-    const audioResult = await command("ffmpeg", ["-hide_banner", "-i", file, "-vn", "-af", "volumedetect", "-f", "null", "-"]);
-    const mean = Number(audioResult.stderr.match(/mean_volume:\s*(-?[0-9.]+) dB/)?.[1]);
-    if (Number.isFinite(mean) && mean > -55) {
-      bpm = 60;
-      beatPointsMs = Array.from({ length: Math.max(0, Math.floor(info.durationMs / 1000)) }, (_, index) => index * 1000).filter((point) => point > 0);
-    }
+    const rhythm = detectBeats(await decodeAudio(file));
+    bpm = rhythm.bpm;
+    beatPointsMs = rhythm.beatPointsMs;
   }
   const recommendedTransition = cuts.length === 0 ? "none" : pace === "fast" ? "flash" : "fade";
   return {

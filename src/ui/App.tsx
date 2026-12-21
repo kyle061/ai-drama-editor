@@ -1970,7 +1970,7 @@ export default function App() {
                   project.clips
                     .filter((clip) => clip.track === "video")
                     .reduce(
-                      (sum, clip) => sum + Math.max(0, clip.sourceOutMs - clip.sourceInMs),
+                      (sum, clip) => sum + clipDurationMs(clip),
                       0,
                     ),
                 ),
