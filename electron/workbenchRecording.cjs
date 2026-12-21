@@ -95,7 +95,9 @@ function workbenchRecorder({ executable, temporaryRoot, notify, importMedia }) {
       if (window.isMinimized() || !window.isVisible()) throw new Error("请打开工作台窗口再开始录屏");
       starting = true;
       try {
-        const directory = await fs.mkdtemp(path.join(temporaryRoot, "clipforge-workbench-"));
+        // Electron can return a Windows 8.3 temp path. The media importer expects the real path.
+        const root = process.platform === "win32" ? await fs.realpath(temporaryRoot) : temporaryRoot;
+        const directory = await fs.mkdtemp(path.join(root, "clipforge-workbench-"));
         if (window.isDestroyed()) {
           await fs.rm(directory, { recursive: true, force: true });
           throw new Error("工作台窗口已关闭");
